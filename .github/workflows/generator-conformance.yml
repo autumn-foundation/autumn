@@ -32,6 +32,8 @@ on:
       - "crates/autumn-cli/Cargo.toml"
       - "crates/autumn-cli/tests/e2e.rs"
       - "crates/autumn-cli/tests/generate.rs"
+      # generate.rs runs this guide's commands and code.
+      - "docs/guide/getting-started.md"
       - "crates/autumn-cli/tests/integration/console.rs"
       - "crates/autumn-cli/tests/integration/scaffold_validation.rs"
       # The `cli_tests` module registry (#2538): it decides which test
@@ -121,6 +123,8 @@ on:
       - "crates/autumn-cli/Cargo.toml"
       - "crates/autumn-cli/tests/e2e.rs"
       - "crates/autumn-cli/tests/generate.rs"
+      # generate.rs runs this guide's commands and code.
+      - "docs/guide/getting-started.md"
       - "crates/autumn-cli/tests/integration/console.rs"
       - "crates/autumn-cli/tests/integration/scaffold_validation.rs"
       # The `cli_tests` module registry (#2538): it decides which test
@@ -607,6 +611,7 @@ jobs:
   #
   # Runs:
   #   generated_scaffold_serves_posts_index_and_json_api  (generate.rs)
+  #   getting_started_guide_reaches_the_first_query (generate.rs)
   #   generated_constrained_scaffold_enforces_validation_end_to_end (generate.rs, #1388)
   #
   # Scaffolds a Post resource, runs Diesel migrations against a Postgres
@@ -668,6 +673,13 @@ jobs:
 
       - name: generated_scaffold_serves_posts_index_and_json_api
         run: cargo xtask conformance run --test generate generated_scaffold_serves_posts_index_and_json_api -- --ignored --exact
+      # ── The getting-started guide, pasted verbatim ──────────────────────
+      #
+      # Walks docs/guide/getting-started.md from "Add a database" to its first
+      # query: the guide's own commands, fences and curl request against a
+      # fresh `autumn new` app and a real Postgres.
+      - name: getting_started_guide_reaches_the_first_query
+        run: cargo xtask conformance run --test generate getting_started_guide_reaches_the_first_query -- --ignored --exact
       # ── DSL `{…}` validation constraints (#1388) ────────────────────────
       #
       # The ONLY runtime proof of that feature's headline acceptance
