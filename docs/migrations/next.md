@@ -476,6 +476,26 @@ signature. `#[model]` generates `NewX` and `UpdateX`. Write an
 can make. The compiler names each type without a declaration, and each
 route whose guard is weaker than the level.
 
+### Search: rebuild each Postgres index
+
+`PostgresSearchStore` now splits documents and queries into words at every
+character that is not a letter or a digit. Before, Postgres kept an email, a
+host name, a path, a URL or a version string as one word, so `support` did not
+find `support@example.com` ([#4054](https://github.com/autumn-foundation/autumn/issues/4054)).
+
+No code changes. Rows written by an older release keep their old words until
+they are indexed again. Until then, a query for a whole compound such as
+`support@example.com` does not find them. Queries for plain words are not
+affected. Run this once, after you deploy:
+
+```bash
+autumn search reindex --profile prod
+```
+
+`--purge` is not necessary. Apps on `MemorySearchBackend` need no change.
+
+**Automation:** `manual` — the change is in stored data, not in source code.
+
 ### {Area}: {Short description}
 
 **Why:** One or two sentences on the motivation.
