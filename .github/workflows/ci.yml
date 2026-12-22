@@ -1762,7 +1762,7 @@ jobs:
           # a profile in docs/perf/ledger/queries/. Binaries built without the
           # feature ignore it.
           AUTUMN_LEDGER_CAPTURE_DIR: ${{ runner.temp }}/ledger-capture
-          AUTUMN_LEDGER_PLAN_URL: postgres://postgres@127.0.0.1:55432/postgres
+          AUTUMN_LEDGER_PLAN_URL: postgres://postgres@127.0.0.1:15432/postgres
         # The suites and their pass-count checks are in
         # xtask/src/docker_sweep.rs.
         run: cargo xtask docker-sweep
