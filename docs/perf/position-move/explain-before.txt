@@ -1,0 +1,145 @@
+=== board of 60 cards
+BEGIN
+LockRows  (cost=161.65..162.15 rows=40 width=22) (actual time=0.512..0.823 rows=60 loops=1)
+  Output: id, rank, ctid
+  Buffers: shared hit=154 read=36 dirtied=60
+  WAL: records=60 fpi=60 bytes=467360
+  ->  Sort  (cost=161.65..161.75 rows=40 width=22) (actual time=0.471..0.475 rows=60 loops=1)
+        Output: id, rank, ctid
+        Sort Key: pm_cards.id
+        Sort Method: quicksort  Memory: 27kB
+        Buffers: shared hit=34 read=36
+        ->  Bitmap Heap Scan on public.pm_cards  (cost=4.73..160.59 rows=40 width=22) (actual time=0.065..0.435 rows=60 loops=1)
+              Output: id, rank, ctid
+              Recheck Cond: (pm_cards.board_id = 1612)
+              Heap Blocks: exact=60
+              Buffers: shared hit=31 read=36
+              ->  Bitmap Index Scan on idx_pm_cards_board_id_rank  (cost=0.00..4.72 rows=40 width=0) (actual time=0.045..0.046 rows=60 loops=1)
+                    Index Cond: (pm_cards.board_id = 1612)
+                    Buffers: shared hit=6 read=1
+Query Identifier: -3010441703431740386
+Planning:
+  Buffers: shared hit=104 dirtied=3
+Planning Time: 0.342 ms
+Execution Time: 0.880 ms
+Update on public.pm_cards  (cost=0.42..8.45 rows=0 width=0) (actual time=0.322..0.323 rows=0 loops=1)
+  Buffers: shared hit=18 read=8 dirtied=4
+  WAL: records=4 fpi=3 bytes=22790
+  ->  Index Scan using idx_pm_cards_board_id_rank on public.pm_cards  (cost=0.42..8.45 rows=1 width=14) (actual time=0.016..0.018 rows=1 loops=1)
+        Output: (rank - 1), ctid
+        Index Cond: ((pm_cards.board_id = 1612) AND (pm_cards.rank > 10) AND (pm_cards.rank <= 11))
+        Buffers: shared hit=4
+Query Identifier: 2269033207251590524
+Planning:
+  Buffers: shared hit=6
+Planning Time: 0.113 ms
+Execution Time: 0.509 ms
+Update on public.pm_cards  (cost=0.42..8.44 rows=0 width=0) (actual time=0.070..0.070 rows=0 loops=1)
+  Buffers: shared hit=19 read=1 dirtied=1
+  WAL: records=4 fpi=1 bytes=7662
+  ->  Index Scan using pm_cards_pkey on public.pm_cards  (cost=0.42..8.44 rows=1 width=14) (actual time=0.022..0.022 rows=1 loops=1)
+        Output: '11'::bigint, ctid
+        Index Cond: (pm_cards.id = 122043)
+        Buffers: shared hit=3 read=1
+Query Identifier: 6726358195488487002
+Planning Time: 0.064 ms
+Execution Time: 0.090 ms
+ROLLBACK
+=== board of 502 cards
+BEGIN
+LockRows  (cost=161.65..162.15 rows=40 width=22) (actual time=3.550..6.303 rows=502 loops=1)
+  Output: id, rank, ctid
+  Buffers: shared hit=1238 read=274 dirtied=497
+  WAL: records=502 fpi=497 bytes=3870141
+  ->  Sort  (cost=161.65..161.75 rows=40 width=22) (actual time=3.505..3.529 rows=502 loops=1)
+        Output: id, rank, ctid
+        Sort Key: pm_cards.id
+        Sort Method: quicksort  Memory: 48kB
+        Buffers: shared hit=234 read=274
+        ->  Bitmap Heap Scan on public.pm_cards  (cost=4.73..160.59 rows=40 width=22) (actual time=0.160..3.405 rows=502 loops=1)
+              Output: id, rank, ctid
+              Recheck Cond: (pm_cards.board_id = 114)
+              Heap Blocks: exact=497
+              Buffers: shared hit=231 read=274
+              ->  Bitmap Index Scan on idx_pm_cards_board_id_rank  (cost=0.00..4.72 rows=40 width=0) (actual time=0.107..0.107 rows=502 loops=1)
+                    Index Cond: (pm_cards.board_id = 114)
+                    Buffers: shared hit=6 read=2
+Query Identifier: -3010441703431740386
+Planning:
+  Buffers: shared hit=104 dirtied=3
+Planning Time: 0.304 ms
+Execution Time: 6.386 ms
+Update on public.pm_cards  (cost=0.42..8.45 rows=0 width=0) (actual time=0.131..0.132 rows=0 loops=1)
+  Buffers: shared hit=24 read=2 dirtied=4
+  WAL: records=4 fpi=3 bytes=22862
+  ->  Index Scan using idx_pm_cards_board_id_rank on public.pm_cards  (cost=0.42..8.45 rows=1 width=14) (actual time=0.014..0.015 rows=1 loops=1)
+        Output: (rank - 1), ctid
+        Index Cond: ((pm_cards.board_id = 114) AND (pm_cards.rank > 10) AND (pm_cards.rank <= 11))
+        Buffers: shared hit=4
+Query Identifier: 2269033207251590524
+Planning:
+  Buffers: shared hit=6
+Planning Time: 0.117 ms
+Execution Time: 0.183 ms
+Update on public.pm_cards  (cost=0.42..8.44 rows=0 width=0) (actual time=0.031..0.031 rows=0 loops=1)
+  Buffers: shared hit=19 read=1 dirtied=1
+  WAL: records=4 fpi=1 bytes=7662
+  ->  Index Scan using pm_cards_pkey on public.pm_cards  (cost=0.42..8.44 rows=1 width=14) (actual time=0.011..0.011 rows=1 loops=1)
+        Output: '11'::bigint, ctid
+        Index Cond: (pm_cards.id = 7022)
+        Buffers: shared hit=3 read=1
+Query Identifier: 6726358195488487002
+Planning Time: 0.050 ms
+Execution Time: 0.040 ms
+ROLLBACK
+=== board of 5000 cards
+BEGIN
+LockRows  (cost=13306.30..13370.55 rows=5140 width=22) (actual time=26.490..68.176 rows=5000 loops=1)
+  Output: id, rank, ctid
+  Buffers: shared hit=11794 read=2508 dirtied=4289
+  WAL: records=5000 fpi=4289 bytes=33395341
+  ->  Sort  (cost=13306.30..13319.15 rows=5140 width=22) (actual time=26.413..26.744 rows=5000 loops=1)
+        Output: id, rank, ctid
+        Sort Key: pm_cards.id
+        Sort Method: quicksort  Memory: 427kB
+        Buffers: shared hit=1794 read=2508
+        ->  Bitmap Heap Scan on public.pm_cards  (cost=64.26..12989.48 rows=5140 width=22) (actual time=1.538..25.017 rows=5000 loops=1)
+              Output: id, rank, ctid
+              Recheck Cond: (pm_cards.board_id = 1)
+              Heap Blocks: exact=4289
+              Buffers: shared hit=1791 read=2508
+              ->  Bitmap Index Scan on idx_pm_cards_board_id  (cost=0.00..62.97 rows=5140 width=0) (actual time=0.973..0.973 rows=5000 loops=1)
+                    Index Cond: (pm_cards.board_id = 1)
+                    Buffers: shared hit=10
+Query Identifier: -3010441703431740386
+Planning:
+  Buffers: shared hit=104 dirtied=3
+Planning Time: 0.514 ms
+Execution Time: 68.660 ms
+Update on public.pm_cards  (cost=5.71..393.10 rows=0 width=0) (actual time=0.177..0.177 rows=0 loops=1)
+  Buffers: shared hit=25 read=1 dirtied=4
+  WAL: records=4 fpi=3 bytes=22094
+  ->  Bitmap Heap Scan on public.pm_cards  (cost=5.71..393.10 rows=101 width=14) (actual time=0.015..0.016 rows=1 loops=1)
+        Output: (rank - 1), ctid
+        Recheck Cond: ((pm_cards.board_id = 1) AND (pm_cards.rank > 10) AND (pm_cards.rank <= 11))
+        Heap Blocks: exact=1
+        Buffers: shared hit=4
+        ->  Bitmap Index Scan on idx_pm_cards_board_id_rank  (cost=0.00..5.69 rows=101 width=0) (actual time=0.009..0.009 rows=1 loops=1)
+              Index Cond: ((pm_cards.board_id = 1) AND (pm_cards.rank > 10) AND (pm_cards.rank <= 11))
+              Buffers: shared hit=3
+Query Identifier: 2269033207251590524
+Planning:
+  Buffers: shared hit=6
+Planning Time: 0.136 ms
+Execution Time: 0.237 ms
+Update on public.pm_cards  (cost=0.42..8.44 rows=0 width=0) (actual time=0.035..0.036 rows=0 loops=1)
+  Buffers: shared hit=19 read=1 dirtied=1
+  WAL: records=4 fpi=1 bytes=7662
+  ->  Index Scan using pm_cards_pkey on public.pm_cards  (cost=0.42..8.44 rows=1 width=14) (actual time=0.012..0.012 rows=1 loops=1)
+        Output: '11'::bigint, ctid
+        Index Cond: (pm_cards.id = 1526)
+        Buffers: shared hit=3 read=1
+Query Identifier: 6726358195488487002
+Planning Time: 0.035 ms
+Execution Time: 0.044 ms
+ROLLBACK

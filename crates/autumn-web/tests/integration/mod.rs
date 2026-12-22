@@ -359,6 +359,8 @@ mod pg_tls;
 mod plugin_assets;
 mod plugin_contract;
 #[cfg(feature = "db")]
+mod position_move_profile;
+#[cfg(feature = "db")]
 mod position_repository_integration;
 #[cfg(feature = "db")]
 mod preload_scoping;
