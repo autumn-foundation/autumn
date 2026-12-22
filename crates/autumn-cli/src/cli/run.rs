@@ -1051,6 +1051,7 @@ pub fn run_command(command: Commands) -> Result<(), exit::Exit> {
                 online,
             });
         }
+        Commands::ConfigLoad => doctor::run_config_load(),
         Commands::I18n { action } => match action {
             I18nSubcommands::Check { format, strict } => {
                 let format = match format.as_str() {
