@@ -1272,6 +1272,12 @@ mod fingerprinted_tests {
         );
     }
 
+    #[test]
+    fn an_app_file_that_no_manifest_lists_keeps_its_bare_path() {
+        let path = "/static/css/not-in-a-manifest.css";
+        assert_eq!(Fingerprinted.url(path), path);
+    }
+
     #[cfg(feature = "htmx")]
     #[test]
     fn a_framework_script_gets_its_hashed_url() {
@@ -1313,12 +1319,6 @@ mod fingerprinted_tests {
     #[test]
     fn a_debug_build_without_embedded_assets_reads_no_app_manifest() {
         #[cfg(all(debug_assertions, not(feature = "embed-assets")))]
-        {
-            assert!(app_manifest_paths().is_empty());
-            assert_eq!(
-                Fingerprinted.url("/static/css/app.css"),
-                "/static/css/app.css"
-            );
-        }
+        assert!(app_manifest_paths().is_empty());
     }
 }
