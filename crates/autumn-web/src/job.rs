@@ -73,6 +73,7 @@ mod tenant_lanes;
 mod admin;
 mod id;
 pub use id::JobId;
+pub(crate) use id::WorkerId;
 mod capsule;
 mod client;
 mod enqueue;

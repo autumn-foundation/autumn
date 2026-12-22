@@ -1137,7 +1137,7 @@ pub(super) fn pg_single_queue_claim_sql(deferred: &[String]) -> String {
 #[cfg(all(feature = "postgres", test))]
 pub(super) async fn pg_claim_next_job(
     pool: &PgPool,
-    worker_id: &str,
+    worker_id: &super::WorkerId,
     serialize_claims: bool,
     queue_order: &[String],
 ) -> Option<PgJobRow> {
@@ -1148,7 +1148,7 @@ pub(super) async fn pg_claim_next_job(
 #[cfg(feature = "postgres")]
 pub(super) async fn pg_claim_next_job_except(
     pool: &PgPool,
-    worker_id: &str,
+    worker_id: &super::WorkerId,
     serialize_claims: bool,
     queue_order: &[String],
     deferred: &[String],
@@ -1164,7 +1164,7 @@ pub(super) async fn pg_claim_next_job_except(
         let only_queue = only_queue.clone();
         let deferred = deferred.to_vec();
         if serialize_claims {
-            let worker_id = worker_id.to_owned();
+            let worker_id = worker_id.clone();
             conn.transaction::<Option<PgJobRow>, diesel::result::Error, _>(async move |conn| {
                 crate::db::cached_sql::cached(
                     diesel::sql_query("SELECT pg_advisory_xact_lock($1)")
@@ -1174,7 +1174,7 @@ pub(super) async fn pg_claim_next_job_except(
                 .await?;
                 crate::db::cached_sql::cached(
                     diesel::sql_query(sql)
-                        .bind::<diesel::sql_types::Text, _>(worker_id)
+                        .bind::<diesel::sql_types::Text, _>(worker_id.as_str())
                         .bind::<diesel::sql_types::Text, _>(only_queue)
                         .bind::<Names, _>(deferred),
                 )
@@ -1186,7 +1186,7 @@ pub(super) async fn pg_claim_next_job_except(
         } else {
             crate::db::cached_sql::cached(
                 diesel::sql_query(sql)
-                    .bind::<diesel::sql_types::Text, _>(worker_id)
+                    .bind::<diesel::sql_types::Text, _>(worker_id.as_str())
                     .bind::<diesel::sql_types::Text, _>(only_queue)
                     .bind::<Names, _>(deferred),
             )
@@ -1199,7 +1199,7 @@ pub(super) async fn pg_claim_next_job_except(
         let queue_order = queue_order.to_vec();
         let deferred = deferred.to_vec();
         if serialize_claims {
-            let worker_id = worker_id.to_owned();
+            let worker_id = worker_id.clone();
             conn.transaction::<Option<PgJobRow>, diesel::result::Error, _>(async move |conn| {
                 crate::db::cached_sql::cached(
                     diesel::sql_query("SELECT pg_advisory_xact_lock($1)")
@@ -1209,7 +1209,7 @@ pub(super) async fn pg_claim_next_job_except(
                 .await?;
                 crate::db::cached_sql::cached(
                     diesel::sql_query(sql)
-                        .bind::<diesel::sql_types::Text, _>(worker_id)
+                        .bind::<diesel::sql_types::Text, _>(worker_id.as_str())
                         .bind::<diesel::sql_types::Array<diesel::sql_types::Text>, _>(queue_order)
                         .bind::<Names, _>(deferred),
                 )
@@ -1221,7 +1221,7 @@ pub(super) async fn pg_claim_next_job_except(
         } else {
             crate::db::cached_sql::cached(
                 diesel::sql_query(sql)
-                    .bind::<diesel::sql_types::Text, _>(worker_id)
+                    .bind::<diesel::sql_types::Text, _>(worker_id.as_str())
                     .bind::<diesel::sql_types::Array<diesel::sql_types::Text>, _>(queue_order)
                     .bind::<Names, _>(deferred),
             )
