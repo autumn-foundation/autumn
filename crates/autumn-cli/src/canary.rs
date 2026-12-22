@@ -182,16 +182,17 @@ mod tests {
     #[test]
     fn each_command_fails_with_exit_1_when_the_flag_path_is_blocked() {
         let tmp = tempfile::TempDir::new().unwrap();
-        let blocker = tmp.path().join("tmp");
-        std::fs::write(&blocker, "").unwrap();
-        let path = blocker.join("canary-rollback.json");
+        // A directory where the flag file should be: every platform refuses
+        // to write, read or remove it as a file.
+        let path = tmp.path().join("canary-rollback.json");
+        std::fs::create_dir(&path).unwrap();
 
         let rollback = run_rollback(&RollbackOptions {
             reason: None,
             requested_by: None,
             flag_file: Some(&path),
         })
-        .expect_err("no directory can be made under a file");
+        .expect_err("a directory is not a file");
         assert_eq!(rollback.code(), 1);
         assert!(
             rollback
@@ -200,7 +201,7 @@ mod tests {
             "{rollback}"
         );
 
-        let promote = run_promote(Some(&path)).expect_err("a file has no children");
+        let promote = run_promote(Some(&path)).expect_err("a directory is not a file");
         assert!(
             promote
                 .to_string()
@@ -208,7 +209,7 @@ mod tests {
             "{promote}"
         );
 
-        let status = run_status(Some(&path)).expect_err("a file has no children");
+        let status = run_status(Some(&path)).expect_err("a directory is not a file");
         assert!(
             status
                 .to_string()
@@ -229,9 +230,8 @@ mod tests {
         assert_eq!(rollback_or_report(&opts, 3), 3);
         assert!(path.exists());
 
-        let blocker = tmp.path().join("tmp");
-        std::fs::write(&blocker, "").unwrap();
-        let unreachable = blocker.join("canary-rollback.json");
+        let unreachable = tmp.path().join("blocked.json");
+        std::fs::create_dir(&unreachable).unwrap();
         let opts = RollbackOptions {
             flag_file: Some(&unreachable),
             ..opts

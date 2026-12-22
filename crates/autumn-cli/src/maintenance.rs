@@ -229,9 +229,10 @@ mod tests {
     #[test]
     fn on_and_off_fail_with_exit_1_when_the_flag_path_is_blocked() {
         let tmp = tempfile::TempDir::new().unwrap();
-        let blocker = tmp.path().join("tmp");
-        std::fs::write(&blocker, "").unwrap();
-        let path = blocker.join("maintenance.json");
+        // A directory where the flag file should be: every platform refuses
+        // to write or remove it as a file.
+        let path = tmp.path().join("maintenance.json");
+        std::fs::create_dir(&path).unwrap();
 
         let on = run_on(&MaintenanceOnOptions {
             message: None,
@@ -240,7 +241,7 @@ mod tests {
             bypass_header: None,
             flag_file: Some(&path),
         })
-        .expect_err("no directory can be made under a file");
+        .expect_err("a directory is not a file");
         assert_eq!(on.code(), 1);
         assert!(
             on.to_string()
@@ -248,7 +249,7 @@ mod tests {
             "{on}"
         );
 
-        let off = run_off(Some(&path)).expect_err("a file has no children");
+        let off = run_off(Some(&path)).expect_err("a directory is not a file");
         assert!(
             off.to_string()
                 .starts_with("\u{274C} Failed to remove maintenance flag: "),

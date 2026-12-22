@@ -42,10 +42,13 @@ fn assert_fails(output: &Output, code: i32, prefix: &str) {
     assert!(stderr(output).contains(prefix), "{}", describe(output));
 }
 
-/// A directory where `tmp` is a file, so no flag file can go under it.
+/// A directory where each flag file is a directory, so every platform
+/// refuses to write, read or remove it as a file.
 fn blocked_flag_dir() -> tempfile::TempDir {
     let dir = tempfile::tempdir().expect("tempdir");
-    std::fs::write(dir.path().join("tmp"), "").expect("write the blocker");
+    for flag in ["autumn-maintenance.json", "autumn-canary-rollback.json"] {
+        std::fs::create_dir_all(dir.path().join("tmp").join(flag)).expect("mkdir the blocker");
+    }
     dir
 }
 
