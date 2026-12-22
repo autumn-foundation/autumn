@@ -194,10 +194,28 @@ it.
 [dev]
 ui_package = "shop-ui"      # only when the name is not <app>-ui
 ui_addr = "127.0.0.1:7878"
+ui_features = ["preview"]   # only when the binary needs a feature
 
 [dev.ui_plugin_assets]
 motion = "../plugins/motion/assets"   # relative to this file
 ```
+
+`autumn dev` builds the UI crate with its default features. When the preview
+binary has `required-features`, name them in `ui_features`. The app then
+builds the UI crate without the preview server:
+
+```toml
+# shop-ui/Cargo.toml
+[features]
+preview = ["autumn-ui/preview"]
+
+[[bin]]
+name = "shop-ui"
+path = "src/main.rs"
+required-features = ["preview"]
+```
+
+A save that changes `ui_features` rebuilds the preview.
 
 `examples/todo-app-ui` is the todo list as a UI crate. Run `autumn dev --ui`
 in `examples/todo-app`.

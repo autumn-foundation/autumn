@@ -68,6 +68,10 @@ struct DevConfig {
     /// The address of the UI preview. Default: `127.0.0.1:7878`.
     #[serde(default)]
     ui_addr: Option<String>,
+    /// Cargo features for the UI crate's build. Default: none, so the
+    /// crate's default features.
+    #[serde(default)]
+    ui_features: Vec<String>,
     /// Plugin asset directories the UI preview serves, by namespace.
     #[serde(default)]
     ui_plugin_assets: std::collections::BTreeMap<String, String>,
@@ -939,7 +943,7 @@ fn start_app(
 ) -> Option<Child> {
     // Cold start: no server is up to render the overlay, so the terminal errors are the
     // feedback. The state file still records a failure; the first green build dismisses it.
-    let (built, diagnostics) = cargo_build_capturing(package);
+    let (built, diagnostics) = cargo_build_capturing(build_cargo_command(package, false));
 
     if !built {
         eprintln!("\u{2717} Initial build failed. Fix errors and save to retry.\n");
@@ -1265,7 +1269,7 @@ fn execute_plan(
             stop_server(child, package);
         }
 
-        let (built, diagnostics) = cargo_build_capturing(package);
+        let (built, diagnostics) = cargo_build_capturing(build_cargo_command(package, false));
 
         if built {
             if !stop_before_build {
@@ -1469,17 +1473,16 @@ fn parse_build_diagnostics(stdout: &[u8]) -> Vec<BuildDiagnostic> {
     diagnostics
 }
 
-/// Run `cargo build` for the given package while capturing compiler
-/// diagnostics as JSON.
+/// Run the `cargo build` command `cmd` while capturing compiler diagnostics
+/// as JSON.
 ///
 /// Returns `(success, error_diagnostics)`. Diagnostics are echoed to stderr via
 /// their `rendered` form so the terminal experience matches a plain build.
 /// Used by the watch loop so a failed rebuild can surface errors as a browser
 /// overlay; `serve` keeps using [`cargo_build`].
-fn cargo_build_capturing(package: Option<&str>) -> (bool, Vec<BuildDiagnostic>) {
+fn cargo_build_capturing(mut cmd: Command) -> (bool, Vec<BuildDiagnostic>) {
     use std::io::{BufRead, BufReader};
 
-    let mut cmd = build_cargo_command(package, false);
     cmd.arg("--message-format=json");
     // JSON diagnostics come in on stdout as the compiler emits them; cargo's progress lines
     // stream through on inherited stderr, so the terminal stays live during the build.

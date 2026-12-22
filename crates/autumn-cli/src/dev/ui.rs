@@ -57,6 +57,8 @@ pub(super) struct UiSettings {
     pub package: Option<String>,
     /// `[dev] ui_addr`.
     pub addr: Option<String>,
+    /// `[dev] ui_features`.
+    pub features: Vec<String>,
     /// `[dev.ui_plugin_assets]`: namespace to directory.
     pub plugin_assets: BTreeMap<String, String>,
     /// `[security.headers] content_security_policy`.
@@ -94,6 +96,7 @@ impl UiSettings {
         Ok(Self {
             package: slice.dev.ui_package,
             addr: slice.dev.ui_addr,
+            features: slice.dev.ui_features,
             plugin_assets: slice.dev.ui_plugin_assets,
             csp: slice.security.headers.content_security_policy,
         })
@@ -233,6 +236,15 @@ pub(super) fn preview_env(
     env
 }
 
+/// The `cargo build` command for the UI crate `package` with `features`.
+fn build_command(package: &str, features: &[String]) -> Command {
+    let mut command = super::build_cargo_command(Some(package), false);
+    if !features.is_empty() {
+        command.args(["--features", &features.join(",")]);
+    }
+    command
+}
+
 /// The preview environment from the app's `autumn.toml` as it is now.
 pub(super) fn current_env(
     app_dir: &Path,
@@ -252,6 +264,8 @@ pub(super) struct UiPreview {
     app_dir: PathBuf,
     reload_state: Option<PathBuf>,
     child: Option<Child>,
+    /// The features of the last build that passed. `None` before one.
+    built_features: Option<Vec<String>>,
 }
 
 impl UiPreview {
@@ -294,7 +308,21 @@ impl UiPreview {
             app_dir: app_dir.to_path_buf(),
             reload_state: reload_state.map(Path::to_path_buf),
             child: None,
+            built_features: None,
         }
+    }
+
+    /// `[dev] ui_features` in the app's `autumn.toml` as it is now.
+    fn current_features(&self) -> Vec<String> {
+        UiSettings::load(&self.app_dir.join(super::AUTUMN_TOML)).features
+    }
+
+    /// Whether `plan` needs a build: a Rust change, or a config change when
+    /// the last good build did not use the current `ui_features`.
+    fn needs_build(&self, plan: ChangePlan) -> bool {
+        plan.build
+            || (plan.restart
+                && self.built_features.as_deref() != Some(self.current_features().as_slice()))
     }
 
     /// Whether the app runs beside the preview.
@@ -313,15 +341,19 @@ impl UiPreview {
         self.dir.as_deref()
     }
 
-    /// Build the preview binary.
+    /// Build the preview binary with the current `[dev] ui_features`.
     ///
     /// # Errors
     ///
     /// Returns the compiler errors when the build fails.
-    pub fn build(&self) -> Result<(), Vec<BuildDiagnostic>> {
+    pub fn build(&mut self) -> Result<(), Vec<BuildDiagnostic>> {
         eprintln!("  UI preview: {}", self.package);
-        match super::cargo_build_capturing(Some(&self.package)) {
-            (true, _) => Ok(()),
+        let features = self.current_features();
+        match super::cargo_build_capturing(build_command(&self.package, &features)) {
+            (true, _) => {
+                self.built_features = Some(features);
+                Ok(())
+            }
             (false, diagnostics) => Err(diagnostics),
         }
     }
@@ -344,6 +376,11 @@ impl UiPreview {
             }
             Err(e) => {
                 eprintln!("  \u{2717} Failed to start {}: {e}", binary.display());
+                if e.kind() == std::io::ErrorKind::NotFound {
+                    eprintln!(
+                        "  Hint: if the binary has `required-features`, set `ui_features` under [dev] in autumn.toml"
+                    );
+                }
                 false
             }
         }
@@ -428,15 +465,15 @@ pub(super) fn start(
     Some(preview)
 }
 
-/// Apply `plan` when only the preview runs: rebuild on a Rust change,
-/// restart on a config change, run Tailwind on a CSS change, and signal the
+/// Apply `plan` when only the preview runs: rebuild on a Rust change or a
+/// changed `ui_features`, restart on a config change, run Tailwind on a CSS change, and signal the
 /// page.
 pub(super) fn execute_only(
     plan: ChangePlan,
     ui: &mut UiPreview,
     mut reload_state: Option<&mut DevReloadState>,
 ) {
-    if plan.build {
+    if ui.needs_build(plan) {
         // The app's build script compiles the CSS, and no app builds here. A
         // markup edit can use a new class, so every UI build runs Tailwind.
         ui.tailwind_build();
@@ -478,7 +515,7 @@ pub(super) fn execute_alongside(
     plan: ChangePlan,
     ui: &mut UiPreview,
 ) -> Option<Vec<BuildDiagnostic>> {
-    if plan.build {
+    if ui.needs_build(plan) {
         // The app's build script does not watch the UI crate, so a new class
         // in its markup needs Tailwind here.
         ui.tailwind_build();
@@ -522,6 +559,7 @@ mod tests {
 watch_dirs = ["views"]
 ui_package = "shop-ui"
 ui_addr = "127.0.0.1:9000"
+ui_features = ["preview", "icons"]
 
 [dev.ui_plugin_assets]
 motion = "plugins/motion/assets"
@@ -533,6 +571,7 @@ content_security_policy = "default-src 'self'"
         .unwrap();
         assert_eq!(settings.package.as_deref(), Some("shop-ui"));
         assert_eq!(settings.addr.as_deref(), Some("127.0.0.1:9000"));
+        assert_eq!(settings.features, names(&["preview", "icons"]));
         assert_eq!(
             settings.plugin_assets.get("motion").map(String::as_str),
             Some("plugins/motion/assets")
@@ -552,6 +591,43 @@ content_security_policy = "default-src 'self'"
             UiSettings::load(&tmp.path().join("autumn.toml")),
             UiSettings::default()
         );
+    }
+
+    #[test]
+    fn the_build_passes_the_ui_features() {
+        let args = |features: &[&str]| -> Vec<String> {
+            build_command("shop-ui", &names(features))
+                .get_args()
+                .map(|arg| arg.to_string_lossy().into_owned())
+                .collect()
+        };
+        assert_eq!(args(&[]), ["build", "-p", "shop-ui"]);
+        assert_eq!(
+            args(&["preview", "icons"]),
+            ["build", "-p", "shop-ui", "--features", "preview,icons"]
+        );
+    }
+
+    #[test]
+    fn a_config_change_builds_only_when_ui_features_changed() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let toml = tmp.path().join("autumn.toml");
+        let mut preview = preview_over(UiMode::Only, tmp.path().join("none"), tmp.path());
+        let config = ChangePlan {
+            restart: true,
+            ..ChangePlan::default()
+        };
+        assert!(!preview.needs_build(config), "no features, as built");
+
+        std::fs::write(&toml, "[dev]\nui_features = [\"preview\"]\n").unwrap();
+        assert!(preview.needs_build(config), "a new feature");
+        assert!(!preview.needs_build(ChangePlan::default()));
+
+        preview.built_features = Some(names(&["preview"]));
+        assert!(!preview.needs_build(config), "the same feature");
+
+        preview.built_features = None;
+        assert!(preview.needs_build(config), "no good build yet");
     }
 
     #[test]
@@ -671,7 +747,8 @@ content_security_policy = "default-src 'self'"
         );
     }
 
-    /// A preview over `binary` for an app in `app_dir`, with no UI crate.
+    /// A preview over `binary` for an app in `app_dir`, with no UI crate,
+    /// built with no features.
     fn preview_over(mode: UiMode, binary: PathBuf, app_dir: &Path) -> UiPreview {
         UiPreview {
             mode,
@@ -681,6 +758,7 @@ content_security_policy = "default-src 'self'"
             app_dir: app_dir.to_path_buf(),
             reload_state: None,
             child: None,
+            built_features: Some(Vec::new()),
         }
     }
 
