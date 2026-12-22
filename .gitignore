@@ -18,6 +18,8 @@ __pycache__/
 !scripts/*.sh
 !scripts/*.py
 !scripts/perf/*.py
+# A composite action's helper script runs from the action's directory.
+!.github/actions/*/*.sh
 !scripts/lib/*.sh
 !scripts/self-hosted-runner/*.sh
 !.claude/skills/**/*.sh
