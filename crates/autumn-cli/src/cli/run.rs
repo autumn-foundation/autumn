@@ -560,7 +560,7 @@ pub fn run_command(command: Commands) -> Result<(), exit::Exit> {
                 response_headers: &response_headers,
                 trusted_proxies: &trusted_proxies,
                 quiet,
-            }),
+            })?,
             EdgeCommands::Bundle {
                 target,
                 capsule,
@@ -604,7 +604,7 @@ pub fn run_command(command: Commands) -> Result<(), exit::Exit> {
                 rounds,
                 min_reduction,
                 divergence_only,
-            }),
+            })?,
         },
         Commands::Capsule { command } => match command {
             CapsuleCommands::Test {
