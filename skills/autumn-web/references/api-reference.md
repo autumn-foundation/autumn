@@ -1550,7 +1550,8 @@ double-submits and replays.
   `#[autumn_web::model]` and `#[autumn_web::repository]` (qualified paths).
 - Rendering: `asset_url`, `Markup`, `PreEscaped`, `html!`. `asset_url` also
   returns content-hashed URLs for files compiled into a crate:
-  `asset_url("js/htmx.min.js")` (the framework's own scripts) and
+  `asset_url("js/htmx.min.js")` (the framework's own scripts; the htmx ones
+  need the default-on `htmx` feature, else 404) and
   `asset_url("_plugins/<ns>/<file>")` (an installed `PluginAssets` bundle).
 - Accessibility primitives (`maud` feature, 0.6.0):
   `Button`, `ButtonType`, `Img`, `Link`, `MenuItem`, `TextField`.

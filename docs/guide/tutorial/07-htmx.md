@@ -12,7 +12,8 @@ attributes and server-rendered HTML fragments.
 
 htmx sends AJAX requests triggered by HTML attributes and swaps the response
 (an HTML fragment) into the DOM. No JavaScript to write. Autumn bundles htmx
-and serves it at `/static/js/htmx.min.js`.
+and serves it at `/static/js/htmx.min.js`. This needs the `htmx` feature of
+`autumn-web`, which is on by default.
 
 ### Why Autumn Chose htmx
 
