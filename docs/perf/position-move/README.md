@@ -113,5 +113,7 @@ cargo test -p autumn-web --features test-support --test integration_tests \
 docs/perf/position-move/explain.sh after            # PG* env on the same database
 ```
 
-For the baseline, check out the commit that adds this directory. The two tests
-share tables, so keep `--test-threads=1`.
+For the baseline, take
+`crates/autumn-macros-repository/src/repository/position.rs` from the commit
+that adds this directory. The two tests share tables, so keep
+`--test-threads=1`.
