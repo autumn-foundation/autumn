@@ -92,32 +92,41 @@ pub(super) fn position_impl_methods(config: &RepoConfig, table_ident: &syn::Iden
     // Generating move_up/move_down as standalone methods that compute their
     // relative target from the same locked `__autumn_current` this body reads
     // removes the external read, and with it the gap.
+    let scope_rows = quote! {
+        #table_ident::table
+            #scope_filter
+            #live_filter
+            .select((#table_ident::id, #table_ident::#position_ident))
+            .order(#table_ident::id.asc())
+    };
     let move_transaction_body = |target_expr: proc_macro2::TokenStream| {
         quote! {
             #scope_lookup
             #position_advisory_lock
-            if __autumn_bounded {
-                ::autumn_web::__private::position_bound_row_lock_wait(conn)
-                    .await
-                    .map_err(::autumn_web::AutumnError::from)?;
-            }
-            let __autumn_locked: ::std::vec::Vec<(i64, i64)> = ::autumn_web::maybe_for_update!(
-                #table_ident::table
+            let __autumn_locked: ::std::vec::Vec<(i64, i64)> = if __autumn_skip_locked {
+                let __autumn_free: ::std::vec::Vec<(i64, i64)> =
+                    ::autumn_web::__maybe_for_update_skip_locked!(#scope_rows)
+                        .load(conn)
+                        .await
+                        .map_err(::autumn_web::AutumnError::from)?;
+                let __autumn_total: i64 = #table_ident::table
                     #scope_filter
                     #live_filter
-                    .select((#table_ident::id, #table_ident::#position_ident))
-                    .order(#table_ident::id.asc())
-            )
-            .load(conn)
-            .await
-            .map_err(|__autumn_err| {
-                ::autumn_web::__private::position_row_lock_error(__autumn_err, __autumn_bounded)
-            })?;
-            if __autumn_bounded {
-                ::autumn_web::__private::position_unbound_row_lock_wait(conn)
+                    .count()
+                    .get_result(conn)
                     .await
                     .map_err(::autumn_web::AutumnError::from)?;
-            }
+                if __autumn_total != __autumn_free.len() as i64 {
+                    // Another transaction holds a row of this scope.
+                    return ::core::result::Result::Ok(false);
+                }
+                __autumn_free
+            } else {
+                ::autumn_web::maybe_for_update!(#scope_rows)
+                    .load(conn)
+                    .await
+                    .map_err(::autumn_web::AutumnError::from)?
+            };
             let Some(&(_, __autumn_current)) =
                 __autumn_locked.iter().find(|(rid, _)| *rid == id)
             else {
@@ -159,7 +168,7 @@ pub(super) fn position_impl_methods(config: &RepoConfig, table_ident: &syn::Iden
                     .await
                     .map_err(::autumn_web::AutumnError::from)?;
             }
-            ::core::result::Result::Ok(())
+            ::core::result::Result::Ok(true)
         }
     };
 
@@ -184,19 +193,18 @@ pub(super) fn position_impl_methods(config: &RepoConfig, table_ident: &syn::Iden
                 // The advisory lock serializes moves with the compaction
                 // triggers. But a delete or soft-delete locks its row first and
                 // takes the advisory lock in its trigger, the reverse of the
-                // order here. The move then waits for that row with a time
-                // limit, rolls back (this frees the advisory lock, so the delete
-                // finishes) and starts again. The delete is never the one that
-                // fails. After `POSITION_BOUNDED_ATTEMPTS`, a transaction holds
-                // the row for long: the move then waits without the limit, and
-                // retries a deadlock (`40P01`) or a serialization failure
-                // (`40001`) two times, as `Db::tx_with` does.
-                let mut __autumn_waits: u32 = 0;
+                // order here. So a move that finds a locked row ends its
+                // transaction, which frees the advisory lock, and starts again.
+                // When a row stays locked, `position_skips_locked_rows` makes the
+                // move wait for it. That attempt can meet a deadlock (`40P01`).
+                // The move retries that, and a serialization failure (`40001`),
+                // two times, as `Db::tx_with` does.
+                let mut __autumn_retries: u32 = 0;
                 let mut __autumn_attempt: u32 = 0;
                 loop {
-                let __autumn_bounded =
-                    __autumn_waits < ::autumn_web::__private::POSITION_BOUNDED_ATTEMPTS;
-                let __autumn_move_result = ::autumn_web::__private::scoped_immediate_transaction::<(), ::autumn_web::AutumnError, _>(
+                let __autumn_skip_locked =
+                    ::autumn_web::__private::position_skips_locked_rows(__autumn_retries);
+                let __autumn_move_result = ::autumn_web::__private::scoped_immediate_transaction::<bool, ::autumn_web::AutumnError, _>(
                     &mut *conn,
                     |conn| {
                         async move {
@@ -207,14 +215,12 @@ pub(super) fn position_impl_methods(config: &RepoConfig, table_ident: &syn::Iden
                 )
                 .await;
                 match __autumn_move_result {
-                    ::core::result::Result::Ok(()) => return ::core::result::Result::Ok(()),
+                    ::core::result::Result::Ok(true) => return ::core::result::Result::Ok(()),
+                    ::core::result::Result::Ok(false) => {
+                        __autumn_retries += 1;
+                        ::autumn_web::__private::position_retry_delay().await;
+                    }
                     ::core::result::Result::Err(__autumn_move_err) => {
-                        if __autumn_bounded
-                            && ::autumn_web::__private::is_position_row_lock_wait(&__autumn_move_err)
-                        {
-                            __autumn_waits += 1;
-                            continue;
-                        }
                         if __autumn_attempt < 2
                             && ::autumn_web::__private::is_retryable_txn_error(&__autumn_move_err)
                         {

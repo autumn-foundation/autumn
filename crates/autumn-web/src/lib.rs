@@ -1024,15 +1024,11 @@ pub mod __private {
     )]
     pub const fn string_tenant_id_field() {}
     #[cfg(feature = "db")]
-    pub use crate::db::is_position_row_lock_wait;
-    #[cfg(feature = "db")]
     pub use crate::db::is_retryable_txn_error;
     #[cfg(feature = "db")]
     pub use crate::db::maybe_immediate_transaction;
     #[cfg(feature = "db")]
     pub use crate::db::note_route_statement_timeout;
-    #[cfg(feature = "db")]
-    pub use crate::db::position_row_lock_error;
     #[cfg(feature = "db")]
     pub use crate::db::scoped_immediate_transaction;
     #[cfg(feature = "db")]
@@ -1042,9 +1038,7 @@ pub mod __private {
     #[cfg(feature = "db")]
     pub use crate::repository::position_advisory_lock;
     #[cfg(feature = "db")]
-    pub use crate::repository::{
-        POSITION_BOUNDED_ATTEMPTS, position_bound_row_lock_wait, position_unbound_row_lock_wait,
-    };
+    pub use crate::repository::{position_retry_delay, position_skips_locked_rows};
     #[cfg(all(feature = "db", feature = "ws"))]
     pub use crate::repository_commit_hooks::CURRENT_CHANNELS;
     #[cfg(feature = "db")]

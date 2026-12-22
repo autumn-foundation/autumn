@@ -3082,41 +3082,6 @@ pub fn is_retryable_txn_error(err: &AutumnError) -> bool {
     raw_error_has_retryable_sqlstate(err)
 }
 
-/// The row-lock read of a bounded position move failed, and the wait limit can
-/// be the cause. The move starts again on this error, so no caller sees it.
-#[derive(Debug, thiserror::Error)]
-#[error("the position move did not get its row locks: {0}")]
-struct PositionRowLockWait(#[source] diesel::result::Error);
-
-/// Convert an error of the row-lock read of a position move.
-///
-/// `bounded` is true when the read ran with a `lock_timeout`. A lock timeout
-/// (`55P03`) arrives as `Unknown`, and diesel-async does not expose its
-/// SQLSTATE. Its message depends on the server's `lc_messages`, so the text is
-/// not a safe test. Every `Unknown` error of the bounded read counts as a
-/// possible lock timeout, except a statement timeout. An error with another
-/// cause shows again on the attempt without a limit, and goes to the caller.
-#[doc(hidden)]
-#[must_use]
-pub fn position_row_lock_error(err: diesel::result::Error, bounded: bool) -> AutumnError {
-    let unknown = matches!(
-        err,
-        diesel::result::Error::DatabaseError(diesel::result::DatabaseErrorKind::Unknown, _)
-    );
-    if bounded && unknown && !is_query_canceled(&err) {
-        AutumnError::from(PositionRowLockWait(err))
-    } else {
-        AutumnError::from(err)
-    }
-}
-
-/// Whether a position move must start again after a bounded row-lock read.
-#[doc(hidden)]
-#[must_use]
-pub fn is_position_row_lock_wait(err: &AutumnError) -> bool {
-    err.downcast_chain_ref::<PositionRowLockWait>().is_some()
-}
-
 /// Whether a Postgres `40001` or `40P01` SQLSTATE is in `err`'s source chain.
 #[cfg(feature = "postgres")]
 fn chain_has_retryable_sqlstate(err: &(dyn std::error::Error + 'static)) -> bool {
@@ -8585,31 +8550,6 @@ mod tests {
             "deadlock detected",
         ));
         assert!(is_retryable_txn_error(&err));
-    }
-
-    #[test]
-    fn a_bounded_position_lock_wait_is_found_in_any_server_language() {
-        let wait = |message, bounded| {
-            is_position_row_lock_wait(&position_row_lock_error(
-                diesel_db_error(diesel::result::DatabaseErrorKind::Unknown, message),
-                bounded,
-            ))
-        };
-        assert!(wait("canceling statement due to lock timeout", true));
-        assert!(wait(
-            "storniere Anfrage wegen Zeitüberschreitung einer Sperre",
-            true
-        ));
-        // Without a limit, the caller gets the error.
-        assert!(!wait("canceling statement due to lock timeout", false));
-        assert!(!wait("canceling statement due to statement timeout", true));
-        assert!(!is_position_row_lock_wait(&position_row_lock_error(
-            diesel_db_error(
-                diesel::result::DatabaseErrorKind::SerializationFailure,
-                "could not serialize access",
-            ),
-            true,
-        )));
     }
 
     #[test]
