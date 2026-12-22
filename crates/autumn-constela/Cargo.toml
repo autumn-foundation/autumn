@@ -1,0 +1,51 @@
+[package]
+name = "autumn-constela"
+description = "Parse, validate, evaluate and server-render Constela, the constrained JSON UI language a language model can write without a code path"
+edition.workspace = true
+rust-version.workspace = true
+version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage = "https://github.com/autumn-foundation/autumn"
+readme = "README.md"
+keywords = ["constela", "ui", "llm", "html", "sanitize"]
+categories = ["web-programming", "template-engine", "parser-implementations"]
+
+# The Constela engine. autumn-web re-exports it as `autumn_web::constela`
+# behind its `constela` feature; autumn-view's `constela` feature lowers its
+# evaluated tree. It names neither autumn-web nor autumn-view, in any
+# dependency table: `tests/boundary.rs` holds the manifest to that, and
+# `crates/autumn-cli/tests/integration/dependency_dag.rs` holds the whole
+# workspace to a DAG.
+[features]
+default = []
+# The `markdown` node kind, rendered through autumn-rich-text's user-content
+# sanitizer. Without it a document with a `markdown` node fails validation
+# with `constela.feature_required`. autumn-web's `markdown` feature turns
+# this on.
+markdown = ["dep:autumn-rich-text"]
+
+[dependencies]
+autumn-rich-text = { version = "0.12.0", path = "../autumn-rich-text", optional = true }
+# `ConstelaError::http_status` returns an `http::StatusCode`, the type
+# autumn-web answers with.
+http = { workspace = true }
+# Not the workspace pin: that one turns on maud's `axum`, which only
+# autumn-web needs.
+maud = { version = "0.27" }
+serde = { workspace = true }
+# `float_roundtrip`, as autumn-web has it: a number parses to the same `f64`
+# whether autumn-web is in the build or not.
+serde_json = { workspace = true, features = ["float_roundtrip"] }
+
+# `allocation-counter` backs tests/constela_memory.rs, which is its own
+# binary because it installs a counting global allocator.
+[dev-dependencies]
+allocation-counter = "0.8.1"
+proptest = "1.4"
+
+[package.metadata.docs.rs]
+features = ["markdown"]
+
+[lints]
+workspace = true

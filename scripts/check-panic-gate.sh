@@ -193,18 +193,21 @@ REQUEST_PATH_MODULES=(
   crates/autumn-web/src/replication/status.rs:db
   crates/autumn-web/src/replication/s3.rs:http-client
   crates/autumn-web/src/sigv4.rs:default
-  crates/autumn-web/src/constela/mod.rs:constela
-  crates/autumn-web/src/constela/ast.rs:constela
-  crates/autumn-web/src/constela/error.rs:constela
-  crates/autumn-web/src/constela/parse.rs:constela
-  crates/autumn-web/src/constela/policy.rs:constela
-  crates/autumn-web/src/constela/eval.rs:constela
-  crates/autumn-web/src/constela/validate.rs:constela
-  crates/autumn-web/src/constela/render.rs:constela
-  crates/autumn-web/src/constela/tree.rs:constela
-  crates/autumn-web/src/constela/dispatch.rs:constela
-  crates/autumn-web/src/constela/budget.rs:constela
-  crates/autumn-web/src/constela/path.rs:constela
+  # The Constela engine: parses, validates and renders a document a language
+  # model wrote. autumn-web re-exports it behind `constela`; the crate itself
+  # is a plain workspace member, so the workspace clippy always compiles it.
+  crates/autumn-constela/src/lib.rs:default
+  crates/autumn-constela/src/ast.rs:default
+  crates/autumn-constela/src/error.rs:default
+  crates/autumn-constela/src/parse.rs:default
+  crates/autumn-constela/src/policy.rs:default
+  crates/autumn-constela/src/eval.rs:default
+  crates/autumn-constela/src/validate.rs:default
+  crates/autumn-constela/src/render.rs:default
+  crates/autumn-constela/src/tree.rs:default
+  crates/autumn-constela/src/dispatch.rs:default
+  crates/autumn-constela/src/budget.rs:default
+  crates/autumn-constela/src/path.rs:default
   crates/autumn-billing/src/money.rs:default
   crates/autumn-billing/src/reconcile.rs:default
   crates/autumn-billing/src/gate.rs:default
@@ -244,7 +247,7 @@ GATE_FEATURE_EXEMPT=(${FEATURE_LINT_EXEMPT[@]+"${FEATURE_LINT_EXEMPT[@]}"})
 # path is a hole, so the sibling framework crates are swept too. `autumn-cli`
 # (an operator tool) and `autumn-macros` (compile-time proc-macro internals) are
 # deliberately EXEMPT and absent here.
-SCAN_DIRS="crates/autumn-web/src,crates/autumn-search/src,crates/autumn-sketch/src,crates/autumn-ui/src,crates/autumn-devtools-core/src,crates/autumn-admin-plugin/src,crates/autumn-media-plugin/src,crates/autumn-storage-s3/src,crates/autumn-cache-redis/src,crates/autumn-billing/src,crates/autumn-view/src"
+SCAN_DIRS="crates/autumn-web/src,crates/autumn-search/src,crates/autumn-sketch/src,crates/autumn-ui/src,crates/autumn-devtools-core/src,crates/autumn-admin-plugin/src,crates/autumn-media-plugin/src,crates/autumn-storage-s3/src,crates/autumn-cache-redis/src,crates/autumn-billing/src,crates/autumn-view/src,crates/autumn-constela/src,crates/autumn-rich-text/src"
 
 # Read-only inputs for the feature-reachability check.
 CI_WORKFLOW=".github/workflows/ci.yml"

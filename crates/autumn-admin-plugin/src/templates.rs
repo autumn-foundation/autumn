@@ -979,10 +979,10 @@ fn job_actions(
     html! {
         div class="job-actions" {
             @if record.status == JobAdminStatus::Failed {
-                (job_action_form(prefix, &record.id, "retry", "Retry", "btn btn-sm btn-primary", csrf_token, csrf_form_field))
-                (job_action_form(prefix, &record.id, "discard", "Discard", "btn btn-sm btn-danger", csrf_token, csrf_form_field))
+                (job_action_form(prefix, record.id.as_str(), "retry", "Retry", "btn btn-sm btn-primary", csrf_token, csrf_form_field))
+                (job_action_form(prefix, record.id.as_str(), "discard", "Discard", "btn btn-sm btn-danger", csrf_token, csrf_form_field))
             } @else if record.status == JobAdminStatus::Enqueued || record.status == JobAdminStatus::Scheduled {
-                (job_action_form(prefix, &record.id, "cancel", "Cancel", "btn btn-sm btn-danger", csrf_token, csrf_form_field))
+                (job_action_form(prefix, record.id.as_str(), "cancel", "Cancel", "btn btn-sm btn-danger", csrf_token, csrf_form_field))
             } @else {
                 span style="color: var(--text-muted);" { "—" }
             }
@@ -3342,7 +3342,7 @@ mod tests {
         let snapshot = JobAdminSnapshot {
             enqueued: JobAdminPage::new(
                 vec![JobAdminRecord {
-                    id: "job-enqueued".to_owned(),
+                    id: "job-enqueued".into(),
                     name: "send_email".to_owned(),
                     queue: "default".to_owned(),
                     status: JobAdminStatus::Enqueued,
@@ -3363,7 +3363,7 @@ mod tests {
             ),
             scheduled: JobAdminPage::new(
                 vec![JobAdminRecord {
-                    id: "job-scheduled".to_owned(),
+                    id: "job-scheduled".into(),
                     name: "reminder".to_owned(),
                     queue: "default".to_owned(),
                     status: JobAdminStatus::Scheduled,
@@ -3384,7 +3384,7 @@ mod tests {
             ),
             running: JobAdminPage::new(
                 vec![JobAdminRecord {
-                    id: "job-running".to_owned(),
+                    id: "job-running".into(),
                     name: "reindex".to_owned(),
                     queue: "default".to_owned(),
                     status: JobAdminStatus::Running,
@@ -3405,7 +3405,7 @@ mod tests {
             ),
             completed: JobAdminPage::new(
                 vec![JobAdminRecord {
-                    id: "job-complete".to_owned(),
+                    id: "job-complete".into(),
                     name: "digest".to_owned(),
                     queue: "default".to_owned(),
                     status: JobAdminStatus::Completed,
@@ -3426,7 +3426,7 @@ mod tests {
             ),
             failed: JobAdminPage::new(
                 vec![JobAdminRecord {
-                    id: "job-failed".to_owned(),
+                    id: "job-failed".into(),
                     name: "send_email".to_owned(),
                     queue: "default".to_owned(),
                     status: JobAdminStatus::Failed,
@@ -3515,7 +3515,7 @@ mod tests {
         use autumn_web::job::{JobAdminRecord, JobAdminStatus};
 
         let mut record = JobAdminRecord {
-            id: "job-parked".to_owned(),
+            id: "job-parked".into(),
             name: "recalculate".to_owned(),
             queue: "default".to_owned(),
             status: JobAdminStatus::Enqueued,

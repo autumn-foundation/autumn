@@ -1,0 +1,31 @@
+diff --git a/examples/hello/src/main.rs b/examples/hello/src/main.rs
+index 4a708b2..c62d18d 100644
+--- a/examples/hello/src/main.rs
++++ b/examples/hello/src/main.rs
+@@ -30,10 +30,25 @@ async fn hello_name(name: Path<String>) -> String {
+     format!("Hello, {}!", *name)
+ }
+ 
++#[get("/boom/index/{n}")]
++#[public]
++async fn boom_index(n: Path<usize>) -> String {
++    let v: Vec<u8> = Vec::new();
++    format!("{}", v[*n])
++}
++
++#[get("/boom/parse")]
++#[public]
++async fn boom_parse() -> String {
++    let s = std::hint::black_box("not a number");
++    let n: u32 = s.parse().expect("parse failed");
++    format!("{n}")
++}
++
+ #[autumn_web::main]
+ async fn main() {
+     autumn_web::app()
+-        .routes(routes![index, hello, hello_name])
++        .routes(routes![index, hello, hello_name, boom_index, boom_parse])
+         .run()
+         .await;
+ }

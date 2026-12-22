@@ -362,11 +362,11 @@ async fn job_admin_backend_lists_and_operates_failed_jobs() {
     );
 
     backend
-        .discard(&failed_id)
+        .discard(&failed_id.as_str().into())
         .await
         .expect("failed job should be discardable");
     backend
-        .cancel(&enqueued_id)
+        .cancel(&enqueued_id.as_str().into())
         .await
         .expect("enqueued job should be cancelable");
     assert_eq!(
@@ -437,7 +437,7 @@ async fn job_ids_are_deterministic_under_seeded_entropy() {
             .enqueued
             .records
             .iter()
-            .map(|record| record.id.clone())
+            .map(|record| record.id.as_str().to_owned())
             .collect();
         ids.sort();
         ids
@@ -931,7 +931,7 @@ async fn job_admin_retry_reenqueues_failed_payload() {
     backend.record_failure_for_test(&failed_id, "smtp refused recipient");
 
     backend
-        .retry(&failed_id)
+        .retry(&failed_id.as_str().into())
         .await
         .expect("failed job should be retried");
     let queued = timeout(Duration::from_secs(1), rx.recv())
@@ -1010,7 +1010,7 @@ async fn local_admin_retry_resets_tracked_record_off_its_stale_terminal_status()
     backend.record_failure_for_test(&failed_id, "smtp refused recipient");
 
     backend
-        .retry(&failed_id)
+        .retry(&failed_id.as_str().into())
         .await
         .expect("failed job should be retried");
     let _ = timeout(Duration::from_secs(1), rx.recv())
@@ -1071,7 +1071,7 @@ async fn job_admin_retry_restores_failed_record_when_enqueue_fails() {
     backend.record_failure_for_test(&failed_id, "smtp refused recipient");
 
     let error = backend
-        .retry(&failed_id)
+        .retry(&failed_id.as_str().into())
         .await
         .expect_err("closed worker channel should make retry enqueue fail");
     assert!(
@@ -1133,7 +1133,10 @@ async fn job_admin_retry_claims_failed_record_before_enqueueing() {
     backend.record_start_for_test(&failed_id, 2);
     backend.record_failure_for_test(&failed_id, "smtp refused recipient");
 
-    let (first, second) = tokio::join!(backend.retry(&failed_id), backend.retry(&failed_id));
+    let (first, second) = tokio::join!(
+        backend.retry(&failed_id.as_str().into()),
+        backend.retry(&failed_id.as_str().into())
+    );
     assert!(
         first.is_ok() ^ second.is_ok(),
         "exactly one concurrent retry should claim the failed job"
@@ -1817,7 +1820,7 @@ async fn local_scheduled_job_can_be_canceled_before_due() {
     assert!(snap.scheduled.records[0].scheduled_for.is_some());
 
     admin
-        .cancel(&id)
+        .cancel(&id.as_str().into())
         .await
         .expect("scheduled job should cancel");
 
@@ -2265,7 +2268,7 @@ async fn job_admin_local_retriable_failure_is_not_operator_retryable_failed_work
         "automatic retries must stay out of terminal failed work"
     );
     let retry_error = job_admin
-        .retry(&job_id)
+        .retry(&job_id.as_str().into())
         .await
         .expect_err("operator retry must reject sleeping automatic retries");
     assert!(
@@ -3012,15 +3015,15 @@ async fn redis_job_admin_dashboard_reads_cluster_storage_and_operates() {
     assert_eq!(snapshot.failed.total, 2);
 
     backend
-        .cancel(&records.enqueued.id)
+        .cancel(&records.enqueued.id.as_str().into())
         .await
         .expect("enqueued redis job should be cancelable");
     backend
-        .retry(&records.failed_retry.id)
+        .retry(&records.failed_retry.id.as_str().into())
         .await
         .expect("failed redis job should be retryable");
     backend
-        .discard(&records.failed_discard.id)
+        .discard(&records.failed_discard.id.as_str().into())
         .await
         .expect("failed redis job should be discardable");
 
@@ -3402,7 +3405,7 @@ async fn redis_stale_terminal_failure_keeps_retry_discard_metadata() {
 
     let backend = redis_admin_test_backend(&client, &worker_b);
     backend
-        .retry(&failed_id)
+        .retry(&failed_id.as_str().into())
         .await
         .expect("stale terminal failure should be retryable from the dashboard");
 
@@ -4289,7 +4292,7 @@ async fn redis_admin_enqueued_page_merges_concurrency_parked_jobs() {
     // A job caught mid-park is in a queue and the zset at once (the claim
     // script RPOPs before it ZADDs). It must render once, as queued.
     connection
-        .lpush::<_, _, ()>(&worker_config.queue_key, &parked.id)
+        .lpush::<_, _, ()>(&worker_config.queue_key, parked.id.as_str())
         .await
         .unwrap();
     let racing = admin.snapshot(query(1, 10)).await.expect("racing snapshot");
@@ -4315,13 +4318,13 @@ async fn redis_admin_enqueued_page_merges_concurrency_parked_jobs() {
         "the queue occurrence wins, so the row is not marked parked"
     );
     connection
-        .lrem::<_, _, ()>(&worker_config.queue_key, 0, &parked.id)
+        .lrem::<_, _, ()>(&worker_config.queue_key, 0, parked.id.as_str())
         .await
         .unwrap();
 
     // A parked row's Cancel button still works.
     admin
-        .cancel(&parked.id)
+        .cancel(&parked.id.as_str().into())
         .await
         .expect("parked jobs stay cancelable");
     let after = admin.snapshot(query(1, 10)).await.expect("snapshot after");
@@ -4453,7 +4456,7 @@ async fn redis_admin_retry_resets_tracked_record_off_its_stale_terminal_status()
     redis_store_history_admin_record(&mut connection, &worker_config, &record, true).await;
 
     admin
-        .retry(&record.id)
+        .retry(&record.id.as_str().into())
         .await
         .expect("failed redis job should be retryable");
 
@@ -5684,7 +5687,7 @@ async fn job_admin_discard_rejects_non_failed_job() {
     let id = backend.record_enqueue_for_test("work", serde_json::json!({}), 1, 3);
 
     let error = backend
-        .discard(&id)
+        .discard(&id.as_str().into())
         .await
         .expect_err("enqueued job must not be discardable");
     assert!(
@@ -5702,7 +5705,7 @@ async fn job_admin_cancel_rejects_non_enqueued_job() {
     backend.record_start_for_test(&id, 1);
 
     let error = backend
-        .cancel(&id)
+        .cancel(&id.as_str().into())
         .await
         .expect_err("running job must not be cancelable");
     assert!(
@@ -8653,7 +8656,10 @@ mod pg {
         .await
         .unwrap();
 
-        backend.retry("fail-r").await.expect("retry should succeed");
+        backend
+            .retry(&"fail-r".into())
+            .await
+            .expect("retry should succeed");
         let row = pg_fetch_by_id(&pool, "fail-r").await.unwrap();
         assert_eq!(row.status, PG_STATUS_ENQUEUED);
         assert_eq!(row.attempt, 1);
@@ -8692,7 +8698,7 @@ mod pg {
         .unwrap();
 
         backend
-            .discard("fail-d")
+            .discard(&"fail-d".into())
             .await
             .expect("discard should succeed");
         let row = pg_fetch_by_id(&pool, "fail-d").await.unwrap();
@@ -8712,7 +8718,7 @@ mod pg {
         .await
         .unwrap();
         backend
-            .cancel("cancel-c")
+            .cancel(&"cancel-c".into())
             .await
             .expect("cancel should succeed");
         let row = pg_fetch_by_id(&pool, "cancel-c").await.unwrap();
@@ -8763,7 +8769,7 @@ mod pg {
 
         // An unclaimed job never reaches run_job_handler, so cancel must settle the record.
         backend
-            .cancel("pg-cancel-tracked")
+            .cancel(&"pg-cancel-tracked".into())
             .await
             .expect("cancel should succeed");
 
@@ -8895,7 +8901,7 @@ mod pg {
         // `queue_snapshot` counts every real-time mark as ready, so depth cannot tell
         // the right removal from a wrong one.
         backend
-            .cancel("scheduled-job")
+            .cancel(&"scheduled-job".into())
             .await
             .expect("cancel should succeed");
         let registry_now_ms = u64::try_from(
@@ -8915,7 +8921,7 @@ mod pg {
 
         // "ready-job" is already due, so only the registry-clock mark can match.
         backend
-            .cancel("ready-job")
+            .cancel(&"ready-job".into())
             .await
             .expect("cancel should succeed");
         assert_eq!(
@@ -8927,7 +8933,7 @@ mod pg {
 
         // "absolute-job"'s `run_at` matches absolute_due_ms exactly.
         backend
-            .cancel("absolute-job")
+            .cancel(&"absolute-job".into())
             .await
             .expect("cancel should succeed");
         assert_eq!(
@@ -8997,7 +9003,7 @@ mod pg {
         .unwrap();
 
         backend
-            .retry("pg-retry-tracked")
+            .retry(&"pg-retry-tracked".into())
             .await
             .expect("retry should succeed");
 
@@ -11232,7 +11238,10 @@ async fn local_scheduled_cancel_releases_unique_lock_immediately() {
     let id = snap.scheduled.records[0].id.clone();
 
     // Cancel fires the CancellationToken, which releases the unique lock.
-    admin.cancel(&id).await.expect("cancel must succeed");
+    admin
+        .cancel(&id.as_str().into())
+        .await
+        .expect("cancel must succeed");
 
     // Let the timer task observe the cancellation.
     tokio::time::sleep(Duration::from_millis(50)).await;

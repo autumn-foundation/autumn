@@ -21,7 +21,18 @@
 #   env              extra environment, `KEY=value` strings.
 #   ledger           "postgres": also write ledger.txt, the statements per
 #                    iteration from pg_stat_statements (marginal mode only).
+#   follow_exec      true when the bench replaces itself with another program
+#                    (a CLI's own binary); valgrind follows it there.
 #   exempt           a reason; the bench has no committed profile.
+
+[[workload]]
+package = "autumn-cli"
+bench = "canary_verdict"
+mode = "marginal"
+args = ["--lines", "{n}"]
+callgrind_n = 20000
+dhat_n = 4000
+follow_exec = true
 
 [[workload]]
 package = "autumn-web"

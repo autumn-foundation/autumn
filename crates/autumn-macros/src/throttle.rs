@@ -48,52 +48,6 @@ fn parse_key_str(s: &str) -> Result<&'static str, String> {
     }
 }
 
-/// Parse a duration string like `"1m"`, `"30s"`, `"1h"` at macro-expand time.
-fn parse_per_str(s: &str) -> Result<u64, String> {
-    let mut total_secs: u64 = 0;
-    let mut current = String::new();
-    for ch in s.chars() {
-        if ch.is_ascii_digit() {
-            current.push(ch);
-        } else if ch.is_ascii_alphabetic() {
-            let num: u64 = current
-                .parse()
-                .map_err(|_| format!("invalid per: '{s}' (expected e.g. \"1m\")"))?;
-            current.clear();
-            match ch {
-                's' => total_secs = total_secs.checked_add(num).ok_or("overflow")?,
-                'm' => {
-                    total_secs = total_secs
-                        .checked_add(num.checked_mul(60).ok_or("overflow")?)
-                        .ok_or("overflow")?;
-                }
-                'h' => {
-                    total_secs = total_secs
-                        .checked_add(num.checked_mul(3600).ok_or("overflow")?)
-                        .ok_or("overflow")?;
-                }
-                'd' => {
-                    total_secs = total_secs
-                        .checked_add(num.checked_mul(86400).ok_or("overflow")?)
-                        .ok_or("overflow")?;
-                }
-                _ => return Err(format!("invalid per: '{s}' (unit must be s/m/h/d)")),
-            }
-        } else if ch == ' ' {
-            // skip
-        } else {
-            return Err(format!("invalid per: '{s}'"));
-        }
-    }
-    if !current.is_empty() {
-        return Err(format!("invalid per: '{s}' (trailing number without unit)"));
-    }
-    if total_secs == 0 {
-        return Err(format!("invalid per: '{s}' (must be > 0)"));
-    }
-    Ok(total_secs)
-}
-
 fn parse_throttle_args(attr: TokenStream) -> syn::Result<ThrottleAttrs> {
     use proc_macro2::TokenTree;
 
@@ -142,7 +96,8 @@ fn parse_throttle_args(attr: TokenStream) -> syn::Result<ThrottleAttrs> {
             Ok(())
         } else if meta.path.is_ident("per") {
             let s: LitStr = meta.value()?.parse()?;
-            let secs = parse_per_str(&s.value()).map_err(|msg| syn::Error::new_spanned(&s, msg))?;
+            let secs = autumn_macros_support::duration::parse_duration_secs(&s.value())
+                .map_err(|msg| syn::Error::new_spanned(&s, msg))?;
             per = Some(secs);
             Ok(())
         } else if meta.path.is_ident("key") {
@@ -902,5 +857,73 @@ mod tests {
             !generated.contains("__autumn_inner :"),
             "should not emit an explicit local annotation for nested impl Trait: {generated}"
         );
+    }
+
+    /// Duration strings every compile-time duration parser accepts, with the
+    /// whole seconds each one means. `#[throttle(per)]` and
+    /// `#[autumn_web::main(thread_keep_alive)]` are pinned against the same
+    /// table, so the two attributes cannot drift apart on one spelling.
+    const ACCEPTED_DURATIONS: &[(&str, u64)] = &[
+        ("1s", 1),
+        ("30s", 30),
+        ("1m", 60),
+        ("1h", 3_600),
+        ("1d", 86_400),
+        ("1h 30m", 5_400),
+        ("1h30m", 5_400),
+        ("2m 2m", 240),
+        (" 5s ", 5),
+        ("05s", 5),
+        ("0s 5s", 5),
+        ("18446744073709551615s", u64::MAX),
+    ];
+
+    /// Duration strings every compile-time duration parser rejects: empty,
+    /// zero, a bare number, an unknown or upper-case unit, a word, a fraction,
+    /// a sign, a tab, a non-ASCII digit, and three overflows.
+    const REJECTED_DURATIONS: &[&str] = &[
+        "",
+        " ",
+        "0s",
+        "5",
+        "5x",
+        "1S",
+        "1 hour",
+        "s",
+        "1.5h",
+        "-1s",
+        "1\ts",
+        "\u{661}s",
+        "18446744073709551616s",
+        "18446744073709551615s1s",
+        "307445734561825861m",
+    ];
+
+    #[test]
+    fn per_accepts_the_shared_duration_grammar() {
+        for (per, secs) in ACCEPTED_DURATIONS {
+            let generated = throttle_macro(
+                quote! { limit = 5, per = #per },
+                quote! { async fn handler() -> &'static str { "ok" } },
+            )
+            .to_string();
+            assert!(!generated.contains("compile_error"), "{per:?}: {generated}");
+            assert!(
+                generated.contains(&format!("per_secs : {secs}")),
+                "{per:?} must mean {secs}s: {generated}"
+            );
+        }
+    }
+
+    #[test]
+    fn per_rejects_what_the_shared_duration_grammar_rejects() {
+        for per in REJECTED_DURATIONS {
+            let generated = throttle_macro(
+                quote! { limit = 5, per = #per },
+                quote! { async fn handler() -> &'static str { "ok" } },
+            )
+            .to_string();
+            assert!(generated.contains("compile_error"), "{per:?}: {generated}");
+        }
     }
 }

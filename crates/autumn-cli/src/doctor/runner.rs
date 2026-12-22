@@ -37,6 +37,7 @@ use super::config_checks::{
     check_deprecated_keys_impl, check_proxy_conflict_impl, check_rate_limit_key_strategy_impl,
     check_signing_secret_impl, check_tls_impl, check_trusted_hosts_impl,
 };
+use super::config_values::{active_profile, check_config_values, declared_profiles};
 #[cfg(feature = "tls")]
 use super::custom_domains::CustomDomainOwnershipProbe;
 #[cfg(feature = "tls")]
@@ -59,7 +60,7 @@ use super::http3_iroh::{
 use super::local_checks::{
     check_pg_client_tools, check_pg_client_tools_sqlite, check_port_bindable, check_rust_toolchain,
     check_stale_artifacts, check_tailwind_binary, check_toml_content, check_version_compat,
-    read_autumn_web_version, read_msrv, tcp_reachable,
+    find_all_profile_files, read_autumn_web_version, read_msrv, tcp_reachable,
 };
 use super::mail_sources::{
     detect_list_unsubscribe_usage, mail_transport_requires_from, resolve_effective_mail_transport,
@@ -216,7 +217,26 @@ pub fn run(opts: DoctorOptions) {
 
     // 3. autumn.toml
     match toml_result {
-        Ok(content) => tasks.push(Box::new(move || check_toml_content(&content))),
+        Ok(content) => {
+            // 3b. The values behind those keys. A file that is not TOML
+            // already fails the row above.
+            let base = toml::from_str::<toml::Table>(&content).ok();
+            tasks.push(Box::new(move || check_toml_content(&content)));
+            if let Some(base) = base {
+                let files = find_all_profile_files().into_iter().map(|(name, _)| name);
+                let declared = declared_profiles(&base, files);
+                // As the loader: with no profile selected, a release build runs
+                // as prod.
+                let release = std::env::var("AUTUMN_IS_DEBUG").is_ok_and(|value| value == "0");
+                let canonical = if db_selected.is_empty() && release {
+                    "prod"
+                } else {
+                    db_canonical.as_str()
+                };
+                let active = active_profile(&declared, canonical, &db_selected);
+                tasks.push(Box::new(move || check_config_values(&active, declared)));
+            }
+        }
         Err(_) => tasks.push(Box::new(|| CheckResult {
             name: "autumn_toml",
             status: CheckStatus::Warn,

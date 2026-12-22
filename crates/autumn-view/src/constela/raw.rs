@@ -29,8 +29,8 @@
 //! `RenderLimits::max_depth` cannot overflow it.
 
 use crate::{Action, View};
-use autumn_web::constela::policy::{is_id_ref_attr, is_url_attr};
-use autumn_web::constela::tree::Node;
+use autumn_constela::policy::{is_id_ref_attr, is_url_attr};
+use autumn_constela::tree::Node;
 
 use super::error::{LowerError, TreePath, codes, excerpt};
 use super::host::MARKER;

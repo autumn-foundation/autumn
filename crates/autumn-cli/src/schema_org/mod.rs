@@ -8,10 +8,6 @@
 //!
 //! The vocabulary is in [`vocab`]. See `docs/guide/schema-org.md`.
 
-// This module still calls `process::exit`. Return errors to `main` instead,
-// then remove this line.
-#![allow(clippy::exit)]
-
 pub mod audit;
 pub mod vocab;
 
@@ -70,14 +66,11 @@ pub fn render_list(format: Format) -> String {
 }
 
 /// Run `autumn schema-org show <Type>`. Exits 1 for an unknown type.
-pub fn run_show(name: &str, all: bool, format: Format) {
-    match render_show(name, all, format) {
-        Ok(out) => print!("{out}"),
-        Err(err) => {
-            eprintln!("error: {err}");
-            std::process::exit(1);
-        }
-    }
+pub fn run_show(name: &str, all: bool, format: Format) -> Result<(), crate::exit::Exit> {
+    let out = render_show(name, all, format)
+        .map_err(|err| crate::exit::Exit::failure(format!("error: {err}")))?;
+    print!("{out}");
+    Ok(())
 }
 
 /// The output of `autumn schema-org show <Type>`.

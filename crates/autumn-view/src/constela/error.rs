@@ -10,7 +10,7 @@
 use std::fmt;
 
 use crate::KeyError;
-use autumn_web::constela::{ConstelaError, Diagnostic};
+use autumn_constela::{ConstelaError, Diagnostic};
 
 /// The diagnostic codes the lowering reports. Stable: a generator's repair
 /// prompt may match on them.
@@ -73,7 +73,7 @@ pub mod codes {
 ///
 /// ```
 /// # use autumn_view::constela::LowerError;
-/// # use autumn_web::constela::ConstelaError;
+/// # use autumn_constela::ConstelaError;
 /// fn respond(err: LowerError) -> ConstelaError {
 ///     ConstelaError::from(err)
 /// }

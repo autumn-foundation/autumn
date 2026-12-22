@@ -2,9 +2,9 @@
 
 use std::collections::BTreeSet;
 
+use autumn_constela::{Document, EvaluatedUi, Limits, RenderContext};
 use autumn_view::constela::{Allowlist, LowerError, Lowering, Offer};
 use autumn_view::{Action, ActionError, ActionRef, View};
-use autumn_web::constela::{Document, EvaluatedUi, Limits, RenderContext};
 use serde_json::{Value, json};
 
 /// The test app's actions.
@@ -217,9 +217,9 @@ pub fn chained(
     )
     .expect("valid document");
     let ctx = RenderContext {
-        limits: autumn_web::constela::RenderLimits {
+        limits: autumn_constela::RenderLimits {
             max_depth: 100_000,
-            ..autumn_web::constela::RenderLimits::default()
+            ..autumn_constela::RenderLimits::default()
         },
         ..RenderContext::default()
     };

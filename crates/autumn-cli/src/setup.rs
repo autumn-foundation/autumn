@@ -7,10 +7,6 @@
 //! `target_directory`, the same resolution `autumn dev` and the scaffold's
 //! generated `build.rs` use, so all three agree when `CARGO_TARGET_DIR` is set.
 
-// This module still calls `process::exit`. Return errors to `main` instead,
-// then remove this line.
-#![allow(clippy::exit)]
-
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -70,11 +66,8 @@ pub enum SetupError {
 /// If the binary already exists, the version marker names the current pin,
 /// and `force` is false, exits early; a stale or missing marker triggers a
 /// re-download so a pin bump actually lands (issue #2387).
-pub fn run(force: bool) {
-    if let Err(e) = execute(force) {
-        eprintln!("Error: {e}");
-        std::process::exit(1);
-    }
+pub fn run(force: bool) -> Result<(), crate::exit::Exit> {
+    execute(force).map_err(|e| crate::exit::Exit::failure(format!("Error: {e}")))
 }
 
 /// Name of the sidecar file recording which Tailwind pin is on disk.

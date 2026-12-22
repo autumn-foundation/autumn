@@ -24,8 +24,8 @@ use crate::{
     Action, Item, Key, Level, Space, Tone, Variant, View, card, empty, heading, is_blank, item,
     link, list, row, stack,
 };
-use autumn_web::constela::tree::Node;
-use autumn_web::constela::{Element, EvaluatedUi};
+use autumn_constela::tree::Node;
+use autumn_constela::{Element, EvaluatedUi};
 
 use super::allow::bind;
 use super::error::{LowerError, TreePath, codes, excerpt};
@@ -301,7 +301,7 @@ impl<A: Action> Walker<'_, '_, A> {
         if !plain_attributes(element, &["type", "disabled"]) {
             let extra = element
                 .attributes()
-                .map(autumn_web::constela::Attribute::name)
+                .map(autumn_constela::Attribute::name)
                 .find(|name| !ignorable(name) && !matches!(*name, "type" | "disabled"));
             return Err(unlowered(&extra.map_or_else(
                 || "it has a ref".to_owned(),

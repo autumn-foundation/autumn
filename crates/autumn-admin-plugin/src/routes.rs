@@ -634,7 +634,7 @@ async fn jobs_counters(
 async fn job_retry(
     State(state): State<AppState>,
     axum::Extension(AdminPrefix(prefix)): axum::Extension<AdminPrefix>,
-    Path(id): Path<String>,
+    Path(id): Path<autumn_web::job::JobId>,
     flash: Flash,
 ) -> AutumnResult<Response> {
     let backend = job_admin_backend(&state)
@@ -648,7 +648,7 @@ async fn job_retry(
 async fn job_discard(
     State(state): State<AppState>,
     axum::Extension(AdminPrefix(prefix)): axum::Extension<AdminPrefix>,
-    Path(id): Path<String>,
+    Path(id): Path<autumn_web::job::JobId>,
     flash: Flash,
 ) -> AutumnResult<Response> {
     let backend = job_admin_backend(&state)
@@ -662,7 +662,7 @@ async fn job_discard(
 async fn job_cancel(
     State(state): State<AppState>,
     axum::Extension(AdminPrefix(prefix)): axum::Extension<AdminPrefix>,
-    Path(id): Path<String>,
+    Path(id): Path<autumn_web::job::JobId>,
     flash: Flash,
 ) -> AutumnResult<Response> {
     let backend = job_admin_backend(&state)
@@ -2070,6 +2070,115 @@ mod tests {
         );
         assert!(status.is_server_error(), "status: {status}, body: {body}");
         assert!(body.contains("simulated outage"), "body: {body}");
+    }
+
+    /// Records the id each job action receives.
+    #[derive(Default)]
+    struct RecordingJobBackend {
+        calls: std::sync::Mutex<Vec<(&'static str, String)>>,
+    }
+
+    impl RecordingJobBackend {
+        fn record(&self, action: &'static str, id: &autumn_web::job::JobId) {
+            self.calls
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .push((action, id.as_str().to_owned()));
+        }
+    }
+
+    impl autumn_web::job::JobAdminBackend for RecordingJobBackend {
+        fn snapshot(
+            &self,
+            query: autumn_web::job::JobAdminQuery,
+        ) -> autumn_web::job::JobAdminFuture<'_, autumn_web::job::JobAdminSnapshot> {
+            Box::pin(async move {
+                let empty = JobAdminMemoryBackend::new();
+                empty.snapshot(query).await
+            })
+        }
+
+        fn retry(&self, id: &autumn_web::job::JobId) -> autumn_web::job::JobAdminFuture<'_, ()> {
+            self.record("retry", id);
+            Box::pin(async { Ok(()) })
+        }
+
+        fn discard(&self, id: &autumn_web::job::JobId) -> autumn_web::job::JobAdminFuture<'_, ()> {
+            self.record("discard", id);
+            Box::pin(async { Ok(()) })
+        }
+
+        fn cancel(&self, id: &autumn_web::job::JobId) -> autumn_web::job::JobAdminFuture<'_, ()> {
+            self.record("cancel", id);
+            Box::pin(async { Ok(()) })
+        }
+    }
+
+    #[tokio::test]
+    async fn job_actions_pass_the_path_id_to_the_backend() {
+        let backend = std::sync::Arc::new(RecordingJobBackend::default());
+        let state = AppState::for_test().with_extension(JobAdminBackendEntry(backend.clone()));
+        let session = Session::new_for_test("sid".to_owned(), HashMap::new());
+        let app = admin_router(
+            std::sync::Arc::new(AdminRegistry::new()),
+            "/admin",
+            "/actuator".to_owned(),
+            AdminGuards {
+                auth_session_key: "user_id".to_owned(),
+                require_role: None,
+                step_up_mutations: false,
+                step_up_max_age_secs: autumn_web::step_up::DEFAULT_MAX_AGE_SECS,
+            },
+            None,
+            false,
+        )
+        .layer(axum::Extension(session))
+        .with_state(state);
+
+        let dashboard = app
+            .clone()
+            .oneshot(
+                axum::http::Request::builder()
+                    .uri("/jobs")
+                    .body(Body::empty())
+                    .expect("request"),
+            )
+            .await
+            .expect("response");
+        assert_eq!(dashboard.status(), StatusCode::OK);
+
+        for action in ["retry", "discard", "cancel"] {
+            let response = app
+                .clone()
+                .oneshot(
+                    axum::http::Request::builder()
+                        .method("POST")
+                        .uri(format!("/jobs/job-7/{action}"))
+                        .body(Body::empty())
+                        .expect("request"),
+                )
+                .await
+                .expect("response");
+            assert!(
+                response.status().is_redirection(),
+                "{action} redirects to the jobs page, got {}",
+                response.status()
+            );
+        }
+
+        let calls = backend
+            .calls
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
+        assert_eq!(
+            calls,
+            [
+                ("retry", "job-7".to_owned()),
+                ("discard", "job-7".to_owned()),
+                ("cancel", "job-7".to_owned()),
+            ]
+        );
     }
 
     #[tokio::test]

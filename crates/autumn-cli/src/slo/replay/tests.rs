@@ -1,4 +1,8 @@
 use super::*;
+
+fn timestamp(line: &str) -> Option<jiff::Timestamp> {
+    LogLine::parse(line)?.timestamp()
+}
 use autumn_web::slo::{SliKind, SloConfig, validate};
 
 /// 2026-12-13T09:00:00Z.

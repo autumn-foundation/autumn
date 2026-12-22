@@ -26,9 +26,9 @@
 //! calls on every render anyway.
 
 use crate::Action;
-use autumn_web::constela::ast::{Expr, Node, Prop};
-use autumn_web::constela::policy::{canonical_attr, canonical_event};
-use autumn_web::constela::{Diagnostic, Document, MAX_DIAGNOSTICS};
+use autumn_constela::ast::{Expr, Node, Prop};
+use autumn_constela::policy::{canonical_attr, canonical_event};
+use autumn_constela::{Diagnostic, Document, MAX_DIAGNOSTICS};
 use serde_json::Value;
 
 use super::error::{LowerError, codes, excerpt};

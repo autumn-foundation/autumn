@@ -1429,6 +1429,9 @@ to a downloadable PDF `IntoResponse` built on `Download`.
   `PolicyContext::user_id`, `ImpersonationState`, `ImpersonationTarget::user_id`,
   `impersonator_id`, `audit_actor_id`, `LogFields::user_id` and
   `ExportManifest::user_id` hold it. `UserId::from_session(&session, key)`.
+- **(next, ADR 0061)**: `autumn_web::job::JobId`.
+  `JobAdminBackend::{retry, discard, cancel}` take `&JobId`;
+  `JobAdminRecord::id` is one.
 - **(next, ADR 0061)**: `autumn_web::auth::PrincipalId` (a user, service or
   system; `From<UserId>`). `ApiTokenStore::{issue, verify, list}`,
   `IssueTokenSpec`, `VerifiedToken`, `TokenMetadata` and `ApiToken` hold it.
@@ -1751,9 +1754,14 @@ The default set and what each optional feature adds are in `SKILL.md`,
 
 Parse, validate and server-render [Constela](https://github.com/yuuichieguchi/constela)
 documents — the constrained JSON UI language — so an app can serve an interface
-a language model generated. Implies `maud`; adds no new dependencies. The
-`markdown` node kind additionally needs the `markdown` feature (without it a
-document containing one fails validation with `constela.feature_required`).
+a language model generated. Implies `maud`. The engine is the published
+`autumn-constela` crate, re-exported here, so every `autumn_web::constela::…`
+path below is unchanged; a crate that needs Constela without the web stack
+depends on `autumn-constela` directly. The `markdown` node kind additionally
+needs the `markdown` feature (without it a document containing one fails
+validation with `constela.feature_required`); it renders through the
+user-content sanitizer, which is the `autumn-rich-text` crate re-exported at
+`autumn_web::markdown`.
 
 | Item | Signature / shape |
 |---|---|

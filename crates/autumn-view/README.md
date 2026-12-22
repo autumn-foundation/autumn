@@ -49,8 +49,8 @@ and in a native GPUI window.
 The `constela` feature lowers an evaluated
 [Constela](../../docs/guide/constela.md) document to a `View`, so UI a
 language model wrote reaches every renderer above. It is phase 2, steps 2 to
-5, of ADR 0060 (amendments 1 and 2). It turns on `wire` and autumn-web's
-`constela` module, not `html`.
+5, of ADR 0060 (amendments 1 to 3). It turns on `wire` and the
+autumn-constela crate, not `html`, and never autumn-web.
 
 ```text
  JSON ─parse─▶ Document ─evaluate─▶ EvaluatedUi ─lower─▶ View ─▶ HTML, Screen, JSON
@@ -86,12 +86,10 @@ section is "Rendering through autumn-view" in
 
 ## Linting the crate alone
 
-The tests build autumn-web, with only `constela` and `markdown`, and that build
-is not warning-clean. `cargo clippy -p autumn-view --all-targets -- -D warnings`
-therefore fails inside autumn-web, not here. The workspace clippy turns on
-autumn-web's default features and passes. To lint this crate on its own:
+autumn-view depends on autumn-web in no dependency table, dev included
+(`tests/boundary.rs`). Its tests build autumn-constela with `markdown`, not
+the web stack, so the crate lints on its own:
 
 ```text
-cargo clippy -p autumn-view --lib -- -D warnings
-cargo clippy -p autumn-view --all-targets --all-features --features autumn-web/default -- -D warnings
+cargo clippy -p autumn-view --all-targets --all-features -- -D warnings
 ```
