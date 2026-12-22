@@ -941,6 +941,8 @@ mod sqlite {
     async fn a_shard_down_at_boot_gets_its_tables_later() {
         let dir = tempfile::tempdir().expect("temp dir");
         let shard_dir = dir.path().join("later");
+        // A file where the directory goes: the pool cannot open the database.
+        std::fs::write(&shard_dir, b"").expect("block the shard");
         let shard_url = format!("sqlite:{}", shard_dir.join("shard.db").display());
         let shard_pool = crate::db::create_pool(&crate::config::DatabaseConfig {
             url: Some(shard_url.clone()),
@@ -985,7 +987,7 @@ mod sqlite {
             .await
             .expect("one shard down does not stop the boot");
 
-        std::fs::create_dir(&shard_dir).expect("the shard comes back");
+        std::fs::remove_file(&shard_dir).expect("the shard comes back");
         assert_eq!(drain(&state, 10).await.unwrap(), 0);
         let mut conn = shard_pool.get().await.unwrap();
         Outbox::new(&state)
