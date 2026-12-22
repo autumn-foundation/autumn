@@ -73,6 +73,28 @@ fn a_bad_value_in_another_profile_fails_before_the_deploy() {
     }
 }
 
+/// The loader reads the file whose spelling the operator selected.
+#[test]
+fn a_good_file_does_not_hide_a_bad_one_for_the_same_profile() {
+    let good = "[server]\nport = 3000\n";
+    let bad = "[server]\nport = \"http\"\n";
+    for (good_name, bad_name) in [
+        ("autumn-prod.toml", "autumn-production.toml"),
+        ("autumn-production.toml", "autumn-prod.toml"),
+        ("autumn-dev.toml", "autumn-development.toml"),
+    ] {
+        let dir = project(&[("autumn.toml", ""), (good_name, good), (bad_name, bad)]);
+        for env in [
+            &[][..],
+            &[("AUTUMN_ENV", "prod")],
+            &[("AUTUMN_ENV", "production")],
+        ] {
+            let (status, detail, _) = config_values(dir.path(), env);
+            assert_eq!(status, "fail", "{bad_name} under {env:?}: {detail}");
+        }
+    }
+}
+
 #[test]
 fn a_semantic_error_counts_for_the_active_profile_only() {
     // Read under dev, then under the profile that sets it.

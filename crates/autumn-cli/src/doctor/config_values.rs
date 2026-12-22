@@ -76,18 +76,45 @@ pub(super) struct ProfileLoad {
 
 /// Every profile the config files declare, by canonical name.
 ///
-/// `files` are the profiles of the `autumn-<profile>.toml` files.
+/// `files` are the profiles of the `autumn-<profile>.toml` files. The loader
+/// reads one file per profile and prefers the spelling the operator selected,
+/// so when `autumn-prod.toml` and `autumn-production.toml` both exist, both
+/// spellings stay: each reads its own file. The same goes for `dev`.
 pub(super) fn declared_profiles(
     base: &toml::Table,
     files: impl IntoIterator<Item = String>,
 ) -> BTreeSet<String> {
-    base.get("profile")
+    let files: BTreeSet<String> = files.into_iter().collect();
+    let mut declared: BTreeSet<String> = base
+        .get("profile")
         .and_then(toml::Value::as_table)
         .into_iter()
-        .flat_map(|profiles| profiles.keys().cloned())
-        .chain(files)
-        .map(|name| canonicalize_deploy_profile(&name))
-        .collect()
+        .flat_map(toml::Table::keys)
+        .chain(&files)
+        .map(|name| canonicalize_deploy_profile(name))
+        .collect();
+    for (short, long) in [("prod", "production"), ("dev", "development")] {
+        if files.contains(short) && files.contains(long) {
+            declared.insert(long.to_owned());
+        }
+    }
+    declared
+}
+
+/// The name in `declared` that the active profile's load covers.
+///
+/// `selected` is the spelling in `AUTUMN_ENV`, `canonical` its profile.
+pub(super) fn active_profile(
+    declared: &BTreeSet<String>,
+    canonical: &str,
+    selected: &str,
+) -> String {
+    let selected = selected.to_ascii_lowercase();
+    if matches!(selected.as_str(), "production" | "development") && declared.contains(&selected) {
+        selected
+    } else {
+        canonical.to_owned()
+    }
 }
 
 /// The lines of the loader's stderr that say it dropped an `AUTUMN_*` value.

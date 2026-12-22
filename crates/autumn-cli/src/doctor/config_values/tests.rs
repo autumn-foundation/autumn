@@ -117,3 +117,16 @@ fn profiles_come_from_sections_and_files_under_one_name() {
         ["docker", "prod", "qa"]
     );
 }
+
+#[test]
+fn two_files_for_one_profile_are_two_loads() {
+    let files = ["prod", "production"].map(str::to_owned);
+    let both = declared_profiles(&toml::Table::new(), files);
+    assert_eq!(both.iter().collect::<Vec<_>>(), ["prod", "production"]);
+    assert_eq!(active_profile(&both, "prod", "Production"), "production");
+    assert_eq!(active_profile(&both, "prod", "prod"), "prod");
+
+    let one = declared_profiles(&toml::Table::new(), ["production".to_owned()]);
+    assert_eq!(one.iter().collect::<Vec<_>>(), ["prod"]);
+    assert_eq!(active_profile(&one, "prod", "production"), "prod");
+}

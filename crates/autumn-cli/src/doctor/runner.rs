@@ -37,7 +37,7 @@ use super::config_checks::{
     check_deprecated_keys_impl, check_proxy_conflict_impl, check_rate_limit_key_strategy_impl,
     check_signing_secret_impl, check_tls_impl, check_trusted_hosts_impl,
 };
-use super::config_values::{check_config_values, declared_profiles};
+use super::config_values::{active_profile, check_config_values, declared_profiles};
 #[cfg(feature = "tls")]
 use super::custom_domains::CustomDomainOwnershipProbe;
 #[cfg(feature = "tls")]
@@ -225,7 +225,7 @@ pub fn run(opts: DoctorOptions) {
             if let Some(base) = base {
                 let files = find_all_profile_files().into_iter().map(|(name, _)| name);
                 let declared = declared_profiles(&base, files);
-                let active = db_canonical;
+                let active = active_profile(&declared, &db_canonical, &db_selected);
                 tasks.push(Box::new(move || check_config_values(&active, declared)));
             }
         }
