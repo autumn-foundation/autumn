@@ -104,6 +104,9 @@ use tower::{Layer, Service};
 use uuid::Uuid;
 use uuid::fmt::Hyphenated;
 
+mod id;
+pub use id::SessionId;
+
 // ── Session data ────────────────────────────────────────────────
 
 /// A handle to the current request's session data.
@@ -123,10 +126,10 @@ pub struct Session {
 }
 
 struct SessionInner {
-    id: SessionId,
-    old_id: Option<String>,
+    id: HeldId,
+    old_id: Option<SessionId>,
     /// Every id the session held before the current one, oldest first.
-    prior_ids: Vec<String>,
+    prior_ids: Vec<SessionId>,
     data: HashMap<String, String>,
     cookie_backed: bool,
     scope_source: ScopeSource,
@@ -140,7 +143,7 @@ struct SessionInner {
 /// most of those requests never read it: the session stays clean, so nothing
 /// is saved and no cookie is sent. A minted id therefore stays a [`Uuid`]
 /// until something asks for its text.
-enum SessionId {
+enum HeldId {
     /// An id the layer drew from its entropy source for this request.
     Minted(Uuid),
     /// An id that arrived as text: from the request cookie, from a caller, or
@@ -148,7 +151,7 @@ enum SessionId {
     Text(String),
 }
 
-impl SessionId {
+impl HeldId {
     /// Length of a minted id's text.
     const MINTED_LEN: usize = Hyphenated::LENGTH;
 
@@ -166,6 +169,11 @@ impl SessionId {
         self.as_str(&mut [0; Self::MINTED_LEN]).to_owned()
     }
 
+    /// The id as a public [`SessionId`].
+    fn to_id(&self) -> SessionId {
+        SessionId::from(self.to_text())
+    }
+
     /// The id as an owned string, without a copy when it is already text.
     fn into_text(self) -> String {
         match self {
@@ -175,10 +183,10 @@ impl SessionId {
     }
 }
 
-/// Prints the id as the string it renders to, whichever form it is held in.
-impl std::fmt::Debug for SessionId {
+/// Redacted, as [`SessionId`]'s is: the id is a bearer secret.
+impl std::fmt::Debug for HeldId {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        std::fmt::Debug::fmt(self.as_str(&mut [0; Self::MINTED_LEN]), f)
+        f.write_str("SessionId(<redacted>)")
     }
 }
 
@@ -252,7 +260,7 @@ impl Session {
 
     fn with_cookie_state(id: String, data: HashMap<String, String>, cookie_backed: bool) -> Self {
         Self::for_request(
-            SessionId::Text(id),
+            HeldId::Text(id),
             data,
             cookie_backed,
             ScopeSource::Own,
@@ -263,7 +271,7 @@ impl Session {
     /// A session for a request. `entropy` is the source of the session
     /// layer, so a simulation replays session-id rotation deterministically.
     fn for_request(
-        id: SessionId,
+        id: HeldId,
         data: HashMap<String, String>,
         cookie_backed: bool,
         scope_source: ScopeSource,
@@ -301,8 +309,8 @@ impl Session {
     }
 
     /// Returns the session ID.
-    pub async fn id(&self) -> String {
-        self.inner.read().await.id.to_text()
+    pub async fn id(&self) -> SessionId {
+        self.inner.read().await.id.to_id()
     }
 
     /// Run `read` on the session that decides the idempotency scope: this
@@ -335,9 +343,12 @@ impl Session {
     #[cfg_attr(not(feature = "idempotency"), allow(dead_code))]
     pub(crate) async fn idempotency_session_id(&self) -> Option<String> {
         self.with_scope_source(|inner, outer| match &inner.scope_source {
-            ScopeSource::LoadedCookie => {
-                Some(inner.old_id.clone().unwrap_or_else(|| inner.id.to_text()))
-            }
+            ScopeSource::LoadedCookie => Some(
+                inner
+                    .old_id
+                    .clone()
+                    .map_or_else(|| inner.id.to_text(), SessionId::into_string),
+            ),
             ScopeSource::Own if !outer && inner.cookie_backed => Some(inner.id.to_text()),
             ScopeSource::Own | ScopeSource::StaleCookie(_) | ScopeSource::OuterLayer(_) => None,
         })
@@ -433,15 +444,15 @@ impl Session {
         let new_id = self.entropy.uuid_v4().to_string();
         let mut inner = self.inner.write().await;
         if inner.old_id.is_none() {
-            inner.old_id = Some(inner.id.to_text());
+            inner.old_id = Some(inner.id.to_id());
         }
-        let previous = std::mem::replace(&mut inner.id, SessionId::Text(new_id));
-        inner.prior_ids.push(previous.into_text());
+        let previous = std::mem::replace(&mut inner.id, HeldId::Text(new_id));
+        inner.prior_ids.push(SessionId::from(previous.into_text()));
         inner.dirty = true;
     }
 
     /// The id just before the latest rotation, if the id was rotated.
-    pub(crate) async fn previous_id(&self) -> Option<String> {
+    pub(crate) async fn previous_id(&self) -> Option<SessionId> {
         self.inner.read().await.prior_ids.last().cloned()
     }
 
@@ -493,13 +504,13 @@ where
 #[non_exhaustive]
 pub struct SessionRotation {
     /// The id the request started with.
-    pub old_id: String,
+    pub old_id: SessionId,
     /// The id now stored and sent to the client.
-    pub new_id: String,
+    pub new_id: SessionId,
     /// Every id the session held during the request before `new_id`, oldest
     /// first. It starts with `old_id`. Several rotations in one request leave
     /// state under any of them, for example after a flow that moved it by hand.
-    pub earlier_ids: Vec<String>,
+    pub earlier_ids: Vec<SessionId>,
 }
 
 /// Error type a rotation hook returns.
@@ -586,18 +597,19 @@ pub trait SessionStore: Send + Sync + 'static {
     /// does not exist or has expired.
     fn load(
         &self,
-        id: &str,
+        id: &SessionId,
     ) -> impl Future<Output = Result<Option<HashMap<String, String>>, SessionStoreError>> + Send;
 
     /// Save session data under the given ID.
     fn save(
         &self,
-        id: &str,
+        id: &SessionId,
         data: HashMap<String, String>,
     ) -> impl Future<Output = Result<(), SessionStoreError>> + Send;
 
     /// Delete session data for the given ID.
-    fn destroy(&self, id: &str) -> impl Future<Output = Result<(), SessionStoreError>> + Send;
+    fn destroy(&self, id: &SessionId)
+    -> impl Future<Output = Result<(), SessionStoreError>> + Send;
 }
 
 /// An error that occurred during a session store operation.
@@ -637,17 +649,27 @@ impl MemoryStore {
 }
 
 impl SessionStore for MemoryStore {
-    async fn load(&self, id: &str) -> Result<Option<HashMap<String, String>>, SessionStoreError> {
-        Ok(self.sessions.read().await.get(id).cloned())
+    async fn load(
+        &self,
+        id: &SessionId,
+    ) -> Result<Option<HashMap<String, String>>, SessionStoreError> {
+        Ok(self.sessions.read().await.get(id.as_str()).cloned())
     }
 
-    async fn save(&self, id: &str, data: HashMap<String, String>) -> Result<(), SessionStoreError> {
-        self.sessions.write().await.insert(id.to_owned(), data);
+    async fn save(
+        &self,
+        id: &SessionId,
+        data: HashMap<String, String>,
+    ) -> Result<(), SessionStoreError> {
+        self.sessions
+            .write()
+            .await
+            .insert(id.as_str().to_owned(), data);
         Ok(())
     }
 
-    async fn destroy(&self, id: &str) -> Result<(), SessionStoreError> {
-        self.sessions.write().await.remove(id);
+    async fn destroy(&self, id: &SessionId) -> Result<(), SessionStoreError> {
+        self.sessions.write().await.remove(id.as_str());
         Ok(())
     }
 }
@@ -668,23 +690,31 @@ pub(crate) type BoxedUnitFuture<'a> =
     Pin<Box<dyn Future<Output = Result<(), SessionStoreError>> + Send + 'a>>;
 
 pub(crate) trait BoxedSessionStore: Send + Sync + 'static {
-    fn boxed_load<'a>(&'a self, id: &'a str) -> BoxedLoadFuture<'a>;
+    fn boxed_load<'a>(&'a self, id: &'a SessionId) -> BoxedLoadFuture<'a>;
 
-    fn boxed_save<'a>(&'a self, id: &'a str, data: HashMap<String, String>) -> BoxedUnitFuture<'a>;
+    fn boxed_save<'a>(
+        &'a self,
+        id: &'a SessionId,
+        data: HashMap<String, String>,
+    ) -> BoxedUnitFuture<'a>;
 
-    fn boxed_destroy<'a>(&'a self, id: &'a str) -> BoxedUnitFuture<'a>;
+    fn boxed_destroy<'a>(&'a self, id: &'a SessionId) -> BoxedUnitFuture<'a>;
 }
 
 impl<S: SessionStore> BoxedSessionStore for S {
-    fn boxed_load<'a>(&'a self, id: &'a str) -> BoxedLoadFuture<'a> {
+    fn boxed_load<'a>(&'a self, id: &'a SessionId) -> BoxedLoadFuture<'a> {
         Box::pin(SessionStore::load(self, id))
     }
 
-    fn boxed_save<'a>(&'a self, id: &'a str, data: HashMap<String, String>) -> BoxedUnitFuture<'a> {
+    fn boxed_save<'a>(
+        &'a self,
+        id: &'a SessionId,
+        data: HashMap<String, String>,
+    ) -> BoxedUnitFuture<'a> {
         Box::pin(SessionStore::save(self, id, data))
     }
 
-    fn boxed_destroy<'a>(&'a self, id: &'a str) -> BoxedUnitFuture<'a> {
+    fn boxed_destroy<'a>(&'a self, id: &'a SessionId) -> BoxedUnitFuture<'a> {
         Box::pin(SessionStore::destroy(self, id))
     }
 }
@@ -693,15 +723,22 @@ impl<S: SessionStore> BoxedSessionStore for S {
 pub(crate) struct ArcSessionStore(pub(crate) Arc<dyn BoxedSessionStore>);
 
 impl SessionStore for ArcSessionStore {
-    async fn load(&self, id: &str) -> Result<Option<HashMap<String, String>>, SessionStoreError> {
+    async fn load(
+        &self,
+        id: &SessionId,
+    ) -> Result<Option<HashMap<String, String>>, SessionStoreError> {
         self.0.boxed_load(id).await
     }
 
-    async fn save(&self, id: &str, data: HashMap<String, String>) -> Result<(), SessionStoreError> {
+    async fn save(
+        &self,
+        id: &SessionId,
+        data: HashMap<String, String>,
+    ) -> Result<(), SessionStoreError> {
         self.0.boxed_save(id, data).await
     }
 
-    async fn destroy(&self, id: &str) -> Result<(), SessionStoreError> {
+    async fn destroy(&self, id: &SessionId) -> Result<(), SessionStoreError> {
         self.0.boxed_destroy(id).await
     }
 }
@@ -1274,12 +1311,11 @@ async fn save_session<St: SessionStore>(
     let inner_guard = session.inner.read().await;
     if inner_guard.destroyed {
         // The store holds the session under the id it was loaded with.
-        let mut minted = [0; SessionId::MINTED_LEN];
         let stored_id = inner_guard
             .old_id
-            .as_deref()
-            .unwrap_or_else(|| inner_guard.id.as_str(&mut minted));
-        if let Err(error) = shared.store.destroy(stored_id).await {
+            .clone()
+            .unwrap_or_else(|| inner_guard.id.to_id());
+        if let Err(error) = shared.store.destroy(&stored_id).await {
             crate::idempotency::keep_deferred_session_commit_locked(&mut response);
             return session_store_unavailable_response(&error);
         }
@@ -1295,7 +1331,7 @@ async fn save_session<St: SessionStore>(
         );
     } else if inner_guard.dirty {
         let data = inner_guard.data.clone();
-        let sid = inner_guard.id.to_text();
+        let sid = inner_guard.id.to_id();
         let primary_replay_after_guard_denial =
             inner_guard.cookie_backed && inner_guard.old_id.is_some();
         // A session with no stored row has nothing keyed to its old id.
@@ -1320,7 +1356,7 @@ async fn save_session<St: SessionStore>(
         // fails, the lock stays until its TTL ends.
         if let Some(reserve) = crate::idempotency::reserve_deferred_session_replay_key(
             &response,
-            Some(&sid),
+            Some(sid.as_str()),
             primary_replay_after_guard_denial,
             finalized_tenant.as_deref(),
         ) && let Err(error) = reserve.await
@@ -1345,8 +1381,9 @@ async fn save_session<St: SessionStore>(
         if let (Some(hooks), Some(rotation)) = (&shared.rotation_hooks, &rotation) {
             hooks.run(rotation).await;
         }
+        let sid = sid.as_str();
         let cookie_value = shared.signing_keys.as_ref().map_or_else(
-            || sid.clone(),
+            || sid.to_owned(),
             |keys| format!("{sid}.{}", keys.sign(sid.as_bytes())),
         );
         if let Ok(val) = HeaderValue::from_str(&build_set_cookie(&shared.config, &cookie_value)) {
@@ -1388,7 +1425,7 @@ where
             // No cookie: a new session with nothing to load, so call the inner service at once.
             let id = shared.entropy.uuid_v4();
             let mut session = Session::for_request(
-                SessionId::Minted(id),
+                HeldId::Minted(id),
                 HashMap::new(),
                 false,
                 ScopeSource::Own,
@@ -1400,7 +1437,7 @@ where
             // the scope the outer layer's cookie resolved to.
             if let Some(outer) = req.extensions_mut().insert(session.clone()) {
                 session = Session::for_request(
-                    SessionId::Minted(id),
+                    HeldId::Minted(id),
                     HashMap::new(),
                     false,
                     ScopeSource::OuterLayer(outer),
@@ -1426,19 +1463,20 @@ where
                 fut: Box::pin(async move {
                     // The session carries what the cookie resolved to, for
                     // the idempotency layer to read when it needs a scope.
+                    let existing_id = SessionId::from(existing_id);
                     let (session_id, data, cookie_backed, scope_source) =
                         match shared.store.load(&existing_id).await {
                             Ok(Some(data)) => (
-                                SessionId::Text(existing_id),
+                                HeldId::Text(existing_id.into_string()),
                                 data,
                                 true,
                                 ScopeSource::LoadedCookie,
                             ),
                             Ok(None) => (
-                                SessionId::Minted(shared.entropy.uuid_v4()),
+                                HeldId::Minted(shared.entropy.uuid_v4()),
                                 HashMap::new(),
                                 false,
-                                ScopeSource::StaleCookie(existing_id),
+                                ScopeSource::StaleCookie(existing_id.into_string()),
                             ),
                             Err(error) => return Ok(session_store_unavailable_response(&error)),
                         };
@@ -1617,7 +1655,7 @@ mod tests {
             let session = Session::new_for_test_without_cookie("orig".to_owned(), HashMap::new())
                 .with_entropy(crate::entropy::SeededEntropy::shared(seed));
             session.rotate_id().await;
-            session.id().await
+            session.id().await.into_string()
         }
 
         let first = rotated(0x5eed).await;
@@ -1646,7 +1684,7 @@ mod tests {
     impl SessionStore for SentinelStore {
         async fn load(
             &self,
-            _id: &str,
+            _id: &SessionId,
         ) -> Result<Option<HashMap<String, String>>, SessionStoreError> {
             *self.load_calls.write().await += 1;
             // A recognisable payload proves the wrapper went through this impl.
@@ -1657,13 +1695,13 @@ mod tests {
 
         async fn save(
             &self,
-            _id: &str,
+            _id: &SessionId,
             _data: HashMap<String, String>,
         ) -> Result<(), SessionStoreError> {
             Ok(())
         }
 
-        async fn destroy(&self, _id: &str) -> Result<(), SessionStoreError> {
+        async fn destroy(&self, _id: &SessionId) -> Result<(), SessionStoreError> {
             Ok(())
         }
     }
@@ -1676,7 +1714,7 @@ mod tests {
         let wrapper = ArcSessionStore(arc);
 
         let result = wrapper
-            .load("session-id")
+            .load(&"session-id".into())
             .await
             .expect("wrapped store should succeed");
 
@@ -1695,7 +1733,7 @@ mod tests {
     async fn boxed_session_store_blanket_impl_works_for_any_session_store() {
         let store = SentinelStore::default();
         let boxed: Arc<dyn BoxedSessionStore> = Arc::new(store);
-        let result = boxed.boxed_load("session-id").await.unwrap();
+        let result = boxed.boxed_load(&"session-id".into()).await.unwrap();
         assert!(result.is_some());
     }
 
@@ -1709,7 +1747,7 @@ mod tests {
     impl SessionStore for FailingStore {
         async fn load(
             &self,
-            _id: &str,
+            _id: &SessionId,
         ) -> Result<Option<HashMap<String, String>>, SessionStoreError> {
             if self.fail_on_load {
                 Err(SessionStoreError::backend("load", "boom"))
@@ -1720,7 +1758,7 @@ mod tests {
 
         async fn save(
             &self,
-            _id: &str,
+            _id: &SessionId,
             _data: HashMap<String, String>,
         ) -> Result<(), SessionStoreError> {
             if self.fail_on_save {
@@ -1730,7 +1768,7 @@ mod tests {
             }
         }
 
-        async fn destroy(&self, _id: &str) -> Result<(), SessionStoreError> {
+        async fn destroy(&self, _id: &SessionId) -> Result<(), SessionStoreError> {
             if self.fail_on_destroy {
                 Err(SessionStoreError::backend("destroy", "boom"))
             } else {
@@ -1744,9 +1782,9 @@ mod tests {
         let store = MemoryStore::new();
         let mut data = HashMap::new();
         data.insert("user".into(), "alice".into());
-        store.save("sess1", data).await.unwrap();
+        store.save(&"sess1".into(), data).await.unwrap();
 
-        let loaded = store.load("sess1").await.unwrap();
+        let loaded = store.load(&"sess1".into()).await.unwrap();
         assert!(loaded.is_some());
         assert_eq!(loaded.unwrap().get("user").unwrap(), "alice");
     }
@@ -1754,15 +1792,15 @@ mod tests {
     #[tokio::test]
     async fn memory_store_destroy() {
         let store = MemoryStore::new();
-        store.save("sess1", HashMap::new()).await.unwrap();
-        store.destroy("sess1").await.unwrap();
-        assert!(store.load("sess1").await.unwrap().is_none());
+        store.save(&"sess1".into(), HashMap::new()).await.unwrap();
+        store.destroy(&"sess1".into()).await.unwrap();
+        assert!(store.load(&"sess1".into()).await.unwrap().is_none());
     }
 
     #[tokio::test]
     async fn memory_store_load_missing() {
         let store = MemoryStore::new();
-        assert!(store.load("nonexistent").await.unwrap().is_none());
+        assert!(store.load(&"nonexistent".into()).await.unwrap().is_none());
     }
 
     #[tokio::test]
@@ -2017,7 +2055,10 @@ mod tests {
 
         let store = MemoryStore::new();
         store
-            .save("existing-id", HashMap::from([("k".into(), "v".into())]))
+            .save(
+                &"existing-id".into(),
+                HashMap::from([("k".into(), "v".into())]),
+            )
             .await
             .unwrap();
 
@@ -2045,7 +2086,7 @@ mod tests {
             .unwrap();
         assert!(cookie.contains("Max-Age=0"), "cookie should be expired");
 
-        assert!(store.load("existing-id").await.unwrap().is_none());
+        assert!(store.load(&"existing-id".into()).await.unwrap().is_none());
     }
 
     #[tokio::test]
@@ -2113,7 +2154,7 @@ mod tests {
         let state = test_state();
         let store = MemoryStore::new();
         store
-            .save("existing-id", HashMap::new())
+            .save(&"existing-id".into(), HashMap::new())
             .await
             .expect("seed save");
 
@@ -2159,7 +2200,7 @@ mod tests {
 
         assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
         let saved = store
-            .load("existing-id")
+            .load(&"existing-id".into())
             .await
             .expect("load")
             .expect("session still present");
@@ -2178,7 +2219,7 @@ mod tests {
         let state = test_state();
         let store = MemoryStore::new();
         store
-            .save("existing-id", HashMap::new())
+            .save(&"existing-id".into(), HashMap::new())
             .await
             .expect("seed save");
 
@@ -2208,7 +2249,7 @@ mod tests {
 
         assert_eq!(response.status(), StatusCode::GATEWAY_TIMEOUT);
         let saved = store
-            .load("existing-id")
+            .load(&"existing-id".into())
             .await
             .expect("load")
             .expect("session still present");
@@ -2246,7 +2287,7 @@ mod tests {
                 "/",
                 get(|session: Session| async move {
                     session.insert("user", "alice").await;
-                    session.id().await
+                    session.id().await.into_string()
                 }),
             )
             .layer(SessionLayer::new(store.clone(), SessionConfig::default()));
@@ -2268,7 +2309,11 @@ mod tests {
             .unwrap();
         let id = String::from_utf8(body.to_vec()).unwrap();
         assert!(cookie.starts_with(&format!("autumn.sid={id};")));
-        let saved = store.load(&id).await.unwrap().expect("session saved");
+        let saved = store
+            .load(&SessionId::from(id.as_str()))
+            .await
+            .unwrap()
+            .expect("session saved");
         assert_eq!(saved.get("user").map(String::as_str), Some("alice"));
     }
 
@@ -2282,7 +2327,7 @@ mod tests {
                     let before = session.id().await;
                     session.rotate_id().await;
                     session.insert("user", "alice").await;
-                    format!("{before} {}", session.id().await)
+                    format!("{} {}", before.as_str(), session.id().await.as_str())
                 }),
             )
             .layer(SessionLayer::new(store.clone(), SessionConfig::default()));
@@ -2306,7 +2351,7 @@ mod tests {
         let (before, after) = body.split_once(' ').unwrap();
         assert_ne!(before, after);
         assert!(cookie.starts_with(&format!("autumn.sid={after};")));
-        assert!(store.load(after).await.unwrap().is_some());
+        assert!(store.load(&after.into()).await.unwrap().is_some());
     }
 
     #[tokio::test]
@@ -2491,7 +2536,10 @@ mod tests {
         let session_id = Uuid::new_v4().to_string();
         let mut data = HashMap::new();
         data.insert("user".to_owned(), "alice".to_owned());
-        store.save(&session_id, data).await.unwrap();
+        store
+            .save(&SessionId::from(session_id.as_str()), data)
+            .await
+            .unwrap();
 
         let app = Router::new()
             .route(
@@ -2540,7 +2588,10 @@ mod tests {
         let store = MemoryStore::new();
         let mut data = HashMap::new();
         data.insert("user".to_owned(), "bob".to_owned());
-        store.save(&session_id, data).await.unwrap();
+        store
+            .save(&SessionId::from(session_id.as_str()), data)
+            .await
+            .unwrap();
 
         let app = Router::new()
             .route(
@@ -2578,7 +2629,7 @@ mod tests {
             async move {
                 sink.lock()
                     .unwrap()
-                    .push((rotation.old_id, rotation.new_id));
+                    .push((rotation.old_id.into_string(), rotation.new_id.into_string()));
                 Ok(())
             }
         });
@@ -2588,12 +2639,12 @@ mod tests {
     async fn rotation_app(hooks: SessionRotationHooks, store: MemoryStore) -> (Router, String) {
         async fn seed(session: Session) -> String {
             session.insert("k", "v").await;
-            session.id().await
+            session.id().await.into_string()
         }
         async fn rotate(session: Session) -> String {
             session.rotate_id().await;
             session.rotate_id().await;
-            session.id().await
+            session.id().await.into_string()
         }
         async fn destroy(session: Session) -> &'static str {
             session.rotate_id().await;
@@ -2947,22 +2998,24 @@ mod tests {
         fn minted_session_id_renders_as_uuid_display(bits in proptest::prelude::any::<u128>()) {
             let uuid = Uuid::from_u128(bits);
             let expected = uuid.to_string();
-            let id = SessionId::Minted(uuid);
-            let mut buffer = [0; SessionId::MINTED_LEN];
+            let id = HeldId::Minted(uuid);
+            let mut buffer = [0; HeldId::MINTED_LEN];
             proptest::prop_assert_eq!(id.as_str(&mut buffer), expected.as_str());
             proptest::prop_assert_eq!(&id.to_text(), &expected);
-            proptest::prop_assert_eq!(format!("{id:?}"), format!("{expected:?}"));
+            proptest::prop_assert_eq!(format!("{id:?}"), "SessionId(<redacted>)");
+            proptest::prop_assert_eq!(&id.to_id(), expected.as_str());
             proptest::prop_assert_eq!(&id.into_text(), &expected);
         }
 
         /// An id that arrived as text is handed back unchanged.
         #[test]
         fn text_session_id_is_handed_back_unchanged(text in proptest::prelude::any::<String>()) {
-            let id = SessionId::Text(text.clone());
-            let mut buffer = [0; SessionId::MINTED_LEN];
+            let id = HeldId::Text(text.clone());
+            let mut buffer = [0; HeldId::MINTED_LEN];
             proptest::prop_assert_eq!(id.as_str(&mut buffer), text.as_str());
             proptest::prop_assert_eq!(&id.to_text(), &text);
-            proptest::prop_assert_eq!(format!("{id:?}"), format!("{text:?}"));
+            proptest::prop_assert_eq!(format!("{id:?}"), "SessionId(<redacted>)");
+            proptest::prop_assert_eq!(&id.to_id(), text.as_str());
             proptest::prop_assert_eq!(&id.into_text(), &text);
         }
     }
@@ -2988,7 +3041,7 @@ mod tests {
                 *slot.lock().unwrap() = Some(session.clone());
                 let mut body = String::new();
                 match req.uri().path() {
-                    "/id" => body = session.id().await,
+                    "/id" => body = session.id().await.into_string(),
                     "/insert" => session.insert("k", "v").await,
                     "/destroy" => session.destroy().await,
                     _ => {}
@@ -3023,7 +3076,7 @@ mod tests {
             service.clone().oneshot(request("/", cookie)).await.unwrap();
             let session = seen.lock().unwrap().take().expect("handler ran");
             assert!(
-                matches!(session.inner.read().await.id, SessionId::Minted(_)),
+                matches!(session.inner.read().await.id, HeldId::Minted(_)),
                 "no text is rendered for an id nothing read (cookie: {cookie:?})"
             );
         }
@@ -3032,7 +3085,7 @@ mod tests {
     #[tokio::test]
     async fn a_loaded_session_keeps_the_cookie_id_as_text() {
         let store = MemoryStore::new();
-        store.save("sid-1", HashMap::new()).await.unwrap();
+        store.save(&"sid-1".into(), HashMap::new()).await.unwrap();
         let (keeper, seen) = session_keeper();
         let service = SessionLayer::new(store, SessionConfig::default()).layer(keeper);
 
@@ -3045,7 +3098,7 @@ mod tests {
         let session = seen.lock().unwrap().take().expect("handler ran");
         assert!(matches!(
             &session.inner.read().await.id,
-            SessionId::Text(id) if id == "sid-1"
+            HeldId::Text(id) if id == "sid-1"
         ));
     }
 
@@ -3100,7 +3153,11 @@ mod tests {
             cookie.starts_with(&format!("autumn.sid={expected};")),
             "cookie carries the drawn id: {cookie}"
         );
-        let saved = store.load(&expected).await.unwrap().expect("saved");
+        let saved = store
+            .load(&SessionId::from(expected.as_str()))
+            .await
+            .unwrap()
+            .expect("saved");
         assert_eq!(saved.get("k").map(String::as_str), Some("v"));
         assert_eq!(store.sessions.read().await.len(), 1);
     }
@@ -3114,21 +3171,21 @@ mod tests {
     impl SessionStore for DestroyLog {
         async fn load(
             &self,
-            _id: &str,
+            _id: &SessionId,
         ) -> Result<Option<HashMap<String, String>>, SessionStoreError> {
             Ok(None)
         }
 
         async fn save(
             &self,
-            _id: &str,
+            _id: &SessionId,
             _data: HashMap<String, String>,
         ) -> Result<(), SessionStoreError> {
             Ok(())
         }
 
-        async fn destroy(&self, id: &str) -> Result<(), SessionStoreError> {
-            self.destroyed.lock().unwrap().push(id.to_owned());
+        async fn destroy(&self, id: &SessionId) -> Result<(), SessionStoreError> {
+            self.destroyed.lock().unwrap().push(id.as_str().to_owned());
             Ok(())
         }
     }
@@ -3158,7 +3215,7 @@ mod tests {
             .uuid_v4()
             .to_string();
         let session = Session::for_request(
-            SessionId::Minted(minted),
+            HeldId::Minted(minted),
             HashMap::new(),
             false,
             ScopeSource::Own,
@@ -3168,19 +3225,22 @@ mod tests {
         session.rotate_id().await;
 
         assert_eq!(session.id().await, rotated);
-        assert_eq!(session.previous_id().await, Some(minted.to_string()));
+        assert_eq!(
+            session.previous_id().await,
+            Some(SessionId::from(minted.to_string()))
+        );
         let inner = session.inner.read().await;
-        assert_eq!(inner.old_id, Some(minted.to_string()));
-        assert_eq!(inner.prior_ids, vec![minted.to_string()]);
+        assert_eq!(inner.old_id, Some(SessionId::from(minted.to_string())));
+        assert_eq!(inner.prior_ids, vec![SessionId::from(minted.to_string())]);
         drop(inner);
     }
 
-    /// The session's debug text is what it was when the id was a `String`
-    /// and the session carried no idempotency scope.
+    /// The session's debug text redacts every id, since an id is a bearer
+    /// secret, and leaves the idempotency scope out.
     #[tokio::test]
-    async fn session_debug_text_shows_the_id_text_and_no_scope_source() {
+    async fn session_debug_text_redacts_the_id_and_shows_no_scope_source() {
         let session = Session::for_request(
-            SessionId::Minted(Uuid::from_u128(1)),
+            HeldId::Minted(Uuid::from_u128(1)),
             HashMap::new(),
             false,
             ScopeSource::StaleCookie("gone".to_owned()),
@@ -3189,13 +3249,33 @@ mod tests {
         let inner = session.inner.read().await;
         assert_eq!(
             format!("{:?}", *inner),
-            "SessionInner { id: \"00000000-0000-0000-0000-000000000001\", old_id: None, \
+            "SessionInner { id: SessionId(<redacted>), old_id: None, \
              prior_ids: [], data: {}, cookie_backed: false, dirty: false, destroyed: false }"
         );
         drop(inner);
     }
 
     // ── Idempotency scope carried by the session ──
+
+    /// A rotated session keeps its earlier ids, and neither the session nor a
+    /// rotation event prints any of them.
+    #[tokio::test]
+    async fn debug_text_never_shows_a_session_id_after_rotation() {
+        let session = Session::new_for_test("secret-before".to_owned(), HashMap::new());
+        session.rotate_id().await;
+        let current = session.id().await;
+        let text = format!("{session:?}");
+        assert!(!text.contains("secret-before"), "{text}");
+        assert!(!text.contains(current.as_str()), "{text}");
+
+        let rotation = SessionRotation {
+            old_id: "secret-old".into(),
+            new_id: "secret-new".into(),
+            earlier_ids: vec!["secret-old".into()],
+        };
+        let text = format!("{rotation:?}");
+        assert!(!text.contains("secret-"), "{text}");
+    }
 
     /// Answers with what the idempotency layer reads for the request: the
     /// session id of the scope, the stale cookie id, and how many extensions
@@ -3221,7 +3301,7 @@ mod tests {
     async fn store_with(ids: &[&str]) -> MemoryStore {
         let store = MemoryStore::new();
         for id in ids {
-            store.save(id, HashMap::new()).await.unwrap();
+            store.save(&(*id).into(), HashMap::new()).await.unwrap();
         }
         store
     }
@@ -3283,7 +3363,7 @@ mod tests {
         cookie_backed.rotate_id().await;
         assert_eq!(
             cookie_backed.idempotency_session_id().await,
-            Some(cookie_backed.id().await),
+            Some(cookie_backed.id().await.into_string()),
             "no cookie lookup fixed the scope, so it is the current id"
         );
         assert_eq!(cookie_backed.idempotency_stale_cookie_id().await, None);

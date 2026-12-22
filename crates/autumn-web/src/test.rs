@@ -3662,7 +3662,7 @@ impl TestClient {
             )
         });
 
-        let session_id = uuid::Uuid::new_v4().to_string();
+        let session_id = crate::session::SessionId::new(uuid::Uuid::new_v4().to_string());
         let mut data = std::collections::HashMap::new();
         data.insert(self.auth_session_key.clone(), user_id.to_string());
         store
@@ -3673,8 +3673,11 @@ impl TestClient {
         // Match the router's cookie encoding: sign the id when signing keys
         // are active, otherwise store the raw id.
         let cookie_value = self.session_signing_keys.as_ref().map_or_else(
-            || session_id.clone(),
-            |keys| format!("{session_id}.{}", keys.sign(session_id.as_bytes())),
+            || session_id.as_str().to_owned(),
+            |keys| {
+                let id = session_id.as_str();
+                format!("{id}.{}", keys.sign(id.as_bytes()))
+            },
         );
         self.cookie_jar
             .lock()

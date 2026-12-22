@@ -367,7 +367,7 @@ async fn ctf_09_session_fixation_is_blocked() {
     let attacker_id = "ctf-fixation-attacker-id";
     let mut seeded = std::collections::HashMap::new();
     seeded.insert("pre_existing".to_owned(), "attacker".to_owned());
-    store.save(attacker_id, seeded).await.unwrap();
+    store.save(&attacker_id.into(), seeded).await.unwrap();
 
     let response = app
         .oneshot(
@@ -395,7 +395,7 @@ async fn ctf_09_session_fixation_is_blocked() {
         "🚩 regression: Set-Cookie still carries the attacker's session id"
     );
     assert!(
-        store.load(attacker_id).await.unwrap().is_none(),
+        store.load(&attacker_id.into()).await.unwrap().is_none(),
         "🚩 regression: old session id not destroyed on rotate_id"
     );
 }

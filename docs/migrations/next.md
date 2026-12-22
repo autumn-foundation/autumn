@@ -346,6 +346,48 @@ not a `?filter[..]` or `?sort=` key of the generated `list()`.
 **Automation:** `manual` — the compiler names each site. The fix is a type
 change on a field, or a `PasswordDigest::new` wrap at a call site.
 
+### Sessions: the session id is a `SessionId`
+
+**Why:** stage 3 of [ADR 0061](../adr/0061-typed-ids-beyond-tenant.md).
+A session id is a bearer secret. As a `String` it printed in full from any
+`{:?}`, including `Session`'s own debug text and a rotation event.
+`SessionId`'s `Debug` prints `SessionId(<redacted>)`, and it has no
+`Display` or `Serialize`.
+
+**You are affected if you implement `SessionStore`**, call `Session::id`, or
+read a `SessionRotation`. The cookie and the stored keys do not change.
+`RedisStore` error text names the key prefix only.
+
+| Item | Before | After |
+| --- | --- | --- |
+| `SessionStore::{load, save, destroy}` | `id: &str` | `id: &SessionId` |
+| `Session::id()` | `String` | `SessionId` |
+| `SessionRotation::{old_id, new_id}` | `String` | `SessionId` |
+| `SessionRotation::earlier_ids` | `Vec<String>` | `Vec<SessionId>` |
+| `edge_support::SessionId` | its own opaque type | re-export of `session::SessionId` |
+
+**Before (`{X.Y}`):**
+
+```rust,ignore
+async fn load(&self, id: &str) -> Result<Option<HashMap<String, String>>, SessionStoreError> {
+    self.get(id).await
+}
+```
+
+**After (`{(X+1).0}`):**
+
+```rust,ignore
+use autumn_web::session::SessionId;
+
+async fn load(&self, id: &SessionId) -> Result<Option<HashMap<String, String>>, SessionStoreError> {
+    self.get(id.as_str()).await
+}
+```
+
+**Automation:** `manual`. The compiler names each site. Call `.as_str()`
+where text is needed, and `.into_string()` for an owned `String`. A test
+that seeds `MemoryStore` passes `&"sid".into()`.
+
 ### Models: `#[model]` adds a column const for each field
 
 **Why:** `Post::votes` is the Diesel column, so a typed query names it with
@@ -565,6 +607,7 @@ single most valuable section of the guide — keep it factual and short.
 | ``error[E0308]: mismatched types`` (expected `&PasswordDigest`, found `&str`) | `verify_password` call | wrap with `PasswordDigest::new(..)` |
 | ``field `password_digest` holds a secret `PasswordDigest` `` | `#[model]` field | add `#[private]` to the field |
 | ``no method named `as_deref` found for enum `Option<UserId>` `` | `ctx.user_id.as_deref()` | `ctx.user_id.as_ref().map(UserId::as_str)` |
+| ``expected `&SessionId`, found `&str` `` | a `SessionStore` method or `MemoryStore::save` call | `&id.into()`, or take `&SessionId` in your impl |
 | ``expected `&JobId`, found `&String` `` | `JobAdminBackend::retry`, `discard` or `cancel` | pass the record's `id`, or `&JobId::new(id)` |
 | ``method `customer_by_id` has an incompatible type for trait`` | a custom `BillingStore` | take `&CustomerId` (and the other typed ids), see [Breaking changes › Billing] |
 

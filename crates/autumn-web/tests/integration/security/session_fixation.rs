@@ -31,7 +31,10 @@ async fn test_session_fixation() {
     // in the server so it's considered valid.
     let mut initial_data = std::collections::HashMap::new();
     initial_data.insert("some_data".to_string(), "attacker_set".to_string());
-    store.save(attacker_session_id, initial_data).await.unwrap();
+    store
+        .save(&attacker_session_id.into(), initial_data)
+        .await
+        .unwrap();
 
     let response = app
         .oneshot(
@@ -69,13 +72,17 @@ async fn test_session_fixation() {
 
     // The attacker's ID should have been destroyed in the store
     assert!(
-        store.load(attacker_session_id).await.unwrap().is_none(),
+        store
+            .load(&attacker_session_id.into())
+            .await
+            .unwrap()
+            .is_none(),
         "Old session ID was not destroyed"
     );
 
     // The new ID should have the new data
     let new_data = store
-        .load(new_id)
+        .load(&new_id.into())
         .await
         .unwrap()
         .expect("New session ID should be in store");
@@ -105,7 +112,7 @@ async fn test_rotate_id() {
     let session_id = "initial-id-123";
     let mut initial_data = std::collections::HashMap::new();
     initial_data.insert("pre_existing".to_string(), "data".to_string());
-    store.save(session_id, initial_data).await.unwrap();
+    store.save(&session_id.into(), initial_data).await.unwrap();
 
     let response = app
         .oneshot(
@@ -144,13 +151,13 @@ async fn test_rotate_id() {
 
     // The old ID should be deleted from the store
     assert!(
-        store.load(session_id).await.unwrap().is_none(),
+        store.load(&session_id.into()).await.unwrap().is_none(),
         "Old session ID was not destroyed"
     );
 
     // The new ID should have both the old data and the new data
     let new_data = store
-        .load(new_id)
+        .load(&new_id.into())
         .await
         .unwrap()
         .expect("New session ID should be in store");
