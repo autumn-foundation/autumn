@@ -16,11 +16,9 @@
 //! Forwarded headers (`Forwarded`, `X-Forwarded-*`, `X-Real-IP`) are removed:
 //! an iroh peer is never a trusted proxy.
 //!
-//! The endpoint accepts 0-RTT data, and iroh 1.5 has no switch to refuse it
-//! (see [`IrohNode::register`](crate::iroh::IrohNode::register)). rustls
-//! makes each session ticket single-use, so a captured early request can run
-//! at most once more. A route that must not run twice uses an idempotency
-//! key.
+//! The endpoint accepts 0-RTT data, and iroh has no switch to refuse it. A
+//! request runs only after the handshake ends, so a replayed early request
+//! never runs (see [`IrohNode::register`](crate::iroh::IrohNode::register)).
 
 use std::convert::Infallible;
 use std::net::{Ipv6Addr, SocketAddr};
