@@ -52,6 +52,7 @@ fn a_value_boot_refuses_fails() {
     assert_eq!(status, "fail", "{detail}");
     assert!(detail.contains("server.tls.key_exchange"), "{detail}");
     assert!(detail.contains("classical"), "{detail}");
+    assert!(!detail.contains('\n'), "{detail}");
 }
 
 #[test]

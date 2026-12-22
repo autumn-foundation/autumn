@@ -51,7 +51,8 @@ impl From<&ConfigError> for LoadError {
         };
         Self {
             kind,
-            message: error.to_string().trim_end().to_owned(),
+            // The key path is on a line of its own; a doctor row is one line.
+            message: error.to_string().trim_end().replace("\nin `", " in `"),
         }
     }
 }
