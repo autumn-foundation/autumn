@@ -1,9 +1,9 @@
 //! Lower an evaluated Constela document to an autumn-view tree.
 //!
 //! **Experimental.** ADR 0060, phase 2 (`docs/adr/0060-autumn-view-semantic-ui.md`,
-//! amendments 1 and 2). The API will change. Behind the `constela` feature.
+//! amendments 1 to 3). The API will change. Behind the `constela` feature.
 //!
-//! A model writes a Constela document. `autumn_web::constela` parses,
+//! A model writes a Constela document. `autumn_constela` parses,
 //! validates and evaluates it into an [`EvaluatedUi`]. This module turns that
 //! tree into a [`View`], so model-written UI reaches every autumn-view
 //! renderer: HTML, the headless test screen, and the JSON a native client
@@ -37,7 +37,7 @@
 //! ```
 //! use autumn_view::{Action, ActionError, ActionRef, View};
 //! use autumn_view::constela::{Allowlist, Lowering, Offer};
-//! use autumn_web::constela::{Document, Limits, RenderContext};
+//! use autumn_constela::{Document, Limits, RenderContext};
 //!
 //! #[derive(Debug, PartialEq)]
 //! enum Counter { Bump }
@@ -128,7 +128,7 @@ pub use payload::MAX_PAYLOAD_BYTES;
 pub use walk::{MAX_VIEW_BYTES, MAX_VIEW_DEPTH, MAX_VIEW_NODES};
 
 use crate::{Action, View};
-use autumn_web::constela::{Document, EvaluatedUi};
+use autumn_constela::{Document, EvaluatedUi};
 
 /// Lower an evaluated document to a [`View`].
 ///
@@ -145,7 +145,7 @@ pub fn lower<A: Action>(ui: &EvaluatedUi, lowering: &Lowering<'_, A>) -> Result<
 
 /// Check a parsed document against a lowering, statically, and report every
 /// fault found at JSON paths into the document (up to
-/// `autumn_web::constela::MAX_DIAGNOSTICS`, then one `view.limit`
+/// `autumn_constela::MAX_DIAGNOSTICS`, then one `view.limit`
 /// diagnostic).
 ///
 /// Call it once per generated document, to send the model every fault in one

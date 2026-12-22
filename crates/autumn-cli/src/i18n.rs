@@ -68,10 +68,6 @@
 //! [`Bundle::miss_count`]: autumn_web::i18n::Bundle::miss_count
 //! [`I18nConfig::resolved_fallback_chain`]: autumn_web::i18n::I18nConfig::resolved_fallback_chain
 
-// This module still calls `process::exit`. Return errors to `main` instead,
-// then remove this line.
-#![allow(clippy::exit)]
-
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::str::FromStr as _;
@@ -977,9 +973,8 @@ fn load_i18n_config_base_only(root: &Path) -> I18nConfig {
 
 /// Run `autumn i18n check` against the current working directory and exit with
 /// the appropriate CI status code.
-pub fn run(opts: I18nCheckOptions) -> ! {
-    let code = run_in(Path::new("."), &OsEnv, opts);
-    std::process::exit(code);
+pub fn run(opts: I18nCheckOptions) -> Result<(), crate::exit::Exit> {
+    crate::exit::Exit::check(run_in(Path::new("."), &OsEnv, opts))
 }
 
 /// Testable core: run the check against `root`, print a report, and return the

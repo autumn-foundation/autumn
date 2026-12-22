@@ -23,9 +23,11 @@ name: Feature Combination Compile Gate
 # also verified in Phase B.
 #
 # When does this run?
-#   - Every PR to trunk / trunk-dev that touches the autumn-web feature surface,
-#     the gate script, or this workflow.  Path-scoped so it does not tax PRs that
-#     only change docs or unrelated crates.
+#   - Every PR to trunk / trunk-dev that touches the autumn-web feature surface
+#     (including autumn-constela and autumn-rich-text, which its `constela` and
+#     `markdown` features compile), the gate script, or this workflow.
+#     Path-scoped so it does not tax PRs that only change docs or unrelated
+#     crates.
 #   - Every push to trunk / trunk-dev (keeps the main branch permanently green).
 #   - workflow_dispatch for manual spot-checks.
 
@@ -35,6 +37,8 @@ on:
     paths:
       - "crates/autumn-web/Cargo.toml"
       - "crates/autumn-web/src/**"
+      - "crates/autumn-constela/**"
+      - "crates/autumn-rich-text/**"
       - "Cargo.toml"
       - "scripts/check-feature-combinations.sh"
       - ".github/workflows/feature-combinations.yml"
@@ -43,6 +47,8 @@ on:
     paths:
       - "crates/autumn-web/Cargo.toml"
       - "crates/autumn-web/src/**"
+      - "crates/autumn-constela/**"
+      - "crates/autumn-rich-text/**"
       - "Cargo.toml"
       - "scripts/check-feature-combinations.sh"
       - ".github/workflows/feature-combinations.yml"

@@ -66,6 +66,7 @@ mod alert_sources;
 mod alerts_mail;
 mod client_auth;
 mod config_checks;
+mod config_values;
 mod custom_domains;
 mod db_checks;
 mod edge;
@@ -100,6 +101,7 @@ mod toml_sources;
 mod topology;
 mod types;
 
+pub use self::config_values::run_config_load;
 pub use self::edge::resolve_edge_capsule_bin;
 pub use self::local_checks::{
     AutumnWebDependency, autumn_web_declarations_at, validate_toml_content,

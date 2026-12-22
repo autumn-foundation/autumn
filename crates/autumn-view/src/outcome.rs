@@ -3,8 +3,8 @@
 //! An action never patches a page or a widget. It names the regions whose
 //! content changed and gives their new trees, and it reports what it wants
 //! the client to do next as [`Effect`]s, which the client performs. This is
-//! the contract `autumn_web::constela` uses for generated UI: the server
-//! decides, the client acts, and nothing in between guesses.
+//! the contract Constela uses for generated UI: the server decides, the
+//! client acts, and nothing in between guesses.
 
 use crate::key::Key;
 use crate::view::{View, ViewError, is_navigable};

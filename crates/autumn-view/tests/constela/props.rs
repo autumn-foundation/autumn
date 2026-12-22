@@ -6,12 +6,12 @@
 //! nesting. Whatever comes back, an `Ok` keeps every guarantee in the
 //! `autumn_view::constela` module docs.
 
+use autumn_constela::{EvaluatedUi, RenderContext};
 use autumn_view::constela::{LowerError, Lowering};
 #[cfg(feature = "html")]
 use autumn_view::html::{HtmlOptions, render};
 use autumn_view::wire::{Limits as WireLimits, decode_view, encode};
 use autumn_view::{Action, View};
-use autumn_web::constela::{EvaluatedUi, RenderContext};
 use proptest::prelude::*;
 use serde_json::{Value, json};
 
@@ -219,7 +219,7 @@ fn lower(ui: &EvaluatedUi) -> Result<View, LowerError> {
 /// element marked with the app host `summary`, which takes its bindings as
 /// host actions.
 fn bindings(ui: &EvaluatedUi) -> (usize, usize) {
-    use autumn_web::constela::tree::Node;
+    use autumn_constela::tree::Node;
     let (mut all, mut on_hosts) = (0, 0);
     let mut pending: Vec<&Node> = ui.body().iter().collect();
     while let Some(node) = pending.pop() {
@@ -379,9 +379,9 @@ fn the_deepest_lowered_tree_fits_the_wire_depth_bound() {
         "actions": [{ "name": "toggle", "steps": [] }],
         "view": view,
     });
-    let document = autumn_web::constela::Document::parse(
+    let document = autumn_constela::Document::parse(
         &source.to_string(),
-        &autumn_web::constela::Limits {
+        &autumn_constela::Limits {
             max_depth: 256,
             ..Default::default()
         },

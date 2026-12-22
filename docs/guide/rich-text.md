@@ -37,6 +37,12 @@ controls**:
 Either control alone blocks the canonical payloads. Both are applied so that a
 bypass of one is not a bypass of the feature.
 
+The sanitizer is its own published crate, `autumn-rich-text`. autumn-web's
+`markdown` feature re-exports its items at `autumn_web::markdown` and adds
+`render_user_content`, which wraps the HTML in `maud::Markup`. A crate without
+the web stack, such as a native client or a background tool, depends on
+`autumn-rich-text` directly and gets the same sanitizer.
+
 ### Size limits
 
 - Block nesting deeper than 100 levels is flattened.

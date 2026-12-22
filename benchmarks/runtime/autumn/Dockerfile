@@ -12,11 +12,15 @@ RUN apt-get update \
 COPY Cargo.toml Cargo.lock /workspace/
 COPY crates/autumn-web /workspace/crates/autumn-web
 COPY crates/autumn-edge /workspace/crates/autumn-edge
+COPY crates/autumn-constela /workspace/crates/autumn-constela
+COPY crates/autumn-devtools-core /workspace/crates/autumn-devtools-core
 COPY crates/autumn-macros /workspace/crates/autumn-macros
 COPY crates/autumn-macros-model /workspace/crates/autumn-macros-model
 COPY crates/autumn-macros-repository /workspace/crates/autumn-macros-repository
 COPY crates/autumn-macros-support /workspace/crates/autumn-macros-support
+COPY crates/autumn-rich-text /workspace/crates/autumn-rich-text
 COPY crates/autumn-schema-core /workspace/crates/autumn-schema-core
+COPY crates/autumn-ui /workspace/crates/autumn-ui
 
 COPY benchmarks/runtime/autumn /workspace/benchmarks/runtime/autumn/
 

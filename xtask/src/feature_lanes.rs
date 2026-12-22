@@ -78,6 +78,11 @@ pub const fn ran_exactly(line: &'static str, label: &'static str, count: u64) ->
     }
 }
 
+/// The autumn-web test that shows `markdown` forwards to autumn-constela's
+/// `markdown` node kind.
+const CONSTELA_MARKDOWN_CASE: &str =
+    "constela::the_markdown_feature_turns_on_the_markdown_node ... ok";
+
 /// Each lane and its runs, in order.
 pub const LANES: &[(&str, &[Run])] = &[
     (
@@ -104,20 +109,36 @@ pub const LANES: &[(&str, &[Run])] = &[
             exit("cargo test -p autumn-web --features markdown --test integration_tests rich_text"),
             exit("cargo test -p autumn-web --features markdown --lib markdown::"),
             exit("cargo test -p autumn-web --features markdown --doc markdown::"),
+            // The user-content sanitizer autumn-web re-exports: its unit
+            // tests and doctests.
+            ran("cargo test -p autumn-rich-text", "autumn-rich-text tests"),
         ],
     ),
     (
         "constela",
         &[
-            exit("cargo test -p autumn-web --features constela --lib constela::"),
-            exit("cargo test -p autumn-web --features constela --doc constela"),
-            exit("cargo test -p autumn-web --features constela --test integration_tests constela"),
+            // The engine, outside the workspace's feature unification:
+            // `markdown` is off, so the `constela.feature_required` path runs.
+            // Unit tests, the corpus, the memory gate (its own binary, with a
+            // counting global allocator, #2626), the boundary and doctests.
+            ran("cargo test -p autumn-constela", "autumn-constela tests"),
             // `markdown` makes the `markdown` node kind reachable.
-            exit(
-                r#"cargo test -p autumn-web --features "constela,markdown" --test integration_tests constela"#,
+            ran(
+                "cargo test -p autumn-constela --features markdown",
+                "autumn-constela tests with markdown",
             ),
-            // Its own binary, with a counting global allocator (#2626).
-            exit("cargo test -p autumn-web --features constela --test constela_memory"),
+            // autumn-web's side: the re-export, the 422, and `markdown`
+            // forwarding to the engine. These few tests are autumn-web's only
+            // Constela coverage, so a filter that matched nothing fails.
+            ran(
+                "cargo test -p autumn-web --features constela --test integration_tests constela",
+                "autumn-web constela re-export and 422",
+            ),
+            ran_with(
+                r#"cargo test -p autumn-web --features "constela,markdown" --test integration_tests constela"#,
+                "autumn-web constela with markdown",
+                CONSTELA_MARKDOWN_CASE,
+            ),
         ],
     ),
     (
@@ -611,6 +632,23 @@ mod tests {
         assert!(three.contains("expected 4"), "{three}");
         assert!(verdict(check, "pg", "test result: ok. 40 passed\n").is_some());
         assert!(verdict(check, "pg", "").is_some());
+    }
+
+    /// autumn-web's few Constela tests are its only proof of the re-export
+    /// and the `422`, so a run that matched nothing must fail the lane, and
+    /// the `markdown` run must show the forwarding test compiled in.
+    #[test]
+    fn every_constela_run_must_show_its_tests_ran() {
+        let runs = lane("constela").expect("the constela lane");
+        for run in runs {
+            assert_ne!(run.check, Check::Exit, "{}", run.line);
+        }
+        assert!(
+            runs.iter()
+                .any(|run| run.line.contains(r#""constela,markdown""#)
+                    && run.check == Check::PassedWith(CONSTELA_MARKDOWN_CASE)),
+            "the `constela,markdown` run must name {CONSTELA_MARKDOWN_CASE}"
+        );
     }
 
     #[test]

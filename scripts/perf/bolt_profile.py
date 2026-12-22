@@ -87,9 +87,11 @@ def bench_env(w: dict) -> dict[str, str]:
     return env
 
 
-def valgrind(tool: str, outfile: Path, exe: Path, args: list[str], env: dict) -> str:
+def valgrind(tool: str, outfile: Path, exe: Path, args: list[str], env: dict, follow_exec: bool = False) -> str:
     flag = "--callgrind-out-file" if tool == "callgrind" else "--dhat-out-file"
     extra = ["--branch-sim=no", "--cache-sim=no"] if tool == "callgrind" else []
+    if follow_exec:
+        extra.append("--trace-children=yes")
     cmd = ["valgrind", f"--tool={tool}", *extra, f"{flag}={outfile}", str(exe), *args]
     run(cmd, cwd=exe.parent, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     return " ".join([shlex.join(["valgrind", f"--tool={tool}", *extra, f"{flag}={outfile.name}"]), '"$BIN"', shlex.join(args)]).strip()
@@ -165,18 +167,19 @@ def profile(w: dict, raw_root: Path) -> None:
     raw.mkdir(parents=True, exist_ok=True)
     env = bench_env(w)
     mode = w["mode"]
+    follow = w.get("follow_exec", False)
     if mode == "marginal":
         cn, dn = w["callgrind_n"], w["dhat_n"]
-        valgrind("callgrind", raw / "callgrind-base.out", exe, bench_args(w, 0), env)
-        cg = valgrind("callgrind", raw / "callgrind-run.out", exe, bench_args(w, cn), env)
-        valgrind("dhat", raw / "dhat-base.json", exe, bench_args(w, 0), env)
-        dh = valgrind("dhat", raw / "dhat-run.json", exe, bench_args(w, dn), env)
+        valgrind("callgrind", raw / "callgrind-base.out", exe, bench_args(w, 0), env, follow)
+        cg = valgrind("callgrind", raw / "callgrind-run.out", exe, bench_args(w, cn), env, follow)
+        valgrind("dhat", raw / "dhat-base.json", exe, bench_args(w, 0), env, follow)
+        dh = valgrind("dhat", raw / "dhat-run.json", exe, bench_args(w, dn), env, follow)
         cg = cg + "  # and again with {n}=0, subtracted"
         dh = dh + "  # and again with {n}=0, subtracted"
     else:
         cn = dn = 0
-        cg = valgrind("callgrind", raw / "callgrind-run.out", exe, bench_args(w, None), env)
-        dh = valgrind("dhat", raw / "dhat-run.json", exe, bench_args(w, None), env)
+        cg = valgrind("callgrind", raw / "callgrind-run.out", exe, bench_args(w, None), env, follow)
+        dh = valgrind("dhat", raw / "dhat-run.json", exe, bench_args(w, None), env, follow)
     commit = subprocess.run(["git", "rev-parse", "--short=12", "HEAD"], cwd=ROOT, capture_output=True, text=True).stdout.strip()
     run(
         [

@@ -14,6 +14,8 @@ use crate::AutumnResult;
 use crate::time::Timestamp;
 
 #[cfg(feature = "redis")]
+use super::JobId;
+#[cfg(feature = "redis")]
 use super::admin::JobAdminBackend;
 #[cfg(feature = "redis")]
 use super::admin::JobAdminFuture;
@@ -389,18 +391,18 @@ impl JobAdminBackend for RedisJobAdminBackend {
         Box::pin(async move { self.snapshot_redis(&query).await })
     }
 
-    fn retry(&self, id: &str) -> JobAdminFuture<'_, ()> {
-        let id = id.to_owned();
+    fn retry(&self, id: &JobId) -> JobAdminFuture<'_, ()> {
+        let id = id.as_str().to_owned();
         Box::pin(async move { self.retry_failed_redis(&id).await })
     }
 
-    fn discard(&self, id: &str) -> JobAdminFuture<'_, ()> {
-        let id = id.to_owned();
+    fn discard(&self, id: &JobId) -> JobAdminFuture<'_, ()> {
+        let id = id.as_str().to_owned();
         Box::pin(async move { self.discard_failed_redis(&id).await })
     }
 
-    fn cancel(&self, id: &str) -> JobAdminFuture<'_, ()> {
-        let id = id.to_owned();
+    fn cancel(&self, id: &JobId) -> JobAdminFuture<'_, ()> {
+        let id = id.as_str().to_owned();
         Box::pin(async move { self.cancel_enqueued_redis(&id).await })
     }
 }
@@ -463,7 +465,7 @@ pub(super) fn redis_record_to_admin_record(
 ) -> JobAdminRecord {
     let (principal_id, correlation_id) = job_payload_identity(&record.payload);
     JobAdminRecord {
-        id: record.id.clone(),
+        id: JobId::new(record.id.clone()),
         name: record.name.clone(),
         queue: normalize_queue_name(&record.queue),
         status,

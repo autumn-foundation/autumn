@@ -38,10 +38,8 @@ use autumn_sketch::drift::{self, Drift};
 use autumn_sketch::quantiles::DdSketch;
 
 use super::errors::{self, ErrorTest};
-use super::{
-    VerdictError, VerdictOptions, fmt_ms, is_pretty_continuation, latency_ms, status_code,
-    strip_ansi,
-};
+use super::{VerdictError, VerdictOptions, fmt_ms};
+use crate::log_line::LogLine;
 
 /// The key of a latency line that names no route (a bare number, or a log
 /// line without a `route` field).
@@ -130,27 +128,29 @@ pub fn read_route_samples(
     };
     for line in reader.lines() {
         let line = line?;
-        let trimmed = line.trim();
-        if trimmed.is_empty() || trimmed.starts_with('#') || is_pretty_continuation(trimmed) {
+        let Some(line) = LogLine::parse(&line).filter(|line| !line.is_comment()) else {
             continue;
-        }
-        let Some(ms) = latency_ms(trimmed).filter(|ms| ms.is_finite() && *ms >= 0.0) else {
+        };
+        let Some(ms) = line.request_ms() else {
             samples.unreadable = samples.unreadable.saturating_add(1);
             continue;
         };
-        let key = route_key(trimmed).unwrap_or_else(|| UNLABELED.to_owned());
-        let named = samples
-            .routes
-            .keys()
-            .filter(|k| k.as_str() != UNLABELED && k.as_str() != OTHER)
-            .count();
+        let key = route_key(&line).unwrap_or_else(|| UNLABELED.to_owned());
+        let has_room = || {
+            let named = samples
+                .routes
+                .keys()
+                .filter(|k| k.as_str() != UNLABELED && k.as_str() != OTHER)
+                .count();
+            named < max_routes
+        };
         let kept = key == UNLABELED
             || samples.routes.contains_key(&key)
-            || shared.map_or(named < max_routes, |shared| {
-                shared.routes.contains_key(&key) || (!shared_overflowed && named < max_routes)
+            || shared.map_or_else(has_room, |shared| {
+                shared.routes.contains_key(&key) || (!shared_overflowed && has_room())
             });
         let key = if kept { key } else { OTHER.to_owned() };
-        let status = status_code(trimmed);
+        let status = line.status();
         if let Some(status) = status {
             samples
                 .statuses
@@ -178,55 +178,12 @@ pub fn read_route_samples(
 }
 
 /// `METHOD route` (or `route` alone) for one log line, if it names a route.
-fn route_key(line: &str) -> Option<String> {
-    let (method, route) = if line.starts_with('{') {
-        let value: serde_json::Value = serde_json::from_str(line).ok()?;
-        let field = |name: &str| {
-            value
-                .get(name)
-                .or_else(|| value.get("fields")?.get(name))
-                .and_then(serde_json::Value::as_str)
-                .map(str::to_owned)
-        };
-        (field("method"), field("route")?)
-    } else {
-        let plain = if line.contains('\u{1b}') {
-            std::borrow::Cow::Owned(strip_ansi(line))
-        } else {
-            std::borrow::Cow::Borrowed(line)
-        };
-        (
-            text_field(&plain, "method").map(str::to_owned),
-            text_field(&plain, "route")?.to_owned(),
-        )
-    };
-    Some(match method {
-        Some(method) => format!("{method} {route}"),
-        None => route,
-    })
-}
-
-/// The value after a `key=` or `key: ` that starts a word, without quotes.
-pub fn text_field<'a>(line: &'a str, key: &str) -> Option<&'a str> {
-    let mut from = 0;
-    while let Some(at) = line.get(from..)?.find(key) {
-        let start = from + at;
-        let starts_word = line[..start]
-            .chars()
-            .next_back()
-            .is_none_or(|c| !(c.is_alphanumeric() || c == '_' || c == '.'));
-        let after = &line[start + key.len()..];
-        let rest = after.strip_prefix('=').or_else(|| after.strip_prefix(": "));
-        if starts_word && let Some(rest) = rest {
-            let end = rest
-                .find(|c: char| c.is_whitespace() || c == ',')
-                .unwrap_or(rest.len());
-            let value = rest[..end].trim_matches('"');
-            return (!value.is_empty()).then_some(value);
-        }
-        from = start + key.len();
-    }
-    None
+fn route_key(line: &LogLine<'_>) -> Option<String> {
+    let route = line.field("route")?;
+    Some(
+        line.field("method")
+            .map_or_else(|| route.to_owned(), |method| format!("{method} {route}")),
+    )
 }
 
 /// What the test said about one key.
@@ -782,6 +739,10 @@ fn failure_reasons(row: &RouteVerdict) -> Vec<String> {
 mod tests {
     use super::*;
 
+    fn key_of(line: &str) -> Option<String> {
+        route_key(&LogLine::parse(line)?)
+    }
+
     fn read(text: &str, max_routes: usize) -> RouteSamples {
         read_route_samples(text.as_bytes(), 0.01, max_routes, None).unwrap()
     }
@@ -848,10 +809,10 @@ not a latency
     #[test]
     fn a_key_inside_another_word_is_not_the_route() {
         assert_eq!(
-            route_key("upstream_route=/x route=/y duration_ms=1"),
+            key_of("upstream_route=/x route=/y duration_ms=1"),
             Some("/y".to_owned())
         );
-        assert_eq!(route_key("route= duration_ms=1"), None);
+        assert_eq!(key_of("route= duration_ms=1"), None);
     }
 
     #[test]

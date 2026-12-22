@@ -1,0 +1,36 @@
+shape=tenant N=1000
+ lists |  ids  | single_rows | batched_rows | identical 
+-------+-------+-------------+--------------+-----------
+  2003 | 11509 |         393 |          393 |      2003
+(1 row)
+
+shape=tenant N=10000
+ lists |  ids  | single_rows | batched_rows | identical 
+-------+-------+-------------+--------------+-----------
+  2003 | 11401 |         368 |          368 |      2003
+(1 row)
+
+shape=tenant N=50000
+ lists |  ids  | single_rows | batched_rows | identical 
+-------+-------+-------------+--------------+-----------
+  2003 | 11218 |         279 |          279 |      2003
+(1 row)
+
+shape=platform N=1000
+ lists |  ids  | single_rows | batched_rows | identical 
+-------+-------+-------------+--------------+-----------
+    53 | 19908 |        4929 |         4929 |        53
+(1 row)
+
+shape=platform N=10000
+ lists |  ids  | single_rows | batched_rows | identical 
+-------+-------+-------------+--------------+-----------
+    23 | 53219 |       21592 |        21592 |        23
+(1 row)
+
+shape=platform N=50000
+ lists |  ids   | single_rows | batched_rows | identical 
+-------+--------+-------------+--------------+-----------
+    13 | 130524 |       60249 |        60249 |        13
+(1 row)
+

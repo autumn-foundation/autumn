@@ -26,7 +26,7 @@ use std::path::Path;
 
 use autumn_web::slo::{LATENCY_BUCKETS_MS, PPM, Sli, Slo, format_decimal};
 
-use crate::canary_verdict::{is_pretty_continuation, latency_ms, routes::text_field, strip_ansi};
+use crate::log_line::LogLine;
 
 /// The exit code for a log on which at least one SLO missed its objective.
 pub const EXIT_MISSED: i32 = 2;
@@ -167,11 +167,10 @@ pub fn grade(slos: &[Slo], reader: impl BufRead) -> std::io::Result<Report> {
     let mut skipped = 0u64;
     for line in reader.lines() {
         let line = line?;
-        let trimmed = line.trim();
-        if trimmed.is_empty() || trimmed.starts_with('#') || is_pretty_continuation(trimmed) {
+        let Some(line) = LogLine::parse(&line).filter(|line| !line.is_comment()) else {
             continue;
-        }
-        let Some(request) = parse_request(trimmed) else {
+        };
+        let Some(request) = request(&line) else {
             skipped = skipped.saturating_add(1);
             continue;
         };
@@ -238,31 +237,11 @@ fn over(request: &Request, bound: u64) -> bool {
 
 /// The route, status and latency of one access-log line.
 #[must_use]
-pub fn parse_request(line: &str) -> Option<Request> {
-    let ms = latency_ms(line).filter(|ms| ms.is_finite() && *ms >= 0.0)?;
-    let (route, status) = if line.starts_with('{') {
-        let value: serde_json::Value = serde_json::from_str(line).ok()?;
-        let field = |name: &str| value.get(name).or_else(|| value.get("fields")?.get(name));
-        let status = field("status")?;
-        let status = status.as_u64().or_else(|| status.as_str()?.parse().ok())?;
-        (field("route")?.as_str()?.to_owned(), status)
-    } else {
-        let plain = if line.contains('\u{1b}') {
-            std::borrow::Cow::Owned(strip_ansi(line))
-        } else {
-            std::borrow::Cow::Borrowed(line)
-        };
-        (
-            text_field(&plain, "route")?.to_owned(),
-            text_field(&plain, "status")?.parse().ok()?,
-        )
-    };
+pub fn request(line: &LogLine<'_>) -> Option<Request> {
     Some(Request {
-        route,
-        status: u16::try_from(status)
-            .ok()
-            .filter(|s| (100..600).contains(s))?,
-        ms,
+        ms: line.request_ms()?,
+        route: line.field("route")?.to_owned(),
+        status: line.status().filter(|s| (100..600).contains(s))?,
     })
 }
 
@@ -507,7 +486,7 @@ mod tests {
             (top_level, 404, 1.0),
         ] {
             assert_eq!(
-                parse_request(line),
+                LogLine::parse(line).as_ref().and_then(request),
                 Some(Request {
                     route: "/a".to_owned(),
                     status,

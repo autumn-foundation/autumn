@@ -433,6 +433,44 @@ To turn the consts off for all fields, use
 **Automation:** `manual` — the fix is a choice: rename the method or put
 `#[no_column_const]` on the field. The compiler names each clash.
 
+### Jobs: the job admin takes a `JobId`
+
+**Why:** stage 4 of [ADR 0061](../adr/0061-typed-ids-beyond-tenant.md).
+`retry`, `discard` and `cancel` took a `&str`, so a job name or a queue name
+passed by mistake compiled.
+
+**You are affected if you implement `JobAdminBackend`**, call `retry`,
+`discard` or `cancel`, or read or build a `JobAdminRecord`. Ids and the JSON
+shape do not change.
+
+| Item | Before | After |
+| --- | --- | --- |
+| `JobAdminBackend::{retry, discard, cancel}` | `id: &str` | `id: &JobId` |
+| `JobAdminRecord::id` | `String` | `JobId` |
+
+**Before (`{X.Y}`):**
+
+```rust,ignore
+fn retry(&self, id: &str) -> JobAdminFuture<'_, ()> {
+    let id = id.to_owned();
+    Box::pin(async move { self.requeue(&id).await })
+}
+```
+
+**After (`{(X+1).0}`):**
+
+```rust,ignore
+use autumn_web::job::JobId;
+
+fn retry(&self, id: &JobId) -> JobAdminFuture<'_, ()> {
+    let id = id.as_str().to_owned();
+    Box::pin(async move { self.requeue(&id).await })
+}
+```
+
+**Automation:** `manual`. The compiler names each site. A record literal
+takes `id: "job-1".into()`.
+
 ### Validation: `Valid<T>` inputs declare who may submit them
 
 **Why:** a route guard says who may call a route. Nothing said who may send
@@ -550,6 +588,7 @@ single most valuable section of the guide — keep it factual and short.
 | ``field `password_digest` holds a secret `PasswordDigest` `` | `#[model]` field | add `#[private]` to the field |
 | ``no method named `as_deref` found for enum `Option<UserId>` `` | `ctx.user_id.as_deref()` | `ctx.user_id.as_ref().map(UserId::as_str)` |
 | ``expected `&SessionId`, found `&str` `` | a `SessionStore` method or `MemoryStore::save` call | `&id.into()`, or take `&SessionId` in your impl |
+| ``expected `&JobId`, found `&String` `` | `JobAdminBackend::retry`, `discard` or `cancel` | pass the record's `id`, or `&JobId::new(id)` |
 | ``method `customer_by_id` has an incompatible type for trait`` | a custom `BillingStore` | take `&CustomerId` (and the other typed ids), see [Breaking changes › Billing] |
 
 ## Configuration changes

@@ -149,7 +149,10 @@ vendor_in_tree_autumn_web() {
   # reads all three manifests whatever the feature state. autumn-ui is a
   # required path dependency of autumn-web, and so is autumn-devtools-core.
   # autumn-sketch is a required path dependency of autumn-cli (`autumn canary
-  # verdict`). The shared target/
+  # verdict`). autumn-constela and autumn-rich-text are optional path
+  # dependencies of autumn-web (`constela`, `markdown`), and autumn-constela
+  # path-depends on autumn-rich-text, so cargo reads both manifests whatever
+  # the feature state. The shared target/
   # lives at the workspace root, so these crate dirs are source-only and cheap
   # to copy.
   local vendored=(
@@ -164,6 +167,8 @@ vendor_in_tree_autumn_web() {
     autumn-ui
     autumn-devtools-core
     autumn-sketch
+    autumn-constela
+    autumn-rich-text
   )
   local crate
   for crate in "${vendored[@]}"; do

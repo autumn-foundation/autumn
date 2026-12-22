@@ -22,8 +22,10 @@ SemVer contract.
 | `autumn-sketch` | `crates/autumn-sketch/` | 3 | No dependencies at all. Nothing pins it; apps add it themselves. |
 | `autumn-ui` | `crates/autumn-ui/` | 3 | Depends on `maud` only (plus optional `axum-core`/`http`). `autumn-web` pins it, so it must precede `autumn-web`. |
 | `autumn-devtools-core` | `crates/autumn-devtools-core/` | 3 | Depends on `serde` only. `autumn-web` pins it, so it must precede `autumn-web`. |
+| `autumn-rich-text` | `crates/autumn-rich-text/` | 3 | The user-content Markdown sanitizer. Depends on `pulldown-cmark`, `ammonia` and `thiserror` only. `autumn-constela` and `autumn-web` pin it **optionally**, so it must precede both. |
+| `autumn-constela` | `crates/autumn-constela/` | 4 | The Constela engine. Pins `autumn-rich-text` **optionally**. `autumn-web` pins it **optionally**, so it must precede `autumn-web`. |
 | `autumn-edge` | `crates/autumn-edge/` | 4 | Depends on `autumn-macros`. `autumn-web` pins it — **optionally**, but cargo still requires an optional dependency to resolve on crates.io, so it must precede `autumn-web`. |
-| `autumn-web` | `crates/autumn-web/` | 5 | Depends on `autumn-macros`, the two macro shards, `autumn-ui`, `autumn-devtools-core` and `autumn-edge`. |
+| `autumn-web` | `crates/autumn-web/` | 5 | Depends on `autumn-macros`, the two macro shards, `autumn-ui`, `autumn-devtools-core`, `autumn-edge`, `autumn-rich-text` and `autumn-constela`. |
 | `autumn-cli` | `crates/autumn-cli/` | 6 | Depends on `autumn-schema-core`. Independent of `autumn-web` at crate level. |
 | `autumn-admin-plugin` | `crates/autumn-admin-plugin/` | 7 | Depends on `autumn-web`. |
 | `autumn-media-plugin` | `crates/autumn-media-plugin/` | 7 | Depends on `autumn-web`. |
@@ -44,7 +46,10 @@ therefore published without a metadata or SemVer check today; widening both
 lists is worth doing, but it does not change the publish order above. The
 three crates the macro split added (#2809) are in all four lists, because a
 crate `autumn-web` pins by version has to publish, and an unchecked new crate
-is the one most likely to publish wrong.
+is the one most likely to publish wrong. `autumn-rich-text` and
+`autumn-constela` (ADR 0060, amendment 3) are in all four lists for the same
+reason; `scripts/check-semver.sh` skips them until their first publish gives
+it a baseline.
 
 All crates share a single workspace version (`[workspace.package].version` in
 `Cargo.toml`). They are always released together at the same version.
@@ -547,6 +552,8 @@ Before pushing the release tag:
    cargo publish -p autumn-devtools-core
    cargo publish -p autumn-sketch
    cargo publish -p autumn-ui
+   cargo publish -p autumn-rich-text
+   cargo publish -p autumn-constela
    cargo publish -p autumn-edge
    cargo publish -p autumn-web
    cargo publish -p autumn-cli

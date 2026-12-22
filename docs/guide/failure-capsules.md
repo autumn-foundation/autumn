@@ -56,7 +56,8 @@ error page use. It cannot mask what has no name attached.
 | **SQL statement text** | Stored as your code sent it. Autumn does not run its log-line literal scrubber (`scrub_sql`) here, because rewriting the statement would change the key replay matches tapes on. A value your code *interpolated into the SQL* instead of binding lands in the capsule in the clear — bind your parameters |
 | **Backend error payloads** | The raw `ErrorResponse` frames stay in the tape byte for byte. `PostgreSQL` quotes offending data back at you: a unique-violation `DETAIL` names the column *and the value* that collided. The exchange's `error` string is masked where it echoes a value redaction already removed; the recorded bytes are not |
 
-Out of the box the filter covers `password`, `password_confirmation`, `token`,
+Out of the box the filter covers `password`, `password_confirmation`,
+`current_password`, `new_password`, `new_password_confirmation`, `token`,
 `secret`, `authorization`, `api_key`, `access_token`, `refresh_token`, `cookie`,
 `set-cookie`, `ssn`, `credit_card`, `card_number` and `cvv`.
 `[log] filter_parameters` adds to that set — it is one list for every place

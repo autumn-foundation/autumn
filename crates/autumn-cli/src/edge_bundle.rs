@@ -10,10 +10,6 @@
 //! rewrites them. The config file is the author's: it is written once, so
 //! a KV namespace id or a route added to it survives the next bundle.
 
-// This module still calls `process::exit`. Return errors to `main` instead,
-// then remove this line.
-#![allow(clippy::exit)]
-
 use std::path::{Path, PathBuf};
 
 use autumn_edge::host::EdgeArtifact;
@@ -236,15 +232,12 @@ pub const ORIGIN_VAR: &str = "ORIGIN_URL";
 const COMPATIBILITY_DATE: &str = "2026-09-01";
 
 /// Run `autumn edge bundle`. Exits 1 on an error.
-pub fn run(options: &BundleOptions<'_>) {
+pub fn run(options: &BundleOptions<'_>) -> Result<(), crate::exit::Exit> {
     let project = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
-    match bundle(options, &project) {
-        Ok(report) => print!("{}", report_text(options, &report)),
-        Err(err) => {
-            eprintln!("\u{2717} {err}");
-            std::process::exit(1);
-        }
-    }
+    let report = bundle(options, &project)
+        .map_err(|err| crate::exit::Exit::failure(format!("\u{2717} {err}")))?;
+    print!("{}", report_text(options, &report));
+    Ok(())
 }
 
 /// What `run` prints for a written bundle.

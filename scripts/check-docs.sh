@@ -54,9 +54,15 @@ echo ""
 echo "==> autumn-edge (all features)"
 cargo doc -p autumn-edge --no-deps --all-features 2>&1
 
+# autumn-constela's docs.rs metadata turns on `markdown`, the one feature it
+# has, so document every item.
+echo ""
+echo "==> autumn-constela (all features)"
+cargo doc -p autumn-constela --no-deps --all-features 2>&1
+
 # All other publishable crates: use their default features (no
 # [package.metadata.docs.rs] section means docs.rs uses defaults).
-for crate in autumn-macros autumn-macros-support autumn-macros-model autumn-macros-repository autumn-cli autumn-admin-plugin autumn-storage-s3 autumn-cache-redis autumn-search autumn-billing autumn-sketch autumn-ui autumn-devtools-core; do
+for crate in autumn-macros autumn-macros-support autumn-macros-model autumn-macros-repository autumn-cli autumn-admin-plugin autumn-storage-s3 autumn-cache-redis autumn-search autumn-billing autumn-sketch autumn-ui autumn-devtools-core autumn-rich-text; do
   echo ""
   echo "==> $crate (default features)"
   cargo doc -p "$crate" --no-deps 2>&1
