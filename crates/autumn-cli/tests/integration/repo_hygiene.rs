@@ -10632,6 +10632,7 @@ const UNWRAP_FREE_CRATES: &[&str] = &[
     "autumn-devtools-core",
     "autumn-edge",
     "autumn-macros",
+    "autumn-macros-model",
     "autumn-macros-repository",
     "autumn-macros-support",
     "autumn-media-plugin",

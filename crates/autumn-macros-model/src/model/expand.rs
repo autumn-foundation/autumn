@@ -70,6 +70,15 @@ use super::time_fields::{
 use super::votable::{is_votable_attr, resolve_votable};
 use super::votable_items::emit_votable_items;
 
+/// The ident of a `#[model]` field. `model_macro` rejects a struct without
+/// named fields before any field reaches the expansion.
+const fn named(field: &Field) -> &syn::Ident {
+    field
+        .ident
+        .as_ref()
+        .expect("#[model] accepts only named fields")
+}
+
 #[allow(clippy::too_many_lines)]
 #[allow(clippy::cognitive_complexity)]
 pub fn model_macro(attr: TokenStream, item: TokenStream) -> TokenStream {
@@ -532,21 +541,21 @@ pub fn model_macro(attr: TokenStream, item: TokenStream) -> TokenStream {
                 }
             }
             weight_type => {
-                let field_ident = field.ident.as_ref().unwrap();
+                let field_ident = named(field);
                 let weight = match weight_type {
                     FieldSearchable::SearchableWithWeight(w) => w,
                     FieldSearchable::SearchableDefault | FieldSearchable::NotSearchable => {
                         "D".to_string()
                     }
                 };
-                if weight.len() != 1 {
+                let mut weight_chars = weight.chars();
+                let (Some(weight_char), None) = (weight_chars.next(), weight_chars.next()) else {
                     return syn::Error::new_spanned(
                         field_ident,
                         "searchable weight must be a single character (A, B, C, or D)",
                     )
                     .to_compile_error();
-                }
-                let weight_char = weight.chars().next().unwrap();
+                };
                 if !['A', 'B', 'C', 'D'].contains(&weight_char) {
                     return syn::Error::new_spanned(
                         field_ident,
@@ -848,7 +857,7 @@ pub fn model_macro(attr: TokenStream, item: TokenStream) -> TokenStream {
         }
         match parse_field_encrypted(f) {
             Ok(spec) if spec.is_encrypted() => {
-                let col = f.ident.as_ref().unwrap().to_string();
+                let col = named(f).to_string();
                 encrypted_columns.push((
                     col,
                     spec.mode == EncryptedMode::Deterministic,
@@ -871,7 +880,7 @@ pub fn model_macro(attr: TokenStream, item: TokenStream) -> TokenStream {
         if !field_is_classified(f) {
             continue;
         }
-        let ident = f.ident.as_ref().unwrap();
+        let ident = named(f);
         classified_columns.push((
             ident,
             unraw_ident(ident),
@@ -915,7 +924,7 @@ pub fn model_macro(attr: TokenStream, item: TokenStream) -> TokenStream {
         if !spec.present {
             continue;
         }
-        let ident = f.ident.as_ref().unwrap();
+        let ident = named(f);
         let bidx = spec.blind_index.then(|| blind_index_column(ident));
         confidential_type_assertions.push(quote! {
             const _: () = {
@@ -1134,7 +1143,7 @@ pub fn model_macro(attr: TokenStream, item: TokenStream) -> TokenStream {
         if !field_has_normalize(f) {
             continue;
         }
-        let ident = f.ident.as_ref().unwrap();
+        let ident = named(f);
         let lookup_key = ident.to_string();
         match parse_field_normalize(f) {
             Ok(ops) => normalized_columns.push((ident, lookup_key, ops)),
@@ -1207,7 +1216,7 @@ pub fn model_macro(attr: TokenStream, item: TokenStream) -> TokenStream {
     let lock_version_ident: Option<&syn::Ident> = lock_version_field.and_then(|f| f.ident.as_ref());
     let mutable_idents: Vec<&syn::Ident> = fields_for_new
         .iter()
-        .map(|f| f.ident.as_ref().unwrap())
+        .map(|f| named(f))
         .chain(lock_version_ident)
         .collect();
     // A `#[private]` column is hidden from `Debug` too, so `?model` in a log
@@ -1215,7 +1224,7 @@ pub fn model_macro(attr: TokenStream, item: TokenStream) -> TokenStream {
     let private_column_names: Vec<String> = all_fields
         .iter()
         .filter(|f| field_is_private(f))
-        .map(|f| f.ident.as_ref().unwrap().to_string())
+        .map(|f| named(f).to_string())
         .collect();
     let private_column_names: Vec<&str> = private_column_names.iter().map(String::as_str).collect();
     let (
@@ -1246,14 +1255,8 @@ pub fn model_macro(attr: TokenStream, item: TokenStream) -> TokenStream {
             quote! {},
         )
     } else {
-        let all_idents: Vec<&syn::Ident> = all_fields
-            .iter()
-            .map(|f| f.ident.as_ref().unwrap())
-            .collect();
-        let new_idents: Vec<&syn::Ident> = fields_for_new
-            .iter()
-            .map(|f| f.ident.as_ref().unwrap())
-            .collect();
+        let all_idents: Vec<&syn::Ident> = all_fields.iter().map(|f| named(f)).collect();
+        let new_idents: Vec<&syn::Ident> = fields_for_new.iter().map(|f| named(f)).collect();
         (
             quote! {},
             redacting_debug_impl(
@@ -1591,7 +1594,7 @@ pub fn model_macro(attr: TokenStream, item: TokenStream) -> TokenStream {
     let field_enum_variants: Vec<TokenStream> = fields_for_new
         .iter()
         .map(|f| {
-            let ident = f.ident.as_ref().unwrap();
+            let ident = named(f);
             let variant = format_ident!("{}", pascal_case(&ident.to_string()));
             quote! { #variant }
         })
@@ -1643,7 +1646,7 @@ pub fn model_macro(attr: TokenStream, item: TokenStream) -> TokenStream {
     let mut merge_arms: Vec<TokenStream> = fields_for_new
         .iter()
         .map(|f| {
-            let ident = f.ident.as_ref().unwrap();
+            let ident = named(f);
             let is_option = is_option_type(&f.ty);
             if is_option {
                 quote! {
@@ -1673,7 +1676,7 @@ pub fn model_macro(attr: TokenStream, item: TokenStream) -> TokenStream {
     // (before) version; the repository validates it and the changeset carries
     // the incremented value into the DB.
     if let Some(lv_field) = lock_version_field {
-        let ident = lv_field.ident.as_ref().unwrap();
+        let ident = named(lv_field);
         merge_arms.push(quote! {
             after.#ident = current.#ident.wrapping_add(1);
         });
@@ -1683,7 +1686,7 @@ pub fn model_macro(attr: TokenStream, item: TokenStream) -> TokenStream {
     let draft_accessor_sigs: Vec<TokenStream> = fields_for_new
         .iter()
         .map(|f| {
-            let ident = f.ident.as_ref().unwrap();
+            let ident = named(f);
             let ty = model_field_ty(f);
             quote! {
                 fn #ident(&mut self) -> ::autumn_web::hooks::DraftField<'_, #ty>;
@@ -1695,7 +1698,7 @@ pub fn model_macro(attr: TokenStream, item: TokenStream) -> TokenStream {
     let draft_accessors: Vec<TokenStream> = fields_for_new
         .iter()
         .map(|f| {
-            let ident = f.ident.as_ref().unwrap();
+            let ident = named(f);
             let ty = model_field_ty(f);
             quote! {
                 fn #ident(&mut self) -> ::autumn_web::hooks::DraftField<'_, #ty> {
@@ -1842,35 +1845,34 @@ pub fn model_macro(attr: TokenStream, item: TokenStream) -> TokenStream {
         }
     };
 
-    let new_has_tenant_id = fields_for_new
+    let new_tenant_id_field = fields_for_new
         .iter()
-        .any(|f| f.ident.as_ref().is_some_and(|id| id == "tenant_id"));
+        .find(|f| f.ident.as_ref().is_some_and(|id| id == "tenant_id"));
+    let new_has_tenant_id = new_tenant_id_field.is_some();
 
-    let can_set_tenant_id_impl = if new_has_tenant_id {
-        let f = fields_for_new
-            .iter()
-            .find(|f| f.ident.as_ref().is_some_and(|id| id == "tenant_id"))
-            .unwrap();
-        let is_option = is_option_type(&f.ty);
-        let val = if is_option {
-            quote! { ::core::option::Option::Some(::core::option::Option::Some(::core::convert::Into::into(t))) }
-        } else {
-            quote! { ::core::option::Option::Some(::core::convert::Into::into(t)) }
-        };
-        quote! {
-            impl ::autumn_web::repository::CanSetTenantId for #changeset_name {
-                fn set_tenant_id(&mut self, t: ::std::string::String) {
-                    self.tenant_id = #val;
+    let can_set_tenant_id_impl = new_tenant_id_field.map_or_else(
+        || {
+            quote! {
+                impl ::autumn_web::repository::CanSetTenantId for #changeset_name {
+                    fn set_tenant_id(&mut self, _t: ::std::string::String) {}
                 }
             }
-        }
-    } else {
-        quote! {
-            impl ::autumn_web::repository::CanSetTenantId for #changeset_name {
-                fn set_tenant_id(&mut self, _t: ::std::string::String) {}
+        },
+        |f| {
+            let val = if is_option_type(&f.ty) {
+                quote! { ::core::option::Option::Some(::core::option::Option::Some(::core::convert::Into::into(t))) }
+            } else {
+                quote! { ::core::option::Option::Some(::core::convert::Into::into(t)) }
+            };
+            quote! {
+                impl ::autumn_web::repository::CanSetTenantId for #changeset_name {
+                    fn set_tenant_id(&mut self, t: ::std::string::String) {
+                        self.tenant_id = #val;
+                    }
+                }
             }
-        }
-    };
+        },
+    );
 
     let model_tenant_id_meta_impl = tenant_id_field.as_ref().map_or_else(
         || {
@@ -1919,7 +1921,7 @@ pub fn model_macro(attr: TokenStream, item: TokenStream) -> TokenStream {
     let mut upsert_columns: Vec<TokenStream> = fields_for_new
         .iter()
         .map(|f| {
-            let ident = f.ident.as_ref().unwrap();
+            let ident = named(f);
             quote! {
                 #table_ident::#ident.eq(::autumn_web::reexports::diesel::upsert::excluded(#table_ident::#ident))
             }
@@ -1933,7 +1935,7 @@ pub fn model_macro(attr: TokenStream, item: TokenStream) -> TokenStream {
     }
 
     if let Some(lv_field) = lock_version_field {
-        let ident = lv_field.ident.as_ref().unwrap();
+        let ident = named(lv_field);
         upsert_columns.push(quote! {
             #table_ident::#ident.eq(#table_ident::#ident + 1)
         });
@@ -1942,7 +1944,7 @@ pub fn model_macro(attr: TokenStream, item: TokenStream) -> TokenStream {
     let mut upsert_types: Vec<TokenStream> = fields_for_new
         .iter()
         .map(|f| {
-            let ident = f.ident.as_ref().unwrap();
+            let ident = named(f);
             quote! {
                 ::autumn_web::reexports::diesel::dsl::Eq<
                     #table_ident::#ident,
@@ -1962,7 +1964,7 @@ pub fn model_macro(attr: TokenStream, item: TokenStream) -> TokenStream {
     }
 
     if let Some(lv_field) = lock_version_field {
-        let ident = lv_field.ident.as_ref().unwrap();
+        let ident = named(lv_field);
         let ty = &lv_field.ty;
         upsert_types.push(quote! {
             ::autumn_web::reexports::diesel::dsl::Eq<
@@ -1990,7 +1992,7 @@ pub fn model_macro(attr: TokenStream, item: TokenStream) -> TokenStream {
                 }
             },
             |lv_field| {
-                let lv_ident = lv_field.ident.as_ref().unwrap();
+                let lv_ident = named(lv_field);
                 quote! {
                     let lv_cond = #table_ident::#lv_ident.eq(::autumn_web::reexports::diesel::pg::upsert::excluded(#table_ident::#lv_ident));
                     if let ::core::option::Option::Some(t) = tenant_id {
@@ -2009,7 +2011,7 @@ pub fn model_macro(attr: TokenStream, item: TokenStream) -> TokenStream {
                 stmt.get_results::<Self>(conn).await
             },
             |lv_field| {
-                let lv_ident = lv_field.ident.as_ref().unwrap();
+                let lv_ident = named(lv_field);
                 quote! {
                     let lv_cond = #table_ident::#lv_ident.eq(::autumn_web::reexports::diesel::pg::upsert::excluded(#table_ident::#lv_ident));
                     let stmt = ::autumn_web::reexports::diesel::query_dsl::methods::FilterDsl::filter(stmt, lv_cond);
@@ -2063,7 +2065,7 @@ pub fn model_macro(attr: TokenStream, item: TokenStream) -> TokenStream {
                     }
                 },
                 |lv_field| {
-                    let lv_ident = lv_field.ident.as_ref().unwrap();
+                    let lv_ident = named(lv_field);
                     quote! {
                         #build_stmt
                         let lv_cond = #table_ident::#lv_ident.eq(::autumn_web::reexports::diesel::upsert::excluded(#table_ident::#lv_ident));
@@ -2094,7 +2096,7 @@ pub fn model_macro(attr: TokenStream, item: TokenStream) -> TokenStream {
                     }
                 },
                 |lv_field| {
-                    let lv_ident = lv_field.ident.as_ref().unwrap();
+                    let lv_ident = named(lv_field);
                     quote! {
                         #build_stmt
                         let lv_cond = #table_ident::#lv_ident.eq(::autumn_web::reexports::diesel::upsert::excluded(#table_ident::#lv_ident));
@@ -2176,7 +2178,7 @@ pub fn model_macro(attr: TokenStream, item: TokenStream) -> TokenStream {
     let mut changeset_conversions: Vec<TokenStream> = fields_for_new
         .iter()
         .map(|f| {
-            let ident = f.ident.as_ref().unwrap();
+            let ident = named(f);
             let is_option = is_option_type(&f.ty);
             if is_option {
                 // For nullable fields: Set(v) -> Some(v), Clear -> Some(None), Unchanged -> None
@@ -2204,7 +2206,7 @@ pub fn model_macro(attr: TokenStream, item: TokenStream) -> TokenStream {
     // The lock_version field in UpdateX holds the version the client expects;
     // the changeset always sets it to current+1 (wrapping to avoid overflow).
     if let Some(lv_field) = lock_version_field {
-        let ident = lv_field.ident.as_ref().unwrap();
+        let ident = named(lv_field);
         changeset_conversions.push(quote! {
             #ident: Some(self.#ident.wrapping_add(1))
         });
@@ -2280,7 +2282,7 @@ pub fn model_macro(attr: TokenStream, item: TokenStream) -> TokenStream {
     let factory_setters: Vec<TokenStream> = fields_for_new
         .iter()
         .flat_map(|f| {
-            let ident = f.ident.as_ref().unwrap();
+            let ident = named(f);
             let ty = &f.ty;
             // The field-name string recorded in `__autumn_set` when this setter
             // runs, so `.fake()` skips explicitly-set fields. Must match the
@@ -2360,7 +2362,7 @@ pub fn model_macro(attr: TokenStream, item: TokenStream) -> TokenStream {
         .iter()
         .filter(|f| factory_assoc_type(f).is_none())
         .map(|f| {
-            let ident = f.ident.as_ref().unwrap();
+            let ident = named(f);
             let field_lit = ident.to_string();
             // #2373: the stored field is now the wrapper, but `fake_expr_for_field`
             // yields a plain value, so the generated side is classified to match.
@@ -2400,7 +2402,7 @@ pub fn model_macro(attr: TokenStream, item: TokenStream) -> TokenStream {
         .iter()
         .filter_map(|f| {
             factory_assoc_type(f)?;
-            let ident = f.ident.as_ref().unwrap();
+            let ident = named(f);
             Some(quote! {
                 let #ident = self.#ident.unwrap_or_default();
             })
@@ -2419,7 +2421,7 @@ pub fn model_macro(attr: TokenStream, item: TokenStream) -> TokenStream {
         .iter()
         .filter_map(|f| {
             let assoc_type = factory_assoc_type(f)?;
-            let ident = f.ident.as_ref().unwrap();
+            let ident = named(f);
             Some(quote! {
                 let #ident = match self.#ident {
                     ::core::option::Option::Some(id) => id,
@@ -2437,7 +2439,7 @@ pub fn model_macro(attr: TokenStream, item: TokenStream) -> TokenStream {
     let new_construct_fields: Vec<TokenStream> = fields_for_new
         .iter()
         .map(|f| {
-            let ident = f.ident.as_ref().unwrap();
+            let ident = named(f);
             quote! { #ident }
         })
         .collect();
@@ -2566,7 +2568,7 @@ pub fn model_macro(attr: TokenStream, item: TokenStream) -> TokenStream {
     let lock_version_actual_body: TokenStream = lock_version_field.map_or_else(
         || quote! { ::core::option::Option::None },
         |lv_field| {
-            let ident = lv_field.ident.as_ref().unwrap();
+            let ident = named(lv_field);
             quote! { ::core::option::Option::Some(self.#ident as i64) }
         },
     );
@@ -2574,7 +2576,7 @@ pub fn model_macro(attr: TokenStream, item: TokenStream) -> TokenStream {
     let lock_version_expected_body: TokenStream = lock_version_field.map_or_else(
         || quote! { ::core::option::Option::None },
         |lv_field| {
-            let ident = lv_field.ident.as_ref().unwrap();
+            let ident = named(lv_field);
             quote! { ::core::option::Option::Some(self.#ident as i64) }
         },
     );
@@ -2585,7 +2587,7 @@ pub fn model_macro(attr: TokenStream, item: TokenStream) -> TokenStream {
     let etag_method: TokenStream = lock_version_field.map_or_else(
         || quote! {},
         |lv_field| {
-            let ident = lv_field.ident.as_ref().unwrap();
+            let ident = named(lv_field);
             quote! {
                 /// Derive an ETag from this model's lock version.
                 ///
@@ -2978,7 +2980,7 @@ pub fn model_macro(attr: TokenStream, item: TokenStream) -> TokenStream {
     let commit_hook_serialize_fields: Vec<TokenStream> = all_fields
         .iter()
         .map(|f| {
-            let ident = f.ident.as_ref().expect("named field");
+            let ident = named(f);
             let ty = &f.ty;
             let field_name = LitStr::new(&ident.to_string(), ident.span());
             let field_value = if has_hook_serde_adapter(f, SerdeAdapterMode::Serialize) {
@@ -3081,7 +3083,7 @@ pub fn model_macro(attr: TokenStream, item: TokenStream) -> TokenStream {
     let commit_hook_deserialize_fields: Vec<TokenStream> = all_fields
         .iter()
         .map(|f| {
-            let ident = f.ident.as_ref().expect("named field");
+            let ident = named(f);
             let ty = &f.ty;
             let field_name = LitStr::new(&ident.to_string(), ident.span());
             let missing_default = commit_hook_missing_field_default_expr(f);
@@ -3176,7 +3178,7 @@ pub fn model_macro(attr: TokenStream, item: TokenStream) -> TokenStream {
     let ledger_non_finite_checks: Vec<TokenStream> = all_fields
         .iter()
         .map(|f| {
-            let ident = f.ident.as_ref().expect("named field");
+            let ident = named(f);
             let field_name = LitStr::new(&ident.to_string(), ident.span());
             quote! {
                 if (&::autumn_web::ledger::NonFiniteProbe(&self.#ident)).autumn_has_non_finite() {
@@ -3188,7 +3190,7 @@ pub fn model_macro(attr: TokenStream, item: TokenStream) -> TokenStream {
     let commit_hook_construct_fields: Vec<TokenStream> = all_fields
         .iter()
         .map(|f| {
-            let ident = f.ident.as_ref().expect("named field");
+            let ident = named(f);
             quote! { #ident: #ident }
         })
         .collect();
