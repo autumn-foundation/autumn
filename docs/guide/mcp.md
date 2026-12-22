@@ -482,7 +482,9 @@ the state to the credential digest of the caller (the one that tasks use),
 the tool name, a hash of the arguments, and an expiry of
 `STATE_TTL_SECS` (15 minutes). The server refuses a retry with a changed,
 foreign, expired or misplaced state with `-32602` before the handler runs.
-A handler sees only state that it wrote itself. With no signing secret,
+It refuses `inputResponses` with no `requestState` the same way, so a client
+cannot skip the first round and send its own answers. A handler sees only
+state that it wrote itself. With no signing secret,
 the key is random for each process. Then a retry must reach the same
 replica.
 
