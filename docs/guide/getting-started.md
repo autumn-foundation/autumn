@@ -227,6 +227,7 @@ On a fresh project, before `autumn setup`, you will see something like:
 ✅ rust_toolchain — rustc 1.97.0 ≥ MSRV 1.97.0
 ✅ version_compat — autumn-cli 0.12.0 matches autumn-web 0.12.0
 ✅ autumn_toml — autumn.toml and profile configurations are valid
+✅ config_values — boot accepts the values (dev)
 ✅ database_topology — database not configured
 ✅ port_bindable — port 3000 is available
 ❌ tailwind_binary — target/autumn/tailwindcss not found
@@ -240,7 +241,7 @@ On a fresh project, before `autumn setup`, you will see something like:
 ... (about twenty more checks: TLS, trusted hosts, rate limiting, proxy
      config, backups, mail, jobs, alerting, model privacy)
 
-23 passed, 3 warnings, 1 failed — problems found
+24 passed, 3 warnings, 1 failed — problems found
 ```
 
 Every failing or warning check prints a one-line remediation hint beneath it.
@@ -248,6 +249,19 @@ Warnings on a fresh project are expected — they are the production checklist,
 not first-run blockers. The exact tally varies with what the machine has
 installed (Chromium for system tests, `pg_dump`/`pg_restore`) and with what you
 have configured, so treat the counts above as illustrative.
+
+`autumn_toml` reads the key names and `config_values` reads the values behind
+them, with the loader the app boots with:
+
+- It **fails** on a value that stops the boot, for example
+  `key_exchange = "classical"` under `[server.tls]`. A value of the wrong type
+  fails in every profile the project declares, so a broken `[profile.prod]`
+  shows up on your machine. A rule about the values, such as a secret that must
+  be set, is checked only for the profile in `AUTUMN_ENV`.
+- It **warns** on an `AUTUMN_*` value that boot cannot read. Boot drops such a
+  value and goes on with the one from `autumn.toml` or the default, so
+  `AUTUMN_SERVER__TLS__KEY_EXCHANGE=post-quantum-only` (hyphens, not
+  underscores) leaves the app on `hybrid`. Use `--strict` in CI to stop there.
 
 **Exit codes:** `0` when every check passes (warnings allowed), `1` when any
 check fails. Two flags matter in automation:

@@ -1,0 +1,145 @@
+//! `autumn doctor` reports the config values that boot refuses or ignores.
+//!
+//! The check starts the `autumn` binary to load the config, so it needs the
+//! real binary.
+
+use std::path::Path;
+use std::process::Command;
+
+/// Run doctor in `dir` and return its `config_values` row as
+/// `(status, detail)`, plus everything it wrote to stderr.
+fn config_values(dir: &Path, env: &[(&str, &str)]) -> (String, String, String) {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_autumn"));
+    command.args(["doctor", "--json"]).current_dir(dir);
+    for (key, _) in std::env::vars().filter(|(key, _)| key.starts_with("AUTUMN_")) {
+        command.env_remove(key);
+    }
+    let output = command
+        .envs(env.iter().copied())
+        .output()
+        .expect("run autumn doctor");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let report: serde_json::Value =
+        serde_json::from_str(&stdout).unwrap_or_else(|e| panic!("doctor --json: {e}\n{stdout}"));
+    let row = report["checks"]
+        .as_array()
+        .expect("checks")
+        .iter()
+        .find(|check| check["name"] == "config_values")
+        .unwrap_or_else(|| panic!("no config_values row\n{stdout}"));
+    let text = |key: &str| row[key].as_str().unwrap_or_default().to_owned();
+    (
+        text("status"),
+        text("detail"),
+        String::from_utf8_lossy(&output.stderr).into_owned(),
+    )
+}
+
+fn project(files: &[(&str, &str)]) -> tempfile::TempDir {
+    let dir = tempfile::tempdir().expect("tempdir");
+    for (name, content) in files {
+        std::fs::write(dir.path().join(name), content).expect("write");
+    }
+    dir
+}
+
+const BAD_KEY_EXCHANGE: &str = "[server.tls]\nkey_exchange = \"classical\"\n";
+
+#[test]
+fn a_value_boot_refuses_fails() {
+    let dir = project(&[("autumn.toml", BAD_KEY_EXCHANGE)]);
+    let (status, detail, _) = config_values(dir.path(), &[]);
+    assert_eq!(status, "fail", "{detail}");
+    assert!(detail.contains("server.tls.key_exchange"), "{detail}");
+    assert!(detail.contains("classical"), "{detail}");
+}
+
+#[test]
+fn a_bad_value_in_another_profile_fails_before_the_deploy() {
+    let inline = "[profile.prod.server]\nport = \"http\"\n";
+    let files = [
+        project(&[("autumn.toml", inline)]),
+        project(&[
+            ("autumn.toml", ""),
+            ("autumn-prod.toml", "[server]\nport = \"http\"\n"),
+        ]),
+    ];
+    for dir in &files {
+        let (status, detail, _) = config_values(dir.path(), &[]);
+        assert_eq!(status, "fail", "{detail}");
+        assert!(detail.contains("profile prod"), "{detail}");
+        assert!(detail.contains("server.port"), "{detail}");
+    }
+}
+
+#[test]
+fn a_semantic_error_counts_for_the_active_profile_only() {
+    // Read under dev, then under the profile that sets it.
+    let dir = project(&[(
+        "autumn.toml",
+        "[profile.prod.metrics]\nmax_series_per_metric = 0\n",
+    )]);
+    let (status, detail, _) = config_values(dir.path(), &[]);
+    assert_eq!(status, "pass", "{detail}");
+    let (status, detail, _) = config_values(dir.path(), &[("AUTUMN_ENV", "production")]);
+    assert_eq!(status, "fail", "{detail}");
+}
+
+#[test]
+fn an_environment_value_boot_ignores_warns() {
+    let dir = project(&[("autumn.toml", "")]);
+    // One key per way the loader reports a dropped value: the shared parser,
+    // a hand-written match, and `tracing` alone.
+    for (key, value) in [
+        ("AUTUMN_SERVER__TLS__KEY_EXCHANGE", "post-quantum-only"),
+        ("AUTUMN_SERVER__PORT", "80a"),
+        ("AUTUMN_SESSION__BACKEND", "memcached"),
+        ("AUTUMN_SECURITY__TRUSTED_PROXIES__TRUSTED_HOPS", "one"),
+        ("AUTUMN_SECURITY__FORBIDDEN_RESPONSE", "418"),
+        ("AUTUMN_BOT_PROTECTION__PROVIDER", "recaptcha"),
+    ] {
+        let (status, detail, _) = config_values(dir.path(), &[(key, value)]);
+        assert_eq!(status, "warn", "{key}: {detail}");
+        assert!(detail.contains(key) && detail.contains(value), "{detail}");
+    }
+}
+
+#[test]
+fn a_dotenv_value_is_read_too() {
+    let dir = project(&[
+        ("autumn.toml", ""),
+        (
+            ".env",
+            "AUTUMN_SERVER__STRICT_CONFIG_ENFORCE_ALL=1\nAUTUMN_LOG__FORMAT=xml\n",
+        ),
+    ]);
+    let (status, detail, _) = config_values(dir.path(), &[]);
+    assert_eq!(status, "warn", "{detail}");
+    assert!(detail.contains("AUTUMN_LOG__FORMAT"), "{detail}");
+}
+
+#[test]
+fn a_plugin_section_and_an_unknown_key_are_not_this_checks_business() {
+    let dir = project(&[(
+        "autumn.toml",
+        "[media]\nroom = 1\n[server]\nprot = 1\nstrict_config = true\n",
+    )]);
+    let (status, detail, _) = config_values(dir.path(), &[]);
+    assert_eq!(status, "pass", "{detail}");
+}
+
+/// Every example boots, so none of them may fail or warn.
+#[test]
+fn the_examples_pass() {
+    let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples");
+    let mut seen = 0;
+    for entry in std::fs::read_dir(&examples).expect("examples") {
+        let dir = entry.expect("entry").path();
+        if dir.join("autumn.toml").is_file() {
+            let (status, detail, _) = config_values(&dir, &[]);
+            assert_eq!(status, "pass", "{}: {detail}", dir.display());
+            seen += 1;
+        }
+    }
+    assert!(seen > 5, "only {seen} examples found");
+}

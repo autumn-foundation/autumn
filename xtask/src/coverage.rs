@@ -776,6 +776,17 @@ const DB_IGNORED: &[Run] = &[
         "cargo llvm-cov --no-report -p autumn-cli --test cli_tests -- dump_mode_spawn_exit_status::",
         "cli dump mode",
     ),
+    // Same gap for doctor's `config_values` check: the grading runs in the
+    // `autumn` binary's tests, and the child load runs through `cli_tests`,
+    // which spawns the real binary. Check both counts.
+    ran(
+        "cargo llvm-cov --no-report -p autumn-cli --bin autumn -- doctor::config_values::",
+        "cli doctor config values",
+    ),
+    ran(
+        "cargo llvm-cov --no-report -p autumn-cli --test cli_tests -- doctor_config_values::",
+        "cli doctor config load",
+    ),
     // Same gap for `autumn check patch` (`patch_check::`, plus its clap
     // parse tests). Check the count.
     ran(

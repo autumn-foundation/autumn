@@ -187,6 +187,10 @@ site**.
 leaf expires within 30 days — so an approaching expiry surfaces in CI or a
 pre-deploy check rather than at the moment the cert lapses.
 
+`key_exchange` is read by the `config_values` check. It **fails** on an unknown
+value in `autumn.toml`, which stops the boot, and **warns** on one in
+`AUTUMN_SERVER__TLS__KEY_EXCHANGE`, which boot ignores.
+
 ### What behaves the same under TLS
 
 Turning on `[server.tls]` changes the transport, not the app. The framework
