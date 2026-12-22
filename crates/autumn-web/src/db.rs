@@ -3082,6 +3082,33 @@ pub fn is_retryable_txn_error(err: &AutumnError) -> bool {
     raw_error_has_retryable_sqlstate(err)
 }
 
+/// Whether `err` is a statement that waited longer than `lock_timeout` for a
+/// lock (`55P03`).
+///
+/// The same rule as [`is_retryable_txn_error`]: the SQLSTATE, or an exact
+/// match of Postgres's own message.
+#[doc(hidden)]
+#[must_use]
+pub fn is_lock_timeout_error(err: &AutumnError) -> bool {
+    let Some(diesel_err) = err.downcast_chain_ref::<diesel::result::Error>() else {
+        return false;
+    };
+    #[cfg(feature = "postgres")]
+    if source_chain_has_sqlstate(diesel_err, |state| {
+        *state == tokio_postgres::error::SqlState::LOCK_NOT_AVAILABLE
+    }) {
+        return true;
+    }
+    matches!(
+        diesel_err,
+        diesel::result::Error::DatabaseError(diesel::result::DatabaseErrorKind::Unknown, info)
+            if info
+                .message()
+                .trim()
+                .eq_ignore_ascii_case("canceling statement due to lock timeout")
+    )
+}
+
 /// Whether a Postgres `40001` or `40P01` SQLSTATE is in `err`'s source chain.
 #[cfg(feature = "postgres")]
 fn chain_has_retryable_sqlstate(err: &(dyn std::error::Error + 'static)) -> bool {
@@ -8550,6 +8577,25 @@ mod tests {
             "deadlock detected",
         ));
         assert!(is_retryable_txn_error(&err));
+    }
+
+    #[test]
+    fn only_the_lock_timeout_message_is_a_lock_timeout() {
+        let error = |message| -> AutumnError {
+            AutumnError::internal_server_error(diesel_db_error(
+                diesel::result::DatabaseErrorKind::Unknown,
+                message,
+            ))
+        };
+        assert!(is_lock_timeout_error(&error(
+            "canceling statement due to lock timeout"
+        )));
+        assert!(!is_lock_timeout_error(&error(
+            "canceling statement due to statement timeout"
+        )));
+        assert!(!is_lock_timeout_error(&error(
+            "order 7 failed: canceling statement due to lock timeout"
+        )));
     }
 
     #[test]

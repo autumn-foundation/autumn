@@ -528,6 +528,79 @@ pub async fn position_advisory_lock(
     Ok(())
 }
 
+/// How many times a generated position move waits for row locks with a time
+/// limit before it waits without one.
+#[doc(hidden)]
+#[cfg(feature = "db")]
+pub const POSITION_BOUNDED_ATTEMPTS: u32 = 10;
+
+/// Limit the wait for the row locks of a position move to 100 ms.
+///
+/// A delete locks its row, then takes the advisory lock in its trigger. A
+/// move takes the advisory lock, then the row locks. When both hold their
+/// first lock, neither can continue. The move must give up first, because it
+/// can start again and a caller's delete cannot. So its wait is much shorter
+/// than Postgres's `deadlock_timeout` (1 second by default).
+///
+/// # Errors
+///
+/// Returns the underlying [`diesel::result::Error`] if the statement fails.
+#[doc(hidden)]
+#[cfg(all(feature = "db", not(feature = "sqlite")))]
+pub async fn position_bound_row_lock_wait(
+    conn: &mut crate::db::RuntimeConnection,
+) -> ::std::result::Result<(), diesel::result::Error> {
+    use crate::reexports::diesel_async::RunQueryDsl as _;
+    diesel::sql_query("SET LOCAL lock_timeout = '100ms'")
+        .execute(conn)
+        .await
+        .map(drop)
+}
+
+/// End the limit of [`position_bound_row_lock_wait`] for the rest of the
+/// transaction.
+///
+/// # Errors
+///
+/// Returns the underlying [`diesel::result::Error`] if the statement fails.
+#[doc(hidden)]
+#[cfg(all(feature = "db", not(feature = "sqlite")))]
+pub async fn position_unbound_row_lock_wait(
+    conn: &mut crate::db::RuntimeConnection,
+) -> ::std::result::Result<(), diesel::result::Error> {
+    use crate::reexports::diesel_async::RunQueryDsl as _;
+    diesel::sql_query("SET LOCAL lock_timeout TO DEFAULT")
+        .execute(conn)
+        .await
+        .map(drop)
+}
+
+/// `SQLite` arm: a no-op. `SQLite` has no row locks.
+///
+/// # Errors
+///
+/// Never returns `Err`. The signature matches the Postgres arm.
+#[doc(hidden)]
+#[cfg(all(feature = "db", feature = "sqlite"))]
+pub async fn position_bound_row_lock_wait(
+    _conn: &mut crate::db::RuntimeConnection,
+) -> ::std::result::Result<(), diesel::result::Error> {
+    Ok(())
+}
+
+/// `SQLite` arm: a no-op. `SQLite` has no row locks.
+///
+/// # Errors
+///
+/// Never returns `Err`. The signature matches the Postgres arm.
+#[doc(hidden)]
+#[cfg(all(feature = "db", feature = "sqlite"))]
+pub async fn position_unbound_row_lock_wait(
+    _conn: &mut crate::db::RuntimeConnection,
+) -> ::std::result::Result<(), diesel::result::Error> {
+    Ok(())
+}
+
 /// Where a generated repository routes its read-only methods (`find_by_id`,
 /// `find_all`, `count`, `paginate`, `cursor_page`, derived `find_by_*`,
 /// full-text-search reads, …).

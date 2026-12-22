@@ -741,6 +741,150 @@ async fn concurrent_move_to_and_delete_never_deadlock() {
     );
 }
 
+/// A delete holds its row lock while a move holds the list's advisory lock.
+/// The move must give way: a caller's plain delete has no retry.
+///
+/// The row lock comes first in a transaction of its own, so the two always
+/// meet. `deadlock_timeout` is below the default of the move's session, so
+/// Postgres picks the delete as the victim if the move does not give way. It
+/// is above the 100 ms that the move waits.
+#[tokio::test]
+#[ignore = "requires Docker (testcontainers)"]
+async fn a_move_gives_way_to_a_delete_that_holds_its_row() {
+    use autumn_web::reexports::diesel::sql_types::{BigInt, Bool, Integer};
+
+    #[derive(diesel::QueryableByName)]
+    struct Pid {
+        #[diesel(sql_type = Integer)]
+        pid: i32,
+    }
+    #[derive(diesel::QueryableByName)]
+    struct Blocked {
+        #[diesel(sql_type = Bool)]
+        blocked: bool,
+    }
+
+    let db = TestDb::shared().await;
+    setup_triggered_table(db).await;
+    let board_id = 2050;
+    let mut conn = db.pool().get().await.expect("checkout connection");
+    let mut ids: Vec<i64> = Vec::new();
+    for i in 0..4 {
+        ids.push(
+            diesel::insert_into(position_triggered_tasks::table)
+                .values((
+                    position_triggered_tasks::title.eq(format!("seed-{i}")),
+                    position_triggered_tasks::board_id.eq(board_id),
+                ))
+                .returning(position_triggered_tasks::id)
+                .get_result(&mut conn)
+                .await
+                .expect("seed insert"),
+        );
+    }
+
+    let deleted = ids[3];
+    for sql in ["BEGIN", "SET LOCAL deadlock_timeout = '500ms'"] {
+        diesel::sql_query(sql)
+            .execute(&mut conn)
+            .await
+            .expect("begin the delete transaction");
+    }
+    diesel::sql_query("SELECT id FROM position_triggered_tasks WHERE id = $1 FOR UPDATE")
+        .bind::<BigInt, _>(deleted)
+        .execute(&mut conn)
+        .await
+        .expect("lock the row");
+    let holder: Pid = diesel::sql_query("SELECT pg_backend_pid() AS pid")
+        .get_result(&mut conn)
+        .await
+        .expect("pid");
+
+    let repo = PgPositionTriggeredTaskRepository::with_pool_untracked(db.pool());
+    let moved = ids[0];
+    let move_task = tokio::spawn(async move { repo.move_to(moved, 2).await });
+
+    let mut watcher = db.pool().get().await.expect("checkout connection");
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    loop {
+        let row: Blocked = diesel::sql_query(
+            "SELECT EXISTS (SELECT 1 FROM pg_stat_activity \
+             WHERE $1 = ANY(pg_blocking_pids(pid))) AS blocked",
+        )
+        .bind::<Integer, _>(holder.pid)
+        .get_result(&mut watcher)
+        .await
+        .expect("read the blocked sessions");
+        if row.blocked {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the move did not reach the locked row"
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    }
+
+    diesel::delete(position_triggered_tasks::table.find(deleted))
+        .execute(&mut conn)
+        .await
+        .expect("the delete must not be the deadlock victim");
+    diesel::sql_query("COMMIT")
+        .execute(&mut conn)
+        .await
+        .expect("commit the delete");
+    move_task
+        .await
+        .expect("move task panicked")
+        .expect("the move succeeds after the delete");
+
+    let mut ranks = triggered_ranks(&db.pool(), board_id).await;
+    ranks.sort_unstable();
+    assert_eq!(ranks, [0, 1, 2]);
+}
+
+/// A row lock that outlasts every bounded wait delays the move. It does not
+/// fail it.
+#[tokio::test]
+#[ignore = "requires Docker (testcontainers)"]
+async fn a_move_waits_for_a_row_that_is_locked_for_long() {
+    let db = TestDb::shared().await;
+    setup_table(db).await;
+    let ids = seed(&db.pool(), 1050, 3).await;
+
+    let mut conn = db.pool().get().await.expect("checkout connection");
+    for sql in [
+        "BEGIN".to_owned(),
+        format!(
+            "SELECT id FROM position_tasks WHERE id = {} FOR UPDATE",
+            ids[2]
+        ),
+    ] {
+        diesel::sql_query(sql)
+            .execute(&mut conn)
+            .await
+            .expect("lock the row");
+    }
+    let repo = PgPositionTaskRepository::with_pool_untracked(db.pool());
+    let moved = ids[0];
+    let move_task = tokio::spawn(async move { repo.move_to(moved, 2).await });
+    // Longer than the 10 waits of 100 ms.
+    tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
+    assert!(!move_task.is_finished(), "the move waits for the row");
+    diesel::sql_query("COMMIT")
+        .execute(&mut conn)
+        .await
+        .expect("release the row");
+    move_task
+        .await
+        .expect("move task panicked")
+        .expect("the move succeeds after the lock is released");
+    assert_eq!(
+        ranks_by_id(&db.pool(), 1050).await,
+        [(ids[0], 2), (ids[1], 0), (ids[2], 1)]
+    );
+}
+
 /// Regression for a Codex review finding on issue #1358: an ordinary
 /// `UPDATE` reassigning a scoped row's scope FK (e.g. dragging a Kanban
 /// card to a different board via `board_id`) is not itself a `move_to`

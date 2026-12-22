@@ -1024,6 +1024,8 @@ pub mod __private {
     )]
     pub const fn string_tenant_id_field() {}
     #[cfg(feature = "db")]
+    pub use crate::db::is_lock_timeout_error;
+    #[cfg(feature = "db")]
     pub use crate::db::is_retryable_txn_error;
     #[cfg(feature = "db")]
     pub use crate::db::maybe_immediate_transaction;
@@ -1037,6 +1039,10 @@ pub mod __private {
     pub use crate::ledger::LedgeredTableDescriptor;
     #[cfg(feature = "db")]
     pub use crate::repository::position_advisory_lock;
+    #[cfg(feature = "db")]
+    pub use crate::repository::{
+        POSITION_BOUNDED_ATTEMPTS, position_bound_row_lock_wait, position_unbound_row_lock_wait,
+    };
     #[cfg(all(feature = "db", feature = "ws"))]
     pub use crate::repository_commit_hooks::CURRENT_CHANNELS;
     #[cfg(feature = "db")]
