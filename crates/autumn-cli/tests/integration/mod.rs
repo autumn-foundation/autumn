@@ -36,6 +36,7 @@ mod exit_contract_openapi;
 mod exit_contract_ops;
 mod exit_contract_routes_audit;
 mod exit_contract_schema;
+mod exit_contract_shard;
 mod exit_contract_task_routes;
 mod fleet_cli;
 mod generate_json_postgres;

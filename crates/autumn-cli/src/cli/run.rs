@@ -268,7 +268,7 @@ pub fn run_command(command: Commands) -> Result<(), exit::Exit> {
                 tenants,
                 confirm,
                 profile,
-            }),
+            })?,
         },
         Commands::Maintenance(cmd) => match cmd {
             MaintenanceCommands::On {

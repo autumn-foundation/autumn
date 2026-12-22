@@ -43,11 +43,9 @@
 //! Row movement uses `psql`'s `\copy` over a pipe (the same "shell out to the
 //! standard Postgres tool" approach `autumn migrate` takes with `diesel`).
 
-// This module still calls `process::exit`. Return errors to `main` instead,
-// then remove this line.
-#![allow(clippy::exit)]
-
 use std::process::{Command, Stdio};
+
+use crate::exit::Exit;
 
 /// Parsed arguments for `autumn shard move-slot`.
 pub struct MoveSlotArgs {
@@ -61,22 +59,22 @@ pub struct MoveSlotArgs {
     pub profile: Option<String>,
 }
 
-pub fn run_move_slot(args: &MoveSlotArgs) {
+pub fn run_move_slot(args: &MoveSlotArgs) -> Result<(), Exit> {
     eprintln!("\u{1F342} autumn shard move-slot\n");
 
     if args.tenants.is_empty() {
-        fail("at least one --tenant is required");
+        return Err(fail("at least one --tenant is required"));
     }
     if args.from == args.to {
-        fail("--from and --to must be different shards");
+        return Err(fail("--from and --to must be different shards"));
     }
-    validate_identifier("--table", &args.table);
-    validate_identifier("--key-column", &args.key_column);
-    validate_identifier("--id-column", &args.id_column);
+    validate_identifier("--table", &args.table)?;
+    validate_identifier("--key-column", &args.key_column)?;
+    validate_identifier("--id-column", &args.id_column)?;
 
-    let (from_url, to_url) = resolve_move_urls(args);
+    let (from_url, to_url) = resolve_move_urls(args)?;
 
-    check_psql();
+    check_psql()?;
 
     let filter = build_key_filter(&args.key_column, &args.tenants);
     eprintln!(
@@ -98,7 +96,7 @@ pub fn run_move_slot(args: &MoveSlotArgs) {
     // Verify before copying so a `--confirm` re-run after the dry-run copy skips the copy
     // (which would fail on duplicate PKs) and goes straight to delete.
     eprintln!("\u{2192} Checking source\u{2026}");
-    let src_count = psql_scalar(&from_url, &count_sql(&args.table, &filter));
+    let src_count = psql_scalar(&from_url, &count_sql(&args.table, &filter))?;
     // `md5(row)|id` entries, so `--confirm` deletes exactly the rows verified as copied, never a
     // row inserted or changed on the source after this snapshot.
     let mut verified_src_entries: Vec<String> = Vec::new();
@@ -108,9 +106,9 @@ pub fn run_move_slot(args: &MoveSlotArgs) {
         // Containment, not an exact match: after the dry-run copy and a route flip, new writes
         // make the destination a superset of the source.
         let (src_entries, src_fp) =
-            source_snapshot(&from_url, &args.table, &args.id_column, &filter);
+            source_snapshot(&from_url, &args.table, &args.id_column, &filter)?;
         verified_src_entries = src_entries;
-        let dst_fp = row_fingerprints(&to_url, &args.table, &filter);
+        let dst_fp = row_fingerprints(&to_url, &args.table, &filter)?;
         if dest_contains_source(&src_fp, &dst_fp) {
             eprintln!(
                 "\u{2713} Destination already contains all source rows (previous dry-run); skipping copy."
@@ -118,15 +116,15 @@ pub fn run_move_slot(args: &MoveSlotArgs) {
         } else {
             // ── 2. Copy source → destination ──────────────────────────────
             eprintln!("\u{2192} Copying rows\u{2026}");
-            copy_rows(&from_url, &to_url, &args.table, &filter);
+            copy_rows(&from_url, &to_url, &args.table, &filter)?;
 
-            let dst_fp2 = row_fingerprints(&to_url, &args.table, &filter);
+            let dst_fp2 = row_fingerprints(&to_url, &args.table, &filter)?;
             eprintln!("   source rows: {}", src_fp.len());
             eprintln!("   dest rows:   {}", dst_fp2.len());
             if !dest_contains_source(&src_fp, &dst_fp2) {
-                fail(
+                return Err(fail(
                     "verification FAILED: destination does not contain all source rows. No rows deleted.",
-                );
+                ));
             }
         }
         eprintln!("\u{2713} Verified: destination contains all source rows.");
@@ -147,7 +145,7 @@ pub fn run_move_slot(args: &MoveSlotArgs) {
                 "-c",
                 &reset_sequence_sql(&args.table, &args.id_column),
             ],
-        );
+        )?;
     }
 
     // ── 3. Delete from source (only with --confirm) ───────────────────────
@@ -164,28 +162,33 @@ pub fn run_move_slot(args: &MoveSlotArgs) {
              and their rows would be lost.",
             args.to, args.to
         );
-        return;
+        return Ok(());
     }
-    delete_source_and_report(&from_url, args, &filter, &verified_src_entries);
+    delete_source_and_report(&from_url, args, &filter, &verified_src_entries)
 }
 
 /// `--confirm` path: delete the verified source rows and report the outcome.
 /// Fails (non-zero exit) if any moved-tenant rows remain on the source — the
 /// fingerprint-guarded delete preserves rows changed/added during the cutover
 /// window, and the source must not be treated as emptied while they linger.
-fn delete_source_and_report(from_url: &str, args: &MoveSlotArgs, filter: &str, entries: &[String]) {
+fn delete_source_and_report(
+    from_url: &str,
+    args: &MoveSlotArgs,
+    filter: &str,
+    entries: &[String],
+) -> Result<(), Exit> {
     eprintln!("\u{2192} Deleting rows from source (--confirm)\u{2026}");
     let remaining =
-        delete_source_rows_by_id(from_url, &args.table, &args.id_column, filter, entries);
+        delete_source_rows_by_id(from_url, &args.table, &args.id_column, filter, entries)?;
     if remaining != "0" {
-        fail(&format!(
+        return Err(fail(&format!(
             "{remaining} moved-tenant row(s) still remain on source shard {:?} after delete.\n  \
              These changed during the cutover window (or were written after the snapshot) and\n  \
              were preserved to avoid losing uncopied data. Route the affected tenant(s) to {:?},\n  \
              then re-run this move with --confirm to copy and remove the stragglers. Do NOT\n  \
              decommission the source shard until this reports 0 rows remaining.",
             args.from, args.to
-        ));
+        )));
     }
     eprintln!(
         "\u{2713} Done. Source rows removed; shard {:?} now owns these tenant(s).\n  \
@@ -194,6 +197,7 @@ fn delete_source_and_report(from_url: &str, args: &MoveSlotArgs, filter: &str, e
          copied — a shared slot must move as a whole or co-tenants lose data.",
         args.to, args.to
     );
+    Ok(())
 }
 
 /// Delete from the source only the rows in `entries` — the `md5(row)|id` source
@@ -219,7 +223,7 @@ fn delete_source_rows_by_id(
     id_column: &str,
     filter: &str,
     entries: &[String],
-) -> String {
+) -> Result<String, Exit> {
     use std::io::Write as _;
 
     if entries.is_empty() {
@@ -244,22 +248,21 @@ fn delete_source_rows_by_id(
         ])
         .stdin(Stdio::piped())
         .spawn()
-        .unwrap_or_else(|e| fail(&format!("failed to start delete psql: {e}")));
+        .map_err(|e| fail(&format!("failed to start delete psql: {e}")))?;
 
-    {
-        let mut stdin = child.stdin.take().expect("piped stdin");
+    if let Some(mut stdin) = child.stdin.take() {
         for entry in entries {
             // One entry per line for the single-column `\copy ... FROM STDIN`.
             writeln!(stdin, "{entry}")
-                .unwrap_or_else(|e| fail(&format!("failed to stream entries to psql: {e}")));
+                .map_err(|e| fail(&format!("failed to stream entries to psql: {e}")))?;
         }
     }
 
     let status = child
         .wait()
-        .unwrap_or_else(|e| fail(&format!("delete psql did not finish: {e}")));
+        .map_err(|e| fail(&format!("delete psql did not finish: {e}")))?;
     if !status.success() {
-        fail("source delete failed (see psql output above).");
+        return Err(fail("source delete failed (see psql output above)."));
     }
 
     // The guarded delete keeps rows changed or added during the cutover window; count them so
@@ -272,23 +275,24 @@ fn delete_source_rows_by_id(
 /// they resolve to the same database (distinct names can map to one URL via
 /// profile/env overrides; copying a table onto itself would then delete the
 /// live rows from that single database).
-fn resolve_move_urls(args: &MoveSlotArgs) -> (String, String) {
+fn resolve_move_urls(args: &MoveSlotArgs) -> Result<(String, String), Exit> {
     let effective = crate::migrate::effective_profile(args.profile.as_deref());
     let table = crate::migrate::read_autumn_toml_table_with_profile(Some(&effective));
-    let shards = crate::migrate::resolve_shard_database_urls_from_sources(
+    let shards = crate::migrate::try_resolve_shard_database_urls_from_sources(
         |k| std::env::var(k),
         table.as_ref(),
-    );
+    )
+    .map_err(|e| fail(&e))?;
 
-    let from_url = resolve_shard_url(&args.from, &shards).unwrap_or_else(|e| fail(&e));
-    let to_url = resolve_shard_url(&args.to, &shards).unwrap_or_else(|e| fail(&e));
+    let from_url = resolve_shard_url(&args.from, &shards).map_err(|e| fail(&e))?;
+    let to_url = resolve_shard_url(&args.to, &shards).map_err(|e| fail(&e))?;
     if from_url == to_url {
-        fail(
+        return Err(fail(
             "--from and --to resolve to the same database URL (check profile / \
              AUTUMN_DATABASE__SHARDS__* overrides); refusing to move a table onto itself",
-        );
+        ));
     }
-    (from_url, to_url)
+    Ok((from_url, to_url))
 }
 
 /// Resolve a configured shard name to its primary URL.
@@ -314,22 +318,23 @@ fn is_valid_simple_identifier(s: &str) -> bool {
 /// Validate a plain or schema-qualified SQL identifier (`schema.table` or
 /// `column`).  Each dot-separated part must match `[A-Za-z_][A-Za-z0-9_]*`.
 /// Rejects anything else so names cannot inject SQL when interpolated.
-fn validate_identifier(flag: &str, value: &str) {
+fn validate_identifier(flag: &str, value: &str) -> Result<(), Exit> {
     let parts: Vec<&str> = value.split('.').collect();
     if parts.is_empty() || parts.len() > 2 {
-        fail(&format!(
+        return Err(fail(&format!(
             "{flag} {value:?} must be a plain or schema-qualified SQL identifier \
              (e.g. `bookmarks` or `public.bookmarks`)"
-        ));
+        )));
     }
     for part in &parts {
         if !is_valid_simple_identifier(part) {
-            fail(&format!(
+            return Err(fail(&format!(
                 "{flag} {value:?} must be a plain or schema-qualified SQL identifier \
                  ([A-Za-z_][A-Za-z0-9_]* parts)"
-            ));
+            )));
         }
     }
+    Ok(())
 }
 
 /// Wrap each dot-separated part of an identifier in double quotes, producing a
@@ -419,7 +424,7 @@ fn reset_sequence_sql(table: &str, id_column: &str) -> String {
 
 /// Stream rows from the source shard into the destination shard over a pipe,
 /// the destination copy wrapped in a single transaction.
-fn copy_rows(from_url: &str, to_url: &str, table: &str, filter: &str) {
+fn copy_rows(from_url: &str, to_url: &str, table: &str, filter: &str) -> Result<(), Exit> {
     let mut src = Command::new("psql")
         .args([
             from_url,
@@ -430,9 +435,9 @@ fn copy_rows(from_url: &str, to_url: &str, table: &str, filter: &str) {
         ])
         .stdout(Stdio::piped())
         .spawn()
-        .unwrap_or_else(|e| fail(&format!("failed to start source psql: {e}")));
+        .map_err(|e| fail(&format!("failed to start source psql: {e}")))?;
 
-    let src_out = src.stdout.take().expect("piped stdout");
+    let src_out = src.stdout.take().map_or_else(Stdio::null, Stdio::from);
     let dst_status = Command::new("psql")
         .args([
             to_url,
@@ -448,44 +453,44 @@ fn copy_rows(from_url: &str, to_url: &str, table: &str, filter: &str) {
         ])
         .stdin(src_out)
         .status()
-        .unwrap_or_else(|e| fail(&format!("failed to start destination psql: {e}")));
+        .map_err(|e| fail(&format!("failed to start destination psql: {e}")))?;
 
     let src_status = src
         .wait()
-        .unwrap_or_else(|e| fail(&format!("source psql did not finish: {e}")));
+        .map_err(|e| fail(&format!("source psql did not finish: {e}")))?;
     if !src_status.success() || !dst_status.success() {
-        fail("copy failed (see psql output above). No rows deleted.");
+        return Err(fail(
+            "copy failed (see psql output above). No rows deleted.",
+        ));
     }
+    Ok(())
 }
 
 /// Run a one-shot `psql -At -c <sql>` and return its single scalar value.
-fn psql_scalar(url: &str, sql: &str) -> String {
+fn psql_scalar(url: &str, sql: &str) -> Result<String, Exit> {
     let out = Command::new("psql")
         .args([url, "-v", "ON_ERROR_STOP=1", "-At", "-c", sql])
         .output()
-        .unwrap_or_else(|e| fail(&format!("failed to run psql: {e}")));
+        .map_err(|e| fail(&format!("failed to run psql: {e}")))?;
     if !out.status.success() {
         eprintln!("{}", String::from_utf8_lossy(&out.stderr));
-        fail("psql query failed (see output above)");
+        return Err(fail("psql query failed (see output above)"));
     }
-    String::from_utf8_lossy(&out.stdout).trim().to_owned()
+    Ok(String::from_utf8_lossy(&out.stdout).trim().to_owned())
 }
 
 /// Run a one-shot `psql -At -c <sql>` and return one `String` per output row
 /// (empty when there are no rows).
-fn psql_lines(url: &str, sql: &str) -> Vec<String> {
-    let out = psql_scalar(url, sql);
-    if out.is_empty() {
-        return Vec::new();
-    }
-    out.lines().map(str::to_owned).collect()
+fn psql_lines(url: &str, sql: &str) -> Result<Vec<String>, Exit> {
+    let out = psql_scalar(url, sql)?;
+    Ok(out.lines().map(str::to_owned).collect())
 }
 
 /// Per-row content fingerprints (one `md5(to_jsonb(row))` per matching row,
 /// sorted) for the filtered set. Used to recognize a destination that is a
 /// *superset* of the source so a post-route `--confirm` re-run skips the copy
 /// instead of aborting on already-copied primary keys.
-fn row_fingerprints(url: &str, table: &str, filter: &str) -> Vec<String> {
+fn row_fingerprints(url: &str, table: &str, filter: &str) -> Result<Vec<String>, Exit> {
     let qt = quote_identifier(table);
     psql_lines(
         url,
@@ -516,14 +521,14 @@ fn source_snapshot(
     table: &str,
     id_column: &str,
     filter: &str,
-) -> (Vec<String>, Vec<String>) {
-    let entries = psql_lines(url, &source_snapshot_sql(table, id_column, filter));
+) -> Result<(Vec<String>, Vec<String>), Exit> {
+    let entries = psql_lines(url, &source_snapshot_sql(table, id_column, filter))?;
     // The md5 (32 hex, no `|`) comes first, so the first `|` ends it even if the id contains `|`.
     let fps = entries
         .iter()
         .filter_map(|line| line.split_once('|').map(|(fp, _)| fp.to_owned()))
         .collect();
-    (entries, fps)
+    Ok((entries, fps))
 }
 
 /// SQL builders for the staged-snapshot delete: the verified source-snapshot
@@ -569,29 +574,31 @@ fn dest_contains_source(src: &[String], dst: &[String]) -> bool {
     true
 }
 
-fn run_psql(url: &str, args: &[&str]) {
+fn run_psql(url: &str, args: &[&str]) -> Result<(), Exit> {
     let mut full = vec![url];
     full.extend_from_slice(args);
     let status = Command::new("psql")
         .args(&full)
         .status()
-        .unwrap_or_else(|e| fail(&format!("failed to run psql: {e}")));
+        .map_err(|e| fail(&format!("failed to run psql: {e}")))?;
     if !status.success() {
-        fail("psql command failed (see output above)");
+        return Err(fail("psql command failed (see output above)"));
     }
+    Ok(())
 }
 
-fn check_psql() {
+fn check_psql() -> Result<(), Exit> {
     if Command::new("psql").arg("--version").output().is_err() {
-        fail(
+        return Err(fail(
             "`psql` not found on PATH. Install the PostgreSQL client tools to use `autumn shard move-slot`.",
-        );
+        ));
     }
+    Ok(())
 }
 
-fn fail(msg: &str) -> ! {
-    eprintln!("\u{2717} {msg}");
-    std::process::exit(1);
+/// A failure of `move-slot`: exit 1 with `✗ <msg>`.
+fn fail(msg: &str) -> Exit {
+    Exit::failure(format!("\u{2717} {msg}"))
 }
 
 #[cfg(test)]
