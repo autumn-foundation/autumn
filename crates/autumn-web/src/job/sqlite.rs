@@ -1746,14 +1746,10 @@ pub(super) fn start_runtime(
         let schedule = schedule.clone();
         let slots = Arc::clone(&slots);
         crate::sim::spawn_app_task(&state.clone(), async move {
-            let worker_id = super::WorkerId::new(format!(
-                "{}:{}",
-                std::process::id(),
-                state.entropy().uuid_v4()
-            ));
+            let worker_id = format!("{}:{}", std::process::id(), state.entropy().uuid_v4());
             worker_loop(
                 queue_handle,
-                worker_id,
+                super::WorkerId::new(worker_id),
                 jobs_by_name,
                 state,
                 job_admin,

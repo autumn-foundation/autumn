@@ -8478,9 +8478,11 @@ mod pg {
 
     #[tokio::test]
     #[ignore = "requires Docker (testcontainers)"]
+    #[allow(clippy::too_many_lines)] // One setup per status group.
     async fn pg_job_admin_snapshot_returns_all_status_groups() {
         use testcontainers::runners::AsyncRunner as _;
         use testcontainers_modules::postgres::Postgres;
+        let w1 = crate::job::WorkerId::from("w1");
 
         let container = Postgres::default().start().await.unwrap();
         let port = container.get_host_port_ipv4(5432).await.unwrap();
@@ -8516,7 +8518,7 @@ mod pg {
         )
         .await
         .unwrap();
-        let _ = pg_claim_next_job(&pool, &"w1".into(), false, &["default".to_string()]).await;
+        let _ = pg_claim_next_job(&pool, &w1, false, &["default".to_string()]).await;
 
         // Completed
         pg_enqueue_job(
@@ -8537,12 +8539,10 @@ mod pg {
             "UPDATE autumn_jobs SET run_at = NOW() - INTERVAL '1 second' WHERE id = 'cmp-1'",
         )
         .await;
-        let job_c = pg_claim_next_job(&pool, &"w1".into(), false, &["default".to_string()])
+        let job_c = pg_claim_next_job(&pool, &w1, false, &["default".to_string()])
             .await
             .expect("completed job to claim");
-        pg_ack_success(&pool, &job_c.id, &"w1".into())
-            .await
-            .unwrap();
+        pg_ack_success(&pool, &job_c.id, &w1).await.unwrap();
 
         // Failed
         pg_enqueue_job(
@@ -8562,13 +8562,13 @@ mod pg {
             "UPDATE autumn_jobs SET run_at = NOW() - INTERVAL '1 second' WHERE id = 'fail-1'",
         )
         .await;
-        let job_f = pg_claim_next_job(&pool, &"w1".into(), false, &["default".to_string()])
+        let job_f = pg_claim_next_job(&pool, &w1, false, &["default".to_string()])
             .await
             .expect("failed job to claim");
         pg_nack_failure(
             &pool,
             &job_f.id,
-            &"w1".into(),
+            &w1,
             "server down",
             &job_f,
             None,

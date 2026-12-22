@@ -21,17 +21,18 @@ impl Default for JobId {
 
 /// The id a worker claims rows under, written to each claimed row's lease.
 ///
-/// Crate-private: it never crosses the public API. A distinct type keeps a
-/// worker id and a job id, both text in the same calls, from being swapped.
+/// Crate-private (`job` re-exports it as `pub(crate)`): it never crosses the
+/// public API. A distinct type keeps a worker id and a job id, both text in
+/// the same calls, from being swapped.
 #[derive(Clone, PartialEq, Eq)]
-pub(crate) struct WorkerId(String);
+pub struct WorkerId(String);
 
 impl WorkerId {
-    pub(crate) fn new(id: impl Into<String>) -> Self {
+    pub fn new(id: impl Into<String>) -> Self {
         Self(id.into())
     }
 
-    pub(crate) fn as_str(&self) -> &str {
+    pub fn as_str(&self) -> &str {
         &self.0
     }
 }
