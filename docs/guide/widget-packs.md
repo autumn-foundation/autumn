@@ -185,7 +185,7 @@ fn the_pack_conforms() {
 | `widget-pack-name` | `autumn-<pack>` is a core class or class root, or the bundle namespace is not the pack name. |
 | `widget-stories` | The pack has no story, a slug does not start with `<pack>-`, or a story panics or is empty. |
 | `widget-class-names` | A story class is not `autumn-<pack>-*` and not a core class. |
-| `widget-markup-csp` | A story has an inline `<script>` or `<style>`, an `on*` or `hx-on*` attribute, a `style` attribute or a `javascript:` URL. |
+| `widget-markup-csp` | A story has an inline `<script>` or `<style>`, an `on*` or `hx-on*` attribute, a `style` attribute or a `javascript:` URL. A JSON `<script>`, such as JSON-LD, passes. |
 | `widget-tokens` | Pack CSS uses `@import`, reads an unknown property, sets a property that is not `--autumn-<pack>-*`, or has a raw color. |
 | `widget-scripts` | Pack JS uses `eval(`, `Function(`, a string timer or `document.write(`. |
 
