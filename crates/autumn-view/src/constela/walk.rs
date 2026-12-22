@@ -8,6 +8,7 @@
 //! | `h1`, `h2`, `h3` | text only, plain | `Heading` |
 //! | `p` | text only, plain | `Text`, toned by `data-view-tone` |
 //! | `a` | text only, `href` to this app, plain | `Link` |
+//! | `h1` to `h3`, `p`, `a` | as above, but the text is blank | dropped |
 //! | `button` | one click binding, text only, plain | `Button` through the allowlist |
 //! | `div` | plain | its children: one as itself, several in a `Stack` |
 //! | island | | its children, in place |
@@ -227,10 +228,10 @@ impl<A: Action> Walker<'_, '_, A> {
             return self.host(element, name, path, depth).map(Some);
         }
         let lowered = match element.tag() {
-            "h1" | "h2" | "h3" if plain(element, &[]) => text_only(element)
-                .filter(|text| !is_blank(text))
-                .map(|text| heading(level(element.tag()), text)),
-            "p" if plain(element, &[]) => match text_only(element).filter(|t| !is_blank(t)) {
+            "h1" | "h2" | "h3" if plain(element, &[]) => {
+                text_only(element).map(|text| heading(level(element.tag()), text))
+            }
+            "p" if plain(element, &[]) => match text_only(element) {
                 Some(text) => Some(View::Text {
                     text,
                     tone: tone(element, path)?,
@@ -243,10 +244,9 @@ impl<A: Action> Walker<'_, '_, A> {
                 && !element.attribute("href").is_some_and(raw::targets_view_id) =>
             {
                 text_only(element)
-                    .filter(|text| !is_blank(text))
                     .zip(element.attribute("href"))
+                    .filter(|(_, href)| link("label", *href).check().is_ok())
                     .map(|(label, href)| link(label, href))
-                    .filter(|view| view.check().is_ok())
             }
             "button" if !element.events().is_empty() => {
                 return self.button(element, path).map(Some);
@@ -256,10 +256,18 @@ impl<A: Action> Walker<'_, '_, A> {
             }
             _ => None,
         };
-        lowered.map_or_else(
-            || raw::of(node, path, self.lowering).map(Some),
-            |view| Ok(Some(view)),
-        )
+        match lowered {
+            // Blank text is a fact of the data, not of the document, so it
+            // must not refuse the page. It shows nothing, and a heading or a
+            // link would have no name.
+            Some(
+                View::Heading { text, .. }
+                | View::Text { text, .. }
+                | View::Link { label: text, .. },
+            ) if is_blank(&text) => Ok(None),
+            Some(view) => Ok(Some(view)),
+            None => raw::of(node, path, self.lowering).map(Some),
+        }
     }
 
     /// The children of `element`, lowered.

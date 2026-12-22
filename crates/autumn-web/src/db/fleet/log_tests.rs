@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use super::generations::{self, Manifest, RemoteRecord};
 use super::generations_tests::{
-    HOUR, Host, acme, complete, host_with, install, objects, own, read, replication_on, write,
+    HOUR, Host, acme, complete, host_with, install, objects, own, read, replication_on, tick, write,
 };
 use super::test_engine::TextEngine;
 use crate::db::fleet_engine::LogPosition;
@@ -64,6 +64,22 @@ fn spans(records: &[RemoteRecord]) -> Vec<(u64, u64)> {
         .iter()
         .map(|record| (record.from.get(), record.through.get()))
         .collect()
+}
+
+#[tokio::test]
+async fn tick_all_ships_a_base_then_the_log_of_an_open_database() {
+    let tmp = tempfile::tempdir().unwrap();
+    let a = host(tmp.path(), "vol-a", false);
+    let key = acme(&a.fleet);
+    write(&a, &key, "plan").await;
+    tick(&a).await;
+    let base = newest(&a, &key);
+    assert!(records(&a, &key, &base).is_empty());
+    write(&a, &key, "note").await;
+    tick(&a).await;
+    assert_eq!(newest(&a, &key), base, "no new base is due");
+    assert_eq!(records(&a, &key, &base).len(), 1);
+    a.fleet.close_all().await;
 }
 
 #[tokio::test]

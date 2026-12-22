@@ -113,8 +113,9 @@ pub use types::{
 // sanitizer serves this module and Constela's `markdown` node alike.
 #[doc(inline)]
 pub use autumn_rich_text::{
-    HtmlTooLarge, RICH_TEXT_ALLOWED_TAGS, RICH_TEXT_ALLOWED_URL_SCHEMES, render_user_content_html,
-    render_user_content_html_bounded, sanitize_user_html,
+    HtmlTooLarge, RICH_TEXT_ALLOWED_TAGS, RICH_TEXT_ALLOWED_URL_SCHEMES, UserContentError,
+    render_user_content_html, render_user_content_html_bounded, render_user_content_html_metered,
+    sanitize_user_html,
 };
 
 /// Render user-submitted Markdown to sanitized [`maud::Markup`].

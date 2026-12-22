@@ -122,7 +122,8 @@ copy of the publish order.
   is an empty database. The `IsolatedDb` handle has `pool()`, `url()`,
   `name()`, `execute_sql()`, `reset_table()`; dropping it drops
   the database. `TestApp::with_isolated_db(db)` attaches it, and the client
-  keeps it. Same call on SQLite (a new temp file). See
+  keeps it. The server is Postgres 16 (`postgres:16-alpine`), so `--searchable`
+  migrations run as written. Same call on SQLite (a new temp file). See
   `docs/guide/testing.md`.
 - `Locale`, `t!` (`i18n`)
 - OAuth2/OIDC config, provider presets, callback helpers, and identity values
@@ -1550,7 +1551,8 @@ double-submits and replays.
   `#[autumn_web::model]` and `#[autumn_web::repository]` (qualified paths).
 - Rendering: `asset_url`, `Markup`, `PreEscaped`, `html!`. `asset_url` also
   returns content-hashed URLs for files compiled into a crate:
-  `asset_url("js/htmx.min.js")` (the framework's own scripts) and
+  `asset_url("js/htmx.min.js")` (the framework's own scripts; the htmx ones
+  need the default-on `htmx` feature, else 404) and
   `asset_url("_plugins/<ns>/<file>")` (an installed `PluginAssets` bundle).
 - Accessibility primitives (`maud` feature, 0.6.0):
   `Button`, `ButtonType`, `Img`, `Link`, `MenuItem`, `TextField`.
@@ -1583,7 +1585,7 @@ double-submits and replays.
 | `migrations(EmbeddedMigrations)` | Diesel embedded migrations |
 | `openapi(OpenApiConfig)` | OpenAPI generation; `register_schema(key, json)` seeds a hand-written component schema (seeded first, so it wins over anything derived, in both request and response positions). Get the document out with `autumn openapi export` — no boot, no database (#802). A type with different request and response shapes gets two components, `Widget` and `WidgetRequest` (#2607). To render a ref yourself, use `openapi::schema_entry_to_value_in(entry, &openapi::schema_component_index_for(&config, &routes), SchemaDirection::Request)` for a request; `schema_entry_to_value` renders a response |
 | `mount_mcp(path)`, `expose_all_as_mcp()`, `secure_mcp(layer)`, `mcp_tasks(config)`, `mcp_instructions(text)`, `mcp_catalog(catalog)` | MCP endpoint projection (`mcp`); `Route::mcp()/mcp_exclude()/mcp_stream()/mcp_task()/mcp_core()` toggle exposure per route (plugin fluent opt-in); `mcp_tasks` sets task-tool limits; `mcp_instructions` sets the server instructions; `mcp_catalog(McpCatalog::Progressive)` lists core tools plus `search_tools` and `call_tool` |
-| `autumn_web::mcp::{InputRequired, McpInput}` | Multi round-trip input for `tools/call` on MCP `2026-07-28` (`mcp`). Return `Err(InputRequired::new().elicit_url(key, message, url))` (or `elicit_form(key, message, schema)`, plus `.state(json)`) to ask the user, for example to connect a third-party account; read the retry with the `McpInput` extractor (`accepted(key)`, `response(key)`, `state()`). The server seals `requestState` to the caller, tool, arguments and a 15-minute expiry. Legacy clients get a tool error with the URLs; direct HTTP calls get `428`. Guide: `docs/guide/mcp.md` |
+| `autumn_web::mcp::{InputRequired, McpInput}` | Multi round-trip input for `tools/call` on MCP `2026-07-28` (`mcp`). Return `Err(InputRequired::new().elicit_url(key, message, url))` (or `elicit_form(key, message, schema)`, plus `.state(json)`) to ask the user, for example to connect a third-party account; read the retry with the `McpInput` extractor (`accepted(key)`, `response(key)`, `state()`). The server seals `requestState` to the caller, tool, arguments and a 15-minute expiry, and refuses answers that come with no `requestState`. Legacy clients get a tool error with the URLs; direct HTTP calls get `428`. Guide: `docs/guide/mcp.md` |
 | `exception_filter(...)`, `error_pages(...)` | Error rendering |
 | `scoped(prefix, layer, routes)` | Scoped route group |
 | `scoped_guarded(prefix, layer, routes)` | Scoped group whose `layer` is the auth guard, such as `RequireApiToken` (trunk-dev, #2468). `routes audit` lists its unclassified routes as `gated` with `provenance: "declared"`. The audit cannot check the claim. Do not use it with a layer that does not authenticate. A plugin cannot use it for its own routes |
@@ -1794,6 +1796,11 @@ Work is bounded too: 320 fuel units per allowed node, spent on nodes, expression
 The evaluated tree keeps at most `max_nodes` × 296 bytes (64-bit) plus four
 bytes per byte of `max_output_bytes`; a document within the node and markup
 limits never reaches that bound.
+One `markdown` node may make at most 50 000 Markdown nodes, or `max_nodes` if
+that is higher (about two for each line and each byte of markup), else
+`constela.render_limit`. Outside Constela,
+`markdown::render_user_content_html_metered(source, max_html_bytes, max_nodes)`
+applies the same kind of limit and returns `UserContentError`.
 `max_output_bytes` spans the body and every portal together and also caps what
 one expression may *build* (`concat`/`array`/`obj`/`+` assemble a value inside
 the evaluator before any of it is emitted); `max_depth` caps the shape of state

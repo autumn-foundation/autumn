@@ -854,7 +854,7 @@ fn diff_at_with(
     // Read `src/schema.rs` before the first write, so a read error stops here.
     let sync = plan_schema_rs(project_root, &desired, &plan)?;
 
-    let ts = crate::generate::timestamp_now();
+    let ts = crate::generate::migration_timestamp(project_root);
     let suffix = crate::generate::naming::snake(name.unwrap_or("schema_update"));
     let dir = write_migration_dir(project_root, &ts, &suffix, &up, &down)?;
 
@@ -1430,9 +1430,9 @@ fn unqualify_fk(fk: &mut autumn_schema_core::ForeignKey, schemas: &BTreeMap<Stri
 ///
 /// `create_dir_all` on the leaf would silently succeed if the directory already
 /// existed and the following `fs::write`s would then OVERWRITE any `up.sql` /
-/// `down.sql` already there — and because `timestamp_now` has 1-second
-/// resolution, two `--write-migration --name <same>` runs in the same second
-/// resolve to the same directory. So the parent `migrations/` is created
+/// `down.sql` already there — and two concurrent `--write-migration --name
+/// <same>` runs can pick the same version, so they resolve to the same
+/// directory. So the parent `migrations/` is created
 /// idempotently but the leaf is created with `create_dir`, which fails with
 /// `AlreadyExists` if it is already present; that case is mapped to a clear
 /// refusal and **neither** SQL file is written, so an already-generated (and

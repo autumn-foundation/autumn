@@ -1052,7 +1052,8 @@ where
 /// Run all pending migrations against a `SQLite` database URL (issue #1614, PR3).
 ///
 /// The `SQLite` counterpart to [`run_pending`]. Establishes a synchronous
-/// `SqliteConnection` (via [`crate::db::establish_sqlite_migration_connection`])
+/// `SqliteConnection` (via [`crate::db::establish_sqlite_control_migration_connection`],
+/// which creates the missing directory of the database file)
 /// and applies pending migrations through diesel's `MigrationHarness`, wrapping
 /// the whole list→apply sequence in the shared [`with_sqlite_migration_lock`]
 /// write lock (issue #2065, deferred from PR #2062) so two concurrent `autumn
@@ -1083,12 +1084,13 @@ pub fn run_pending_sqlite(
     if let Some(err) = reject_in_memory_migrations(database_url, &migrations) {
         return Err(err);
     }
-    let mut conn = crate::db::establish_sqlite_migration_connection(database_url).map_err(|e| {
-        MigrationError::Connection(crate::db_url::redact_driver_error(
-            &e.to_string(),
-            database_url,
-        ))
-    })?;
+    let mut conn =
+        crate::db::establish_sqlite_control_migration_connection(database_url).map_err(|e| {
+            MigrationError::Connection(crate::db_url::redact_driver_error(
+                &e.to_string(),
+                database_url,
+            ))
+        })?;
     let applied = with_sqlite_migration_lock(&mut conn, |conn| {
         let mut harness = HarnessWithOutput::write_to_stdout(conn);
         harness
@@ -1224,12 +1226,13 @@ pub(crate) fn pending_migrations_sqlite(
     database_url: &str,
     migrations: impl diesel::migration::MigrationSource<diesel::sqlite::Sqlite>,
 ) -> Result<Vec<String>, MigrationError> {
-    let mut conn = crate::db::establish_sqlite_migration_connection(database_url).map_err(|e| {
-        MigrationError::Connection(crate::db_url::redact_driver_error(
-            &e.to_string(),
-            database_url,
-        ))
-    })?;
+    let mut conn =
+        crate::db::establish_sqlite_control_migration_connection(database_url).map_err(|e| {
+            MigrationError::Connection(crate::db_url::redact_driver_error(
+                &e.to_string(),
+                database_url,
+            ))
+        })?;
     let pending = conn
         .pending_migrations(migrations)
         .map_err(|e| MigrationError::Migration(e.to_string()))?;
@@ -4009,12 +4012,13 @@ pub(crate) fn adopt_sqlite_collision_history(
     if disambiguated.is_empty() {
         return Ok(());
     }
-    let mut conn = crate::db::establish_sqlite_migration_connection(database_url).map_err(|e| {
-        MigrationError::Connection(crate::db_url::redact_driver_error(
-            &e.to_string(),
-            database_url,
-        ))
-    })?;
+    let mut conn =
+        crate::db::establish_sqlite_control_migration_connection(database_url).map_err(|e| {
+            MigrationError::Connection(crate::db_url::redact_driver_error(
+                &e.to_string(),
+                database_url,
+            ))
+        })?;
     with_sqlite_migration_lock(&mut conn, |conn| {
         let moves = sqlite_collision_history_moves(conn, sets, disambiguated)?;
         apply_sqlite_collision_moves(conn, &moves)

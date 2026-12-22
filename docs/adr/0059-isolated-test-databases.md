@@ -32,14 +32,16 @@ sequenceDiagram
     D->>P: CREATE DATABASE autumn_test_<n> TEMPLATE autumn_test_template_<hash>
     D-->>T: IsolatedDb (pool, url, name)
     T->>T: drop the handle
-    T->>P: block connections, end sessions, DROP DATABASE
+    T->>P: DROP DATABASE … WITH (FORCE)
 ```
 
 - The template name is a hash of the migration names. Lists with different
   migration names get different templates.
 - The drop runs on the `TestDb` pool runtime. `Drop` waits for it, for at most
-  30 seconds. The image is Postgres 11, so the drop ends the sessions first
-  (no `WITH (FORCE)`).
+  30 seconds. `WITH (FORCE)` ends the sessions first.
+- The image is `postgres:16-alpine`, the major version that the CI and compose
+  files of a generated app use. The testcontainers default, Postgres 11,
+  refuses the generated column of a searchable model (#4102).
 - `TestApp::with_isolated_db` keeps the handle in the client.
 - On SQLite, `isolated` makes a new temp file and runs the migrations.
 

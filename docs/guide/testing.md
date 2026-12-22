@@ -322,7 +322,9 @@ mismatch instead of dumping raw markup.
 
 For tests that need a real database, `TestDb` wraps a Postgres testcontainer.
 The container starts once per test binary. Each test gets a database of its
-own, so tests that run in parallel do not see each other's rows.
+own, so tests that run in parallel do not see each other's rows. The server is
+Postgres 16 (`postgres:16-alpine`), the version that the CI and compose files of
+a generated app use.
 
 ### 1  Add the dev-dependency
 

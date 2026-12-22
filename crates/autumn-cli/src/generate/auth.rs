@@ -26,7 +26,7 @@ use super::schema_edit::{
     add_mod_declaration, add_remember_middleware_to_app, append_schema_table, schema_has_table,
     update_main_rs,
 };
-use super::{Flags, GenerateError, ensure_project_root, read_or_empty, timestamp_now};
+use super::{Flags, GenerateError, ensure_project_root, migration_timestamp, read_or_empty};
 
 mod cargo_toml;
 mod docs_template;
@@ -1117,7 +1117,7 @@ pub fn run_with_options(
             std::process::exit(1);
         }
     };
-    let timestamp = timestamp_now();
+    let timestamp = migration_timestamp(&cwd);
     let plan = plan_auth_full_ex(&cwd, name, &timestamp, oauth, features);
     match plan.and_then(|p| p.execute(flags)) {
         Ok(()) => {}

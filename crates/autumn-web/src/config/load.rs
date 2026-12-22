@@ -23,7 +23,7 @@ use super::env::{
 };
 use super::env_overrides::{
     EnvOverrides, apply_deploy_env_overrides, apply_fleet_replica_env_overrides, parse_env,
-    parse_env_bool, parse_env_choice, parse_env_csv, parse_env_csv_non_empty, parse_env_option,
+    parse_env_bool, parse_env_choice, parse_env_csv, parse_env_csv_allow_list, parse_env_option,
     parse_env_option_bool, parse_env_option_duration, parse_env_option_secret,
     parse_env_option_string, parse_env_string,
 };
@@ -1468,7 +1468,7 @@ impl AutumnConfig {
         );
         // `_non_empty`: an unfilled `AUTUMN_SHADOW__ROUTES=` must not become a one-element
         // allowlist of the empty pattern, which matches no path and silently mirrors nothing.
-        parse_env_csv_non_empty(env, "AUTUMN_SHADOW__ROUTES", &mut self.shadow.routes);
+        parse_env_csv(env, "AUTUMN_SHADOW__ROUTES", &mut self.shadow.routes);
         parse_env(
             env,
             "AUTUMN_SHADOW__TIMEOUT_MS",
@@ -1563,13 +1563,13 @@ impl AutumnConfig {
                 Err(e) => env.invalid("AUTUMN_IROH__RELAY", &value, e),
             }
         }
-        parse_env_csv_non_empty(env, "AUTUMN_IROH__RELAY_URLS", &mut self.iroh.relay_urls);
+        parse_env_csv(env, "AUTUMN_IROH__RELAY_URLS", &mut self.iroh.relay_urls);
         parse_env_choice(
             env,
             "AUTUMN_IROH__ADDRESS_LOOKUP",
             &mut self.iroh.address_lookup,
         );
-        parse_env_csv_non_empty(
+        parse_env_csv(
             env,
             "AUTUMN_IROH__ALLOWED_PEERS",
             &mut self.iroh.allowed_peers,
@@ -1840,7 +1840,7 @@ impl AutumnConfig {
             "AUTUMN_DEV__DEVTOOLS_ALLOWED_HOSTS",
             &mut self.dev.devtools_allowed_hosts,
         );
-        parse_env_csv(
+        parse_env_csv_allow_list(
             env,
             "AUTUMN_DEV__DEVTOOLS_EXTENSION_IDS",
             &mut self.dev.devtools_extension_ids,
@@ -3102,7 +3102,7 @@ impl AutumnConfig {
             "AUTUMN_SECURITY__UPLOAD__MAX_FILE_SIZE_BYTES",
             &mut self.security.upload.max_file_size_bytes,
         );
-        parse_env_csv(
+        parse_env_csv_allow_list(
             env,
             "AUTUMN_SECURITY__UPLOAD__ALLOWED_MIME_TYPES",
             &mut self.security.upload.allowed_mime_types,
@@ -3138,7 +3138,7 @@ impl AutumnConfig {
         );
 
         // Top-level trusted-proxy policy
-        parse_env_csv(
+        parse_env_csv_allow_list(
             env,
             "AUTUMN_SECURITY__TRUSTED_PROXIES__RANGES",
             &mut self.security.trusted_proxies.ranges,
@@ -3228,7 +3228,7 @@ impl AutumnConfig {
             "AUTUMN_SECURITY__RATE_LIMIT__TRUST_FORWARDED_HEADERS",
             &mut self.security.rate_limit.trust_forwarded_headers,
         );
-        parse_env_csv(
+        parse_env_csv_allow_list(
             env,
             "AUTUMN_SECURITY__RATE_LIMIT__TRUSTED_PROXIES",
             &mut self.security.rate_limit.trusted_proxies,

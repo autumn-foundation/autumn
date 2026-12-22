@@ -215,6 +215,11 @@ in `examples/todo-app`.
 | `/__autumn/live-reload`, `/__autumn/live-reload.js` | Live reload, the same client `autumn dev` uses. |
 | Any other request | The first mock route that matches the method and path, else 404. |
 
+The preview always serves the htmx scripts. autumn-web serves `htmx.min.js`,
+`sse.js`, `idiomorph.min.js` and `autumn-htmx-csrf.js` only with its `htmx`
+feature, which is on by default. An app with `default-features = false` adds
+`"htmx"`, or a page that works in the preview gets `404` for them in the app.
+
 A path segment of `..`, `.`, or one with `\` is refused, and a symlink out of
 a served directory is not followed.
 

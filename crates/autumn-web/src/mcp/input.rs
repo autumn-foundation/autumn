@@ -12,7 +12,8 @@
 //! client can neither read nor change it. The seal binds the state to the credentials of
 //! the caller, the tool, the arguments of the call and an expiry. A retry
 //! with a changed, foreign, stale or misplaced state is refused before the
-//! handler runs. The handler only sees state that it wrote itself.
+//! handler runs, and so are answers with no state. The handler only sees
+//! state that it wrote itself.
 //!
 //! A direct HTTP call to the same route gets `428 Precondition Required`
 //! with the input requests in the body. A client that cannot answer the
@@ -239,7 +240,9 @@ impl IntoResponse for InputRequired {
 /// The input of a retried `tools/call`.
 ///
 /// The extractor never fails. Outside a retry, and on a direct HTTP call,
-/// it holds no answers and no state.
+/// it holds no answers and no state. The server refuses answers that come
+/// with no sealed state, so answers here always follow an [`InputRequired`]
+/// of the same call.
 #[derive(Debug, Clone, Default)]
 pub struct McpInput {
     responses: Map<String, Value>,
@@ -291,7 +294,8 @@ impl McpInput {
     }
 
     /// The state that the handler gave to [`InputRequired::state`], after
-    /// the server verified its seal.
+    /// the server verified its seal. `None` on a first round, and on a retry
+    /// when the handler gave no state.
     #[must_use]
     pub const fn state(&self) -> Option<&Value> {
         self.state.as_ref()
@@ -358,6 +362,8 @@ pub(super) struct Binding<'a> {
 /// Why a `requestState` is refused.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum StateError {
+    /// Answers came with no state.
+    Missing,
     /// Not a sealed state of this server, or too large.
     Malformed,
     /// The state does not decrypt under any signing key.
@@ -371,6 +377,9 @@ pub(super) enum StateError {
 impl StateError {
     pub(super) const fn message(self) -> &'static str {
         match self {
+            Self::Missing => {
+                "missing requestState: `inputResponses` needs the state of its request"
+            }
             Self::Malformed => "invalid requestState: not a sealed state",
             Self::Signature => "invalid requestState: the seal does not open",
             Self::Binding => "invalid requestState: it belongs to another call",

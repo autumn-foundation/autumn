@@ -46,14 +46,16 @@ Option 3.
 
 ## Consequences
 
-- iroh 1.5 accepts 0-RTT on the server (`max_early_data_size = u32::MAX`),
-  with no switch, and a server cannot see which streams came as early data
-  (`is_0rtt` is set at accept time, after the handshake). rustls makes each
-  session ticket single-use, which limits a replay to one more run in a race.
-  The endpoint keeps no TLS tickets (`max_tls_tickets(0)`), so Autumn's own
-  clients never send early data. Only another client can.
-  Routes that must not run twice use idempotency keys. A switch in iroh would
-  let the app refuse early data; it is worth asking upstream.
+- iroh accepts 0-RTT on the server (`max_early_data_size = u32::MAX`), with
+  no switch (checked up to 1.7.0). The endpoint keeps no TLS tickets
+  (`max_tls_tickets(0)`), so Autumn's own clients never send early data. Only
+  another client can.
+- A replayed early request never runs. `IrohNode` gives a connection to its
+  handler only after the client's TLS Finished message. A replay of captured
+  packets has no session key, so it cannot send one. An earlier version of
+  this ADR said that a replay could run once more in a race; that was wrong
+  (issue #4074). When iroh has a switch to refuse 0-RTT, use it as a second
+  layer.
 
 - The `iroh` feature adds `h3` 0.0.8, not quinn.
 - A change to the core changes both transports. The `http3` and `iroh` CI

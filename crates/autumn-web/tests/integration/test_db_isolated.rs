@@ -327,6 +327,34 @@ async fn isolated_reset_table_empties_it_and_restarts_ids() {
     assert_eq!(count(&db.pool(), "SELECT id AS n FROM widgets").await, 1);
 }
 
+// `autumn generate … --searchable` writes a stored generated column, which
+// needs Postgres 12 (#4102).
+#[tokio::test]
+#[ignore = "requires Docker (testcontainers)"]
+async fn a_searchable_migration_applies_and_indexes_new_rows() {
+    const SEARCHABLE: EmbeddedMigrations =
+        embed_migrations!("tests/fixtures/isolated_db_searchable_migrations");
+
+    let db = TestDb::isolated(&SEARCHABLE).await;
+    db.execute_sql("INSERT INTO articles (title, body) VALUES ('marmot', 'field guide')")
+        .await;
+    let hits = "SELECT COUNT(*) AS n FROM articles \
+                WHERE search_vector @@ plainto_tsquery('simple', 'marmot')";
+    assert_eq!(count(&db.pool(), hits).await, 1);
+}
+
+// A migration can fail because the server is too old for it. The message
+// gives the server version, so the reader can tell.
+#[tokio::test]
+#[ignore = "requires Docker (testcontainers)"]
+#[should_panic(expected = "failed to migrate the test template on Postgres 16.")]
+async fn a_failed_migration_names_the_server_version() {
+    const BROKEN: EmbeddedMigrations =
+        embed_migrations!("tests/fixtures/isolated_db_broken_migrations");
+
+    drop(TestDb::isolated(&BROKEN).await);
+}
+
 /// Prints the setup time of each method. It asserts nothing on time, so a
 /// slow runner cannot fail it.
 #[tokio::test]
