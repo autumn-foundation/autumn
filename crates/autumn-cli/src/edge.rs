@@ -5,10 +5,6 @@
 //! and compares the bytes. The logic is in `autumn_edge::node`; this module
 //! reads the arguments and prints.
 
-// This module still calls `process::exit`. Return errors to `main` instead,
-// then remove this line.
-#![allow(clippy::exit)]
-
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::Arc;
@@ -18,6 +14,8 @@ use autumn_edge::gateway::{EdgeGateway, Lane, check_response_header};
 use autumn_edge::host::EdgeArtifact;
 use autumn_edge::node::{self, AccessEntry, EdgeNode, HttpOrigin, TrustedProxy, ttfb};
 use autumn_edge::reexports::http::{HeaderName, HeaderValue};
+
+use crate::exit::Exit;
 
 /// Options for `autumn edge serve`.
 pub struct ServeOptions<'a> {
@@ -103,21 +101,20 @@ fn lane_label(lane: Option<Lane>) -> String {
     }
 }
 
-/// Print `message` and exit with `code`.
-fn fail(code: i32, message: &str) -> ! {
-    eprintln!("\u{2717} {message}");
-    std::process::exit(code);
+/// The failure that ends the command with `code` and prints `message`.
+fn fail(code: i32, message: &str) -> Exit {
+    Exit::failure(format!("\u{2717} {message}")).with_code(code)
 }
 
-fn runtime() -> tokio::runtime::Runtime {
+fn runtime() -> Result<tokio::runtime::Runtime, Exit> {
     tokio::runtime::Runtime::new()
-        .unwrap_or_else(|err| fail(EXIT_ERROR, &format!("could not start the runtime: {err}")))
+        .map_err(|err| fail(EXIT_ERROR, &format!("could not start the runtime: {err}")))
 }
 
 /// Run `autumn edge serve`. Exits 1 on a setup error, 2 when the runtime
 /// does not start. Stops on Ctrl-C or SIGTERM.
-pub fn serve(options: &ServeOptions<'_>) {
-    let wasm = std::fs::read(options.capsule).unwrap_or_else(|err| {
+pub fn serve(options: &ServeOptions<'_>) -> Result<(), Exit> {
+    let wasm = std::fs::read(options.capsule).map_err(|err| {
         fail(
             EXIT_FAIL,
             &format!(
@@ -126,38 +123,38 @@ pub fn serve(options: &ServeOptions<'_>) {
                 options.capsule
             ),
         )
-    });
-    let artifact = EdgeArtifact::from_bytes(&wasm).unwrap_or_else(|err| {
+    })?;
+    let artifact = EdgeArtifact::from_bytes(&wasm).map_err(|err| {
         fail(
             EXIT_FAIL,
             &format!("`{}` is not a capsule: {err}", options.capsule),
         )
-    });
+    })?;
     let origin = HttpOrigin::new(options.origin)
-        .unwrap_or_else(|err| fail(EXIT_FAIL, &format!("--origin: {err}")));
+        .map_err(|err| fail(EXIT_FAIL, &format!("--origin: {err}")))?;
     // Both lanes see the origin's `host`; the public one is in
     // `x-forwarded-host`.
     let origin_host = HeaderValue::from_str(origin.host())
-        .unwrap_or_else(|err| fail(EXIT_FAIL, &format!("--origin: {err}")));
+        .map_err(|err| fail(EXIT_FAIL, &format!("--origin: {err}")))?;
 
     let mut configured = Vec::new();
     for raw in options.response_headers {
         configured.push(
             parse_response_header(raw)
-                .unwrap_or_else(|err| fail(EXIT_FAIL, &format!("--response-header: {err}"))),
+                .map_err(|err| fail(EXIT_FAIL, &format!("--response-header: {err}")))?,
         );
     }
 
     let trusted = parse_trusted_proxies(options.trusted_proxies)
-        .unwrap_or_else(|err| fail(EXIT_FAIL, &format!("--trusted-proxy: {err}")));
+        .map_err(|err| fail(EXIT_FAIL, &format!("--trusted-proxy: {err}")))?;
 
-    let runtime = runtime();
+    let runtime = runtime()?;
     runtime.block_on(async {
         let mut headers = Vec::new();
         if !options.no_probe {
             headers = node::origin_static_headers(options.origin, options.probe_path)
                 .await
-                .unwrap_or_else(|err| {
+                .map_err(|err| {
                     fail(
                         EXIT_FAIL,
                         &format!(
@@ -166,7 +163,7 @@ pub fn serve(options: &ServeOptions<'_>) {
                              --response-header."
                         ),
                     )
-                });
+                })?;
             // A header given on the command line replaces the probed one.
             headers.retain(|(name, _)| !configured.iter().any(|(given, _)| given == name));
         }
@@ -174,7 +171,7 @@ pub fn serve(options: &ServeOptions<'_>) {
         let header_count = headers.len();
 
         let gateway = EdgeGateway::new(Arc::new(artifact), origin).with_response_headers(headers);
-        let (gateway, kv_state) = with_kv_file(gateway, options.kv);
+        let (gateway, kv_state) = with_kv_file(gateway, options.kv)?;
 
         let mut edge_node = EdgeNode::new(gateway)
             .with_trusted_proxies(trusted)
@@ -194,12 +191,12 @@ pub fn serve(options: &ServeOptions<'_>) {
 
         let listener = tokio::net::TcpListener::bind(options.listen)
             .await
-            .unwrap_or_else(|err| {
+            .map_err(|err| {
                 fail(
                     EXIT_FAIL,
                     &format!("cannot listen on {}: {err}", options.listen),
                 )
-            });
+            })?;
         let address = listener
             .local_addr()
             .map_or_else(|_| options.listen.to_owned(), |addr| addr.to_string());
@@ -210,8 +207,8 @@ pub fn serve(options: &ServeOptions<'_>) {
             options.capsule,
             wasm.len() / 1024,
         );
-        run_until_stopped(listener, edge_node).await;
-    });
+        run_until_stopped(listener, edge_node).await
+    })
 }
 
 /// Give the gateway the `kv` capability from `--kv`. Returns the gateway and
@@ -219,23 +216,26 @@ pub fn serve(options: &ServeOptions<'_>) {
 fn with_kv_file(
     gateway: EdgeGateway<HttpOrigin>,
     kv: Option<&str>,
-) -> (EdgeGateway<HttpOrigin>, String) {
+) -> Result<(EdgeGateway<HttpOrigin>, String), Exit> {
     let Some(path) = kv else {
-        return (gateway, "off".to_owned());
+        return Ok((gateway, "off".to_owned()));
     };
-    let store = load_kv(Path::new(path))
-        .unwrap_or_else(|err| fail(EXIT_FAIL, &format!("--kv {path}: {err}")));
+    let store =
+        load_kv(Path::new(path)).map_err(|err| fail(EXIT_FAIL, &format!("--kv {path}: {err}")))?;
     let count = store.len();
     let kv = store
         .into_iter()
         .fold(InMemoryEdgeKv::new(), |kv, (key, value)| {
             kv.with(key, value)
         });
-    (gateway.with_kv(Arc::new(kv)), format!("{count} key(s)"))
+    Ok((gateway.with_kv(Arc::new(kv)), format!("{count} key(s)")))
 }
 
 /// Serve until Ctrl-C or SIGTERM, then give open requests [`DRAIN`].
-async fn run_until_stopped(listener: tokio::net::TcpListener, edge_node: EdgeNode<HttpOrigin>) {
+async fn run_until_stopped(
+    listener: tokio::net::TcpListener,
+    edge_node: EdgeNode<HttpOrigin>,
+) -> Result<(), Exit> {
     let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
     let server = node::serve(listener, edge_node, async {
         let _ = stopped.await;
@@ -249,9 +249,7 @@ async fn run_until_stopped(listener: tokio::net::TcpListener, edge_node: EdgeNod
             tokio::time::timeout(DRAIN, server).await.unwrap_or(Ok(()))
         }
     };
-    if let Err(err) = result {
-        fail(EXIT_FAIL, &format!("the edge node stopped: {err}"));
-    }
+    result.map_err(|err| fail(EXIT_FAIL, &format!("the edge node stopped: {err}")))
 }
 
 /// How long open requests can run after a stop signal.
@@ -283,16 +281,16 @@ fn millis(duration: std::time::Duration) -> f64 {
 }
 
 /// Run `autumn edge ttfb`. Exits 0 on a pass, 1 on a fail, 2 on an error.
-pub fn ttfb(options: &TtfbOptions<'_>) {
+pub fn ttfb(options: &TtfbOptions<'_>) -> Result<(), Exit> {
     let probe = ttfb::Probe {
         edge: options.edge.to_owned(),
         origin: options.origin.to_owned(),
         paths: options.paths.to_vec(),
         rounds: options.rounds,
     };
-    let report = runtime()
+    let report = runtime()?
         .block_on(ttfb::measure(&probe))
-        .unwrap_or_else(|err| fail(EXIT_ERROR, &err.to_string()));
+        .map_err(|err| fail(EXIT_ERROR, &err.to_string()))?;
 
     println!(
         "TTFB: {} request(s) per side\n\n             median        p90",
@@ -320,8 +318,11 @@ pub fn ttfb(options: &TtfbOptions<'_>) {
     }
 
     match judge(&report, options.min_reduction, options.divergence_only) {
-        Ok(()) => println!("\n\u{2713} pass"),
-        Err(reason) => fail(EXIT_FAIL, &format!("fail: {reason}")),
+        Ok(()) => {
+            println!("\n\u{2713} pass");
+            Ok(())
+        }
+        Err(reason) => Err(fail(EXIT_FAIL, &format!("fail: {reason}"))),
     }
 }
 
