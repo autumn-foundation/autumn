@@ -23,8 +23,8 @@
 
 use std::collections::HashMap;
 
-use redis::AsyncCommands;
 use redis::aio::{ConnectionManager, ConnectionManagerConfig};
+use redis::{AsyncCommands, ExistenceCheck, SetExpiry, SetOptions};
 
 use crate::session::{
     SessionBackendConfigError, SessionConfig, SessionId, SessionStore, SessionStoreError,
@@ -60,6 +60,39 @@ impl RedisStore {
 
     fn key_for(&self, id: &str) -> String {
         format!("{}:{id}", self.key_prefix)
+    }
+
+    /// Write a session with the configured TTL. Returns `false` when the
+    /// condition in `options` stopped the write.
+    async fn write(
+        &self,
+        id: &SessionId,
+        data: &HashMap<String, String>,
+        options: SetOptions,
+    ) -> Result<bool, SessionStoreError> {
+        inject_fault("save session").await?;
+        let payload = serde_json::to_string(data).map_err(|error| {
+            SessionStoreError::backend(
+                "serialize session payload",
+                format!("{}: {error}", self.redacted_key()),
+            )
+        })?;
+        let mut connection = self.connection.clone();
+        // `OK` when Redis wrote the value, nil when the condition failed.
+        let reply: Option<String> = connection
+            .set_options(
+                self.key_for(id.as_str()),
+                payload,
+                options.with_expiration(SetExpiry::EX(self.ttl_secs)),
+            )
+            .await
+            .map_err(|error| {
+                SessionStoreError::backend(
+                    "save session",
+                    format!("{}: {error}", self.redacted_key()),
+                )
+            })?;
+        Ok(reply.is_some())
     }
 
     /// The key as error text shows it. The id is a bearer secret, so only
@@ -105,27 +138,18 @@ impl SessionStore for RedisStore {
         id: &SessionId,
         data: HashMap<String, String>,
     ) -> Result<(), SessionStoreError> {
-        inject_fault("save session").await?;
-        let mut connection = self.connection.clone();
-        let key = self.key_for(id.as_str());
-        match serde_json::to_string(&data) {
-            Ok(payload) => {
-                connection
-                    .set_ex::<_, _, ()>(&key, payload, self.ttl_secs)
-                    .await
-                    .map_err(|error| {
-                        SessionStoreError::backend(
-                            "save session",
-                            format!("{}: {error}", self.redacted_key()),
-                        )
-                    })?;
-                Ok(())
-            }
-            Err(error) => Err(SessionStoreError::backend(
-                "serialize session payload",
-                format!("{}: {error}", self.redacted_key()),
-            )),
-        }
+        self.write(id, &data, SetOptions::default()).await?;
+        Ok(())
+    }
+
+    /// `SET … XX EX`: Redis checks and writes in one step.
+    async fn update(
+        &self,
+        id: &SessionId,
+        data: HashMap<String, String>,
+    ) -> Result<bool, SessionStoreError> {
+        let only_existing = SetOptions::default().conditional_set(ExistenceCheck::XX);
+        self.write(id, &data, only_existing).await
     }
 
     async fn destroy(&self, id: &SessionId) -> Result<(), SessionStoreError> {

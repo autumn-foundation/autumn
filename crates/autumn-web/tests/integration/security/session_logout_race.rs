@@ -13,6 +13,8 @@
 //! record. The attacker then sends the last bytes. The save must not write
 //! the authenticated data that the request loaded earlier back to the store.
 
+use std::collections::HashMap;
+
 use autumn_web::prelude::*;
 use autumn_web::reexports::axum::Router;
 use autumn_web::reexports::axum::body::{Body, Bytes, to_bytes};
@@ -21,7 +23,9 @@ use autumn_web::reexports::axum::http::{
     header::{COOKIE, SET_COOKIE},
 };
 use autumn_web::reexports::axum::response::Response;
-use autumn_web::session::Session;
+use autumn_web::session::{
+    MemoryStore, Session, SessionConfig, SessionId, SessionLayer, SessionStore, SessionStoreError,
+};
 use autumn_web::test::TestApp;
 use tower::ServiceExt;
 
@@ -70,18 +74,19 @@ async fn private() -> &'static str {
     "sentinel-private-page"
 }
 
+fn test_app() -> TestApp {
+    TestApp::new().routes(routes![
+        login,
+        logout,
+        logout_rotate,
+        change_password,
+        comment,
+        private
+    ])
+}
+
 fn app() -> Router {
-    TestApp::new()
-        .routes(routes![
-            login,
-            logout,
-            logout_rotate,
-            change_password,
-            comment,
-            private
-        ])
-        .build()
-        .into_router()
+    test_app().build().into_router()
 }
 
 fn request(method: &str, uri: &str, cookie: Option<&str>, body: Body) -> Request<Body> {
@@ -170,13 +175,12 @@ async fn comment_across(app: &Router, cookie: &str, end_session: &str) -> (Respo
     (late, ended)
 }
 
-async fn assert_cookie_stays_dead(end_session: &str) {
-    let app = app();
-    let captured = sign_in(&app).await;
-    let (late, _) = comment_across(&app, &captured, end_session).await;
+async fn assert_cookie_stays_dead(app: &Router, end_session: &str) {
+    let captured = sign_in(app).await;
+    let (late, _) = comment_across(app, &captured, end_session).await;
     let revived = session_cookie(&late);
 
-    let replay = send(&app, "GET", "/private", Some(&captured)).await;
+    let replay = send(app, "GET", "/private", Some(&captured)).await;
     let status = replay.status();
     let body = to_bytes(replay.into_body(), 4096).await.expect("body");
     assert_eq!(
@@ -193,12 +197,12 @@ async fn assert_cookie_stays_dead(end_session: &str) {
 
 #[tokio::test]
 async fn an_in_flight_request_does_not_revive_a_destroyed_session() {
-    assert_cookie_stays_dead("/logout").await;
+    assert_cookie_stays_dead(&app(), "/logout").await;
 }
 
 #[tokio::test]
 async fn an_in_flight_request_does_not_revive_a_cleared_and_rotated_session() {
-    assert_cookie_stays_dead("/logout-rotate").await;
+    assert_cookie_stays_dead(&app(), "/logout-rotate").await;
 }
 
 #[tokio::test]
@@ -236,4 +240,104 @@ async fn a_live_session_still_saves_and_renews_its_cookie() {
         send(&app, "GET", "/private", Some(&cookie)).await.status(),
         StatusCode::OK
     );
+}
+
+/// A store that an app wrote before `SessionStore::update` existed: it has
+/// only the three required methods.
+#[derive(Clone, Default)]
+struct ThreeMethodStore(MemoryStore);
+
+impl SessionStore for ThreeMethodStore {
+    async fn load(
+        &self,
+        id: &SessionId,
+    ) -> Result<Option<HashMap<String, String>>, SessionStoreError> {
+        self.0.load(id).await
+    }
+
+    async fn save(
+        &self,
+        id: &SessionId,
+        data: HashMap<String, String>,
+    ) -> Result<(), SessionStoreError> {
+        self.0.save(id, data).await
+    }
+
+    async fn destroy(&self, id: &SessionId) -> Result<(), SessionStoreError> {
+        self.0.destroy(id).await
+    }
+}
+
+#[tokio::test]
+async fn a_custom_store_with_the_default_update_does_not_revive_a_session() {
+    use autumn_web::reexports::axum::routing;
+
+    let app = Router::new()
+        .route("/login", routing::post(login))
+        .route("/logout", routing::post(logout))
+        .route("/logout-rotate", routing::post(logout_rotate))
+        .route("/comment", routing::post(comment))
+        .route("/private", routing::get(private))
+        .layer(SessionLayer::new(
+            ThreeMethodStore::default(),
+            SessionConfig::default(),
+        ))
+        .with_state(autumn_web::AppState::for_test());
+    assert_cookie_stays_dead(&app, "/logout").await;
+    assert_cookie_stays_dead(&app, "/logout-rotate").await;
+}
+
+/// The same attack on the store that a multi-replica deployment uses.
+#[cfg(feature = "redis")]
+#[tokio::test]
+#[ignore = "requires Docker (testcontainers)"]
+async fn an_in_flight_request_does_not_revive_a_session_in_redis() {
+    use autumn_web::config::AutumnConfig;
+    use autumn_web::session::SessionBackend;
+    use testcontainers::runners::AsyncRunner;
+
+    let container = testcontainers_modules::redis::Redis::default()
+        .start()
+        .await
+        .expect("start Redis container");
+    let port = container
+        .get_host_port_ipv4(6379)
+        .await
+        .expect("redis port");
+    let url = format!("redis://127.0.0.1:{port}");
+    let mut config = AutumnConfig::default();
+    config.session.backend = SessionBackend::Redis;
+    config.session.redis.url = Some(url.clone());
+    let app = test_app().config(config).build().into_router();
+
+    assert_cookie_stays_dead(&app, "/logout").await;
+    assert_cookie_stays_dead(&app, "/logout-rotate").await;
+
+    // A live session still saves, and the write keeps a TTL on the key.
+    let cookie = sign_in(&app).await;
+    let response = send(&app, "POST", "/comment", Some(&cookie)).await;
+    assert_eq!(session_cookie(&response), Some(cookie.clone()));
+    assert_eq!(
+        send(&app, "GET", "/private", Some(&cookie)).await.status(),
+        StatusCode::OK
+    );
+    let mut redis = redis::Client::open(url)
+        .expect("client")
+        .get_multiplexed_async_connection()
+        .await
+        .expect("connect");
+    let keys: Vec<String> = redis::cmd("KEYS")
+        .arg("*")
+        .query_async(&mut redis)
+        .await
+        .expect("keys");
+    assert!(!keys.is_empty(), "the live session is stored");
+    for key in keys {
+        let ttl: i64 = redis::cmd("TTL")
+            .arg(&key)
+            .query_async(&mut redis)
+            .await
+            .expect("ttl");
+        assert!(ttl > 0, "the session key {key} has no TTL: {ttl}");
+    }
 }

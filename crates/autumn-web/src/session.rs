@@ -609,6 +609,31 @@ pub trait SessionStore: Send + Sync + 'static {
         data: HashMap<String, String>,
     ) -> impl Future<Output = Result<(), SessionStoreError>> + Send;
 
+    /// Save session data under `id` only if the store still holds a session
+    /// for it. Returns `false`, and stores nothing, when it does not.
+    ///
+    /// The session layer writes a session it loaded from a cookie through
+    /// this method. If another request logged the user out in the meantime,
+    /// a plain [`save`](Self::save) would write the authenticated data back
+    /// and make the old cookie work again.
+    ///
+    /// The default loads and then saves. A `destroy` between the two steps is
+    /// lost, so **override it with one atomic operation** where the backend
+    /// has one: `SET … XX` on Redis, `UPDATE … WHERE id = $1` on SQL.
+    fn update(
+        &self,
+        id: &SessionId,
+        data: HashMap<String, String>,
+    ) -> impl Future<Output = Result<bool, SessionStoreError>> + Send {
+        async move {
+            if self.load(id).await?.is_none() {
+                return Ok(false);
+            }
+            self.save(id, data).await?;
+            Ok(true)
+        }
+    }
+
     /// Delete session data for the given ID.
     fn destroy(&self, id: &SessionId)
     -> impl Future<Output = Result<(), SessionStoreError>> + Send;
@@ -747,6 +772,21 @@ impl SessionStore for MemoryStore {
         Ok(())
     }
 
+    async fn update(
+        &self,
+        id: &SessionId,
+        data: HashMap<String, String>,
+    ) -> Result<bool, SessionStoreError> {
+        // One write lock for the check and the write.
+        Ok(self
+            .sessions
+            .write()
+            .await
+            .get_mut(id.as_str())
+            .map(|stored| *stored = data)
+            .is_some())
+    }
+
     async fn destroy(&self, id: &SessionId) -> Result<(), SessionStoreError> {
         self.sessions.write().await.remove(id.as_str());
         Ok(())
@@ -768,6 +808,9 @@ pub(crate) type BoxedLoadFuture<'a> = Pin<
 pub(crate) type BoxedUnitFuture<'a> =
     Pin<Box<dyn Future<Output = Result<(), SessionStoreError>> + Send + 'a>>;
 
+pub(crate) type BoxedUpdateFuture<'a> =
+    Pin<Box<dyn Future<Output = Result<bool, SessionStoreError>> + Send + 'a>>;
+
 pub(crate) trait BoxedSessionStore: Send + Sync + 'static {
     fn boxed_load<'a>(&'a self, id: &'a SessionId) -> BoxedLoadFuture<'a>;
 
@@ -776,6 +819,12 @@ pub(crate) trait BoxedSessionStore: Send + Sync + 'static {
         id: &'a SessionId,
         data: HashMap<String, String>,
     ) -> BoxedUnitFuture<'a>;
+
+    fn boxed_update<'a>(
+        &'a self,
+        id: &'a SessionId,
+        data: HashMap<String, String>,
+    ) -> BoxedUpdateFuture<'a>;
 
     fn boxed_destroy<'a>(&'a self, id: &'a SessionId) -> BoxedUnitFuture<'a>;
 
@@ -793,6 +842,14 @@ impl<S: SessionStore> BoxedSessionStore for S {
         data: HashMap<String, String>,
     ) -> BoxedUnitFuture<'a> {
         Box::pin(SessionStore::save(self, id, data))
+    }
+
+    fn boxed_update<'a>(
+        &'a self,
+        id: &'a SessionId,
+        data: HashMap<String, String>,
+    ) -> BoxedUpdateFuture<'a> {
+        Box::pin(SessionStore::update(self, id, data))
     }
 
     fn boxed_destroy<'a>(&'a self, id: &'a SessionId) -> BoxedUnitFuture<'a> {
@@ -821,6 +878,14 @@ impl SessionStore for ArcSessionStore {
         data: HashMap<String, String>,
     ) -> Result<(), SessionStoreError> {
         self.0.boxed_save(id, data).await
+    }
+
+    async fn update(
+        &self,
+        id: &SessionId,
+        data: HashMap<String, String>,
+    ) -> Result<bool, SessionStoreError> {
+        self.0.boxed_update(id, data).await
     }
 
     async fn destroy(&self, id: &SessionId) -> Result<(), SessionStoreError> {
@@ -1387,6 +1452,18 @@ where
     }
 }
 
+/// Add the cookie that names the session `sid` to `response`.
+fn append_session_cookie<St>(response: &mut Response, shared: &SessionShared<St>, sid: &SessionId) {
+    let sid = sid.as_str();
+    let cookie_value = shared.signing_keys.as_ref().map_or_else(
+        || sid.to_owned(),
+        |keys| format!("{sid}.{}", keys.sign(sid.as_bytes())),
+    );
+    if let Ok(val) = HeaderValue::from_str(&build_set_cookie(&shared.config, &cookie_value)) {
+        response.headers_mut().append(SET_COOKIE, val);
+    }
+}
+
 /// Save or destroy the session after the inner service, and add the cookie
 /// to `response`. Also finalize a deferred idempotency commit.
 ///
@@ -1462,21 +1539,33 @@ async fn save_session<St: SessionStore>(
             crate::idempotency::keep_deferred_session_commit_locked(&mut response);
             return session_store_unavailable_response(&error);
         }
+        // A session that keeps its stored id must still be in the store. A
+        // logout or a rotation in another request can have deleted it since
+        // this request loaded it, and a write would make the old cookie work
+        // again. A new or rotated session has a new id to create.
+        let must_still_exist = inner_guard.cookie_backed && inner_guard.old_id.is_none();
         drop(inner_guard);
-        if let Err(error) = shared.store.save(&sid, data).await {
-            crate::idempotency::keep_deferred_session_commit_locked(&mut response);
-            return session_store_unavailable_response(&error);
-        }
+        let saved = if must_still_exist {
+            shared.store.update(&sid, data).await
+        } else {
+            shared.store.save(&sid, data).await.map(|()| true)
+        };
+        let saved = match saved {
+            Ok(saved) => saved,
+            Err(error) => {
+                crate::idempotency::keep_deferred_session_commit_locked(&mut response);
+                return session_store_unavailable_response(&error);
+            }
+        };
         if let (Some(hooks), Some(rotation)) = (&shared.rotation_hooks, &rotation) {
             hooks.run(rotation).await;
         }
-        let sid = sid.as_str();
-        let cookie_value = shared.signing_keys.as_ref().map_or_else(
-            || sid.to_owned(),
-            |keys| format!("{sid}.{}", keys.sign(sid.as_bytes())),
-        );
-        if let Ok(val) = HeaderValue::from_str(&build_set_cookie(&shared.config, &cookie_value)) {
-            response.headers_mut().append(SET_COOKIE, val);
+        // An ended session sends no cookie at all: the browser can already
+        // hold the cookie of a newer session under the same name.
+        if saved {
+            append_session_cookie(&mut response, &shared, &sid);
+        } else {
+            tracing::debug!("session ended during the request; its changes were not saved");
         }
     }
 
@@ -1760,6 +1849,63 @@ mod tests {
             rotated(2).await,
             "a different seed ⇒ different rotated id"
         );
+    }
+
+    #[tokio::test]
+    async fn memory_store_update_writes_only_an_existing_session() {
+        let store = MemoryStore::new();
+        let id = SessionId::from("sess");
+        let data = |value: &str| HashMap::from([("k".to_owned(), value.to_owned())]);
+
+        assert_eq!(store.update(&id, data("new")).await, Ok(false));
+        assert_eq!(store.load(&id).await, Ok(None));
+
+        store.save(&id, data("one")).await.unwrap();
+        assert_eq!(store.update(&id, data("two")).await, Ok(true));
+        assert_eq!(store.load(&id).await, Ok(Some(data("two"))));
+
+        store.destroy(&id).await.unwrap();
+        assert_eq!(store.update(&id, data("three")).await, Ok(false));
+        assert_eq!(store.load(&id).await, Ok(None));
+    }
+
+    /// The erased store calls the store's own atomic `update`. The default
+    /// would load and save instead, which opens the race again.
+    #[tokio::test]
+    async fn the_erased_store_forwards_update_to_the_override() {
+        struct OnlyUpdates;
+
+        impl SessionStore for OnlyUpdates {
+            async fn load(
+                &self,
+                _id: &SessionId,
+            ) -> Result<Option<HashMap<String, String>>, SessionStoreError> {
+                Err(SessionStoreError::backend("load", "not expected"))
+            }
+
+            async fn save(
+                &self,
+                _id: &SessionId,
+                _data: HashMap<String, String>,
+            ) -> Result<(), SessionStoreError> {
+                Err(SessionStoreError::backend("save", "not expected"))
+            }
+
+            async fn update(
+                &self,
+                _id: &SessionId,
+                _data: HashMap<String, String>,
+            ) -> Result<bool, SessionStoreError> {
+                Ok(true)
+            }
+
+            async fn destroy(&self, _id: &SessionId) -> Result<(), SessionStoreError> {
+                Err(SessionStoreError::backend("destroy", "not expected"))
+            }
+        }
+
+        let erased = ArcSessionStore(Arc::new(OnlyUpdates));
+        assert_eq!(erased.update(&"id".into(), HashMap::new()).await, Ok(true));
     }
 
     /// Sentinel store for verifying that the type-erased `BoxedSessionStore`

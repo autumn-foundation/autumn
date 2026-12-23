@@ -1,0 +1,10 @@
+running 6 tests
+test session_logout_race::a_live_session_still_saves_and_renews_its_cookie ... ok
+test session_logout_race::a_custom_store_with_the_default_update_does_not_revive_a_session ... ok
+test session_logout_race::an_in_flight_request_does_not_revive_a_cleared_and_rotated_session ... ok
+test session_logout_race::an_in_flight_request_does_not_revive_a_destroyed_session ... ok
+test session_logout_race::an_in_flight_request_does_not_revive_the_id_a_password_change_retired ... ok
+test session_logout_race::an_in_flight_request_does_not_revive_a_session_in_redis ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 68 filtered out; finished in 0.78s
+
