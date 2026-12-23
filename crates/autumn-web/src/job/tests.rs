@@ -87,6 +87,8 @@ use super::postgres::pg_enqueue_job_at;
 #[cfg(all(feature = "postgres", not(feature = "sqlite")))]
 use super::postgres::pg_enqueue_on_conn_at;
 #[cfg(all(feature = "postgres", not(feature = "sqlite")))]
+use super::postgres::pg_refused_the_row;
+#[cfg(all(feature = "postgres", not(feature = "sqlite")))]
 use super::postgres::pg_single_queue_claim_sql;
 #[cfg(all(feature = "db", not(feature = "sqlite")))]
 use super::postgres::record_pg_cancel_after_ack;
@@ -7587,6 +7589,64 @@ mod pg {
         clear_global_job_client();
     }
 
+    /// Issue #3995: only an error about one row or one transaction is kept
+    /// out of the breaker's failures.
+    #[test]
+    fn only_row_and_transaction_sqlstates_are_not_an_outage() {
+        #[derive(Debug)]
+        struct Info(Option<&'static str>);
+        impl diesel::result::DatabaseErrorInformation for Info {
+            fn message(&self) -> &'static str {
+                "22P05"
+            }
+            fn details(&self) -> Option<&str> {
+                None
+            }
+            fn hint(&self) -> Option<&str> {
+                None
+            }
+            fn table_name(&self) -> Option<&str> {
+                None
+            }
+            fn column_name(&self) -> Option<&str> {
+                None
+            }
+            fn constraint_name(&self) -> Option<&str> {
+                None
+            }
+            fn statement_position(&self) -> Option<i32> {
+                None
+            }
+            fn sqlstate(&self) -> Option<diesel::result::SqlState> {
+                self.0.map(|code| code.parse().unwrap())
+            }
+        }
+        let refused = |code| {
+            pg_refused_the_row(&AutumnError::internal_server_error(
+                diesel::result::Error::DatabaseError(
+                    diesel::result::DatabaseErrorKind::Unknown,
+                    Box::new(Info(code)),
+                ),
+            ))
+        };
+        for code in [
+            "22P05", "22021", "22008", "23505", "23514", "54000", "25P02",
+        ] {
+            assert!(refused(Some(code)), "{code}");
+        }
+        // Shutdown, timeout, too many connections, disk full, read-only
+        // server, missing table, lost connection.
+        for code in [
+            "57P01", "57014", "53300", "53100", "25006", "42P01", "08006",
+        ] {
+            assert!(!refused(Some(code)), "{code}");
+        }
+        assert!(!refused(None));
+        assert!(!pg_refused_the_row(
+            &AutumnError::internal_server_error_msg("pg job pool error: 22P05")
+        ));
+    }
+
     // ── Integration tests (Docker required) ───────────────────────────
 
     fn pg_test_pool(url: &str) -> PgPool {
@@ -8338,6 +8398,146 @@ mod pg {
         assert!(res.err().unwrap().to_string().contains("circuit breaker"));
 
         crate::circuit_breaker::global_registry().clear();
+    }
+
+    /// Issue #3995: a row that Postgres refuses is not an outage. It fails
+    /// its own enqueue and leaves the shared `job_queue` breaker closed, on
+    /// the single, batched and transactional paths. A dead queue table still
+    /// opens the breaker.
+    #[tokio::test]
+    #[ignore = "requires Docker (testcontainers)"]
+    #[allow(clippy::await_holding_lock, clippy::too_many_lines)]
+    async fn pg_refused_rows_do_not_open_the_job_queue_breaker() {
+        use crate::circuit_breaker::{CircuitBreakerPolicy, CircuitState, global_registry};
+        use diesel_async::SimpleAsyncConnection as _;
+
+        let _lock = crate::circuit_breaker::TEST_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        global_registry().clear();
+
+        let (url, _container) = pg_claim_test_url().await;
+        let pool = pg_test_pool(&url);
+        pool.get()
+            .await
+            .unwrap()
+            .batch_execute("DROP TABLE IF EXISTS autumn_jobs")
+            .await
+            .unwrap();
+        pg_run_migration(&pool).await;
+
+        let policy = CircuitBreakerPolicy {
+            failure_ratio_threshold: 0.5,
+            minimum_sample_count: 3,
+            ..CircuitBreakerPolicy::default()
+        };
+        let breaker = global_registry().get_or_create("job_queue", policy);
+
+        let mut unique = JobRuntimeSettings::basic(5, 250);
+        unique.uniqueness = Some(JobUniqueness {
+            by: vec!["text".to_owned()],
+            window: JobUniquenessWindow::Running,
+        });
+        let client = JobClient {
+            local_sender: None,
+            local_coordination: None,
+            #[cfg(feature = "redis")]
+            redis: None,
+            pg_pool: Some(pool.clone()),
+            #[cfg(feature = "sqlite")]
+            sqlite: None,
+            registry: crate::actuator::JobRegistry::new(),
+            job_admin: JobAdminMemoryBackend::new_for_test(32),
+            default_max_attempts: 1,
+            default_initial_backoff_ms: 1000,
+            per_job_settings: std::collections::HashMap::from([
+                ("note".to_owned(), JobRuntimeSettings::basic(5, 250)),
+                ("unique_note".to_owned(), unique),
+            ]),
+            interceptor: None,
+            entropy: std::sync::Arc::new(crate::entropy::OsEntropy),
+            clock: std::sync::Arc::new(crate::time::SystemClock),
+            resilience_config: None,
+            shard_local: false,
+        };
+
+        let nul = serde_json::json!({ "text": "a\u{0}b" });
+        // Too large for a btree index row (SQLSTATE 54000). Postgres
+        // compresses a repeated string, so the text must not repeat.
+        let long_text: String = (0..400).map(|_| uuid::Uuid::new_v4().to_string()).collect();
+        let long_key = serde_json::json!({ "text": long_text });
+
+        for _ in 0..5 {
+            let error = client.enqueue("note", nul.clone()).await.unwrap_err();
+            assert!(
+                error.to_string().contains("pg job enqueue failed"),
+                "{error}"
+            );
+        }
+        assert_eq!(breaker.state(), CircuitState::Closed, "single row");
+
+        for _ in 0..5 {
+            let error = client
+                .enqueue("unique_note", long_key.clone())
+                .await
+                .unwrap_err();
+            assert!(error.to_string().contains("index row"), "{error}");
+        }
+        assert_eq!(breaker.state(), CircuitState::Closed, "long unique key");
+
+        for _ in 0..5 {
+            let results = client
+                .enqueue_many_due("note", vec![(nul.clone(), None)])
+                .await;
+            assert!(results.iter().all(Result::is_err));
+        }
+        assert_eq!(breaker.state(), CircuitState::Closed, "batch");
+
+        let mut conn = pool.get().await.unwrap();
+        for _ in 0..5 {
+            assert!(
+                client
+                    .enqueue_on_conn("note", nul.clone(), &mut conn)
+                    .await
+                    .is_err()
+            );
+        }
+        assert_eq!(breaker.state(), CircuitState::Closed, "on conn");
+
+        // An aborted transaction refuses each statement (SQLSTATE 25P02).
+        conn.batch_execute("BEGIN").await.unwrap();
+        assert!(conn.batch_execute("SELECT 1/0").await.is_err());
+        for _ in 0..5 {
+            assert!(
+                client
+                    .enqueue_on_conn("note", serde_json::json!({}), &mut conn)
+                    .await
+                    .is_err()
+            );
+        }
+        conn.batch_execute("ROLLBACK").await.unwrap();
+        assert_eq!(breaker.state(), CircuitState::Closed, "aborted transaction");
+
+        let healthy = serde_json::json!({ "text": "ok" });
+        client.enqueue("note", healthy.clone()).await.unwrap();
+        // The second one is a duplicate. It is a success too.
+        for _ in 0..2 {
+            client
+                .enqueue_on_conn("unique_note", healthy.clone(), &mut conn)
+                .await
+                .unwrap();
+        }
+
+        // A queue table that is gone is an outage. Each refused row counted
+        // as a success, so start from a clean window.
+        global_registry().clear();
+        let breaker = global_registry().get_or_create("job_queue", breaker.config());
+        conn.batch_execute("DROP TABLE autumn_jobs").await.unwrap();
+        for _ in 0..3 {
+            assert!(client.enqueue("note", healthy.clone()).await.is_err());
+        }
+        assert_eq!(breaker.state(), CircuitState::Open, "missing table");
+        global_registry().clear();
     }
 
     #[tokio::test]

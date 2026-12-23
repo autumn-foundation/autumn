@@ -101,6 +101,14 @@ pub const RUNS: &[Run] = &[
         "pg cached-statement",
         2,
     ),
+    // Issue #3995: the test that a refused row does not open the `job_queue`
+    // breaker is `--lib`: it builds the crate-private `JobClient`. Named by
+    // full path, with a pass count.
+    ran_exactly(
+        r#"cargo test -p autumn-web --features "test-support,offline-sync,ws,mail,redis,i18n" --lib -- --ignored --test-threads=1 job::tests::pg::pg_refused_rows_do_not_open_the_job_queue_breaker"#,
+        "pg refused-row breaker",
+        1,
+    ),
     // The migration lock_timeout + retry suite (#3057) is `--lib`: it drives
     // the migrator's private retry policy. Named by full path, with a pass
     // count, for the same reason as the suites above.

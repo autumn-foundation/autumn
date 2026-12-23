@@ -445,6 +445,14 @@ const DB_IGNORED: &[Run] = &[
         "pg admin retry key",
         2,
     ),
+    // Issue #3995: how the `job_queue` breaker counts a row that Postgres
+    // refuses runs only in this `--lib` Docker test. Check the count: a
+    // filter that matches nothing exits 0.
+    ran_exactly(
+        r#"cargo llvm-cov --no-report -p autumn-web --features "$PG_FEATURES" --lib -- --ignored --test-threads=1 job::tests::pg::pg_refused_rows_do_not_open_the_job_queue_breaker"#,
+        "pg refused-row breaker",
+        1,
+    ),
     // Ledger (job claim, #1720 and #3182): these `--lib` Docker tests
     // cover the deferred and multi-queue claims. The `Test (Docker)`
     // sweep does not run them, so this step names each test and checks

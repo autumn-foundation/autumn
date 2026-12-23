@@ -791,11 +791,7 @@ impl JobClient {
                                 &batch,
                             )
                             .await;
-                            if insert_result.is_ok() {
-                                guard.success();
-                            } else {
-                                guard.failure();
-                            }
+                            settle_queue_breaker(guard, &insert_result);
                             match insert_result {
                                 Ok(inserted_ids) => {
                                     let inserted: std::collections::HashSet<&str> =
@@ -1125,11 +1121,7 @@ impl JobClient {
                 constraints,
             )
             .await;
-        if res.is_ok() {
-            guard.success();
-        } else {
-            guard.failure();
-        }
+        settle_queue_breaker(guard, &res);
         res
     }
 
@@ -1428,27 +1420,15 @@ impl JobClient {
                 )
                 .await;
 
-                match &outcome {
-                    Ok(EnqueueOutcome::Deduplicated) => {
-                        if let Some(guard) = guard {
-                            guard.success();
-                        }
-                        // No row was written, so a rollback cannot undo this. The ready mark
-                        // pushed here balances the one `record_deduplicated` pops, so
-                        // `was_scheduled` is false whatever the due time.
-                        self.registry.record_enqueue(name);
-                        self.record_deduplicated_enqueue(name, &id_for_enqueue, false);
-                    }
-                    Ok(_) => {
-                        if let Some(guard) = guard {
-                            guard.success();
-                        }
-                    }
-                    Err(_) => {
-                        if let Some(guard) = guard {
-                            guard.failure();
-                        }
-                    }
+                if let Some(guard) = guard {
+                    settle_queue_breaker(guard, &outcome);
+                }
+                if matches!(outcome, Ok(EnqueueOutcome::Deduplicated)) {
+                    // No row was written, so a rollback cannot undo this. The ready mark
+                    // pushed here balances the one `record_deduplicated` pops, so
+                    // `was_scheduled` is false whatever the due time.
+                    self.registry.record_enqueue(name);
+                    self.record_deduplicated_enqueue(name, &id_for_enqueue, false);
                 }
 
                 outcome.map(|_| ())
@@ -1463,5 +1443,27 @@ impl JobClient {
 
         // Redis and local ignore `conn`; the normal path does the rest, capsule tee included.
         self.enqueue_due(name, payload, due_at).await
+    }
+}
+
+/// Give one durable enqueue's result to the `job_queue` breaker.
+///
+/// A row that Postgres refused counts as a success: the queue store answered.
+/// This is the rule of the HTTP client, where a 4xx is a success.
+fn settle_queue_breaker<T>(
+    guard: crate::circuit_breaker::CircuitBreakerGuard,
+    result: &AutumnResult<T>,
+) {
+    let store_answered = match result {
+        Ok(_) => true,
+        #[cfg(feature = "postgres")]
+        Err(error) => super::postgres::pg_refused_the_row(error),
+        #[cfg(not(feature = "postgres"))]
+        Err(_) => false,
+    };
+    if store_answered {
+        guard.success();
+    } else {
+        guard.failure();
     }
 }

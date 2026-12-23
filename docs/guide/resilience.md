@@ -111,6 +111,13 @@ The outbound [Client](file:///c:/Users/markm/autumn/autumn/src/http_client.rs) a
 ### Background Jobs
 All background job enqueues (to Redis or PostgreSQL durable queues) in [JobClient](file:///c:/Users/markm/autumn/autumn/src/job.rs) are wrapped in a circuit breaker named `"job_queue"`. If the queue store experiences an outage, subsequent enqueue calls fail fast, preventing thread starvation.
 
+- **Failures**: A lost connection, a pool or statement timeout, a full disk, a
+  missing table, or any other error of the queue store.
+- **Successes**: A stored or coalesced job. Also a job that a healthy
+  PostgreSQL refuses because of its own data, such as a NUL character in its
+  arguments or a unique key that is too long. That enqueue returns an error,
+  but the breaker stays closed for the other jobs.
+
 ### SMTP Mailer
 Outgoing SMTP transport sends in [SmtpTransport](file:///c:/Users/markm/autumn/autumn/src/mail.rs) are wrapped in a circuit breaker named `"smtp_mailer"`. If the mail server goes down, mail sends fail fast immediately.
 
