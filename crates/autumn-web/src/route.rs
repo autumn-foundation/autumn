@@ -119,6 +119,10 @@ pub enum RouteTimeout {
     Inherit,
     /// Override the global deadline with a route-specific wall-clock budget,
     /// for known-slow endpoints (report exports, large uploads).
+    ///
+    /// The route macros refuse `timeout_ms = 0`. In a hand-built [`Route`], a
+    /// zero duration expires each request before the handler runs. Use
+    /// [`RouteTimeout::Disabled`] for no deadline.
     Override(Duration),
     /// Exempt this route from the global deadline entirely. Emitted by
     /// `timeout = "off"` for routes that intentionally block before producing

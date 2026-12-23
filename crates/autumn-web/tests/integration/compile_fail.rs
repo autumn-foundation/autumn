@@ -49,6 +49,10 @@ fn compile_fail_tests() {
     // or "sheddable" is a compile error, not a silent `default`.
     t.compile_fail("tests/compile-fail/route_criticality_invalid.rs");
 
+    // Route `timeout_ms = 0` (#3974) is a compile error. It would answer each
+    // request with a 503, and `timeout = "off"` is the way to disable it.
+    t.compile_fail("tests/compile-fail/route_timeout_ms_zero.rs");
+
     // Route `group` (#3544): a blank group is a compile error, not the
     // default group.
     t.compile_fail("tests/compile-fail/route_group_blank.rs");
