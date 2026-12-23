@@ -8520,6 +8520,13 @@ mod pg {
 
         let healthy = serde_json::json!({ "text": "ok" });
         client.enqueue("note", healthy.clone()).await.unwrap();
+        // The second one is a duplicate. It is a success too.
+        for _ in 0..2 {
+            client
+                .enqueue_on_conn("unique_note", healthy.clone(), &mut conn)
+                .await
+                .unwrap();
+        }
 
         // A queue table that is gone is an outage. Each refused row counted
         // as a success, so start from a clean window.
