@@ -1037,6 +1037,8 @@ pub mod __private {
     pub use crate::ledger::LedgeredTableDescriptor;
     #[cfg(feature = "db")]
     pub use crate::repository::position_advisory_lock;
+    #[cfg(feature = "db")]
+    pub use crate::repository::{position_retry_delay, position_skips_locked_rows};
     #[cfg(all(feature = "db", feature = "ws"))]
     pub use crate::repository_commit_hooks::CURRENT_CHANNELS;
     #[cfg(feature = "db")]

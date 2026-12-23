@@ -741,6 +741,116 @@ async fn concurrent_move_to_and_delete_never_deadlock() {
     );
 }
 
+/// A delete holds its row lock while a move holds the list's advisory lock.
+/// The move must give way: a caller's plain delete has no retry.
+///
+/// The row lock comes first in a transaction of its own, so the two always
+/// meet. `deadlock_timeout` is below the default of the move's session, so
+/// Postgres picks the delete as the victim if the move does not give way.
+#[tokio::test]
+#[ignore = "requires Docker (testcontainers)"]
+async fn a_move_gives_way_to_a_delete_that_holds_its_row() {
+    use autumn_web::reexports::diesel::sql_types::BigInt;
+
+    let db = TestDb::shared().await;
+    setup_triggered_table(db).await;
+    let board_id = 2050;
+    let mut conn = db.pool().get().await.expect("checkout connection");
+    let mut ids: Vec<i64> = Vec::new();
+    for i in 0..4 {
+        ids.push(
+            diesel::insert_into(position_triggered_tasks::table)
+                .values((
+                    position_triggered_tasks::title.eq(format!("seed-{i}")),
+                    position_triggered_tasks::board_id.eq(board_id),
+                ))
+                .returning(position_triggered_tasks::id)
+                .get_result(&mut conn)
+                .await
+                .expect("seed insert"),
+        );
+    }
+
+    let deleted = ids[3];
+    for sql in ["BEGIN", "SET LOCAL deadlock_timeout = '500ms'"] {
+        diesel::sql_query(sql)
+            .execute(&mut conn)
+            .await
+            .expect("begin the delete transaction");
+    }
+    diesel::sql_query("SELECT id FROM position_triggered_tasks WHERE id = $1 FOR UPDATE")
+        .bind::<BigInt, _>(deleted)
+        .execute(&mut conn)
+        .await
+        .expect("lock the row");
+    let repo = PgPositionTriggeredTaskRepository::with_pool_untracked(db.pool());
+    let moved = ids[0];
+    let move_task = tokio::spawn(async move { repo.move_to(moved, 2).await });
+
+    // Time for the move to reach the locked row, and less than its retries
+    // take. No lock shows this state, because the move does not wait.
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+
+    diesel::delete(position_triggered_tasks::table.find(deleted))
+        .execute(&mut conn)
+        .await
+        .expect("the delete must not be the deadlock victim");
+    diesel::sql_query("COMMIT")
+        .execute(&mut conn)
+        .await
+        .expect("commit the delete");
+    move_task
+        .await
+        .expect("move task panicked")
+        .expect("the move succeeds after the delete");
+
+    let mut ranks = triggered_ranks(&db.pool(), board_id).await;
+    ranks.sort_unstable();
+    assert_eq!(ranks, [0, 1, 2]);
+}
+
+/// A row lock that outlasts every retry delays the move. It does not
+/// fail it.
+#[tokio::test]
+#[ignore = "requires Docker (testcontainers)"]
+async fn a_move_waits_for_a_row_that_is_locked_for_long() {
+    let db = TestDb::shared().await;
+    setup_table(db).await;
+    let ids = seed(&db.pool(), 1050, 3).await;
+
+    let mut conn = db.pool().get().await.expect("checkout connection");
+    for sql in [
+        "BEGIN".to_owned(),
+        format!(
+            "SELECT id FROM position_tasks WHERE id = {} FOR UPDATE",
+            ids[2]
+        ),
+    ] {
+        diesel::sql_query(sql)
+            .execute(&mut conn)
+            .await
+            .expect("lock the row");
+    }
+    let repo = PgPositionTaskRepository::with_pool_untracked(db.pool());
+    let moved = ids[0];
+    let move_task = tokio::spawn(async move { repo.move_to(moved, 2).await });
+    // Longer than the 50 retries of 20 ms.
+    tokio::time::sleep(std::time::Duration::from_millis(2000)).await;
+    assert!(!move_task.is_finished(), "the move waits for the row");
+    diesel::sql_query("COMMIT")
+        .execute(&mut conn)
+        .await
+        .expect("release the row");
+    move_task
+        .await
+        .expect("move task panicked")
+        .expect("the move succeeds after the lock is released");
+    assert_eq!(
+        ranks_by_id(&db.pool(), 1050).await,
+        [(ids[0], 2), (ids[1], 0), (ids[2], 1)]
+    );
+}
+
 /// Regression for a Codex review finding on issue #1358: an ordinary
 /// `UPDATE` reassigning a scoped row's scope FK (e.g. dragging a Kanban
 /// card to a different board via `board_id`) is not itself a `move_to`

@@ -1529,7 +1529,9 @@ autumn generate scaffold Todo title:String rank:position
   position before setting this row's — never a full-table rewrite. This is
   what makes the ordering safe under concurrent reorders: two browser tabs
   dragging different rows at once still leave a valid, gapless `0..len-1`
-  permutation.
+  permutation. When another transaction, for example a delete, holds one of the
+  rows, the move ends its transaction and starts again. So the delete does not
+  fail with a deadlock.
 - The **HTML index** orders by the position column and renders no-JS
   **Move up / Move down** buttons per row — small `POST` forms, CSRF- and
   one-time-submit-token-protected like the trash view's Restore button, so
