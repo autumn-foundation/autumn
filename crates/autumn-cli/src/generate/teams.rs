@@ -159,7 +159,7 @@ const fn teams_deps(backend: DatabaseBackend) -> &'static [(&'static str, &'stat
 /// Compute the file actions for `autumn generate teams`.
 ///
 /// `timestamp` is the 14-digit migration-directory prefix (see
-/// [`super::timestamp_now`]), threaded down from the caller so it stays
+/// [`super::migration_timestamp`]), threaded down from the caller so it stays
 /// injectable/deterministic in tests, mirroring
 /// [`super::migration::plan_migration_with_options`].
 ///

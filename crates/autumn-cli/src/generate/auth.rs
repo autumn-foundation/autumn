@@ -26,7 +26,7 @@ use super::schema_edit::{
     add_mod_declaration, add_remember_middleware_to_app, append_schema_table, schema_has_table,
     update_main_rs,
 };
-use super::{Flags, GenerateError, ensure_project_root, read_or_empty, timestamp_now};
+use super::{Flags, GenerateError, ensure_project_root, migration_timestamp, read_or_empty};
 
 mod cargo_toml;
 mod docs_template;
@@ -34,6 +34,7 @@ mod magic_link;
 mod models;
 mod oauth;
 mod passkey;
+mod roles;
 mod routes;
 mod tests_template;
 mod totp;
@@ -132,6 +133,10 @@ pub fn plan_auth_with_providers_ex(
 
 /// The optional parts of `autumn generate auth`.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "one named field per independent command-line flag"
+)]
 pub struct AuthFeatures {
     /// `--totp`: TOTP two-factor login and recovery codes.
     pub totp: bool,
@@ -139,6 +144,8 @@ pub struct AuthFeatures {
     pub passkeys: bool,
     /// `--magic-link`: passwordless email login (issue #1328).
     pub magic_link: bool,
+    /// `--roles`: a `role` column that each sign-in copies to the session.
+    pub roles: bool,
 }
 
 /// Whether a plan is computed to generate files or to revert them.
@@ -253,7 +260,7 @@ fn plan_auth_with_providers_ex_impl(
     let models_dir = project_root.join("src").join("models");
     plan.create(
         models_dir.join(format!("{snake_name}.rs")),
-        render_model_file(&pascal_name, &snake_name, &table, totp),
+        render_model_file(&pascal_name, &snake_name, &table, features),
     );
     let model_mod_path = models_dir.join("mod.rs");
     let mut model_mod = add_mod_declaration(&read_or_empty(&model_mod_path), &snake_name);
@@ -336,6 +343,9 @@ fn plan_auth_with_providers_ex_impl(
     user_field_tokens.push("export_requested_at:Option<NaiveDateTime>");
     user_field_tokens.push("delete_requested_at:Option<NaiveDateTime>");
     user_field_tokens.push("delete_scheduled_at:Option<NaiveDateTime>");
+    if features.roles {
+        user_field_tokens.push("role:Option<String>");
+    }
     let auth_fields: Vec<super::dsl::Field> = user_field_tokens
         .iter()
         .map(|t| super::dsl::parse_field(t).expect("auth field tokens are always valid"))
@@ -534,10 +544,13 @@ fn plan_auth_with_providers_ex_impl(
 
     // ── Documentation ─────────────────────────────────────────────────────
     let docs_dir = project_root.join("docs").join("guide");
-    plan.create(
-        docs_dir.join("authentication.md"),
-        render_docs_file(backend, &pascal_name, features),
-    );
+    plan.create(docs_dir.join("authentication.md"), {
+        let mut docs = render_docs_file(backend, &pascal_name, features);
+        if features.roles {
+            docs.push_str(&roles::docs_section(&snake_name, &table));
+        }
+        docs
+    });
     plan.create(docs_dir.join("gdpr-compliance.md"), render_gdpr_docs_file());
     plan.create(
         docs_dir.join("session-management.md"),
@@ -802,16 +815,20 @@ fn plan_auth_options_impl(
 
         // ── oauth routes ───────────────────────────────────────────────────────
         let routes_dir = project_root.join("src").join("routes");
-        plan.create(
-            routes_dir.join("oauth.rs"),
-            render_oauth_routes_file(
+        plan.create(routes_dir.join("oauth.rs"), {
+            let routes = render_oauth_routes_file(
                 &pascal_name,
                 &snake_name,
                 &user_table,
                 &oauth.providers,
                 totp,
-            ),
-        );
+            );
+            if features.roles {
+                roles::with_oauth_role_notes(&routes)
+            } else {
+                routes
+            }
+        });
 
         // Build on the base plan's routes/mod.rs so its `pub mod auth;` is kept.
         let route_mod_path = routes_dir.join("mod.rs");
@@ -964,7 +981,7 @@ fn plan_auth_options_impl(
         let routes_dir = project_root.join("src").join("routes");
         plan.create(
             routes_dir.join("passkeys.rs"),
-            render_passkeys_routes_file(&pascal_name, &snake_name, &user_table),
+            render_passkeys_routes_file(&pascal_name, &snake_name, &user_table, features.roles),
         );
         let route_mod_path = routes_dir.join("mod.rs");
         let route_mod_base = find_plan_content_for_path(&plan, &route_mod_path)
@@ -1117,7 +1134,7 @@ pub fn run_with_options(
             std::process::exit(1);
         }
     };
-    let timestamp = timestamp_now();
+    let timestamp = migration_timestamp(&cwd);
     let plan = plan_auth_full_ex(&cwd, name, &timestamp, oauth, features);
     match plan.and_then(|p| p.execute(flags)) {
         Ok(()) => {}

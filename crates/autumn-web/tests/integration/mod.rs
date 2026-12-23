@@ -43,6 +43,7 @@ mod cache_stampede;
 mod cached_impl_scope;
 #[cfg(all(feature = "db", feature = "cache-moka"))]
 mod cached_tenant_scope;
+mod canary_rollback_cohort;
 mod chaos_cache_jitter_proptest;
 #[cfg(feature = "ws")]
 mod chaos_channels;
@@ -236,6 +237,8 @@ mod job_tenant_scope;
 mod job_tracking_route;
 mod job_tracking_settle_ack;
 mod job_tracking_stores_integration;
+#[cfg(any(feature = "redis", all(feature = "db", not(feature = "sqlite"))))]
+mod job_unique_window_limits;
 #[cfg(all(feature = "db", not(feature = "sqlite")))]
 mod lease_lock;
 #[cfg(feature = "db")]

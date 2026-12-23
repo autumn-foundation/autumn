@@ -9,14 +9,12 @@
 //! Discord, and the signed webhook) are exercised — email delivery is validated
 //! by `autumn doctor` and a real mail send, since it needs a configured mailer.
 
-// This module still calls `process::exit`. Return errors to `main` instead,
-// then remove this line.
-#![allow(clippy::exit)]
-
 use std::sync::Arc;
 
 use autumn_web::alerts::{self, Alert, AlertChannel, AlertCondition, WebhookAlertChannel};
 use autumn_web::http::Client;
+
+use crate::exit::Exit;
 
 /// Run `autumn alert test [--channel <name>]`.
 ///
@@ -25,14 +23,9 @@ use autumn_web::http::Client;
 /// per-channel success or an actionable error. Exits non-zero if any configured
 /// channel fails to deliver, or if `--channel` names a channel that is not
 /// configured.
-pub fn run_test(channel_filter: Option<&str>) {
-    let config = match autumn_web::config::AutumnConfig::load() {
-        Ok(c) => c,
-        Err(e) => {
-            eprintln!("Error: failed to load configuration: {e}");
-            std::process::exit(1);
-        }
-    };
+pub fn run_test(channel_filter: Option<&str>) -> Result<(), Exit> {
+    let config = autumn_web::config::AutumnConfig::load()
+        .map_err(|e| Exit::failure(format!("Error: failed to load configuration: {e}")))?;
     let client = Client::from_config(&config.http.client);
     let mut channels = configured_http_channels(&config.alerts, &client);
 
@@ -54,11 +47,10 @@ pub fn run_test(channel_filter: Option<&str>) {
         let configured: Vec<&'static str> = channels.iter().map(|c| c.name()).collect();
         channels.retain(|c| c.name() == want);
         if channels.is_empty() {
-            eprintln!(
+            return Err(Exit::failure(format!(
                 "Error: no configured alert channel named '{want}'. Configured channels: {configured:?}. \
                  Supported names: pagerduty, slack, discord, webhook."
-            );
-            std::process::exit(1);
+            )));
         }
     }
 
@@ -69,7 +61,7 @@ pub fn run_test(channel_filter: Option<&str>) {
              slack_webhook_url / discord_webhook_url), or a signed webhook ([alerts] webhook_url \
              + webhook_secret). See docs/guide/operator-alerts.md"
         );
-        return;
+        return Ok(());
     }
 
     let alert = Alert::trigger(AlertCondition::DeadLetteredJob, "alert-test:synthetic")
@@ -81,16 +73,10 @@ pub fn run_test(channel_filter: Option<&str>) {
         .detail("source", "autumn alert test")
         .build();
 
-    let runtime = match tokio::runtime::Builder::new_current_thread()
+    let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
-    {
-        Ok(rt) => rt,
-        Err(e) => {
-            eprintln!("Error: failed to start async runtime: {e}");
-            std::process::exit(1);
-        }
-    };
+        .map_err(|e| Exit::failure(format!("Error: failed to start async runtime: {e}")))?;
 
     println!(
         "Firing a synthetic test alert through {} channel(s)…",
@@ -110,8 +96,9 @@ pub fn run_test(channel_filter: Option<&str>) {
     });
 
     if any_failed {
-        std::process::exit(1);
+        return Err(Exit::silent(1));
     }
+    Ok(())
 }
 
 /// Build the outbound-HTTP alert channels the runtime would install from

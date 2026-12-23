@@ -1,0 +1,1 @@
+CREATE TABLE broken (id BIGINT) NOT VALID SQL;

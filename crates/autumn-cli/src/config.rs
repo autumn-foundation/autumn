@@ -15,12 +15,9 @@
 //! autumn config history <key>           # show the change history for a key
 //! ```
 
-// This module still calls `process::exit`. Return errors to `main` instead,
-// then remove this line.
-#![allow(clippy::exit)]
-
 use autumn_web::config::{AutumnConfig, Env, OsEnv};
 
+use crate::exit::Exit;
 use crate::pg::{self, ResultExt as _};
 
 /// Options for `autumn config list`.
@@ -91,40 +88,44 @@ const CONFIG_HISTORY_SQL: &str = "SELECT id::text, key, old_value, new_value, ac
 // ── Public entry points ────────────────────────────────────────────────────────
 
 /// Run `autumn config list`.
-pub fn run_list(_opts: &ListOptions) {
-    let url = resolve_database_url();
-    let rows = pg::block_on_or_die("config list", async {
+pub fn run_list(_opts: &ListOptions) -> Result<(), Exit> {
+    let url = resolve_database_url()?;
+    let rows = pg::block_on_or_exit("config list", async {
         let client = pg::connect("config list", &url).await?;
         client.query(LIST_SQL, &[]).await.pg()
-    });
+    })?;
     pg::print_table(
         &["key", "raw_value", "updated_at"],
         &rows.iter().map(pg::row_to_strings).collect::<Vec<_>>(),
     );
+    Ok(())
 }
 
 /// Run `autumn config get <key>`.
-pub fn run_get(opts: &GetOptions) {
-    let url = resolve_database_url();
-    let rows = pg::block_on_or_die("config get", async {
+pub fn run_get(opts: &GetOptions) -> Result<(), Exit> {
+    let url = resolve_database_url()?;
+    let rows = pg::block_on_or_exit("config get", async {
         let client = pg::connect("config get", &url).await?;
         client.query(GET_SQL, &[&opts.key]).await.pg()
-    });
+    })?;
     if rows.is_empty() {
-        eprintln!("\u{2717} Key '{}' has no active override.", opts.key);
-        std::process::exit(1);
+        return Err(Exit::failure(format!(
+            "\u{2717} Key '{}' has no active override.",
+            opts.key
+        )));
     }
     pg::print_table(
         &["key", "raw_value", "updated_at"],
         &rows.iter().map(pg::row_to_strings).collect::<Vec<_>>(),
     );
+    Ok(())
 }
 
 /// Run `autumn config set <key> <value>`.
-pub fn run_set(opts: &SetOptions) {
-    let url = resolve_database_url();
+pub fn run_set(opts: &SetOptions) -> Result<(), Exit> {
+    let url = resolve_database_url()?;
     let actor = opts.actor.as_deref().unwrap_or("cli");
-    pg::block_on_or_die("config set", async {
+    pg::block_on_or_exit("config set", async {
         let mut client = pg::connect("config set", &url).await?;
         let txn = client.transaction().await.pg()?;
         // Lock before reading the prior value, so concurrent writers on a brand-new key are
@@ -142,20 +143,21 @@ pub fn run_set(opts: &SetOptions) {
         .await
         .pg()?;
         txn.commit().await.pg()
-    });
+    })?;
 
     eprintln!(
         "\u{2713} Set '{key}' = '{value}'",
         key = opts.key,
         value = opts.value
     );
+    Ok(())
 }
 
 /// Run `autumn config unset <key>`.
-pub fn run_unset(opts: &UnsetOptions) {
-    let url = resolve_database_url();
+pub fn run_unset(opts: &UnsetOptions) -> Result<(), Exit> {
+    let url = resolve_database_url()?;
     let actor = opts.actor.as_deref().unwrap_or("cli");
-    pg::block_on_or_die("config unset", async {
+    pg::block_on_or_exit("config unset", async {
         let mut client = pg::connect("config unset", &url).await?;
         let txn = client.transaction().await.pg()?;
         // Lock before DELETE ... RETURNING captures old_value, so audit history stays ordered.
@@ -171,43 +173,43 @@ pub fn run_unset(opts: &UnsetOptions) {
                 .pg()?;
         }
         txn.commit().await.pg()
-    });
+    })?;
     eprintln!(
         "\u{2713} Unset '{key}' (reverted to compile-time default)",
         key = opts.key
     );
+    Ok(())
 }
 
 /// Run `autumn config history <key>`.
-pub fn run_history(opts: &HistoryOptions) {
-    let url = resolve_database_url();
+pub fn run_history(opts: &HistoryOptions) -> Result<(), Exit> {
+    let url = resolve_database_url()?;
     let limit = i64::try_from(opts.limit).unwrap_or(i64::MAX);
-    let rows = pg::block_on_or_die("config history", async {
+    let rows = pg::block_on_or_exit("config history", async {
         let client = pg::connect("config history", &url).await?;
         client
             .query(CONFIG_HISTORY_SQL, &[&opts.key, &limit])
             .await
             .pg()
-    });
+    })?;
     pg::print_table(
         &["id", "key", "old_value", "new_value", "actor", "changed_at"],
         &rows.iter().map(pg::row_to_strings).collect::<Vec<_>>(),
     );
+    Ok(())
 }
 
 // ── Database URL resolution (mirrors token.rs) ────────────────────────────────
 
-pub fn resolve_database_url() -> String {
-    if let Some(url) = resolve_primary_database_url_with_env(&OsEnv) {
-        return url;
-    }
-
-    eprintln!("\u{2717} No database URL found.");
-    eprintln!(
-        "  Set database.primary_url (or database.url) in autumn.toml, autumn-<profile>.toml, \
-         or set AUTUMN_DATABASE__PRIMARY_URL / AUTUMN_DATABASE__URL / DATABASE_URL."
-    );
-    std::process::exit(1);
+/// The app's primary database URL, or an exit 1 that says where to set it.
+pub fn resolve_database_url() -> Result<String, Exit> {
+    resolve_primary_database_url_with_env(&OsEnv).ok_or_else(|| {
+        Exit::failure(
+            "\u{2717} No database URL found.\n  Set database.primary_url (or database.url) in \
+             autumn.toml, autumn-<profile>.toml, or set AUTUMN_DATABASE__PRIMARY_URL / \
+             AUTUMN_DATABASE__URL / DATABASE_URL.",
+        )
+    })
 }
 
 pub fn resolve_primary_database_url_with_env(env: &dyn Env) -> Option<String> {

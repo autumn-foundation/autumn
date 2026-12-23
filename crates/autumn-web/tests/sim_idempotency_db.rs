@@ -44,7 +44,7 @@ use autumn_web::prelude::*;
 use autumn_web::reexports::scoped_futures::ScopedFutureExt as _;
 use autumn_web::reexports::{diesel, diesel_async};
 use autumn_web::session::{
-    MemoryStore, Session, SessionConfig, SessionLayer, SessionStore, SessionStoreError,
+    MemoryStore, Session, SessionConfig, SessionId, SessionLayer, SessionStore, SessionStoreError,
 };
 use autumn_web::sim::substrate::SqliteSubstrate;
 use autumn_web::sim::{Sim, crash_at};
@@ -246,19 +246,22 @@ async fn sim_idempotency_db_replays_without_running_the_handler(mut sim: Sim) {
 struct FailingSaveSessionStore;
 
 impl SessionStore for FailingSaveSessionStore {
-    async fn load(&self, _id: &str) -> Result<Option<HashMap<String, String>>, SessionStoreError> {
+    async fn load(
+        &self,
+        _id: &SessionId,
+    ) -> Result<Option<HashMap<String, String>>, SessionStoreError> {
         Ok(None)
     }
 
     async fn save(
         &self,
-        _id: &str,
+        _id: &SessionId,
         _data: HashMap<String, String>,
     ) -> Result<(), SessionStoreError> {
         Err(SessionStoreError::backend("save", "boom"))
     }
 
-    async fn destroy(&self, _id: &str) -> Result<(), SessionStoreError> {
+    async fn destroy(&self, _id: &SessionId) -> Result<(), SessionStoreError> {
         Ok(())
     }
 }
@@ -1517,7 +1520,7 @@ async fn stale_cookie_retry_resumes_from_the_recovery_point() {
     let sessions = MemoryStore::new();
     sessions
         .save(
-            "old-session",
+            &"old-session".into(),
             HashMap::from([("guest".to_owned(), "1".to_owned())]),
         )
         .await
@@ -1546,7 +1549,10 @@ async fn stale_cookie_retry_resumes_from_the_recovery_point() {
         .expect("infallible");
     assert_eq!(first.status(), StatusCode::INTERNAL_SERVER_ERROR);
 
-    sessions.destroy("old-session").await.expect("destroy");
+    sessions
+        .destroy(&"old-session".into())
+        .await
+        .expect("destroy");
     let retry = app
         .clone()
         .oneshot(with_cookie())

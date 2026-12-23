@@ -23,12 +23,12 @@ async fn eris_session_cookie_tossing() {
     // Attacker pre-creates an evil session
     let mut evil_data = std::collections::HashMap::new();
     evil_data.insert("user".to_string(), "attacker".to_string());
-    store.save("evil-id", evil_data).await.unwrap();
+    store.save(&"evil-id".into(), evil_data).await.unwrap();
 
     // Victim has a legitimate session
     let mut legit_data = std::collections::HashMap::new();
     legit_data.insert("user".to_string(), "victim".to_string());
-    store.save("legit-id", legit_data).await.unwrap();
+    store.save(&"legit-id".into(), legit_data).await.unwrap();
 
     // Attacker does Cookie Tossing
     let req = Request::builder()

@@ -273,6 +273,11 @@ pub(crate) enum GenerationRetry {
 /// blocking thread, never in an async task.
 pub(crate) type RetryShip = Box<dyn Fn() -> GenerationRetry + Send + Sync>;
 
+/// Ships the open database of a key once, in `generations` or `log` mode.
+/// Blocking, as [`RetryShip`] is. It does nothing for a key that is not open.
+/// The runtime is the one of the open.
+pub(crate) type ShipOpen = Box<dyn Fn(&FleetDbKey, &tokio::runtime::Handle) + Send + Sync>;
+
 /// A closed database in `generations` mode whose last generation did not
 /// ship. Its files stay at `path`.
 pub(crate) struct UnshippedGeneration {
@@ -348,6 +353,9 @@ pub struct FleetReplication {
     known_hook: Arc<Mutex<Option<KnownHook>>>,
     /// The ship mode of the fleet, and its RPO. Set at install.
     ship: std::sync::OnceLock<ShipInfo>,
+    /// Ships an open database for [`tick_all`](Self::tick_all). Set at
+    /// install in `generations` and `log` mode.
+    ship_open: std::sync::OnceLock<ShipOpen>,
     /// The ship slot of each open database in `generations` mode.
     generation_slots: Mutex<HashMap<FleetDbKey, Arc<GenerationSlot>>>,
     /// Closed databases in `generations` mode whose last generation did not
@@ -666,6 +674,7 @@ impl FleetReplication {
             fence_hook: Arc::new(Mutex::new(None)),
             known_hook: Arc::new(Mutex::new(None)),
             ship: std::sync::OnceLock::new(),
+            ship_open: std::sync::OnceLock::new(),
             generation_slots: Mutex::new(HashMap::new()),
             unshipped_generations: Mutex::new(HashMap::new()),
             released_generations: Mutex::new(HashMap::new()),
@@ -865,6 +874,12 @@ impl FleetReplication {
         let _ = self.ship.set(info);
     }
 
+    /// Set how [`tick_all`](Self::tick_all) ships an open database in
+    /// `generations` and `log` mode. The first call wins.
+    pub(crate) fn set_ship_open(&self, ship: ShipOpen) {
+        let _ = self.ship_open.set(ship);
+    }
+
     /// The ship mode of the fleet. `continuous` before an install.
     pub(crate) fn ship_info(&self) -> ShipInfo {
         self.ship.get().copied().unwrap_or(ShipInfo {
@@ -897,9 +912,14 @@ impl FleetReplication {
     }
 
     /// A new ship slot for `key`, at an open. It replaces the slot of an
-    /// earlier open.
-    pub(crate) fn open_generation_slot(&self, key: &FleetDbKey, epoch: u64) -> Arc<GenerationSlot> {
-        let slot = Arc::new(GenerationSlot::new(self.clock.now(), epoch));
+    /// earlier open. `runtime` is the runtime of the open.
+    pub(crate) fn open_generation_slot(
+        &self,
+        key: &FleetDbKey,
+        epoch: u64,
+        runtime: tokio::runtime::Handle,
+    ) -> Arc<GenerationSlot> {
+        let slot = Arc::new(GenerationSlot::new(self.clock.now(), epoch, runtime));
         self.slots().insert(key.clone(), Arc::clone(&slot));
         // After the insert: a waiter never sees the key in neither map.
         self.forget_closed(key);
@@ -1494,13 +1514,68 @@ impl FleetReplication {
         self.active().values().filter(|r| r.owned()).count()
     }
 
-    /// Tick every registered replicator once, and retire each parked one
-    /// that has caught up. Blocking. The loop calls this; tests call it to
-    /// step replication without sleeping.
+    /// Ship every database once, in every ship mode, and retire each parked
+    /// replicator that has caught up. Tests call it to step replication
+    /// without sleeping.
+    ///
+    /// - `continuous`: one WAL tick of each open database.
+    /// - `generations`: a generation of each open database, now. Its ship
+    ///   timer does not change.
+    /// - `log`: the log of each open database since its last record, or a
+    ///   base when one is due.
+    /// - `rebuild`: nothing ships.
+    ///
+    /// Blocking. Call it from `spawn_blocking` or from a thread of its own,
+    /// while the runtime that opened the databases runs. In an async task, a
+    /// `generations` or `log` ship fails with a warning.
     ///
     /// After the shutdown cutoff (see
     /// [`set_shutdown_cutoff`](Self::set_shutdown_cutoff)), it starts no work.
     pub fn tick_all(&self) {
+        self.loop_pass();
+        self.ship_open_generations();
+    }
+
+    /// Ship each open database in `generations` or `log` mode once, the
+    /// oldest last ship first. A failed ship is logged, as the ship timer
+    /// does.
+    fn ship_open_generations(&self) {
+        let Some(ship) = self.ship_open.get() else {
+            return;
+        };
+        let entries = self
+            .generation_slots()
+            .into_iter()
+            .map(|(key, slot)| {
+                let track = slot.track();
+                let since = track.last_ok.unwrap_or(track.registered_at);
+                drop(track);
+                (key, since)
+            })
+            .collect();
+        for_each_on(self.ship_workers, &oldest_first(entries), |key| {
+            if expired(self.shutdown_cutoff()) {
+                return;
+            }
+            let Some(slot) = self.current_generation_slot(key) else {
+                return;
+            };
+            // `block_on` panics in an async task. The other databases still
+            // get their turn.
+            let shipped = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                ship(key, slot.runtime());
+            }));
+            if shipped.is_err() {
+                tracing::warn!(database = %key, "fleet generation: the ship panicked; call `tick_all` from a blocking thread");
+            }
+        });
+    }
+
+    /// One pass of [`spawn_loop`](Self::spawn_loop): each replicator, and
+    /// each closed database with work left. It ships no open database in
+    /// `generations` or `log` mode: the ship timer of the database does, at
+    /// the interval of the engine.
+    pub(crate) fn loop_pass(&self) {
         #[allow(
             clippy::disallowed_methods,
             reason = "real time: the pass time measures blocking I/O"
@@ -1671,7 +1746,9 @@ impl FleetReplication {
     /// Run the loop on a dedicated thread until [`stop`](Self::stop). A pass
     /// starts every `sync_interval`, or at once when the last pass took
     /// longer. The final ship of each database happens when it closes, not
-    /// here. A final generation that did not ship ships again here.
+    /// here. A final generation that did not ship ships again here. An open
+    /// database in `generations` or `log` mode ships on its own timer, not
+    /// here.
     ///
     /// # Errors
     ///
@@ -1687,7 +1764,7 @@ impl FleetReplication {
                         reason = "real time: the loop paces blocking I/O"
                     )]
                     let started = std::time::Instant::now();
-                    this.tick_all();
+                    this.loop_pass();
                     // A pass starts once per interval. A long pass does not
                     // add a full interval to the lag.
                     let pause = pause_after(this.settings.sync_interval, started.elapsed());

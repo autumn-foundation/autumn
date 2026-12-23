@@ -116,6 +116,15 @@ html! {
 }
 ```
 
+These five scripts need autumn-web's `htmx` feature, which is on by default. An
+app with `default-features = false` adds it by name, or each path returns `404`:
+
+```toml
+autumn-web = { version = "0.12", default-features = false, features = ["maud", "htmx"] }
+```
+
+`/static/js/autumn-theme.js` and `/static/js/autumn-csrf.js` need no feature.
+
 When an app vendors its own pinned htmx into `static/` (the `autumn assets`
 commands), the built-in copy steps aside and `asset_url("js/htmx.min.js")`
 resolves against the app's manifest as before.

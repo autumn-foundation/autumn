@@ -201,6 +201,88 @@ async fn whoami(ApiToken(principal): ApiToken) -> String { principal.into_string
 `ApiTokenStore` changes `&'a str` to `&'a PrincipalId` in `issue` and `list`,
 and returns `Option<PrincipalId>` from `verify`.
 
+### Auth: the acting principal is a `PrincipalId`
+
+**Why:** stage 2b of [ADR 0061](../adr/0061-typed-ids-beyond-tenant.md).
+The actor that audit events, versioned rows and the rate limiter record is a
+user, a service or the system. It was a bare `String`, so any string compiled
+where the actor belongs.
+
+**You are affected if you read or set the current actor**, build an
+`AuditEvent`, read `MutationContext::actor`, or insert `RateLimitPrincipal` or
+`AgentActor` yourself. The stored shapes (audit rows, version entries, JSON)
+do not change. `set_actor`, `with_actor` and `AuditEvent::new` take
+`impl Into<PrincipalId>`, so a `&str`, a `String` or a `UserId` still works.
+
+| Item | Before | After |
+| --- | --- | --- |
+| `Current::actor()`, `Current::default_actor()` | `Option<String>` | `Option<PrincipalId>` |
+| `Current::set_default_actor(..)` | `Option<String>` | `Option<PrincipalId>` |
+| `MutationContext::actor` | `Option<String>` | `Option<PrincipalId>` |
+| `AuditEvent::actor_id` | `String` | `PrincipalId` |
+| `RateLimitPrincipal` | `RateLimitPrincipal(pub String)` | `RateLimitPrincipal(pub PrincipalId)` |
+| `AgentActor` | `AgentActor(pub String)` | `AgentActor(pub PrincipalId)` |
+
+**Before (`{X.Y}`):**
+
+```rust,ignore
+let actor = Current::actor().unwrap_or_else(|| "unknown".to_string());
+req.extensions_mut().insert(RateLimitPrincipal(user_id.to_string()));
+```
+
+**After (`{(X+1).0}`):**
+
+```rust,ignore
+use autumn_web::auth::PrincipalId;
+
+let actor = Current::actor().unwrap_or_else(|| PrincipalId::new("unknown"));
+req.extensions_mut().insert(RateLimitPrincipal(user_id.to_string().into()));
+```
+
+**Automation:** `manual`. The compiler names each site. Where a `String` is
+needed, call `.into_string()`; where a `&str` is needed, call `.as_str()`.
+
+### Push and jobs: a stored principal is typed
+
+**Why:** stage 2c of [ADR 0061](../adr/0061-typed-ids-beyond-tenant.md).
+`PushSubscriptionStore::remove(endpoint, principal)` took two `&str`s, so the
+two could be swapped and still compile.
+
+**You are affected if you implement `PushSubscriptionStore`**, call
+`StoredSubscription::principal_id`, or read `JobAdminRecord::principal_id`.
+The `push_subscriptions` table and the job payload keys do not change.
+`PushPrincipal` now converts from `PrincipalId` and `UserId`, and into
+`PrincipalId`, and compares with a `&str`.
+
+| Item | Before | After |
+| --- | --- | --- |
+| `PushSubscriptionStore::list_for` | `principal_id: &str` | `principal_id: &PushPrincipal` |
+| `PushSubscriptionStore::remove` | `principal_id: Option<&str>` | `principal_id: Option<&PushPrincipal>` |
+| `StoredSubscription::principal_id()` | `&str` | `&PushPrincipal` |
+| `JobAdminRecord::principal_id` | `Option<String>` | `Option<PrincipalId>` |
+
+**Before (`{X.Y}`):**
+
+```rust,ignore
+async fn list_for(&self, principal_id: &str) -> Result<Vec<StoredSubscription>, PushError> {
+    self.by_principal(principal_id).await
+}
+```
+
+**After (`{(X+1).0}`):**
+
+```rust,ignore
+async fn list_for(
+    &self,
+    principal_id: &PushPrincipal,
+) -> Result<Vec<StoredSubscription>, PushError> {
+    self.by_principal(principal_id.as_str()).await
+}
+```
+
+**Automation:** `manual`. The compiler names each site. Call `.as_str()`
+where the backend needs text.
+
 ### Billing: local customer, subscription and invoice ids are typed
 
 **Why:** stage 5 of [ADR 0061](../adr/0061-typed-ids-beyond-tenant.md). A
@@ -346,6 +428,48 @@ not a `?filter[..]` or `?sort=` key of the generated `list()`.
 **Automation:** `manual` — the compiler names each site. The fix is a type
 change on a field, or a `PasswordDigest::new` wrap at a call site.
 
+### Sessions: the session id is a `SessionId`
+
+**Why:** stage 3 of [ADR 0061](../adr/0061-typed-ids-beyond-tenant.md).
+A session id is a bearer secret. As a `String` it printed in full from any
+`{:?}`, including `Session`'s own debug text and a rotation event.
+`SessionId`'s `Debug` prints `SessionId(<redacted>)`, and it has no
+`Display` or `Serialize`.
+
+**You are affected if you implement `SessionStore`**, call `Session::id`, or
+read a `SessionRotation`. The cookie and the stored keys do not change.
+`RedisStore` error text names the key prefix only.
+
+| Item | Before | After |
+| --- | --- | --- |
+| `SessionStore::{load, save, destroy}` | `id: &str` | `id: &SessionId` |
+| `Session::id()` | `String` | `SessionId` |
+| `SessionRotation::{old_id, new_id}` | `String` | `SessionId` |
+| `SessionRotation::earlier_ids` | `Vec<String>` | `Vec<SessionId>` |
+| `edge_support::SessionId` | its own opaque type | re-export of `session::SessionId` |
+
+**Before (`{X.Y}`):**
+
+```rust,ignore
+async fn load(&self, id: &str) -> Result<Option<HashMap<String, String>>, SessionStoreError> {
+    self.get(id).await
+}
+```
+
+**After (`{(X+1).0}`):**
+
+```rust,ignore
+use autumn_web::session::SessionId;
+
+async fn load(&self, id: &SessionId) -> Result<Option<HashMap<String, String>>, SessionStoreError> {
+    self.get(id.as_str()).await
+}
+```
+
+**Automation:** `manual`. The compiler names each site. Call `.as_str()`
+where text is needed, and `.into_string()` for an owned `String`. A test
+that seeds `MemoryStore` passes `&"sid".into()`.
+
 ### Models: `#[model]` adds a column const for each field
 
 **Why:** `Post::votes` is the Diesel column, so a typed query names it with
@@ -476,6 +600,55 @@ signature. `#[model]` generates `NewX` and `UpdateX`. Write an
 can make. The compiler names each type without a declaration, and each
 route whose guard is weaker than the level.
 
+### Config: an unreadable security value in the environment stops the boot
+
+**Why:** boot printed a warning and kept the old value, so
+`AUTUMN_SERVER__TLS__KEY_EXCHANGE=post-quantum-only` left the listener on
+`hybrid` (#4065). The same value in `autumn.toml` always stopped the boot.
+
+**You are affected if** an `AUTUMN_*` variable for one of these holds a value
+that Autumn cannot read: `server.tls`, `security`, `auth`, `session`, `cors`,
+`bot_protection`, `tenancy`, `cluster`, `iroh`, `actuator.sensitive`,
+`mail.smtp.tls`. A boolean is `true`, `false`, `1` or `0`, so `yes` and `on`
+now stop the boot. A blank value still gets the warning and is dropped.
+
+**Before (`{X.Y}`):**
+
+```text
+Warning: AUTUMN_SESSION__SECURE="yes" is not valid (expected true/false), ignoring
+```
+
+**After (`{(X+1).0}`):**
+
+```text
+configuration error: AUTUMN_SESSION__SECURE="yes" is not valid (expected true/false)
+```
+
+**Automation:** `manual` — run `autumn doctor` in the deploy environment. Its
+`config_values` check fails on each such value. Fix the value or unset it.
+
+`AutumnConfig::apply_env_overrides_with_env` cannot fail, and it still warns.
+
+### Search: rebuild each Postgres index
+
+`PostgresSearchStore` now splits documents and queries into words at every
+character that is not a letter or a digit. Before, Postgres kept an email, a
+host name, a path, a URL or a version string as one word, so `support` did not
+find `support@example.com` ([#4054](https://github.com/autumn-foundation/autumn/issues/4054)).
+
+No code changes. Rows written by an older release keep their old words until
+they are indexed again. Until then, a query for a whole compound such as
+`support@example.com` does not find them. Queries for plain words are not
+affected. Run this once, after you deploy:
+
+```bash
+autumn search reindex --profile prod
+```
+
+`--purge` is not necessary. Apps on `MemorySearchBackend` need no change.
+
+**Automation:** `manual` — the change is in stored data, not in source code.
+
 ### {Area}: {Short description}
 
 **Why:** One or two sentences on the motivation.
@@ -545,6 +718,8 @@ single most valuable section of the guide — keep it factual and short.
 | ``error[E0308]: mismatched types`` (expected `&PasswordDigest`, found `&str`) | `verify_password` call | wrap with `PasswordDigest::new(..)` |
 | ``field `password_digest` holds a secret `PasswordDigest` `` | `#[model]` field | add `#[private]` to the field |
 | ``no method named `as_deref` found for enum `Option<UserId>` `` | `ctx.user_id.as_deref()` | `ctx.user_id.as_ref().map(UserId::as_str)` |
+| ``expected `String`, found `PrincipalId` `` | `Current::actor()` or `AuditEvent::actor_id` read as a `String` | `.into_string()`, or keep the `PrincipalId` |
+| ``expected `&SessionId`, found `&str` `` | a `SessionStore` method or `MemoryStore::save` call | `&id.into()`, or take `&SessionId` in your impl |
 | ``expected `&JobId`, found `&String` `` | `JobAdminBackend::retry`, `discard` or `cancel` | pass the record's `id`, or `&JobId::new(id)` |
 | ``method `customer_by_id` has an incompatible type for trait`` | a custom `BillingStore` | take `&CustomerId` (and the other typed ids), see [Breaking changes › Billing] |
 

@@ -418,7 +418,7 @@ async fn db_store_stale_cookie_retry_keeps_the_recovery_point() {
     let sessions = MemoryStore::new();
     sessions
         .save(
-            "old-session",
+            &"old-session".into(),
             std::collections::HashMap::from([("guest".to_owned(), "1".to_owned())]),
         )
         .await
@@ -447,7 +447,10 @@ async fn db_store_stale_cookie_retry_keeps_the_recovery_point() {
         .expect("infallible");
     assert_eq!(first.status(), StatusCode::INTERNAL_SERVER_ERROR);
 
-    sessions.destroy("old-session").await.expect("destroy");
+    sessions
+        .destroy(&"old-session".into())
+        .await
+        .expect("destroy");
     let retry = app.oneshot(with_cookie()).await.expect("infallible");
     let body = axum::body::to_bytes(retry.into_body(), 1024)
         .await

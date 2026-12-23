@@ -19,6 +19,42 @@ impl Default for JobId {
     }
 }
 
+/// The id a worker claims rows under, written to each claimed row's lease.
+///
+/// Crate-private (`job` re-exports it as `pub(crate)`): it never crosses the
+/// public API. A distinct type keeps a worker id and a job id, both text in
+/// the same calls, from being swapped.
+#[derive(Clone, PartialEq, Eq)]
+pub struct WorkerId(String);
+
+impl WorkerId {
+    pub fn new(id: impl Into<String>) -> Self {
+        Self(id.into())
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl From<&str> for WorkerId {
+    fn from(id: &str) -> Self {
+        Self::new(id)
+    }
+}
+
+impl std::fmt::Debug for WorkerId {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("WorkerId").field(&self.0).finish()
+    }
+}
+
+impl std::fmt::Display for WorkerId {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -36,5 +72,15 @@ mod tests {
         assert_eq!(JobId::default(), "");
         assert_eq!(JobId::from("job-7"), "job-7");
         assert_eq!("job-7", JobId::from("job-7"));
+    }
+
+    #[test]
+    fn worker_id_reads_back_its_text() {
+        let id = WorkerId::new(String::from("4242:abc"));
+        assert_eq!(id.as_str(), "4242:abc");
+        assert_eq!(id, WorkerId::from("4242:abc"));
+        assert_ne!(id, WorkerId::from("4242:abd"));
+        assert_eq!(id.to_string(), "4242:abc");
+        assert_eq!(format!("{id:?}"), "WorkerId(\"4242:abc\")");
     }
 }

@@ -394,6 +394,7 @@ at `/generated/action`.
 | `h1`, `h2`, `h3` | text only, plain | `Heading` |
 | `p` | text only, plain | `Text`, toned by `data-view-tone` (`default`, `muted`) |
 | `a` | text only, `href` a path on this app, plain | `Link` |
+| `h1` to `h3`, `p`, `a` | as above, but the text is blank | dropped |
 | `button` | one click binding, text only, plain | `Button`, through the allowlist |
 | `div` | plain | its children: one as itself, several in a `Stack` |
 | island | | its children, in place |
@@ -406,6 +407,12 @@ HTML, so the element lowers whole to `Raw`. A `section`, a table, a form
 control and `h4` to `h6` lower to `Raw` too. Call
 `Lowering::require_portable` to refuse `Raw` instead, so the page draws on
 every renderer.
+
+Text is *blank* when it is empty or holds only whitespace and zero-width
+characters. A blank value in the data, such as a note with no text, removes
+its paragraph, heading or link from the lowered view. It does not refuse the
+page. A button is different: a button with no text is refused, because its
+text is its accessible name.
 
 `Raw` is scanned before it is built, and refused when it holds something that
 would mean more than markup:
@@ -584,6 +591,16 @@ bytes of tree for each byte of markup it writes, beyond its fixed structure,
 so a document inside the node and markup limits is inside the tree's: no
 document that rendered before the tree existed fails because of it, under
 any `RenderLimits`. The proof is on `TreeBytes` in `constela::budget`.
+
+One `markdown` node may make at most 50 000 Markdown nodes, or `max_nodes` if
+that is higher. The Markdown parser and the sanitizer each hold a tree while
+they work, at about 200 bytes for each node, and dense markup such as
+`*a* *a*` makes a node for each byte or two. The limit keeps each tree near
+10 MiB. The count is an estimate made before the parse: about two nodes for
+each line and for each byte of markup. That is enough for about 700 KB of
+prose, or a table of 3 000 rows and three columns. Past it, the render fails
+with `constela.render_limit`. Split the text over more `markdown` nodes, or
+raise `max_nodes`. A lower `max_nodes` does not lower this limit.
 
 Two more bounds apply at validation. A portal `target` is at most 256 bytes. A
 failed validation reports at most 256 faults (`MAX_DIAGNOSTICS`), and then one

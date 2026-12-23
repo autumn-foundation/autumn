@@ -220,9 +220,10 @@ pub trait PeerTransport: Send + Sync + 'static {
         0
     }
 
-    /// Frames dropped because a peer's queue (or departure lane) was full, its
-    /// writer had exited, or the transport was never started. Monotonic; never
-    /// an error path.
+    /// Frames given to this transport that it could not deliver: the peer's
+    /// queue (or departure lane) was full, the transport was never started, the
+    /// dial or the write failed, or the writer stopped first. Each frame counts
+    /// once. Monotonic; never an error path.
     fn dropped_frames(&self) -> u64 {
         0
     }
@@ -491,7 +492,8 @@ pub struct TcpPeerTransport {
     /// the first frame addressed to a peer.
     peers: Mutex<BTreeMap<PeerAddr, PeerLanes>>,
     io: Mutex<Option<TransportIo>>,
-    dropped: AtomicU64,
+    /// Shared with the writer tasks, which drop frames of their own.
+    dropped: Arc<AtomicU64>,
     /// Frames a writer task has taken off its queue and not yet disposed of.
     /// Added to queue depth by [`PeerTransport::pending_frames`] — see its
     /// contract.
@@ -535,7 +537,7 @@ impl TcpPeerTransport {
             inbound_tx,
             peers: Mutex::new(BTreeMap::new()),
             io: Mutex::new(None),
-            dropped: AtomicU64::new(0),
+            dropped: Arc::new(AtomicU64::new(0)),
             in_flight: Arc::new(AtomicUsize::new(0)),
             limits: InboundLimits {
                 idle_timeout: DEFAULT_INBOUND_IDLE_TIMEOUT,
@@ -635,8 +637,11 @@ impl TcpPeerTransport {
         let (farewell, departure) = mpsc::channel(FAREWELL_LANE_CAPACITY);
         runtime.spawn(peer_writer(
             to.to_owned(),
-            queue,
-            departure,
+            WriterLanes {
+                queue,
+                departure,
+                dropped: Arc::clone(&self.dropped),
+            },
             shutdown,
             entropy,
             Arc::clone(&self.in_flight),
@@ -928,6 +933,28 @@ async fn connection_reader(
     }
 }
 
+/// The receive half of one peer's lanes, owned by its writer task.
+///
+/// The `Drop` counts what is still queued when the writer stops. The lanes
+/// close first, so a later frame is refused and counted by the sender instead,
+/// and no frame counts twice.
+struct WriterLanes {
+    queue: mpsc::Receiver<Vec<u8>>,
+    departure: mpsc::Receiver<Vec<u8>>,
+    dropped: Arc<AtomicU64>,
+}
+
+impl Drop for WriterLanes {
+    fn drop(&mut self) {
+        for lane in [&mut self.queue, &mut self.departure] {
+            lane.close();
+            while lane.try_recv().is_ok() {
+                self.dropped.fetch_add(1, Ordering::Relaxed);
+            }
+        }
+    }
+}
+
 /// One frame a writer task has taken off its queue and not yet disposed of.
 ///
 /// Counted separately from queue depth because a bounded-channel permit is
@@ -935,22 +962,41 @@ async fn connection_reader(
 /// The decrement is a `Drop`, so *every* disposal path gives the count back on
 /// the same line: written, dropped after a failed dial or write, or abandoned
 /// when the writer token fires mid-I/O.
-struct InFlightFrame(Arc<AtomicUsize>);
+///
+/// The frame counts as dropped unless [`delivered`](Self::delivered) is
+/// called, so a new exit path cannot lose a frame without a count.
+struct InFlightFrame {
+    in_flight: Arc<AtomicUsize>,
+    dropped: Arc<AtomicU64>,
+    delivered: bool,
+}
 
 impl InFlightFrame {
     /// Count one frame as in flight until the returned guard is dropped.
-    fn claim(counter: &Arc<AtomicUsize>) -> Self {
-        counter.fetch_add(1, Ordering::Relaxed);
-        Self(Arc::clone(counter))
+    fn claim(in_flight: &Arc<AtomicUsize>, dropped: &Arc<AtomicU64>) -> Self {
+        in_flight.fetch_add(1, Ordering::Relaxed);
+        Self {
+            in_flight: Arc::clone(in_flight),
+            dropped: Arc::clone(dropped),
+            delivered: false,
+        }
+    }
+
+    /// Release the frame as written.
+    fn delivered(mut self) {
+        self.delivered = true;
     }
 }
 
 impl Drop for InFlightFrame {
     fn drop(&mut self) {
+        if !self.delivered {
+            self.dropped.fetch_add(1, Ordering::Relaxed);
+        }
         // `try_update` rather than `fetch_sub`: an underflow would wrap to
         // `usize::MAX` and make every departure flush wait out its whole budget.
         let _ = self
-            .0
+            .in_flight
             .try_update(Ordering::Relaxed, Ordering::Relaxed, |held| {
                 Some(held.saturating_sub(1))
             });
@@ -988,8 +1034,7 @@ impl Drop for InFlightFrame {
 /// lets the queue still drain the frames it was handed before retirement.
 async fn peer_writer(
     to: PeerAddr,
-    mut queue: mpsc::Receiver<Vec<u8>>,
-    mut departure: mpsc::Receiver<Vec<u8>>,
+    mut lanes: WriterLanes,
     shutdown: CancellationToken,
     entropy: Arc<dyn Entropy>,
     in_flight: Arc<AtomicUsize>,
@@ -1000,13 +1045,13 @@ async fn peer_writer(
     loop {
         let queued = tokio::select! {
             biased;
-            Some(frame) = departure.recv() => Some(frame),
-            frame = queue.recv() => frame,
+            Some(frame) = lanes.departure.recv() => Some(frame),
+            frame = lanes.queue.recv() => frame,
             () = shutdown.cancelled() => None,
         };
         let Some(frame) = queued else { return };
         // Keeps the frame visible to `pending_frames` until this iteration ends.
-        let _held = InFlightFrame::claim(&in_flight);
+        let held = InFlightFrame::claim(&in_flight, &lanes.dropped);
 
         if connection.is_none() {
             // Bounded: a blackholed peer (no RST) would otherwise pend for the OS
@@ -1023,7 +1068,9 @@ async fn peer_writer(
                 connection = Some(stream);
             } else {
                 // Drop this frame and back off; the next push carries the whole
-                // document again.
+                // document again. Released before the wait, so the drop is
+                // counted when it happens.
+                drop(held);
                 tokio::select! {
                     () = tokio::time::sleep(super::jittered(backoff, entropy.as_ref())) => {}
                     () = shutdown.cancelled() => return,
@@ -1040,7 +1087,9 @@ async fn peer_writer(
                 result = tokio::time::timeout(WRITE_TIMEOUT, stream.write_all(&frame)) => result,
                 () = shutdown.cancelled() => return,
             };
-            if !matches!(written, Ok(Ok(()))) {
+            if matches!(written, Ok(Ok(()))) {
+                held.delivered();
+            } else {
                 // Dropped, not retried: a timed-out write may have left half a
                 // frame on the wire, so the connection is discarded and re-dialled
                 // on the next frame.
@@ -1437,7 +1486,7 @@ mod tcp_tests {
             "a fresh transport holds nothing"
         );
 
-        let held = super::InFlightFrame::claim(&transport.in_flight);
+        let held = super::InFlightFrame::claim(&transport.in_flight, &transport.dropped);
         assert_eq!(
             transport.pending_frames(),
             1,
@@ -1576,6 +1625,93 @@ mod tcp_tests {
              the suspicion timeout it was supposed to be spared"
         );
         token.cancel();
+    }
+
+    /// The writer drops the frame it holds when the dial fails. That loss must
+    /// be counted, or a peer nobody can dial moves no counter at all until its
+    /// queue fills (#4069).
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_frame_dropped_after_a_failed_dial_is_counted() {
+        // Bound and closed again, so the dial is refused.
+        let refused = std::net::TcpListener::bind("127.0.0.1:0")
+            .and_then(|listener| listener.local_addr())
+            .expect("an ephemeral loopback port must be available")
+            .to_string();
+        let (transport, token) = started(IDLE);
+
+        for sent in 1..=3_u64 {
+            transport.send(&refused, vec![0_u8; 8]);
+            poll_until(|| transport.dropped_frames() >= sent).await;
+            assert_eq!(
+                transport.dropped_frames(),
+                sent,
+                "each frame lost to a failed dial must be counted once"
+            );
+        }
+        token.cancel();
+    }
+
+    /// A frame lost to a broken connection is counted too, and a frame that
+    /// was written is not.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_frame_dropped_after_a_failed_write_is_counted() {
+        // Stays open, so every dial succeeds and only a write can fail.
+        let peer = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("binding an ephemeral loopback port must succeed");
+        let addr = peer
+            .local_addr()
+            .expect("the peer listener must report its address")
+            .to_string();
+        let (transport, token) = started(IDLE);
+
+        transport.send(&addr, vec![0_u8; 8]);
+        let (mut accepted, _) = tokio::time::timeout(Duration::from_secs(5), peer.accept())
+            .await
+            .expect("the writer must dial its peer")
+            .expect("accepting the writer's connection must succeed");
+        let mut first = [0_u8; 8];
+        accepted
+            .read_exact(&mut first)
+            .await
+            .expect("the first frame must arrive");
+        poll_until(|| transport.pending_frames() == 0).await;
+        assert_eq!(
+            transport.dropped_frames(),
+            0,
+            "a written frame is not a drop"
+        );
+
+        drop(accepted);
+        // The first write after the close can still succeed: it is what makes
+        // the peer answer with a reset.
+        poll_until(|| {
+            transport.send(&addr, vec![0_u8; 8]);
+            transport.dropped_frames() > 0
+        })
+        .await;
+        assert!(
+            transport.dropped_frames() > 0,
+            "a frame lost to a failed write must be counted"
+        );
+        token.cancel();
+    }
+
+    /// Frames still queued when the writer stops never reach the peer.
+    #[tokio::test]
+    async fn frames_left_in_the_queue_when_the_writer_stops_are_counted() {
+        const FRAMES: u64 = 5;
+        // Unrouted (RFC 5737): the dial either parks or fails. It never
+        // connects.
+        const BLACKHOLE: &str = "192.0.2.1:9";
+
+        let (transport, token) = started(IDLE);
+        for _ in 0..FRAMES {
+            transport.send(BLACKHOLE, vec![0_u8; 8]);
+        }
+        token.cancel();
+        poll_until(|| transport.dropped_frames() >= FRAMES).await;
+        assert_eq!(transport.dropped_frames(), FRAMES);
     }
 
     /// A node id that comes back at a new address must not leave the old

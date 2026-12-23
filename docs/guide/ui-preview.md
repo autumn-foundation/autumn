@@ -51,7 +51,8 @@ URL to its mock route, then checks what a page needs under the default
 policy:
 
 - No `style` attribute, no inline `<script>` and no `on*` handler: the
-  default CSP blocks them.
+  default CSP blocks them. A JSON `<script>`, such as the
+  `application/ld+json` block `JsonLd` renders, is data and passes.
 - Each `/static/` and `/__autumn/` file that a page links exists.
 - Each htmx URL has a mock route for its method.
 - Each class has a rule in a linked stylesheet. This rule runs only when every
@@ -194,10 +195,28 @@ it.
 [dev]
 ui_package = "shop-ui"      # only when the name is not <app>-ui
 ui_addr = "127.0.0.1:7878"
+ui_features = ["preview"]   # only when the binary needs a feature
 
 [dev.ui_plugin_assets]
 motion = "../plugins/motion/assets"   # relative to this file
 ```
+
+`autumn dev` builds the UI crate with its default features. When the preview
+binary has `required-features`, name them in `ui_features`. The app then
+builds the UI crate without the preview server:
+
+```toml
+# shop-ui/Cargo.toml
+[features]
+preview = ["autumn-ui/preview"]
+
+[[bin]]
+name = "shop-ui"
+path = "src/main.rs"
+required-features = ["preview"]
+```
+
+A save that changes `ui_features` rebuilds the preview.
 
 `examples/todo-app-ui` is the todo list as a UI crate. Run `autumn dev --ui`
 in `examples/todo-app`.
@@ -214,6 +233,11 @@ in `examples/todo-app`.
 | `/static/_plugins/{namespace}/...` | The directory given to `plugin_assets`, where autumn-web mounts that plugin's bundle. |
 | `/__autumn/live-reload`, `/__autumn/live-reload.js` | Live reload, the same client `autumn dev` uses. |
 | Any other request | The first mock route that matches the method and path, else 404. |
+
+The preview always serves the htmx scripts. autumn-web serves `htmx.min.js`,
+`sse.js`, `idiomorph.min.js` and `autumn-htmx-csrf.js` only with its `htmx`
+feature, which is on by default. An app with `default-features = false` adds
+`"htmx"`, or a page that works in the preview gets `404` for them in the app.
 
 A path segment of `..`, `.`, or one with `\` is refused, and a symlink out of
 a served directory is not followed.

@@ -66,10 +66,11 @@ Option 3.
   cost is that a joining node must be in the seeds of a node that it dials.
   If it is not, the operator must set the opt-in. A node that a peer refuses
   waits longer between each dial.
-- The endpoint accepts 0-RTT data; iroh 1.5 has no switch for it (see ADR
-  0054). The endpoint keeps no TLS tickets, so its own connections never send
-  0-RTT data. The cluster does not depend on it: the replay watermark drops a
-  replayed frame.
+- The endpoint accepts 0-RTT data; iroh has no switch to refuse it. A handler
+  gets a connection only after the handshake ends, so replayed early data
+  never reaches it (see ADR 0054). The endpoint keeps no TLS tickets, so its
+  own connections never send 0-RTT data. The cluster does not depend on
+  either: the replay watermark drops a replayed frame.
 
 ## Consequences
 

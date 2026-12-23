@@ -268,7 +268,7 @@ pub fn run_command(command: Commands) -> Result<(), exit::Exit> {
                 tenants,
                 confirm,
                 profile,
-            }),
+            })?,
         },
         Commands::Maintenance(cmd) => match cmd {
             MaintenanceCommands::On {
@@ -288,10 +288,10 @@ pub fn run_command(command: Commands) -> Result<(), exit::Exit> {
                     readonly,
                     bypass_header: parsed_bypass,
                     flag_file: None,
-                });
+                })?;
             }
             MaintenanceCommands::Off => {
-                maintenance::run_off(None);
+                maintenance::run_off(None)?;
             }
         },
         Commands::Canary(cmd) => match cmd {
@@ -300,10 +300,10 @@ pub fn run_command(command: Commands) -> Result<(), exit::Exit> {
                     reason: reason.as_deref(),
                     requested_by: by.as_deref(),
                     flag_file: None,
-                });
+                })?;
             }
-            CanaryCommands::Promote => canary::run_promote(None),
-            CanaryCommands::Status => canary::run_status(None),
+            CanaryCommands::Promote => canary::run_promote(None)?,
+            CanaryCommands::Status => canary::run_status(None)?,
             CanaryCommands::Verdict {
                 baseline,
                 candidate,
@@ -385,7 +385,7 @@ pub fn run_command(command: Commands) -> Result<(), exit::Exit> {
             iroh,
         } => monitor::run(&or_fail(iroh::local_url(&url, &iroh))?, interval),
         Commands::Export { url, output, iroh } => {
-            export::run(&or_fail(iroh::local_url(&url, &iroh))?, &url, &output);
+            export::run(&or_fail(iroh::local_url(&url, &iroh))?, &url, &output)?;
         }
         Commands::Iroh(command) => or_fail(iroh::run(command))?,
         Commands::Data(DataCommands::Export {
@@ -490,7 +490,7 @@ pub fn run_command(command: Commands) -> Result<(), exit::Exit> {
             payload,
             event,
         }) => webhook::run_sim(&provider, &url, &secret, &payload, event.as_deref()),
-        Commands::Alert(AlertCommands::Test { channel }) => alert::run_test(channel.as_deref()),
+        Commands::Alert(AlertCommands::Test { channel }) => alert::run_test(channel.as_deref())?,
         Commands::Slo(SloCommands::Generate(args)) => slo::run_generate(&slo::GenerateArgs {
             out_dir: args.out_dir,
             app: args.app,
@@ -560,7 +560,7 @@ pub fn run_command(command: Commands) -> Result<(), exit::Exit> {
                 response_headers: &response_headers,
                 trusted_proxies: &trusted_proxies,
                 quiet,
-            }),
+            })?,
             EdgeCommands::Bundle {
                 target,
                 capsule,
@@ -604,7 +604,7 @@ pub fn run_command(command: Commands) -> Result<(), exit::Exit> {
                 rounds,
                 min_reduction,
                 divergence_only,
-            }),
+            })?,
         },
         Commands::Capsule { command } => match command {
             CapsuleCommands::Test {
@@ -1254,32 +1254,32 @@ pub fn run_command(command: Commands) -> Result<(), exit::Exit> {
                 }
             }
             CredentialsCommands::Show { env, reveal } => {
-                credentials::run_show(&credentials::ShowOptions { env, reveal });
+                credentials::run_show(&credentials::ShowOptions { env, reveal })?;
             }
         },
         Commands::Config(cmd) => match cmd {
-            ConfigCommands::List => config::run_list(&config::ListOptions),
-            ConfigCommands::Get { key } => config::run_get(&config::GetOptions { key }),
+            ConfigCommands::List => config::run_list(&config::ListOptions)?,
+            ConfigCommands::Get { key } => config::run_get(&config::GetOptions { key })?,
             ConfigCommands::Set { key, value, actor } => {
-                config::run_set(&config::SetOptions { key, value, actor });
+                config::run_set(&config::SetOptions { key, value, actor })?;
             }
             ConfigCommands::Unset { key, actor } => {
-                config::run_unset(&config::UnsetOptions { key, actor });
+                config::run_unset(&config::UnsetOptions { key, actor })?;
             }
             ConfigCommands::History { key, limit } => {
-                config::run_history(&config::HistoryOptions { key, limit });
+                config::run_history(&config::HistoryOptions { key, limit })?;
             }
         },
         Commands::Flags(cmd) => match cmd {
-            FlagsCommands::List => flags::run_list(&flags::ListOptions),
+            FlagsCommands::List => flags::run_list(&flags::ListOptions)?,
             FlagsCommands::Enable { key, actor } => {
-                flags::run_enable(&flags::EnableOptions { key, actor });
+                flags::run_enable(&flags::EnableOptions { key, actor })?;
             }
             FlagsCommands::Disable { key, actor } => {
-                flags::run_disable(&flags::DisableOptions { key, actor });
+                flags::run_disable(&flags::DisableOptions { key, actor })?;
             }
             FlagsCommands::SetRollout { key, pct, actor } => {
-                flags::run_set_rollout(&flags::SetRolloutOptions { key, pct, actor });
+                flags::run_set_rollout(&flags::SetRolloutOptions { key, pct, actor })?;
             }
             FlagsCommands::Allow {
                 key,
@@ -1290,13 +1290,13 @@ pub fn run_command(command: Commands) -> Result<(), exit::Exit> {
                     key,
                     actor_id,
                     actor,
-                });
+                })?;
             }
         },
         Commands::Experiments(cmd) => match cmd {
-            ExperimentsCommands::List => experiments::run_list(&experiments::ListOptions),
+            ExperimentsCommands::List => experiments::run_list(&experiments::ListOptions)?,
             ExperimentsCommands::Status { name } => {
-                experiments::run_status(&experiments::StatusOptions { name });
+                experiments::run_status(&experiments::StatusOptions { name })?;
             }
             ExperimentsCommands::SetWeights {
                 name,
@@ -1307,7 +1307,7 @@ pub fn run_command(command: Commands) -> Result<(), exit::Exit> {
                     name,
                     weights,
                     actor,
-                });
+                })?;
             }
             ExperimentsCommands::Conclude {
                 name,
@@ -1318,7 +1318,7 @@ pub fn run_command(command: Commands) -> Result<(), exit::Exit> {
                     name,
                     winner,
                     actor,
-                });
+                })?;
             }
             ExperimentsCommands::Override {
                 name,
@@ -1331,7 +1331,7 @@ pub fn run_command(command: Commands) -> Result<(), exit::Exit> {
                     actor_id,
                     variant,
                     actor,
-                });
+                })?;
             }
             ExperimentsCommands::Srm {
                 name,
@@ -1344,7 +1344,7 @@ pub fn run_command(command: Commands) -> Result<(), exit::Exit> {
                     alpha,
                     json,
                     settle_secs: settle,
-                });
+                })?;
             }
         },
         Commands::DevLoopBench {

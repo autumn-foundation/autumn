@@ -552,6 +552,9 @@ Next steps:
    generator adds a `magic_link_token` model + `magic_link_tokens` table and the
    single-use, expiring login-link routes (do not name the auth resource
    `magic_link_token`).
+6. Pass `--roles` **(trunk-dev)** for a nullable `role` column that each
+   sign-in copies to `session["role"]`, the key `#[secured("admin")]` and
+   `autumn-admin-plugin` read. Make the first admin with SQL.
 ```
 
 **Magic-link account-lock recheck (0.6.0)**: the generated `POST

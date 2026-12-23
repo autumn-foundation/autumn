@@ -38,6 +38,8 @@ use std::task::{Context, Poll};
 use http_body::{Body as HttpBody, Frame, SizeHint};
 use pin_project_lite::pin_project;
 
+use crate::auth::PrincipalId;
+
 tokio::task_local! {
     /// The current request's actor scope. Holds a cheap-to-clone,
     /// interior-mutable handle so the auth layer can publish the resolved
@@ -48,7 +50,7 @@ tokio::task_local! {
 /// Process-wide default actor token for non-request contexts (jobs, scheduler,
 /// CLI). `None` by default, in which case out-of-scope reads yield `None` and
 /// behavior is unchanged from before this feature.
-static DEFAULT_ACTOR: RwLock<Option<String>> = RwLock::new(None);
+static DEFAULT_ACTOR: RwLock<Option<PrincipalId>> = RwLock::new(None);
 
 /// A cheap-to-clone, interior-mutable handle to one request's current actor.
 ///
@@ -56,7 +58,7 @@ static DEFAULT_ACTOR: RwLock<Option<String>> = RwLock::new(None);
 /// auth layer via [`Current::set_actor`] after the scope was established is
 /// observed by every later read within the request.
 #[derive(Clone)]
-pub(crate) struct ActorScope(Arc<RwLock<Option<String>>>);
+pub(crate) struct ActorScope(Arc<RwLock<Option<PrincipalId>>>);
 
 impl ActorScope {
     /// An actor scope with no actor yet resolved (the request default).
@@ -65,17 +67,17 @@ impl ActorScope {
     }
 
     /// An actor scope seeded with an explicit value (used by [`with_actor`]).
-    fn with_value(actor_id: Option<String>) -> Self {
+    fn with_value(actor_id: Option<PrincipalId>) -> Self {
         Self(Arc::new(RwLock::new(actor_id)))
     }
 
     /// Read the current actor id, if any.
-    fn get(&self) -> Option<String> {
+    fn get(&self) -> Option<PrincipalId> {
         self.0.read().ok().and_then(|guard| guard.clone())
     }
 
     /// Publish (or clear) the actor id on this scope.
-    fn set(&self, actor_id: Option<String>) {
+    fn set(&self, actor_id: Option<PrincipalId>) {
         if let Ok(mut guard) = self.0.write() {
             *guard = actor_id;
         }
@@ -102,7 +104,7 @@ impl Current {
     /// Never panics: outside any scope it reads the default token, which is
     /// `None` unless configured.
     #[must_use]
-    pub fn actor() -> Option<String> {
+    pub fn actor() -> Option<PrincipalId> {
         match CURRENT_ACTOR.try_with(ActorScope::get) {
             Ok(Some(actor_id)) => Some(actor_id),
             Ok(None) => None,
@@ -120,7 +122,7 @@ impl Current {
     /// job runner's identity. Used by the Web Push subscribe/unsubscribe
     /// routes for exactly that reason.
     #[must_use]
-    pub(crate) fn scoped_actor() -> Option<String> {
+    pub(crate) fn scoped_actor() -> Option<PrincipalId> {
         CURRENT_ACTOR.try_with(ActorScope::get).ok().flatten()
     }
 
@@ -129,7 +131,7 @@ impl Current {
     /// Called by the auth layer right after it resolves the user id (next to
     /// [`log::context::set_user_id`](crate::log::context::set_user_id)). No-op
     /// when called outside of an established scope, so it is always safe.
-    pub fn set_actor(actor_id: impl Into<String>) {
+    pub fn set_actor(actor_id: impl Into<PrincipalId>) {
         let actor_id = actor_id.into();
         let _ = CURRENT_ACTOR.try_with(|scope| scope.set(Some(actor_id)));
     }
@@ -140,7 +142,7 @@ impl Current {
     /// This lets a job runner or scheduler attribute writes to a configured
     /// identity (e.g. `"scheduler"`) instead of silently recording the
     /// hard-coded `SYSTEM_ACTOR`.
-    pub fn set_default_actor(actor_id: Option<String>) {
+    pub fn set_default_actor(actor_id: Option<PrincipalId>) {
         if let Ok(mut guard) = DEFAULT_ACTOR.write() {
             *guard = actor_id;
         }
@@ -148,12 +150,12 @@ impl Current {
 
     /// The currently configured process-wide default actor token, if any.
     #[must_use]
-    pub fn default_actor() -> Option<String> {
+    pub fn default_actor() -> Option<PrincipalId> {
         default_actor()
     }
 }
 
-fn default_actor() -> Option<String> {
+fn default_actor() -> Option<PrincipalId> {
     DEFAULT_ACTOR.read().ok().and_then(|guard| guard.clone())
 }
 
@@ -162,7 +164,7 @@ fn default_actor() -> Option<String> {
 /// The direct analog of [`tenancy::with_tenant`](crate::tenancy::with_tenant),
 /// for background jobs, CLI tasks, and "acting on behalf of" flows. Nested
 /// calls override the outer actor for the duration of the inner future.
-pub async fn with_actor<F, R>(actor_id: impl Into<String>, future: F) -> R
+pub async fn with_actor<F, R>(actor_id: impl Into<PrincipalId>, future: F) -> R
 where
     F: Future<Output = R>,
 {
@@ -260,7 +262,7 @@ mod tests {
     #[tokio::test]
     async fn with_actor_sets_the_ambient_actor() {
         with_actor("u1", async {
-            assert_eq!(Current::actor(), Some("u1".to_owned()));
+            assert_eq!(Current::actor(), Some("u1".into()));
         })
         .await;
     }
@@ -268,12 +270,12 @@ mod tests {
     #[tokio::test]
     async fn nested_with_actor_overrides_inner_and_restores_outer() {
         with_actor("outer", async {
-            assert_eq!(Current::actor(), Some("outer".to_owned()));
+            assert_eq!(Current::actor(), Some("outer".into()));
             with_actor("inner", async {
-                assert_eq!(Current::actor(), Some("inner".to_owned()));
+                assert_eq!(Current::actor(), Some("inner".into()));
             })
             .await;
-            assert_eq!(Current::actor(), Some("outer".to_owned()));
+            assert_eq!(Current::actor(), Some("outer".into()));
         })
         .await;
     }
@@ -284,7 +286,7 @@ mod tests {
         scope_request(async {
             assert_eq!(Current::actor(), None);
             Current::set_actor("resolved-user");
-            assert_eq!(Current::actor(), Some("resolved-user".to_owned()));
+            assert_eq!(Current::actor(), Some("resolved-user".into()));
         })
         .await;
     }
@@ -302,8 +304,8 @@ mod tests {
         // Guard the process-global default without holding the lock across an `.await`.
         {
             let _g = DEFAULT_GUARD.lock().unwrap();
-            Current::set_default_actor(Some("scheduler".to_owned()));
-            assert_eq!(Current::actor(), Some("scheduler".to_owned()));
+            Current::set_default_actor(Some("scheduler".into()));
+            assert_eq!(Current::actor(), Some("scheduler".into()));
             // Reset before releasing the guard so no other test observes it.
             Current::set_default_actor(None);
             assert_eq!(Current::actor(), None);
@@ -316,7 +318,7 @@ mod tests {
         .await;
 
         with_actor("u1", async {
-            assert_eq!(Current::actor(), Some("u1".to_owned()));
+            assert_eq!(Current::actor(), Some("u1".into()));
         })
         .await;
     }
@@ -339,6 +341,6 @@ mod tests {
         // The request scope has ended. Re-enter the handle from another frame, as
         // `CurrentActorBody::poll_frame` does: the actor set during the request is still visible.
         let seen = CURRENT_ACTOR.sync_scope(handle, Current::actor);
-        assert_eq!(seen, Some("streamed-user".to_owned()));
+        assert_eq!(seen, Some("streamed-user".into()));
     }
 }

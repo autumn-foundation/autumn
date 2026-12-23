@@ -54,7 +54,7 @@ A workflow step with logic is a command here, not a `run: |` script.
 | `cargo xtask runner pg-client-16` | [`src/host.rs`](src/host.rs) | `ci.yml` `test-docker`, `generator-conformance.yml` `scaffold-postgres`: put the `PostgreSQL` 16 client first on `PATH` |
 | `cargo xtask runner disk-usage` | [`src/host.rs`](src/host.rs) | `generator-conformance.yml` `compile-and-serve`: the free disk and the size of the shared target dir |
 | `cargo xtask runner client-tools [--postgres]` | [`src/host.rs`](src/host.rs) | `ci.yml`: install the ssh client, and with `--postgres` the `PostgreSQL` client tools, when they are not on `PATH` |
-| `cargo xtask runner ledger-plan-server` | [`src/host.rs`](src/host.rs) | `ci.yml` `test-docker`: start the `ledger-plan` Postgres container on port 55432 and wait for it |
+| `cargo xtask runner ledger-plan-server` | [`src/host.rs`](src/host.rs) | `ci.yml` `test-docker`: start the `ledger-plan` Postgres container on port 15432 and wait for it |
 | `cargo xtask conformance run --test <target> <filter> -- --ignored --exact` | [`src/conformance.rs`](src/conformance.rs) | every gate of `generator-conformance.yml`. It fails when no test passed (#2538). |
 | `cargo xtask conformance prefetch-totp` | [`src/conformance.rs`](src/conformance.rs) | `generator-conformance.yml` `app-variant-conformance`, the `totp` leg |
 | `cargo xtask feature-lane <lane>` | [`src/feature_lanes.rs`](src/feature_lanes.rs) | `ci.yml` `test-features`: the suites of one leg. A suite with a pass-count check fails when its filter matches no test. |

@@ -409,7 +409,7 @@ async fn seed_session(store: &MemoryStore, sid: &str, user_id: Option<&str>) {
     if let Some(user_id) = user_id {
         data.insert("user_id".to_owned(), user_id.to_owned());
     }
-    store.save(sid, data).await.unwrap();
+    store.save(&sid.into(), data).await.unwrap();
 }
 
 fn build_owned_client(store: MemoryStore) -> TestClient {

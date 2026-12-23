@@ -121,7 +121,7 @@ pub struct JobAdminRecord {
     /// Last observed error, if any.
     pub last_error: Option<String>,
     /// Principal/user id extracted from common payload fields, if present.
-    pub principal_id: Option<String>,
+    pub principal_id: Option<crate::auth::PrincipalId>,
     /// Correlation/request id extracted from common payload fields, if present.
     pub correlation_id: Option<String>,
     /// True when the job waits for a free concurrency slot rather than being
@@ -290,7 +290,7 @@ pub(super) struct JobAdminStoredRecord {
     pub(super) attempt: u32,
     max_attempts: u32,
     last_error: Option<String>,
-    principal_id: Option<String>,
+    principal_id: Option<crate::auth::PrincipalId>,
     correlation_id: Option<String>,
 }
 
@@ -1202,10 +1202,13 @@ pub(super) fn job_concurrency_scope(
     })
 }
 
-pub(super) fn job_payload_identity(payload: &Value) -> (Option<String>, Option<String>) {
+pub(super) fn job_payload_identity(
+    payload: &Value,
+) -> (Option<crate::auth::PrincipalId>, Option<String>) {
     let (_, payload) = crate::job_tracking::split_tracked_payload(payload);
     let (_, payload) = crate::payload_version::split_version(payload);
-    let principal = first_payload_string(payload, &["principal_id", "principal", "user_id"]);
+    let principal = first_payload_string(payload, &["principal_id", "principal", "user_id"])
+        .map(crate::auth::PrincipalId::new);
     let correlation = first_payload_string(payload, &["correlation_id", "request_id"]);
     (principal, correlation)
 }

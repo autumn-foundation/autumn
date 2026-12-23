@@ -431,9 +431,7 @@ where
                     None => user_id.clone(),
                 };
                 req.extensions_mut()
-                    .insert(crate::security::RateLimitPrincipal(
-                        throttle_id.into_string(),
-                    ));
+                    .insert(crate::security::RateLimitPrincipal(throttle_id.into()));
                 // Same rules as `__check_secured_with_key`: the first resolver of the actor wins
                 // (#1383), the actor is the operator while impersonating (#1394), and the log
                 // context's `user_id` (#1169) is set unconditionally.
@@ -2571,9 +2569,7 @@ where
                     } = verified;
                     // Lets `key_strategy = "authenticated_principal"` work with no extra layer.
                     req.extensions_mut()
-                        .insert(crate::security::RateLimitPrincipal(
-                            principal_id.as_str().to_owned(),
-                        ));
+                        .insert(crate::security::RateLimitPrincipal(principal_id.clone()));
                     // Extensions, not the session: the session would persist the scopes onto later
                     // cookie-only requests.
                     req.extensions_mut().insert(ApiTokenScopes(scopes));
@@ -3738,7 +3734,7 @@ mod tests {
             let session = crate::session::Session::new_for_test("sess".into(), data);
             let result = __check_secured_with_key(&session, "user_id", &[]).await;
             assert!(result.is_ok());
-            assert_eq!(crate::current::Current::actor(), Some("42".to_owned()));
+            assert_eq!(crate::current::Current::actor(), Some("42".into()));
         })
         .await;
     }
@@ -3755,7 +3751,7 @@ mod tests {
             assert!(result.is_ok());
             assert_eq!(
                 crate::current::Current::actor(),
-                Some("token-principal".to_owned())
+                Some("token-principal".into())
             );
         })
         .await;
@@ -3818,7 +3814,7 @@ mod tests {
         let store = MemoryStore::new();
         store
             .save(
-                "sess1",
+                &"sess1".into(),
                 std::collections::HashMap::from([("user_id".into(), "42".into())]),
             )
             .await
@@ -3867,7 +3863,7 @@ mod tests {
         let store = MemoryStore::new();
         store
             .save(
-                "sess1",
+                &"sess1".into(),
                 std::collections::HashMap::from([
                     ("uid".into(), "42".into()),
                     ("account_id".into(), "42".into()),
@@ -3919,7 +3915,7 @@ mod tests {
         let store = MemoryStore::new();
         store
             .save(
-                "sess1",
+                &"sess1".into(),
                 std::collections::HashMap::from([
                     ("user_id".into(), "42".into()),
                     ("role".into(), "viewer".into()),
@@ -3967,7 +3963,7 @@ mod tests {
         let store = MemoryStore::new();
         store
             .save(
-                "sess1",
+                &"sess1".into(),
                 std::collections::HashMap::from([
                     ("user_id".into(), "42".into()),
                     ("role".into(), "editor".into()),
@@ -4014,7 +4010,10 @@ mod tests {
         let store = MemoryStore::new();
         let mut session_data = std::collections::HashMap::new();
         session_data.insert("user_id".into(), "42".into());
-        store.save("valid-session", session_data).await.unwrap();
+        store
+            .save(&"valid-session".into(), session_data)
+            .await
+            .unwrap();
 
         let state = test_app_state("user_id");
 
@@ -4056,13 +4055,16 @@ mod tests {
         async fn handler(
             axum::Extension(principal): axum::Extension<RateLimitPrincipal>,
         ) -> String {
-            principal.0
+            principal.0.into_string()
         }
 
         let store = MemoryStore::new();
         let mut session_data = std::collections::HashMap::new();
         session_data.insert("user_id".into(), "42".into());
-        store.save("valid-session", session_data).await.unwrap();
+        store
+            .save(&"valid-session".into(), session_data)
+            .await
+            .unwrap();
 
         let state = test_app_state("user_id");
 
@@ -4106,10 +4108,10 @@ mod tests {
         let session_store = MemoryStore::new();
         let mut data_a = std::collections::HashMap::new();
         data_a.insert("user_id".into(), "user-1".into());
-        session_store.save("sess-a", data_a).await.unwrap();
+        session_store.save(&"sess-a".into(), data_a).await.unwrap();
         let mut data_b = std::collections::HashMap::new();
         data_b.insert("user_id".into(), "user-2".into());
-        session_store.save("sess-b", data_b).await.unwrap();
+        session_store.save(&"sess-b".into(), data_b).await.unwrap();
 
         let rl_config = RateLimitConfig {
             enabled: true,
@@ -5293,7 +5295,7 @@ mod api_token_tests {
         let session_store = MemoryStore::new();
         session_store
             .save(
-                "sess1",
+                &"sess1".into(),
                 std::collections::HashMap::from([("user_id".into(), "session_user".into())]),
             )
             .await
@@ -5458,7 +5460,7 @@ mod api_token_tests {
         async fn handler(
             axum::Extension(principal): axum::Extension<RateLimitPrincipal>,
         ) -> String {
-            principal.0
+            principal.0.into_string()
         }
 
         let store = Arc::new(InMemoryApiTokenStore::default());

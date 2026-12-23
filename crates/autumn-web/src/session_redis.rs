@@ -26,7 +26,9 @@ use std::collections::HashMap;
 use redis::AsyncCommands;
 use redis::aio::{ConnectionManager, ConnectionManagerConfig};
 
-use crate::session::{SessionBackendConfigError, SessionConfig, SessionStore, SessionStoreError};
+use crate::session::{
+    SessionBackendConfigError, SessionConfig, SessionId, SessionStore, SessionStoreError,
+};
 
 #[derive(Clone, Debug)]
 pub struct RedisStore {
@@ -59,6 +61,12 @@ impl RedisStore {
     fn key_for(&self, id: &str) -> String {
         format!("{}:{id}", self.key_prefix)
     }
+
+    /// The key as error text shows it. The id is a bearer secret, so only
+    /// the prefix is named.
+    fn redacted_key(&self) -> String {
+        format!("{}:<redacted>", self.key_prefix)
+    }
 }
 
 /// Staging fault injection (#3071). Inert outside a fault scope.
@@ -69,53 +77,66 @@ async fn inject_fault(operation: &'static str) -> Result<(), SessionStoreError> 
 }
 
 impl SessionStore for RedisStore {
-    async fn load(&self, id: &str) -> Result<Option<HashMap<String, String>>, SessionStoreError> {
+    async fn load(
+        &self,
+        id: &SessionId,
+    ) -> Result<Option<HashMap<String, String>>, SessionStoreError> {
         inject_fault("load session").await?;
         let mut connection = self.connection.clone();
-        let key = self.key_for(id);
+        let key = self.key_for(id.as_str());
         match connection.get::<_, Option<String>>(&key).await {
             Ok(Some(payload)) => match serde_json::from_str::<HashMap<String, String>>(&payload) {
                 Ok(session) => Ok(Some(session)),
                 Err(error) => Err(SessionStoreError::backend(
                     "deserialize session payload",
-                    format!("{key}: {error}"),
+                    format!("{}: {error}", self.redacted_key()),
                 )),
             },
             Ok(None) => Ok(None),
             Err(error) => Err(SessionStoreError::backend(
                 "load session",
-                format!("{key}: {error}"),
+                format!("{}: {error}", self.redacted_key()),
             )),
         }
     }
 
-    async fn save(&self, id: &str, data: HashMap<String, String>) -> Result<(), SessionStoreError> {
+    async fn save(
+        &self,
+        id: &SessionId,
+        data: HashMap<String, String>,
+    ) -> Result<(), SessionStoreError> {
         inject_fault("save session").await?;
         let mut connection = self.connection.clone();
-        let key = self.key_for(id);
+        let key = self.key_for(id.as_str());
         match serde_json::to_string(&data) {
             Ok(payload) => {
                 connection
                     .set_ex::<_, _, ()>(&key, payload, self.ttl_secs)
                     .await
                     .map_err(|error| {
-                        SessionStoreError::backend("save session", format!("{key}: {error}"))
+                        SessionStoreError::backend(
+                            "save session",
+                            format!("{}: {error}", self.redacted_key()),
+                        )
                     })?;
                 Ok(())
             }
             Err(error) => Err(SessionStoreError::backend(
                 "serialize session payload",
-                format!("{key}: {error}"),
+                format!("{}: {error}", self.redacted_key()),
             )),
         }
     }
 
-    async fn destroy(&self, id: &str) -> Result<(), SessionStoreError> {
+    async fn destroy(&self, id: &SessionId) -> Result<(), SessionStoreError> {
         inject_fault("destroy session").await?;
         let mut connection = self.connection.clone();
-        let key = self.key_for(id);
+        let key = self.key_for(id.as_str());
         connection.del::<_, ()>(&key).await.map_err(|error| {
-            SessionStoreError::backend("destroy session", format!("{key}: {error}"))
+            SessionStoreError::backend(
+                "destroy session",
+                format!("{}: {error}", self.redacted_key()),
+            )
         })
     }
 }
@@ -140,9 +161,13 @@ mod tests {
         };
         let store = RedisStore::from_config(&config).expect("a lazy store builds");
         let rules = [FaultRule::new(FaultTarget::Redis, FaultKind::Error, 1.0)];
-        let error = with_faults(&rules, store.load("id")).await.unwrap_err();
+        let error = with_faults(&rules, store.load(&"id".into()))
+            .await
+            .unwrap_err();
         assert!(error.to_string().contains("fault injection"), "{error}");
-        let error = with_faults(&rules, store.destroy("id")).await.unwrap_err();
+        let error = with_faults(&rules, store.destroy(&"id".into()))
+            .await
+            .unwrap_err();
         assert!(error.to_string().contains("fault injection"), "{error}");
     }
 

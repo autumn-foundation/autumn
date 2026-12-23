@@ -293,6 +293,50 @@ pub fn plan_admin_with_options(
     Ok(plan)
 }
 
+const ADMIN_GUIDE: &str =
+    "https://github.com/autumn-foundation/autumn/blob/trunk-dev/docs/guide/admin.md";
+
+/// The steps left after `autumn generate admin`, printed to stdout.
+///
+/// The generator does not edit `Cargo.toml` or `src/main.rs`, so a step the
+/// project already meets is left out.
+#[must_use]
+pub fn next_steps(project_root: &Path, name: &str) -> String {
+    use std::fmt::Write as _;
+
+    let snake_name = snake(name);
+    let adapter = format!("{}Admin", pascal(name));
+    let cargo_toml = read_or_empty(&project_root.join("Cargo.toml"));
+    let main_rs = read_or_empty(&project_root.join("src/main.rs"));
+
+    let mut steps = Vec::new();
+    if !cargo_toml.contains("autumn-admin-plugin") {
+        steps.push("Mount the panel: autumn plugin add autumn-admin-plugin".to_owned());
+    }
+    if !main_rs
+        .lines()
+        .any(|line| line.trim().trim_start_matches("pub ") == "mod admin;")
+    {
+        steps.push("Add `mod admin;` to src/main.rs".to_owned());
+    }
+    if !main_rs.contains(&format!("{snake_name}::{adapter}")) {
+        steps.push(format!(
+            "Register the adapter on the plugin in src/main.rs:\n       \
+             AdminPlugin::new().register(admin::{snake_name}::{adapter})"
+        ));
+    }
+    steps.push(format!(
+        "Sign in with a session that has role = \"admin\". `autumn generate auth User --roles`\n     \
+             gives accounts a role. To make the first admin, see\n     {ADMIN_GUIDE}"
+    ));
+
+    let mut out = String::from("\nNext steps:\n");
+    for (index, step) in steps.iter().enumerate() {
+        let _ = writeln!(out, "  {}. {step}", index + 1);
+    }
+    out
+}
+
 /// Fallback destroy-only plan for `autumn destroy admin <name>` when the
 /// backing model file no longer exists — e.g. `autumn destroy model <name>`
 /// already ran first (issue #1048 PR review). `plan_admin_with_options`
@@ -1537,6 +1581,37 @@ mod tests {
     /// Create a minimal project root: Cargo.toml + src/models/<snake>.rs.
     fn project_with_model(snake: &str) -> TempDir {
         project_with_model_source(snake, "// stub\n")
+    }
+
+    #[test]
+    fn next_steps_name_only_what_the_project_still_needs() {
+        let tmp = project_with_model("post");
+        let steps = next_steps(tmp.path(), "Post");
+        for step in [
+            "1. Mount the panel: autumn plugin add autumn-admin-plugin",
+            "2. Add `mod admin;` to src/main.rs",
+            "AdminPlugin::new().register(admin::post::PostAdmin)",
+            "role = \"admin\"",
+        ] {
+            assert!(steps.contains(step), "`{step}` missing from:\n{steps}");
+        }
+
+        // The panel and the module are in place, and another model whose
+        // adapter name ends in `PostAdmin` is registered.
+        fs::write(
+            tmp.path().join("Cargo.toml"),
+            "[dependencies]\nautumn-admin-plugin = \"0.12\"\n",
+        )
+        .unwrap();
+        fs::write(
+            tmp.path().join("src/main.rs"),
+            "mod admin;\n// .register(admin::blog_post::BlogPostAdmin)\n",
+        )
+        .unwrap();
+        let steps = next_steps(tmp.path(), "Post");
+        assert!(steps.contains("1. Register the adapter"), "{steps}");
+        assert!(!steps.contains("plugin add"), "{steps}");
+        assert!(!steps.contains("mod admin;"), "{steps}");
     }
 
     /// The admin adapter declares that only an admin submits `NewPost` and

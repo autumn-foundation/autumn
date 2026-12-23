@@ -18,7 +18,7 @@ fn session_concurrent_mutations() {
         let _ = tokio::runtime::Builder::new_current_thread()
             .build()
             .unwrap()
-            .block_on(s1.save("test_id", data));
+            .block_on(s1.save(&"test_id".into(), data));
     });
 
     let s2 = store.clone();
@@ -28,7 +28,7 @@ fn session_concurrent_mutations() {
         let _ = tokio::runtime::Builder::new_current_thread()
             .build()
             .unwrap()
-            .block_on(s2.save("test_id", data));
+            .block_on(s2.save(&"test_id".into(), data));
     });
 
     t1.join().unwrap();
@@ -37,7 +37,7 @@ fn session_concurrent_mutations() {
     let result = tokio::runtime::Builder::new_current_thread()
         .build()
         .unwrap()
-        .block_on(store.load("test_id"));
+        .block_on(store.load(&"test_id".into()));
     // After both concurrent saves, the session must contain exactly one of the two writes.
     let data = result.unwrap().expect("session must be present after save");
     let val = data.get("key").expect("'key' must be present in session");

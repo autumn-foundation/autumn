@@ -100,7 +100,7 @@ pub struct MutationContext {
     /// The mutation operation type.
     pub op: MutationOp,
     /// Actor identity (user ID or service name). `None` for anonymous.
-    pub actor: Option<String>,
+    pub actor: Option<crate::auth::PrincipalId>,
     /// Correlation / request ID for tracing.
     pub request_id: Option<String>,
     /// Timestamp of the mutation.
@@ -987,7 +987,10 @@ mod tests {
     fn mutation_context_with_actor() {
         let mut ctx = MutationContext::new(MutationOp::Update);
         ctx.actor = Some("user-123".into());
-        assert_eq!(ctx.actor.as_deref(), Some("user-123"));
+        assert_eq!(
+            ctx.actor.as_ref().map(crate::auth::PrincipalId::as_str),
+            Some("user-123")
+        );
     }
 
     #[tokio::test]
@@ -1000,7 +1003,10 @@ mod tests {
 
         crate::current::with_actor("u1", async {
             let ctx = MutationContext::new(MutationOp::Create);
-            assert_eq!(ctx.actor.as_deref(), Some("u1"));
+            assert_eq!(
+                ctx.actor.as_ref().map(crate::auth::PrincipalId::as_str),
+                Some("u1")
+            );
         })
         .await;
     }

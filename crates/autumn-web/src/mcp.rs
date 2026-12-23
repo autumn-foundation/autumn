@@ -1980,7 +1980,7 @@ impl AgentAudit {
             grant,
             // The principal the envelope's auth layer resolved, if any.
             actor: crate::current::Current::scoped_actor()
-                .and_then(|actor| clean_actor(&actor))
+                .and_then(|actor| clean_actor(actor.as_str()))
                 .unwrap_or_else(|| ANONYMOUS_AGENT.to_owned()),
             ip: ctx.peer.map(|peer| peer.ip()),
             shared,
@@ -2610,7 +2610,7 @@ impl Dispatched {
             actor: response
                 .extensions()
                 .get::<crate::agent_authority::AgentActor>()
-                .map(|actor| actor.0.clone()),
+                .map(|actor| actor.0.as_str().to_owned()),
             status: response.status(),
             request_id: headers
                 .get("x-request-id")
@@ -2873,13 +2873,18 @@ impl RetryInput {
     }
 
     /// Open the sealed state, if any, and build the extractor value for the
-    /// handler. A refused state stops the call before the handler runs.
+    /// handler. A refused state stops the call before the handler runs, and
+    /// so do answers with no state: each `InputRequiredResult` has a state,
+    /// so such a client skipped the first round.
     fn into_input(
         self,
         keys: &crate::security::config::ResolvedSigningKeys,
         binding: &input::Binding<'_>,
         now_secs: i64,
     ) -> Result<McpInput, input::StateError> {
+        if self.request_state.is_none() && !self.responses.is_empty() {
+            return Err(input::StateError::Missing);
+        }
         let state = self
             .request_state
             .as_deref()

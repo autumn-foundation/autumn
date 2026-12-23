@@ -97,15 +97,17 @@ pub(super) fn vh_insert_ts(
         quote! {
             let __vh_actor: &str = ctx
                 .actor
-                .as_deref()
+                .as_ref()
+                .map(::autumn_web::auth::PrincipalId::as_str)
                 .unwrap_or(::autumn_web::version_history::VersionEntry::SYSTEM_ACTOR);
         }
     } else {
         quote! {
-            let __vh_actor_scoped: ::core::option::Option<::std::string::String> =
+            let __vh_actor_scoped: ::core::option::Option<::autumn_web::auth::PrincipalId> =
                 ::autumn_web::current::Current::actor();
             let __vh_actor: &str = __vh_actor_scoped
-                .as_deref()
+                .as_ref()
+                .map(::autumn_web::auth::PrincipalId::as_str)
                 .unwrap_or(::autumn_web::version_history::VersionEntry::SYSTEM_ACTOR);
         }
     };
@@ -245,7 +247,8 @@ pub(super) fn vh_collect_ts(
         (
             quote! {
                 ctx.actor
-                    .as_deref()
+                    .as_ref()
+                    .map(::autumn_web::auth::PrincipalId::as_str)
                     .unwrap_or(::autumn_web::version_history::VersionEntry::SYSTEM_ACTOR)
             },
             quote! { ctx.request_id.as_deref() },
@@ -255,7 +258,8 @@ pub(super) fn vh_collect_ts(
         (
             quote! {
                 __vh_actor_scoped
-                    .as_deref()
+                    .as_ref()
+                    .map(::autumn_web::auth::PrincipalId::as_str)
                     .unwrap_or(::autumn_web::version_history::VersionEntry::SYSTEM_ACTOR)
             },
             quote! { ::core::option::Option::None::<&str> },
@@ -328,7 +332,7 @@ pub(super) fn vh_batch_ts(
         quote! {}
     } else {
         quote! {
-            let __vh_actor_scoped: ::core::option::Option<::std::string::String> =
+            let __vh_actor_scoped: ::core::option::Option<::autumn_web::auth::PrincipalId> =
                 ::autumn_web::current::Current::actor();
         }
     };

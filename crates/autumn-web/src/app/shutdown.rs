@@ -182,8 +182,10 @@ pub(super) async fn external_shutdown_signal(path: Option<std::path::PathBuf>) {
 /// retire a bad canary replica without sending `SIGTERM` by hand: it writes
 /// [`crate::canary::CANARY_ROLLBACK_FLAG_FILE`] and Autumn runs the identical
 /// graceful-shutdown sequence (ready → 503, prestop grace, drain, clean exit).
+/// A replica outside the canary cohort ignores that file.
 pub(super) async fn shutdown_signal(
     upgrade_cutover: tokio_util::sync::CancellationToken,
+    canary: crate::canary::CanaryState,
 ) -> DrainCause {
     let ctrl_c = async {
         tokio::signal::ctrl_c()
@@ -230,9 +232,10 @@ pub(super) async fn shutdown_signal(
     let terminate = std::future::pending::<()>();
 
     let canary_rollback = async {
-        canary_rollback_signal(std::path::Path::new(
-            crate::canary::CANARY_ROLLBACK_FLAG_FILE,
-        ))
+        canary_rollback_signal(
+            &canary,
+            std::path::Path::new(crate::canary::CANARY_ROLLBACK_FLAG_FILE),
+        )
         .await;
         tracing::info!("Canary rollback signalled, starting graceful shutdown");
     };
@@ -270,6 +273,9 @@ pub(super) async fn shutdown_signal(
 
 /// Resolve when the canary rollback flag file is present at `path`.
 ///
+/// Never resolves outside the canary cohort: a stable replica can run in the
+/// same directory as the canary, and must keep serving when it is retired.
+///
 /// A rollback signal is intentionally **sticky across restarts**: if the flag is
 /// already present at boot (e.g. a supervisor restarted the process after a
 /// rollback), this resolves immediately so the replica drains and exits again
@@ -280,7 +286,13 @@ pub(super) async fn shutdown_signal(
 /// canary traffic.
 ///
 /// Uses async stat so the 500 ms poll never blocks the executor thread.
-pub(super) async fn canary_rollback_signal(path: &std::path::Path) {
+pub(super) async fn canary_rollback_signal(
+    canary: &crate::canary::CanaryState,
+    path: &std::path::Path,
+) {
+    if !canary.is_canary() {
+        return std::future::pending().await;
+    }
     let interval = std::time::Duration::from_millis(500);
     loop {
         if tokio::fs::metadata(path).await.is_ok() {

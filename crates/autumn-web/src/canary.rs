@@ -20,9 +20,11 @@
 //! # Rollback file-flag protocol
 //!
 //! - **Rollback**: a controller writes [`CANARY_ROLLBACK_FLAG_FILE`] (JSON).
-//!   The running replica notices within ~500 ms and begins the same graceful
-//!   shutdown sequence it would run on `SIGTERM` (ready → 503, prestop grace,
-//!   listener close, in-flight drain, clean exit).
+//!   A running canary replica notices within ~500 ms and begins the same
+//!   graceful shutdown sequence it would run on `SIGTERM` (ready → 503, prestop
+//!   grace, listener close, in-flight drain, clean exit). A replica outside the
+//!   canary cohort ([`CanaryState::is_canary`]) ignores the file, so a stable
+//!   replica can share the directory.
 //! - **Promote**: a controller removes the flag file. Promotion of traffic to
 //!   100 % is a platform action; at the framework level promotion simply means
 //!   "no rollback pending".
@@ -103,23 +105,33 @@ pub struct RollbackSignal {
 #[derive(Clone, Debug)]
 pub struct CanaryState {
     version: Arc<str>,
+    canary: bool,
     rollback_requested: Arc<AtomicBool>,
 }
 
 impl CanaryState {
     /// Create a [`CanaryState`] with an explicit deploy-version label.
+    ///
+    /// The replica is in the canary cohort when the label is [`CANARY`].
     #[must_use]
     pub fn new(version: impl Into<String>) -> Self {
+        let version = version.into();
         Self {
-            version: Arc::from(version.into().as_str()),
+            canary: version == CANARY,
+            version: Arc::from(version),
             rollback_requested: Arc::new(AtomicBool::new(false)),
         }
     }
 
     /// Create a [`CanaryState`] from the environment.
+    ///
+    /// A truthy [`CANARY_ENV`] puts the replica in the canary cohort, also when
+    /// [`DEPLOY_VERSION_ENV`] gives it another label.
     #[must_use]
     pub fn from_env() -> Self {
-        Self::new(deploy_version_from_env())
+        let mut state = Self::new(deploy_version_from_env());
+        state.canary |= std::env::var(CANARY_ENV).is_ok_and(|v| is_truthy(&v));
+        state
     }
 
     /// The deploy-version label for this replica.
@@ -128,10 +140,12 @@ impl CanaryState {
         &self.version
     }
 
-    /// Returns `true` when this replica is labelled as the canary cohort.
+    /// Returns `true` when this replica is in the canary cohort.
+    ///
+    /// Only these replicas obey the rollback flag file.
     #[must_use]
-    pub fn is_canary(&self) -> bool {
-        self.version() == CANARY
+    pub const fn is_canary(&self) -> bool {
+        self.canary
     }
 
     /// Mark that a rollback has been requested for this replica.
@@ -283,6 +297,26 @@ mod tests {
             ],
             || assert_eq!(CanaryState::from_env().version(), CANARY),
         );
+    }
+
+    #[test]
+    fn from_env_cohort_follows_the_label_or_the_flag() {
+        for (version, flag, expected) in [
+            (None, None, false),
+            (None, Some("true"), true),
+            (None, Some("false"), false),
+            (Some("canary"), None, true),
+            (Some("v2"), None, false),
+            (Some("v2"), Some("true"), true),
+        ] {
+            temp_env::with_vars([(DEPLOY_VERSION_ENV, version), (CANARY_ENV, flag)], || {
+                assert_eq!(
+                    CanaryState::from_env().is_canary(),
+                    expected,
+                    "{version:?} {flag:?}"
+                );
+            });
+        }
     }
 
     #[test]

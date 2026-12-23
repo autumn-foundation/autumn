@@ -75,7 +75,7 @@ pub enum RunnerStep {
         postgres: bool,
     },
     /// Start the Ledger plan server: `postgres:16-alpine` in Docker on port
-    /// 55432, with trust auth, and wait until it is ready.
+    /// 15432, with trust auth, and wait until it is ready.
     ///
     /// Most testcontainers run Postgres 11, which cannot
     /// `EXPLAIN (GENERIC_PLAN)`. The capture asks this server for a plan.
@@ -385,9 +385,13 @@ fn ledger_plan_server() -> Result<()> {
 }
 
 /// Start the plan server with `docker`, and poll it `tries` times.
+///
+/// The host port is below 32768, the start of the Linux ephemeral range. A
+/// port in that range can be in use already, as the source port of any
+/// outgoing connection.
 fn ledger_plan_server_with(docker: &str, tries: u32, pause: std::time::Duration) -> Result<()> {
     sh::cmd(docker)
-        .args(["run", "-d", "--name", LEDGER_PLAN, "-p", "55432:5432"])
+        .args(["run", "-d", "--name", LEDGER_PLAN, "-p", "15432:5432"])
         .args([
             "-e",
             "POSTGRES_HOST_AUTH_METHOD=trust",
@@ -851,7 +855,7 @@ mod tests {
             .expect("ready on the second poll");
         let log = std::fs::read_to_string(&calls).expect("calls");
         assert!(
-            log.starts_with("run -d --name ledger-plan -p 55432:5432"),
+            log.starts_with("run -d --name ledger-plan -p 15432:5432"),
             "{log}"
         );
         assert_eq!(

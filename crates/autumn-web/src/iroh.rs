@@ -454,12 +454,11 @@ impl IrohNode {
     /// Else any peer does. Returns the queue of connections. A second call
     /// for the same ALPN replaces the first.
     ///
-    /// The endpoint accepts 0-RTT data: iroh 1.5 has no switch for it, and on
-    /// a server `RecvStream::is_0rtt` does not mark it. This endpoint keeps
-    /// no TLS tickets, so Autumn clients never send 0-RTT data. Another client
-    /// can. rustls makes each session ticket single-use, so a captured early
-    /// request can run at most once more, in a race. A handler that must not
-    /// run twice uses an idempotency key.
+    /// The endpoint accepts 0-RTT data from a client that keeps TLS tickets:
+    /// iroh has no switch to refuse it. Autumn clients keep none, so they
+    /// never send it. The handler gets a connection only after the handshake
+    /// ends. A replay of captured packets cannot end the handshake, so a
+    /// replayed early request never reaches the handler.
     #[must_use]
     pub fn register(&self, alpn: &[u8]) -> mpsc::Receiver<Connection> {
         let allow = (!self.inner.allowed_peers.is_empty())
@@ -606,6 +605,8 @@ impl IrohNode {
         let Ok(accepting) = incoming.accept() else {
             return;
         };
+        // Wait for the full handshake. Do not use `into_0rtt` here: it gives
+        // out early data, which a third party can replay.
         let conn = match tokio::time::timeout(HANDSHAKE_TIMEOUT, accepting).await {
             Ok(Ok(conn)) => conn,
             Ok(Err(err)) => {
@@ -842,14 +843,7 @@ mod tests {
 
         // The control: an endpoint that keeps tickets can send early data on
         // its second dial. So the test can see the difference.
-        let control = Endpoint::builder(presets::Minimal)
-            .relay_mode(RelayMode::Disabled)
-            .clear_ip_transports()
-            .bind_addr("127.0.0.1:0".parse::<SocketAddr>().unwrap())
-            .unwrap()
-            .bind()
-            .await
-            .unwrap();
+        let control = client_with_tickets().await;
         let server_addr = peer_endpoint_addr(&server.dial_addr()).unwrap();
         let warm = control.connect(server_addr.clone(), ALPN).await.unwrap();
         let _warm_held = accepted.recv().await;
@@ -881,6 +875,141 @@ mod tests {
         shutdown.cancel();
         server.close().await;
         client.close().await;
+    }
+
+    /// An endpoint that keeps TLS tickets, as another iroh client can.
+    async fn client_with_tickets() -> Endpoint {
+        Endpoint::builder(presets::Minimal)
+            .relay_mode(RelayMode::Disabled)
+            .clear_ip_transports()
+            .bind_addr("127.0.0.1:0".parse::<SocketAddr>().unwrap())
+            .unwrap()
+            .bind()
+            .await
+            .unwrap()
+    }
+
+    /// The endpoint accepts early data from a client that keeps tickets. A
+    /// handler gets the connection only after the client finishes the
+    /// handshake. A replay of captured packets cannot do that, because it has
+    /// no key of the session. So a replayed early request never runs.
+    ///
+    /// The client runs on its own runtime, which makes progress only in
+    /// `block_on`. Between two calls it is silent, as a replay is.
+    #[test]
+    fn early_data_waits_for_the_end_of_the_handshake() {
+        let server_rt = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()
+            .unwrap();
+        let client_rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let server = server_rt
+            .block_on(IrohNode::bind(&config(dir.path(), "server.key")))
+            .unwrap();
+        let mut accepted = server.register(ALPN);
+        let server_addr = peer_endpoint_addr(&server.dial_addr()).unwrap();
+        let next_incoming = || {
+            server_rt.block_on(async {
+                tokio::time::timeout(DEADLINE, server.endpoint().accept())
+                    .await
+                    .expect("in time")
+                    .expect("the endpoint is open")
+            })
+        };
+
+        // A client that keeps tickets, and one full handshake to get them.
+        let client = client_rt.block_on(client_with_tickets());
+        let warm_server = server.clone();
+        let warm = server_rt.spawn(async move {
+            let incoming = warm_server.endpoint().accept().await.unwrap();
+            warm_server.dispatch(incoming).await;
+        });
+        client_rt.block_on(async {
+            let conn = client.connect(server_addr.clone(), ALPN).await.unwrap();
+            warm.await.unwrap();
+            // The server sends its session tickets after the handshake.
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            conn.close(VarInt::from_u32(0), b"done");
+        });
+        assert!(accepted.try_recv().is_ok(), "the full handshake");
+
+        // Send a request as early data, then go silent.
+        let early_request = || {
+            client_rt.block_on(async {
+                let connecting = client
+                    .connect_with_opts(
+                        server_addr.clone(),
+                        ALPN,
+                        ::iroh::endpoint::ConnectOptions::new(),
+                    )
+                    .await
+                    .expect("starts the handshake");
+                let Ok(early) = connecting.into_0rtt() else {
+                    panic!("the client has a ticket");
+                };
+                let (mut send, recv) = early.open_bi().await.unwrap();
+                send.write_all(b"once").await.unwrap();
+                send.finish().unwrap();
+                tokio::time::sleep(Duration::from_millis(300)).await;
+                (early, send, recv)
+            })
+        };
+
+        // The control: the server accepts the early data, and can read it
+        // before the handshake ends. So the wait in `dispatch` is what
+        // protects the handler.
+        let control_request = early_request();
+        let incoming = next_incoming();
+        let body = server_rt.block_on(async {
+            let control = incoming.accept().unwrap().into_0rtt();
+            let body = tokio::time::timeout(DEADLINE, async {
+                let (_send, mut recv) = control.accept_bi().await.unwrap();
+                recv.read_to_end(16).await.unwrap()
+            })
+            .await
+            .expect("the early data is there with no handshake");
+            control.close(VarInt::from_u32(0), b"done");
+            body
+        });
+        assert_eq!(body, b"once");
+        drop(control_request);
+
+        let request = early_request();
+        let incoming = next_incoming();
+        let node = server.clone();
+        let dispatched = server_rt.spawn(async move { node.dispatch(incoming).await });
+        let early = server_rt.block_on(async {
+            tokio::time::timeout(Duration::from_secs(1), accepted.recv()).await
+        });
+        assert!(
+            early.is_err(),
+            "a handler got early data before the handshake ended"
+        );
+        assert!(!dispatched.is_finished(), "still waits for the client");
+
+        // The client continues and ends the handshake. The handler gets the
+        // request.
+        let conn = client_rt
+            .block_on(async { tokio::time::timeout(DEADLINE, accepted.recv()).await })
+            .expect("in time")
+            .expect("the handshake ends");
+        let body = client_rt.block_on(async {
+            tokio::time::timeout(DEADLINE, async {
+                let (_send, mut recv) = conn.accept_bi().await.unwrap();
+                recv.read_to_end(16).await.unwrap()
+            })
+            .await
+            .expect("in time")
+        });
+        assert_eq!(body, b"once");
+        drop(request);
+        client_rt.block_on(client.close());
+        server_rt.block_on(server.close());
     }
 
     /// A log sink for one test.

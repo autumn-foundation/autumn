@@ -564,7 +564,7 @@ pub async fn rebind(state: &AppState, session: &Session) -> bool {
     let impersonated = session.get(IMPERSONATED_SESSION_KEY).await;
     let effective = session.get(state.auth_session_key()).await;
     let still_live = bound.is_some()
-        && bound == previous_id
+        && bound.as_deref() == previous_id.as_ref().map(crate::session::SessionId::as_str)
         && session.contains_key(IMPERSONATOR_SESSION_KEY).await
         && impersonated.is_some()
         && impersonated == effective;
@@ -610,9 +610,12 @@ pub async fn audit_actor_id(session: &Session, effective_user_id: &UserId) -> Us
 /// The real operator while impersonating, otherwise the effective user. An
 /// operator then spends their own budget and cannot throttle the customer out
 /// of their account. `None` when the session holds no user.
-pub(crate) async fn throttle_principal_id(session: &Session, auth_key: &str) -> Option<String> {
+pub(crate) async fn throttle_principal_id(
+    session: &Session,
+    auth_key: &str,
+) -> Option<crate::auth::PrincipalId> {
     let effective = UserId::from_session(session, auth_key).await?;
-    Some(audit_actor_id(session, &effective).await.into_string())
+    Some(audit_actor_id(session, &effective).await.into())
 }
 
 // ── Extractor ────────────────────────────────────────────────────

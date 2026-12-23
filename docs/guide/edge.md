@@ -254,7 +254,7 @@ the page byte-identical on both lanes:
 
 | Substrate | Behind `EdgeAssets` | Installed by |
 | --- | --- | --- |
-| Origin | `autumn_web::assets::Fingerprinted`: the manifest, the framework scripts, plugin bundles | autumn-web, feature `edge`: the default of every route (`EdgeAssets::install_origin_default`) |
+| Origin | `autumn_web::assets::Fingerprinted`: the manifest (release builds and embedded assets), the framework scripts, plugin bundles | autumn-web, feature `edge`: the default of every route (`EdgeAssets::install_origin_default`) |
 | Edge | the asset map `autumn build` baked into the capsule | `autumn_edge::serve` |
 
 `autumn build` runs the origin binary with `AUTUMN_DUMP_ASSET_MAP=<path>`. The
@@ -810,6 +810,11 @@ the request again. Because the host fixes the clock and the entropy, the run
 replays exactly. A request that reads N distinct keys costs N + 1 runs, and
 more than 32 keys falls through. `preload` reads known keys before the first
 run. A failed read is a miss.
+
+**The gateway's own errors** (`400`, `501`, and `502` when a URL origin does
+not answer) are the autumn-ui error page when the request's `Accept` names
+`text/html`, and plain text otherwise, as on `autumn edge serve`. The page has
+its CSS inline and loads no asset. A function origin makes its own errors.
 
 What the Fetch API makes different from the Rust gateway:
 

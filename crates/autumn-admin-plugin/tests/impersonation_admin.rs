@@ -79,7 +79,10 @@ async fn app_page(State(state): State<AppState>, session: Session) -> Markup {
 #[autumn_web::post("/app/write")]
 #[autumn_web::secured]
 async fn app_write(State(state): State<AppState>) -> AutumnResult<String> {
-    let actor = Current::actor().unwrap_or_else(|| "-".to_owned());
+    let actor = Current::actor().map_or_else(
+        || "-".to_owned(),
+        autumn_web::auth::PrincipalId::into_string,
+    );
     autumn_web::audit::write_from_state(
         &state,
         AuditEvent::new(

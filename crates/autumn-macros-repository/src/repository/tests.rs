@@ -2997,7 +2997,9 @@ fn hooked_repository_versioned_save_many_writes_history_before_extending_results
         "hooked versioned save_many must record history for each inserted record before moving chunk results: {section}"
     );
     assert!(
-        section.contains("ctx . actor . as_deref ()"),
+        section.contains(
+            "ctx . actor . as_ref () . map (:: autumn_web :: auth :: PrincipalId :: as_str)"
+        ),
         "hooked versioned save_many history should use the per-record MutationContext: {section}"
     );
 }
@@ -3010,11 +3012,11 @@ fn versioned_history_actor_is_borrowed_not_reallocated() {
     for (args, actor_source) in [
         (
             quote! { Post, versioned = true },
-            "let __vh_actor_scoped : :: core :: option :: Option < :: std :: string :: String > = :: autumn_web :: current :: Current :: actor () ;",
+            "let __vh_actor_scoped : :: core :: option :: Option < :: autumn_web :: auth :: PrincipalId > = :: autumn_web :: current :: Current :: actor () ;",
         ),
         (
             quote! { Post, hooks = PostHooks, versioned = true },
-            "let __vh_actor : & str = ctx . actor . as_deref ()",
+            "let __vh_actor : & str = ctx . actor . as_ref () . map (:: autumn_web :: auth :: PrincipalId :: as_str)",
         ),
     ] {
         let generated = repository_macro(args, quote! { pub trait PostRepository {} }).to_string();
@@ -3797,11 +3799,12 @@ fn position_move_filters_every_statement_by_scope_and_live_rows() {
     let body = position_move_to_body(quote! {
         Card, soft_delete, position(column = "rank", scope = "board_id")
     });
-    // The read of the moved row, the row lock and the UPDATE.
+    // The read of the moved row, the two forms of the row lock, the count of
+    // the locked range and the UPDATE.
     let scope = quote! { .filter(cards::board_id.eq(__autumn_scope)) }.to_string();
     let live = quote! { .filter(cards::deleted_at.is_null()) }.to_string();
-    assert_eq!(body.matches(&scope).count(), 3, "{body}");
-    assert!(body.matches(&live).count() >= 3, "{body}");
+    assert_eq!(body.matches(&scope).count(), 5, "{body}");
+    assert!(body.matches(&live).count() >= 5, "{body}");
     // The length of the list counts the same rows, through the alias.
     let length = quote! {
         __autumn_list
@@ -3817,17 +3820,19 @@ fn position_move_filters_every_statement_by_scope_and_live_rows() {
 #[test]
 fn position_move_locks_only_the_moved_range_and_updates_once() {
     let body = position_move_to_body(quote! { Card, position });
-    let lock = quote! {
-        ::autumn_web::maybe_for_update!(
-            cards::table
-                .filter(cards::position.ge(__autumn_first))
-                .filter(cards::position.le(__autumn_last))
-                .select(cards::id)
-                .order(cards::id.asc())
-        )
+    let range = quote! {
+        cards::table
+            .filter(cards::position.ge(__autumn_first))
+            .filter(cards::position.le(__autumn_last))
+            .select(cards::id)
+            .order(cards::id.asc())
+    };
+    for lock in [
+        quote! { ::autumn_web::maybe_for_update!(#range) },
+        quote! { ::autumn_web::__maybe_for_update_skip_locked!(#range) },
+    ] {
+        assert!(body.contains(&lock.to_string()), "{body}");
     }
-    .to_string();
-    assert!(body.contains(&lock), "{body}");
     assert_eq!(body.matches("diesel :: update (").count(), 1, "{body}");
     assert!(!body.contains("__autumn_scope"), "{body}");
     assert!(!body.contains("deleted_at"), "{body}");

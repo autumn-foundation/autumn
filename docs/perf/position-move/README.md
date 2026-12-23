@@ -65,6 +65,10 @@ The statement that read and locked the list, against the two that replace it
 unchanged (10,591 / 10,579 / 10,579): the shift and the set are one `UPDATE`
 now. Temp blocks are 0 in both.
 
+These figures are from before a move read its rows with `SKIP LOCKED`, which
+keeps a concurrent delete from a deadlock. That read adds one `COUNT` of the
+moved range to each move. It locks no more rows and writes no more WAL.
+
 One move, by the size of the list (warm, autocommit, all statements):
 
 | list | `move_down` buffers | WAL records | 10-place drag buffers | WAL records |

@@ -158,7 +158,10 @@ autumn_web::app().with_story_gallery(
   catalogue's shell. A page fixture is a whole document, so the gallery
   links to it there and does not render it inline.
 - Asset URLs go through `autumn_web::assets::Fingerprinted`, the
-  `autumn_ui::AssetUrls` that gives `asset_url`'s content-hashed URLs.
+  `autumn_ui::AssetUrls` that gives the URL `asset_url` gives. Framework
+  scripts and plugin bundles always get a content-hashed URL. App files get
+  one in a release build or with embedded assets. In other debug builds they
+  keep their bare `/static` path.
 - The catalogue's mock routes are not mounted. An htmx request from a
   fixture goes to the app's own route. Use `autumn dev --ui` to preview with
   the mocks.

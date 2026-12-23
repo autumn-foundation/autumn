@@ -27,7 +27,8 @@ use super::env::{
     resolve_profile, should_warn_missing_profile_file, suggest_profile, warn_profile_typo,
 };
 use super::env_overrides::{
-    parse_env, parse_env_bool, parse_env_csv, parse_env_option_string, parse_env_string,
+    EnvOverrides, parse_env, parse_env_bool, parse_env_csv, parse_env_option_string,
+    parse_env_string,
 };
 use super::error::ConfigError;
 #[cfg(feature = "http-client")]
@@ -4219,7 +4220,7 @@ fn jobs_fleet_typo_is_caught_by_strict_config() {
 fn jobs_pin_env_override_is_comma_separated() {
     let env = MockEnv::new().with("AUTUMN_JOBS__PIN", "critical, bulk ,");
     let mut config = AutumnConfig::default();
-    config.apply_jobs_env_overrides_with_env(&env);
+    config.apply_jobs_env_overrides_with_env(&EnvOverrides::new(&env));
     assert_eq!(
         config.jobs.pin,
         vec!["critical".to_string(), "bulk".to_string()],
@@ -4329,12 +4330,12 @@ fn env_override_server_port() {
 fn parse_env_works() {
     let env = MockEnv::new().with("SOME_NUM", "123");
     let mut target: u32 = 0;
-    parse_env(&env, "SOME_NUM", &mut target);
+    parse_env(&EnvOverrides::new(&env), "SOME_NUM", &mut target);
     assert_eq!(target, 123);
 
     let env_err = MockEnv::new().with("SOME_NUM", "abc");
     let mut target_err: u32 = 0;
-    parse_env(&env_err, "SOME_NUM", &mut target_err);
+    parse_env(&EnvOverrides::new(&env_err), "SOME_NUM", &mut target_err);
     assert_eq!(target_err, 0); // Unchanged
 }
 
@@ -4483,22 +4484,22 @@ fn cost_env_overrides_wire_into_dispatcher() {
 fn parse_env_bool_works() {
     let env = MockEnv::new().with("SOME_BOOL", "true");
     let mut target = false;
-    parse_env_bool(&env, "SOME_BOOL", &mut target);
+    parse_env_bool(&EnvOverrides::new(&env), "SOME_BOOL", &mut target);
     assert!(target);
 
     let env2 = MockEnv::new().with("SOME_BOOL", "1");
     let mut target2 = false;
-    parse_env_bool(&env2, "SOME_BOOL", &mut target2);
+    parse_env_bool(&EnvOverrides::new(&env2), "SOME_BOOL", &mut target2);
     assert!(target2);
 
     let env3 = MockEnv::new().with("SOME_BOOL", "0");
     let mut target3 = true;
-    parse_env_bool(&env3, "SOME_BOOL", &mut target3);
+    parse_env_bool(&EnvOverrides::new(&env3), "SOME_BOOL", &mut target3);
     assert!(!target3);
 
     let env_err = MockEnv::new().with("SOME_BOOL", "invalid");
     let mut target_err = true;
-    parse_env_bool(&env_err, "SOME_BOOL", &mut target_err);
+    parse_env_bool(&EnvOverrides::new(&env_err), "SOME_BOOL", &mut target_err);
     assert!(target_err); // Unchanged
 }
 
@@ -4508,6 +4509,83 @@ fn parse_env_csv_works() {
     let mut target = vec![];
     parse_env_csv(&env, "SOME_CSV", &mut target);
     assert_eq!(target, vec!["a", "b", "c"]);
+}
+
+/// Read one list key after `value` overrides a list that holds `from-toml`.
+fn csv_override(
+    key: &str,
+    value: &str,
+    list: fn(&mut AutumnConfig) -> &mut Vec<String>,
+) -> Vec<String> {
+    let mut config = AutumnConfig::default();
+    *list(&mut config) = vec!["from-toml".to_owned()];
+    config.apply_env_overrides_with_env(&MockEnv::new().with(key, value));
+    std::mem::take(list(&mut config))
+}
+
+type ListKey = (&'static str, fn(&mut AutumnConfig) -> &mut Vec<String>);
+
+#[test]
+fn a_blank_csv_override_clears_the_list() {
+    let keys: [ListKey; 8] = [
+        ("AUTUMN_CLUSTER__SEED_PEERS", |c| &mut c.cluster.seed_peers),
+        ("AUTUMN_TENANCY__PUBLIC_PATHS", |c| {
+            &mut c.tenancy.public_paths
+        }),
+        ("AUTUMN_DEV__DEVTOOLS_ALLOWED_HOSTS", |c| {
+            &mut c.dev.devtools_allowed_hosts
+        }),
+        ("AUTUMN_LOG__ACCESS_LOG_EXCLUDE", |c| {
+            &mut c.log.access_log_exclude
+        }),
+        ("AUTUMN_CORS__ALLOWED_ORIGINS", |c| {
+            &mut c.cors.allowed_origins
+        }),
+        ("AUTUMN_CORS__ALLOWED_METHODS", |c| {
+            &mut c.cors.allowed_methods
+        }),
+        ("AUTUMN_CORS__ALLOWED_HEADERS", |c| {
+            &mut c.cors.allowed_headers
+        }),
+        ("AUTUMN_SECURITY__TRUSTED_HOSTS__HOSTS", |c| {
+            &mut c.security.trusted_hosts.hosts
+        }),
+    ];
+    for (key, list) in keys {
+        for blank in ["", "   ", ","] {
+            assert!(
+                csv_override(key, blank, list).is_empty(),
+                "{key}={blank:?} must clear the list"
+            );
+        }
+        assert_eq!(csv_override(key, "a,, b,", list), ["a", "b"], "{key}");
+    }
+}
+
+/// An empty list allows everything for these keys, so an unfilled template slot
+/// must not produce one.
+#[test]
+fn a_blank_csv_override_does_not_open_an_allow_list() {
+    let keys: [ListKey; 4] = [
+        ("AUTUMN_DEV__DEVTOOLS_EXTENSION_IDS", |c| {
+            &mut c.dev.devtools_extension_ids
+        }),
+        ("AUTUMN_SECURITY__UPLOAD__ALLOWED_MIME_TYPES", |c| {
+            &mut c.security.upload.allowed_mime_types
+        }),
+        ("AUTUMN_SECURITY__TRUSTED_PROXIES__RANGES", |c| {
+            &mut c.security.trusted_proxies.ranges
+        }),
+        ("AUTUMN_SECURITY__RATE_LIMIT__TRUSTED_PROXIES", |c| {
+            &mut c.security.rate_limit.trusted_proxies
+        }),
+    ];
+    for (key, list) in keys {
+        for blank in ["", "   ", ","] {
+            assert_eq!(csv_override(key, blank, list), [""], "{key}={blank:?}");
+        }
+        assert_eq!(csv_override(key, "a,, b,", list), ["a", "b"], "{key}");
+    }
 }
 
 #[test]
@@ -4987,6 +5065,113 @@ fn env_override_sets_server_tls_key_exchange() {
     config.apply_env_overrides_with_env(&env);
     let tls = config.server.tls.expect("env should materialize tls");
     assert_eq!(tls.key_exchange, KeyExchange::PostQuantumOnly);
+}
+
+/// The load error for one environment variable over an empty config.
+fn env_load_error(key: &str, value: &str) -> Option<String> {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let env = MockEnv::new()
+        .with("AUTUMN_MANIFEST_DIR", dir.path().to_str().expect("utf-8"))
+        .with("AUTUMN_ENV", "dev")
+        .with(key, value);
+    AutumnConfig::load_with_env(&env)
+        .err()
+        .map(|error| error.to_string())
+}
+
+/// #4065: the file already refuses the same value.
+#[test]
+fn a_misspelt_env_key_exchange_stops_the_load() {
+    let error = env_load_error("AUTUMN_SERVER__TLS__KEY_EXCHANGE", "post-quantum-only")
+        .expect("a misspelt mode must not leave the listener on hybrid");
+    assert!(
+        error.contains("AUTUMN_SERVER__TLS__KEY_EXCHANGE"),
+        "{error}"
+    );
+    assert!(error.contains("post-quantum-only"), "{error}");
+    assert!(error.contains("post_quantum_only"), "{error}");
+}
+
+/// One key per section and per way a section reads its values.
+#[test]
+fn an_unreadable_env_security_value_stops_the_load() {
+    for (key, value) in [
+        ("AUTUMN_SERVER__TLS__RELOAD_INTERVAL_SECS", "1h"),
+        ("AUTUMN_SERVER__TLS__HANDSHAKE_TIMEOUT_SECS", "5s"),
+        ("AUTUMN_SECURITY__CSRF__ENABLED", "yes"),
+        ("AUTUMN_SECURITY__RATE_LIMIT__BURST", "ten"),
+        ("AUTUMN_SECURITY__RATE_LIMIT__KEY_STRATEGY", "cookie"),
+        ("AUTUMN_SECURITY__RATE_LIMIT__BACKEND", "memcached"),
+        ("AUTUMN_SECURITY__FORBIDDEN_RESPONSE", "418"),
+        ("AUTUMN_SECURITY__TRUSTED_PROXIES__TRUSTED_HOPS", "one"),
+        ("AUTUMN_SECURITY__WEBHOOKS__REPLAY__BACKEND", "memcached"),
+        (
+            "AUTUMN_SECURITY__WEBHOOKS__REPLAY__ALLOW_MEMORY_IN_PRODUCTION",
+            "yes",
+        ),
+        ("AUTUMN_BOT_PROTECTION__PROVIDER", "recaptcha"),
+        ("AUTUMN_AUTH__LOCKOUT__ENABLED", "on"),
+        ("AUTUMN_AUTH__PASSWORD__BREACH_CHECK", "fail-closed"),
+        ("AUTUMN_SESSION__BACKEND", "memcached"),
+        ("AUTUMN_SESSION__SECURE", "yes"),
+        ("AUTUMN_CORS__ALLOW_CREDENTIALS", "no"),
+        ("AUTUMN_TENANCY__ENABLED", "on"),
+        ("AUTUMN_TENANCY__HEADER_TRUST", "everyone"),
+        ("AUTUMN_ACTUATOR__SENSITIVE", "off"),
+        ("AUTUMN_CLUSTER__ACCEPT_ANY_IROH_PEER", "no"),
+        ("AUTUMN_IROH__SERVE_APP_TO_ANY_PEER", "no"),
+        ("AUTUMN_IROH__RELAY", "relay"),
+    ] {
+        let error = env_load_error(key, value)
+            .unwrap_or_else(|| panic!("{key}={value} must stop the load"));
+        assert!(error.contains(key) && error.contains(value), "{error}");
+    }
+}
+
+#[cfg(feature = "mail")]
+#[test]
+fn an_unreadable_env_smtp_tls_mode_stops_the_load() {
+    let error = env_load_error("AUTUMN_MAIL__SMTP__TLS", "start-tls").expect("must stop");
+    assert!(error.contains("AUTUMN_MAIL__SMTP__TLS"), "{error}");
+}
+
+#[test]
+fn every_unreadable_env_security_value_is_named_at_once() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let env = MockEnv::new()
+        .with("AUTUMN_MANIFEST_DIR", dir.path().to_str().expect("utf-8"))
+        .with("AUTUMN_SECURITY__CSRF__ENABLED", "yes")
+        .with("AUTUMN_SESSION__SECURE", "yes");
+    let error = AutumnConfig::load_with_env(&env)
+        .expect_err("two bad values")
+        .to_string();
+    assert!(error.contains("AUTUMN_SECURITY__CSRF__ENABLED"), "{error}");
+    assert!(error.contains("AUTUMN_SESSION__SECURE"), "{error}");
+}
+
+/// A blank value is an unfilled template slot, and a value outside the
+/// security sections keeps its warning.
+#[test]
+fn a_blank_or_non_security_env_value_does_not_stop_the_load() {
+    for (key, value) in [
+        ("AUTUMN_SERVER__TLS__KEY_EXCHANGE", ""),
+        ("AUTUMN_SECURITY__CSRF__ENABLED", " "),
+        ("AUTUMN_AUTH__LOCKOUT__ENABLED", "1"),
+        ("AUTUMN_SERVER__PORT", "80a"),
+        ("AUTUMN_LOG__FORMAT", "xml"),
+    ] {
+        assert_eq!(env_load_error(key, value), None, "{key}={value:?}");
+    }
+}
+
+/// `apply_env_overrides_with_env` cannot fail, so it keeps the old value.
+#[test]
+fn applying_an_unreadable_env_security_value_keeps_the_old_one() {
+    let env = MockEnv::new().with("AUTUMN_SECURITY__CSRF__ENABLED", "yes");
+    let mut config = AutumnConfig::default();
+    let before = config.security.csrf.enabled;
+    config.apply_env_overrides_with_env(&env);
+    assert_eq!(config.security.csrf.enabled, before);
 }
 
 #[test]
@@ -9769,7 +9954,7 @@ fn mail_allow_in_process_deliver_later_in_production_is_overridable_via_env() {
         .with("AUTUMN_MAIL__SMTP__HOST", "smtp.example.com");
 
     let mut config = AutumnConfig::default();
-    config.apply_mail_env_overrides_with_env(&env);
+    config.apply_mail_env_overrides_with_env(&EnvOverrides::new(&env));
 
     assert!(
         config.mail.allow_in_process_deliver_later_in_production,
@@ -9782,7 +9967,7 @@ fn mail_allow_in_process_deliver_later_in_production_is_overridable_via_env() {
 fn mail_allow_in_process_deliver_later_in_production_defaults_false() {
     let env = MockEnv::new();
     let mut config = AutumnConfig::default();
-    config.apply_mail_env_overrides_with_env(&env);
+    config.apply_mail_env_overrides_with_env(&EnvOverrides::new(&env));
 
     assert!(
         !config.mail.allow_in_process_deliver_later_in_production,
@@ -9796,7 +9981,7 @@ fn mail_inline_css_is_overridable_via_env() {
     let env = MockEnv::new().with("AUTUMN_MAIL__INLINE_CSS", "true");
 
     let mut config = AutumnConfig::default();
-    config.apply_mail_env_overrides_with_env(&env);
+    config.apply_mail_env_overrides_with_env(&EnvOverrides::new(&env));
 
     assert!(
         config.mail.inline_css,
@@ -9809,7 +9994,7 @@ fn mail_inline_css_is_overridable_via_env() {
 fn mail_inline_css_defaults_false() {
     let env = MockEnv::new();
     let mut config = AutumnConfig::default();
-    config.apply_mail_env_overrides_with_env(&env);
+    config.apply_mail_env_overrides_with_env(&EnvOverrides::new(&env));
 
     assert!(
         !config.mail.inline_css,
@@ -10137,7 +10322,7 @@ fn server_timeouts_env_var_override() {
         )]
         .into(),
     );
-    config.apply_server_env_overrides_with_env(&env);
+    config.apply_server_env_overrides_with_env(&EnvOverrides::new(&env));
     assert_eq!(config.server.timeouts.request_timeout_ms, Some(8000));
 }
 
@@ -10316,7 +10501,7 @@ fn server_http_env_overrides() {
         .with("AUTUMN_SERVER__HTTP__HTTP2_MAX_CONCURRENT_STREAMS", "7")
         .with("AUTUMN_SERVER__HTTP__MAX_CONNECTIONS", "42");
     let mut config = AutumnConfig::default();
-    config.apply_server_env_overrides_with_env(&env);
+    config.apply_server_env_overrides_with_env(&EnvOverrides::new(&env));
     assert_eq!(config.server.http.header_read_timeout_ms, Some(1500));
     assert_eq!(config.server.http.keep_alive_timeout_ms, Some(2500));
     assert_eq!(config.server.http.max_header_bytes, Some(9000));
@@ -10463,7 +10648,7 @@ fn realtime_env_overrides_and_validation() {
         .with("AUTUMN_REALTIME__PING_INTERVAL_MS", "1000")
         .with("AUTUMN_REALTIME__IDLE_TIMEOUT_MS", "5000");
     let mut config = AutumnConfig::default();
-    config.apply_realtime_env_overrides_with_env(&env);
+    config.apply_realtime_env_overrides_with_env(&EnvOverrides::new(&env));
     assert_eq!(
         config.realtime,
         RealtimeConfig {
@@ -10571,7 +10756,7 @@ fn test_resilience_config_env_overrides() {
         )]
         .into(),
     );
-    config.apply_resilience_env_overrides_with_env(&env);
+    config.apply_resilience_env_overrides_with_env(&EnvOverrides::new(&env));
     assert_eq!(
         config
             .resilience
@@ -10622,7 +10807,7 @@ fn test_resilience_config_slow_call_env_overrides() {
             "failure",
         );
     let mut config = AutumnConfig::default();
-    config.apply_resilience_env_overrides_with_env(&env);
+    config.apply_resilience_env_overrides_with_env(&EnvOverrides::new(&env));
     let defaults = &config.resilience.circuit_breaker.defaults;
     assert_eq!(defaults.slow_call_duration_threshold_ms, Some(1500));
     assert_eq!(defaults.slow_call_rate_threshold, Some(0.25));
@@ -10639,7 +10824,7 @@ fn test_resilience_config_bad_cancelled_call_outcome_env_is_ignored() {
         "drop",
     );
     let mut config = AutumnConfig::default();
-    config.apply_resilience_env_overrides_with_env(&env);
+    config.apply_resilience_env_overrides_with_env(&EnvOverrides::new(&env));
     assert!(
         config
             .resilience

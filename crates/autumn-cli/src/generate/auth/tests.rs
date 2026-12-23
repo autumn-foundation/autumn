@@ -13,6 +13,109 @@ use super::*;
 use std::fs;
 use tempfile::TempDir;
 
+fn plan_with_roles(root: &Path, features: AuthFeatures, providers: &[&str]) {
+    plan_auth_full_ex(
+        root,
+        "User",
+        "20260508000000",
+        &AuthOAuthOptions {
+            providers: providers.iter().map(|p| (*p).to_owned()).collect(),
+        },
+        AuthFeatures {
+            roles: true,
+            ..features
+        },
+    )
+    .expect("generate auth --roles must scaffold")
+    .execute(Flags::default())
+    .unwrap();
+}
+
+/// The column is in the same place in the migration, the model and the schema:
+/// `diesel` reads a row by position.
+#[test]
+fn roles_adds_the_column_before_created_at_everywhere() {
+    let tmp = project_with_main();
+    plan_with_roles(tmp.path(), AuthFeatures::default(), &[]);
+    let read = |path: &str| fs::read_to_string(tmp.path().join(path)).unwrap();
+    let up = read("migrations/20260508000000_create_users/up.sql");
+    assert!(up.contains("role TEXT NULL,\n    created_at"), "{up}");
+    let schema = read("src/schema.rs");
+    assert!(
+        schema.contains("role -> Nullable<Text>,\n        created_at"),
+        "{schema}"
+    );
+    let model = read("src/models/user.rs");
+    assert!(
+        model.contains(
+            "#[default]\n    pub role: Option<String>,\n    #[default]\n    pub created_at"
+        ),
+        "{model}"
+    );
+    assert!(read("docs/guide/authentication.md").contains("## Roles"));
+}
+
+/// Every write of the signed-in identity also writes the role, and every
+/// removal also removes it. A missed one leaves the role of the account that
+/// used the browser before.
+#[test]
+fn roles_follow_the_identity_in_every_sign_in_path() {
+    let tmp = project_with_main();
+    plan_with_roles(
+        tmp.path(),
+        AuthFeatures {
+            totp: true,
+            passkeys: true,
+            magic_link: true,
+            roles: true,
+        },
+        &["github"],
+    );
+    let read = |file: &str| fs::read_to_string(tmp.path().join("src/routes").join(file)).unwrap();
+    let squash = |source: String| source.split_whitespace().collect::<String>();
+    // Login, password reset, email confirmation, magic link and TOTP verify
+    // sign in; the remember-me cookie restores.
+    for (file, sign_ins, sign_outs) in [("auth.rs", 6, 4), ("passkeys.rs", 1, 0)] {
+        let source = squash(read(file));
+        let count = |needle: &str| source.matches(needle).count();
+        let inserts =
+            count(".insert(state.auth_session_key(),") + count(".insert(auth_session_key,");
+        assert_eq!(inserts, sign_ins, "{file}: sign-in paths");
+        assert_eq!(count("insert(\"role\","), inserts, "{file}: role writes");
+        let removes = count("session.remove(state.auth_session_key())");
+        assert_eq!(removes, sign_outs, "{file}: sign-out paths");
+        assert_eq!(
+            count("session.remove(\"role\")"),
+            removes,
+            "{file}: role removals"
+        );
+    }
+    // The callback is example code in comments.
+    let oauth = read("oauth.rs");
+    assert_eq!(oauth.matches("insert(\"role\",").count(), 2, "{oauth}");
+    assert_eq!(oauth.matches("remove(\"role\")").count(), 1, "{oauth}");
+    assert!(!read("passkeys.rs").contains("_ROLE__"));
+}
+
+#[test]
+fn without_roles_the_output_does_not_mention_a_role_column() {
+    let tmp = project_with_main();
+    plan_auth(tmp.path(), "User", "20260508000000")
+        .unwrap()
+        .execute(Flags::default())
+        .unwrap();
+    for file in [
+        "src/models/user.rs",
+        "src/schema.rs",
+        "migrations/20260508000000_create_users/up.sql",
+    ] {
+        let source = fs::read_to_string(tmp.path().join(file)).unwrap();
+        assert!(!source.contains("role"), "{file}:\n{source}");
+    }
+    let routes = fs::read_to_string(tmp.path().join("src/routes/auth.rs")).unwrap();
+    assert!(!routes.contains("(\"role\""), "{routes}");
+}
+
 /// The generated app stamps the majors that this release supports.
 #[test]
 fn generated_auth_stamps_current_dependency_majors() {
@@ -89,7 +192,7 @@ fn auth_scaffold_has_no_unlabeled_form_controls() {
         },
         AuthFeatures { totp: true, passkeys: // totp
         true, magic_link: // passkeys
-        true },
+        true, roles: true },
     )
     .expect("generate auth must scaffold")
     .execute(Flags::default())
@@ -687,7 +790,7 @@ fn plan_auth_emits_sqlite_ddl_including_sessions() {
         },
         AuthFeatures { totp: true, passkeys: // totp
         false, magic_link: // passkeys
-        true },
+        true, roles: false },
     )
     .expect("generate auth must scaffold on a SQLite app")
     .execute(Flags::default())
@@ -768,7 +871,7 @@ fn auth_scaffold_rust_files(url: &str) -> Vec<(std::path::PathBuf, String)> {
         },
         AuthFeatures { totp: true, passkeys: // totp
         true, magic_link: // passkeys
-        true },
+        true, roles: true },
     )
     .expect("generate auth must scaffold")
     .execute(Flags::default())
@@ -2286,6 +2389,7 @@ fn magic_link_composes_with_totp_passkeys_and_oauth() {
             totp: true,
             passkeys: true,
             magic_link: true,
+            roles: false,
         },
     )
     .unwrap()
@@ -7469,6 +7573,7 @@ fn every_generated_form_declares_who_may_submit_it() {
             totp: true,
             passkeys: true,
             magic_link: true,
+            roles: false,
         },
     )
     .expect("generate auth must scaffold")

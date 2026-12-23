@@ -24,6 +24,9 @@ use http::{HeaderMap, StatusCode};
 use serde::Deserialize;
 use thiserror::Error;
 
+use crate::config::Env;
+use crate::config::env_overrides::EnvOverrides;
+
 pub use crate::security::config::hmac_sha256_hex;
 
 const DEFAULT_TIMESTAMP_TOLERANCE_SECS: u64 = 300;
@@ -79,7 +82,7 @@ pub struct WebhookConfig {
 
 impl WebhookConfig {
     /// Apply environment-sourced webhook configuration.
-    pub(crate) fn apply_env_overrides_with_env(&mut self, env: &dyn crate::config::Env) {
+    pub(crate) fn apply_env_overrides_with_env(&mut self, env: &EnvOverrides) {
         self.replay.apply_env_overrides_with_env(env);
         self.resolve_secret_envs_with_env(env);
     }
@@ -175,24 +178,25 @@ impl Default for WebhookReplayConfig {
 }
 
 impl WebhookReplayConfig {
-    fn apply_env_overrides_with_env(&mut self, env: &dyn crate::config::Env) {
+    fn apply_env_overrides_with_env(&mut self, env: &EnvOverrides) {
         if let Ok(value) = env.var("AUTUMN_SECURITY__WEBHOOKS__REPLAY__BACKEND") {
             if let Some(backend) = WebhookReplayBackend::from_env_value(&value) {
                 self.backend = backend;
             } else {
-                eprintln!(
-                    "Warning: AUTUMN_SECURITY__WEBHOOKS__REPLAY__BACKEND={value:?} is not valid \
-                     (expected memory or redis), ignoring"
+                env.invalid(
+                    "AUTUMN_SECURITY__WEBHOOKS__REPLAY__BACKEND",
+                    &value,
+                    "expected memory or redis",
                 );
             }
         }
-        if let Ok(value) = env.var("AUTUMN_SECURITY__WEBHOOKS__REPLAY__ALLOW_MEMORY_IN_PRODUCTION")
-        {
-            match value.trim().parse::<bool>() {
+        if let Ok(raw) = env.var("AUTUMN_SECURITY__WEBHOOKS__REPLAY__ALLOW_MEMORY_IN_PRODUCTION") {
+            match raw.trim().parse::<bool>() {
                 Ok(value) => self.allow_memory_in_production = value,
-                Err(error) => eprintln!(
-                    "Warning: AUTUMN_SECURITY__WEBHOOKS__REPLAY__ALLOW_MEMORY_IN_PRODUCTION \
-                     could not be parsed as bool: {error}"
+                Err(e) => env.invalid(
+                    "AUTUMN_SECURITY__WEBHOOKS__REPLAY__ALLOW_MEMORY_IN_PRODUCTION",
+                    &raw,
+                    e,
                 ),
             }
         }

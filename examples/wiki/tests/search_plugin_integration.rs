@@ -26,17 +26,10 @@
 use std::future::Future;
 use std::time::Duration;
 
-use autumn_web::test::{TestApp, TestClient, drain_ready_repository_commit_hooks};
-use diesel::Connection;
-use diesel::connection::SimpleConnection;
-use diesel::pg::PgConnection;
+use autumn_web::migrate::{EmbeddedMigrations, embed_migrations};
+use autumn_web::test::{TestApp, TestClient, TestDb, drain_ready_repository_commit_hooks};
 use diesel_async::AsyncPgConnection;
-use diesel_async::pooled_connection::AsyncDieselConnectionManager;
 use diesel_async::pooled_connection::deadpool::Pool;
-use testcontainers::ContainerAsync;
-use testcontainers::ImageExt;
-use testcontainers::runners::AsyncRunner;
-use testcontainers_modules::postgres::Postgres;
 
 /// Bound every async step so a stuck one fails in seconds, not in the CI
 /// job's 75-minute wall-clock timeout — a prior run of this test hung
@@ -51,73 +44,32 @@ async fn with_timeout<F: Future>(secs: u64, what: &str, fut: F) -> F::Output {
         .unwrap_or_else(|_| panic!("timed out after {secs}s waiting for: {what}"))
 }
 
-const MIGRATION_FILES: &[&str] = &[
-    include_str!("../migrations/00000000000000_create_wiki/up.sql"),
-    include_str!("../migrations/20260506000000_add_lock_version_to_pages/up.sql"),
-    include_str!("../migrations/20260524000000_add_search_to_pages/up.sql"),
-    include_str!("../migrations/20260601000000_add_api_credentials/up.sql"),
-    include_str!("../migrations/20260721000000_add_collections/up.sql"),
-    // Framework migration (crates/autumn-web/repository_commit_hook_migrations): the
-    // durable queue `commit_hooks = true` (src/repositories.rs) stages
-    // `PageHooks`'s `after_*_commit` intents into. Normally applied
-    // automatically alongside `FRAMEWORK_MIGRATIONS` when an app boots via
-    // `.run()`; `TestApp::with_db` does not run it, so — same convention as
-    // `crates/autumn-web/tests/integration/sharding_commit_hooks.rs` — it is applied
-    // here by hand.
-    include_str!(
-        "../../../crates/autumn-web/repository_commit_hook_migrations/20260515000000_create_repository_commit_hook_queue/up.sql"
-    ),
-];
+/// The wiki's own migrations.
+const MIGRATIONS: EmbeddedMigrations = embed_migrations!();
 
-fn apply_migrations(conn: &mut PgConnection) {
-    for (index, sql) in MIGRATION_FILES.iter().enumerate() {
-        conn.batch_execute(sql)
-            .unwrap_or_else(|e| panic!("apply wiki migration #{index}: {e}"));
-    }
-}
+/// The durable queue that `commit_hooks = true` (src/repositories.rs) stages
+/// `PageHooks`'s `after_*_commit` intents into. An app that boots with
+/// `.run()` gets it automatically. `TestApp` does not run it.
+const COMMIT_HOOK_MIGRATIONS: EmbeddedMigrations =
+    embed_migrations!("../../crates/autumn-web/repository_commit_hook_migrations");
 
-/// Start a fresh Postgres container, migrate it, and boot the real `wiki`
-/// app (`wiki::all_routes()`) with `autumn-search` mounted
-/// (`wiki::search_plugin()`).
+/// Boot the real `wiki` app (`wiki::all_routes()`) with `autumn-search`
+/// mounted (`wiki::search_plugin()`) on a new migrated database.
 ///
-/// Returns the pool and the container alongside the client: the pool is
-/// needed to drive `drain_ready_repository_commit_hooks` directly (see
-/// `run_commit_hooks` below), and the container must outlive every request
-/// the test makes, or the database it holds disappears with it (same
-/// convention as `tests/collection_links_batch_profile.rs`).
-async fn boot() -> (
-    TestClient,
-    Pool<AsyncPgConnection>,
-    ContainerAsync<Postgres>,
-) {
-    // `Postgres::default()` is 11-alpine (testcontainers-modules' own
-    // default), which predates generated columns (Postgres 12+) — the
-    // `add_search_to_pages` migration's `GENERATED ALWAYS AS (...) STORED`
-    // fails on it. Pinned to 16-alpine for the same reason
-    // `tests/collection_links_batch_profile.rs`, which applies these same
-    // migration files, already does.
-    let container = Postgres::default()
-        .with_tag("16-alpine")
-        .start()
-        .await
-        .expect("failed to start postgres container");
-    let host = container.get_host().await.expect("host");
-    let port = container.get_host_port_ipv4(5432).await.expect("port");
-    let url = format!("postgres://postgres:postgres@{host}:{port}/postgres");
-
-    let mut conn = PgConnection::establish(&url).expect("sync db connection");
-    apply_migrations(&mut conn);
-
-    let config = AsyncDieselConnectionManager::<AsyncPgConnection>::new(&url);
-    let pool = Pool::builder(config).build().expect("pool");
+/// Returns the pool with the client: `run_commit_hooks` below drives
+/// `drain_ready_repository_commit_hooks` with it. The client keeps the
+/// database.
+async fn boot() -> (TestClient, Pool<AsyncPgConnection>) {
+    let db = TestDb::isolated(&[&MIGRATIONS, &COMMIT_HOOK_MIGRATIONS]).await;
+    let pool = db.pool();
 
     let client = TestApp::new()
         .routes(wiki::all_routes())
-        .with_db(pool.clone())
+        .with_isolated_db(db)
         .plugin(wiki::search_plugin())
         .build();
 
-    (client, pool, container)
+    (client, pool)
 }
 
 /// Search for "marmot" until the result page holds `expected` hits, and
@@ -167,7 +119,7 @@ async fn run_commit_hooks(pool: &Pool<AsyncPgConnection>) {
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "requires Docker (testcontainers)"]
 async fn creating_a_page_makes_it_searchable_through_the_plugin() {
-    let (client, pool, _container) = with_timeout(
+    let (client, pool) = with_timeout(
         60,
         "boot (container start + migrate + TestApp build)",
         boot(),

@@ -1557,7 +1557,8 @@ Current::set_actor(format!("user:{user_id}")); // ambient, task-local, request-s
 
 For jobs and the scheduler (no request scope), set a process-wide default with
 `Current::set_default_actor(...)`, or run a bounded scope via
-`autumn_web::current::with_actor(actor, async { ... })`. Unset → `actor` is
+`autumn_web::current::with_actor(actor, async { ... })`. `Current::actor()`
+returns an `Option<PrincipalId>` (next, ADR 0061). Unset → `actor` is
 recorded as `"system"` — the `_autumn_version_history.actor` column is `NOT NULL
 DEFAULT 'system'` and the generated code falls back to `VersionEntry::SYSTEM_ACTOR`
 (#1383). See `docs/guide/version-history.md`.
@@ -1919,8 +1920,10 @@ encryption (RFC 8291) are the framework's.
   several checked addresses, use `RequestBuilder::pin_to_addrs`. Do not loop
   over `pin_to`: a loop can send a `POST` body twice.
 - **`PushPrincipal` accepts both id shapes** — `i64` (as the notification feed
-  uses) and `&str`/`String` (as auth tokens carry) — so composing with #1148
-  needs no conversion.
+  uses) and `&str`/`String` (as auth tokens carry), plus `PrincipalId` and
+  `UserId` (next, ADR 0061) — so composing with #1148 needs no conversion. A
+  custom `PushSubscriptionStore` takes `&PushPrincipal` in `list_for` and
+  `remove` (next).
 - **Storage resolution** mirrors the feed's: `with_push_subscription_store(...)`
   → `DbPushSubscriptionStore` (the generated `push_subscriptions` table) →
   `MemoryPushSubscriptionStore`. `endpoint` is UNIQUE and the identity: a
@@ -2400,7 +2403,7 @@ for the common cases:
 | `autumn_web::ui::WIDGETS_CSS` / `WIDGETS_CSS_PATH` | One shipped stylesheet backing every `autumn-*` widget class — link `href=(WIDGETS_CSS_PATH)` instead of copying widget CSS into `input.css`. Accent now follows `var(--primary)` (violet), not the old hardcoded indigo (`docs/guide/widget-styling.md`) |
 | `theme_toggle(&ThemeToggleConfig::new(theme).csrf(token, "_csrf"))` + `ui::theme::{Theme, Density, router}` | Dark mode (0.10.0, #3396). Tokens are `light-dark()`: the OS selects the scheme, `data-theme="light\|dark"` overrides it, `data-density="compact\|comfortable\|spacious"` scales `--space-*`. `Theme` is an extractor for the `autumn.theme` cookie — render `html data-theme=[theme.data_theme()]` in the layout. `.merge(ui::theme::router())` mounts the no-JS `POST /_autumn/theme`; `autumn-widgets.js` applies it in place. Classes are `autumn-alert--<v>`, `autumn-badge--<v>`, `autumn-wizard-*` (no unprefixed `alert`/`badge`/`wizard-*`). Text on a `--primary`/`--danger` fill uses `--on-primary`/`--on-danger`, never white (`docs/guide/widget-styling.md`) |
 | `autumn_ui::{Document, fixture::{Catalogue, Fixture, Method, MockRequest}, tokens, theme}` | The design layer as its own crate (`crates/autumn-ui`, ADR 0054). It depends on `maud` only, so put an app's layouts and components in a sibling `<app>-ui` crate that depends on `autumn-ui`, not `autumn-web`: it rebuilds in seconds. Markup is a pure function of a view model: the handler loads, checks permissions and builds the model, then calls in. Name assets by served path and resolve them through `AssetUrls`. `Catalogue` lists `Fixture::page`/`Fixture::fragment` mocks (one per state: empty, redacted, read-only) and `Mock` routes (`{id}` segments, `req.param("q")`) that answer `hx-*` requests with no backend. `autumn_web::ui::{tokens, theme}` re-export it; `tokens::inspect::contrast` checks WCAG on a re-theme. `autumn_ui::concat_const!` joins `const` CSS at compile time |
-| `StoryGallery::builtin().catalogue(app_ui::catalogue())` | Show a UI crate's autumn-ui fixtures in `/_stories`: slug `ui-<id>`, fixture group and title, the shell's stylesheets linked on each gallery page, `/_stories/{slug}/page` renders the fixture in the catalogue's shell (a page fixture is only linked, not inlined). Mock routes are not mounted. Render UI crate markup in a handler with `autumn_web::assets::Fingerprinted` as the `AssetUrls` (content-hashed URLs). See `docs/guide/stories.md` |
+| `StoryGallery::builtin().catalogue(app_ui::catalogue())` | Show a UI crate's autumn-ui fixtures in `/_stories`: slug `ui-<id>`, fixture group and title, the shell's stylesheets linked on each gallery page, `/_stories/{slug}/page` renders the fixture in the catalogue's shell (a page fixture is only linked, not inlined). Mock routes are not mounted. Render UI crate markup in a handler with `autumn_web::assets::Fingerprinted` as the `AssetUrls` (the URLs `asset_url` gives: framework scripts and plugin bundles always content-hashed, app files only in release builds or with embedded assets). See `docs/guide/stories.md` |
 | `autumn_ui::widgets`, `autumn_ui::links` | Widgets as pure maud functions a UI crate can call with no autumn-web dependency: layout (`card`, `modal`, `drawer`, `tabs`, `button`, ...), feedback (`alert`, `toast`, `progress`, `meter`, `confirm_action`, `error_summary` over `(field, &[String])` pairs), `property_list`, `data_table` (+ `SortDir`), `badge`, `avatar`, `avatar_group`, `kbd`, and with `widgets-charts` `sparkline`/`bar_chart`/`line_chart`. navigation (`nav_bar`, `breadcrumb`, `theme_toggle`, `dropdown_menu`, ...), with `widgets-search` `active_search`/`autocomplete_input` (`autocomplete_input_with_values` takes submitted values), with `widgets-social` `reaction_controls`/`comment_thread`/`infinite_feed`, with `widgets-workflow` `transition_controls`/`bulk_actions_form`. `autumn_ui::links` has `link_to`, `button_to` and `method_input`; a method is `impl AsRef<str>` (a string or `http::Method`). `autumn_ui::csrf` has `CsrfToken`/`CsrfFormField` (extractors with the `axum` feature). autumn-web re-exports them at `autumn_web::widgets`, `autumn_web::links` and `autumn_web::security` (`SortDir` also at `autumn_web::pagination`; there `error_summary` and `autocomplete_input_for` take a `&Changeset`). `CommentView::from_thread` and `CommentThread::from_spec` are methods of the prelude traits `CommentViewFromThread`/`CommentThreadFromSpec` (ADR 0054 amendments 5 to 8) |
 | `autumn_ui::widgets_css` | The widget CSS: `WIDGETS_CSS` (tokens + core + enabled families), `WIDGETS_COMPONENT_CSS`, `WIDGETS_CSS_PATH`. autumn-web re-exports them as `autumn_web::ui::*`; its `widgets-*` features turn on autumn-ui's features of the same name. Edit widget rules in `crates/autumn-ui/src/widgets.css` and `widgets/<family>.css` |
 | `autumn_ui::preview::Preview` (feature `preview`), `autumn_ui::scripts` | Preview a UI crate's `Catalogue` with no database or app build: `Preview::new(catalogue).static_dir("../static").plugin_assets("motion", dir).csp(policy).bind("127.0.0.1:7878")?.run()`. It serves `/` (fixture index), `/_autumn/ui/fixtures/{id}`, real htmx and the CSRF helper at their `/static/js/` paths, the tokens and every widget family's CSS (`autumn_ui::widgets_css::WIDGETS_CSS_ALL`) at `/static/css/autumn-widgets.css`, the app's `static/` tree (custom JS wins over a framework file), plugin assets at `/static/_plugins/{ns}/`, mock routes for every other request, the app's CSP on every response, and live reload. `scripts` holds the htmx, SSE, idiomorph, CSRF and live-reload JS autumn-web serves, and `DEFAULT_CSP`. A UI crate's binary calls `autumn_ui::preview::run(catalogue())`, which reads the `AUTUMN_UI_*` settings `autumn dev --ui` sets. See `docs/guide/ui-preview.md` |
@@ -3771,7 +3774,9 @@ AUTUMN_DEPLOY_VERSION=canary   # explicit label (any string)
 AUTUMN_CANARY=true             # resolves to version="canary"
 ```
 
-Stable replicas leave both unset → `version="stable"`.
+Stable replicas leave both unset → `version="stable"`. Only a replica whose
+label is `canary`, or with `AUTUMN_CANARY=true`, obeys the rollback flag. With
+a custom label on a canary, set both.
 
 **Prometheus metrics** are tagged with the `version` label so a controller can
 compare cohorts:
@@ -5075,9 +5080,10 @@ touches a database — it only reverses generated files/migrations.
 production defaults, missing primaries, stale replica migrations, missing
 signing secrets, and other config problems without printing credentials. Its
 `config_values` check loads the config as boot does: it fails on a value boot
-refuses (a wrong type counts in every declared profile) and warns on an
-`AUTUMN_*` value boot drops, such as
-`AUTUMN_SERVER__TLS__KEY_EXCHANGE=post-quantum-only`.
+refuses (a wrong type counts in every declared profile), and that includes an
+unreadable `AUTUMN_*` security value such as
+`AUTUMN_SERVER__TLS__KEY_EXCHANGE=post-quantum-only`. It warns on any other
+`AUTUMN_*` value boot drops, such as `AUTUMN_SERVER__PORT=80a`.
 
 ## System tests (browser, feature `system-tests`)
 

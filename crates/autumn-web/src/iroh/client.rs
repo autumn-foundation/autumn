@@ -3,17 +3,21 @@
 //! [`crate::http_client::Client`] uses this for `iroh://` URLs. One h3
 //! connection per peer is kept open and shared by all requests to it. A
 //! connection that fails or closes leaves the pool, and the next request
-//! dials again.
+//! dials again. A connection on which the peer acknowledges nothing for
+//! [`SILENCE_LIMIT`] after a request is closed: the peer is gone.
 
 use std::collections::HashMap;
 use std::net::{IpAddr, SocketAddr};
 use std::str::FromStr as _;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
 
 use axum::http::{Request, Response};
 use bytes::{Buf as _, Bytes};
 use h3::error::{Code, StreamError};
+use tokio::sync::watch;
+use tokio::time::Instant;
 
 use super::{APP_ALPN, EndpointId, IrohNode};
 
@@ -26,6 +30,12 @@ type Stream =
 /// The most connections a node keeps open to the peers it calls. A call to
 /// another peer still works: its connection closes after the call.
 const MAX_POOLED: usize = 256;
+
+/// How long a peer may acknowledge nothing after a request is sent to it. A
+/// live peer acknowledges within a round trip, also when its answer is slow.
+/// A peer that stops without a QUIC close never does, and the QUIC idle
+/// timeout would keep its connection for 30 s.
+const SILENCE_LIMIT: Duration = Duration::from_secs(5);
 
 /// The peer an `iroh://` URL names.
 ///
@@ -88,26 +98,88 @@ pub enum SendError {
     WrongPeer(String),
 }
 
+/// A request that waits for the peer's first acknowledgement.
+#[derive(Clone, Copy)]
+struct Unproved {
+    /// The acknowledgements received before the request was sent.
+    acks: u64,
+    sent_at: Instant,
+}
+
+/// The acknowledgements received on `conn`. Only authenticated packets
+/// count: a restarted peer on the same port answers with packets that do not
+/// belong to this connection.
+fn acks(conn: &::iroh::endpoint::Connection) -> u64 {
+    let received = conn.stats().frame_rx;
+    received.acks.saturating_add(received.path_acks)
+}
+
+/// Sends requests on one connection, and tells the connection's task about
+/// each one.
+#[derive(Clone)]
+struct PeerSender {
+    h3: Sender,
+    conn: ::iroh::endpoint::Connection,
+    unproved: Arc<watch::Sender<Option<Unproved>>>,
+}
+
+impl PeerSender {
+    async fn send_request(&mut self, head: Request<()>) -> Result<Stream, StreamError> {
+        let acks = acks(&self.conn);
+        let stream = self.h3.send_request(head).await?;
+        let sent_at = Instant::now();
+        // Keep the oldest request that the same acknowledgement would prove,
+        // so a steady flow of requests does not postpone the limit.
+        self.unproved.send_if_modified(|unproved| {
+            let newer = unproved.is_none_or(|kept| acks > kept.acks);
+            if newer {
+                *unproved = Some(Unproved { acks, sent_at });
+            }
+            newer
+        });
+        Ok(stream)
+    }
+}
+
+/// Completes when the peer acknowledged nothing for [`SILENCE_LIMIT`] after
+/// a request.
+async fn silent(
+    conn: &::iroh::endpoint::Connection,
+    mut unproved: watch::Receiver<Option<Unproved>>,
+) {
+    while unproved.changed().await.is_ok() {
+        let Some(request) = *unproved.borrow_and_update() else {
+            continue;
+        };
+        tokio::time::sleep(SILENCE_LIMIT.saturating_sub(request.sent_at.elapsed())).await;
+        if acks(conn) == request.acks {
+            return;
+        }
+    }
+    // The last sender is gone: h3 closes the connection.
+    std::future::pending::<()>().await;
+}
+
 /// The open h3 connections of a node, one per peer.
 #[derive(Default)]
 pub(super) struct Pool {
-    senders: Mutex<HashMap<EndpointId, (u64, Sender)>>,
+    senders: Mutex<HashMap<EndpointId, (u64, PeerSender)>>,
     next: AtomicU64,
 }
 
 impl Pool {
-    fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<EndpointId, (u64, Sender)>> {
+    fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<EndpointId, (u64, PeerSender)>> {
         self.senders.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn get(&self, id: &EndpointId) -> Option<(u64, Sender)> {
+    fn get(&self, id: &EndpointId) -> Option<(u64, PeerSender)> {
         self.lock().get(id).cloned()
     }
 
     /// Keep `sender` for `id`, unless a connection to `id` is already kept
     /// or the pool is full. Returns the generation and the sender to use,
     /// and whether `sender` was kept.
-    fn insert(&self, id: EndpointId, sender: Sender) -> (u64, Sender, bool) {
+    fn insert(&self, id: EndpointId, sender: PeerSender) -> (u64, PeerSender, bool) {
         let mut senders = self.lock();
         if let Some((generation, kept)) = senders.get(&id) {
             return (*generation, kept.clone(), false);
@@ -156,8 +228,8 @@ pub async fn send(
 ) -> Result<Response<Bytes>, SendError> {
     let (head, body) = request.into_parts();
     let stream = open_stream(node, target, &head).await?;
-    // The connection stays in the pool: a stream error leaves it usable,
-    // and a closed one leaves when its driver stops, or at its next request.
+    // The connection stays in the pool: a stream error leaves it usable. A
+    // closed or silent one leaves through the task that drives it.
     let failed = |step: &str, err: &StreamError| SendError::Sent(format!("{step} failed: {err}"));
     // Upload the body while the response comes in. A server can answer
     // before it reads the body (401, 413) and stop the upload: its answer is
@@ -314,7 +386,7 @@ async fn open_stream(
 }
 
 /// Open a connection to `target` and keep it, if the pool has room.
-async fn dial(node: &IrohNode, target: &IrohTarget) -> Result<(u64, Sender), SendError> {
+async fn dial(node: &IrohNode, target: &IrohTarget) -> Result<(u64, PeerSender), SendError> {
     let id = target.id.to_string();
     let conn = node
         .connect_direct(&id, target.direct, APP_ALPN)
@@ -330,22 +402,39 @@ async fn dial(node: &IrohNode, target: &IrohTarget) -> Result<(u64, Sender), Sen
     // The server's limits, the other way round: the peer cannot make this
     // node buffer a frame larger than a request head.
     let limit = crate::h3_server::DEFAULT_MAX_HEAD_BYTES;
-    let quic = crate::h3_server::LimitedConnection::new(super::quic::Connection::new(conn), limit);
-    let (mut driver, sender) = h3::client::builder()
+    let quic =
+        crate::h3_server::LimitedConnection::new(super::quic::Connection::new(conn.clone()), limit);
+    let (mut driver, h3) = h3::client::builder()
         .max_field_section_size(limit)
         .build(quic)
         .await
         .map_err(|err| SendError::NotSent(format!("HTTP/3 with {id} failed: {err}")))?;
+    let (unproved, requests) = watch::channel(None);
+    let sender = PeerSender {
+        h3,
+        conn: conn.clone(),
+        unproved: Arc::new(unproved),
+    };
     let (generation, sender, kept) = node.inner.clients.insert(target.id, sender);
-    // Drive the connection until it closes, then take it out of the pool.
+    // Drive the connection until it closes or the peer is silent, then take
+    // it out of the pool. A silent connection is closed too: iroh sends a new
+    // dial only to the address of an open connection, and the peer can be
+    // back at another one. Its requests fail as sent.
     // A connection that was not kept closes when its last request ends.
     // The task does not keep the node alive.
     let node = Arc::downgrade(&node.inner);
     let peer = target.id;
     tokio::spawn(async move {
-        let _ = std::future::poll_fn(|cx| driver.poll_close(cx)).await;
+        let gone = tokio::select! {
+            _ = std::future::poll_fn(|cx| driver.poll_close(cx)) => false,
+            () = silent(&conn, requests) => true,
+        };
         if kept && let Some(inner) = node.upgrade() {
             inner.clients.evict(&peer, generation);
+        }
+        if gone {
+            tracing::debug!(peer = %peer, "iroh: the peer acknowledges nothing; closing");
+            conn.close(0u32.into(), b"the peer is silent");
         }
     });
     Ok((generation, sender))
@@ -354,8 +443,6 @@ async fn dial(node: &IrohNode, target: &IrohTarget) -> Result<(u64, Sender), Sen
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    use std::time::Duration;
 
     use tokio_util::sync::CancellationToken;
 
@@ -732,6 +819,164 @@ mod tests {
         shutdown.cancel();
         server.close().await;
         peers.client.close().await;
+    }
+
+    /// A served app on a runtime of its own. Dropping the runtime stops the
+    /// node as a killed process does: no peer gets a QUIC close.
+    fn serve_on_own_runtime(config: IrohConfig) -> (tokio::runtime::Runtime, IrohNode) {
+        std::thread::spawn(move || {
+            let runtime = tokio::runtime::Builder::new_multi_thread()
+                .worker_threads(1)
+                .enable_all()
+                .build()
+                .unwrap();
+            let node = runtime.block_on(async {
+                let node = IrohNode::bind(&config).await.unwrap();
+                let shutdown = CancellationToken::new();
+                tokio::spawn(node.clone().run(shutdown.clone()));
+                let app = axum::Router::new()
+                    .route("/echo", axum::routing::any(echo))
+                    .route(
+                        "/slow",
+                        axum::routing::get(|| async {
+                            tokio::time::sleep(SILENCE_LIMIT + Duration::from_secs(2)).await;
+                            "slow"
+                        }),
+                    );
+                super::super::spawn_app(
+                    Some(&node),
+                    &config,
+                    app.into_service(),
+                    &crate::http_server::HttpLimits::default(),
+                    Duration::from_secs(2),
+                    shutdown,
+                )
+                .expect("serve_app is on");
+                node
+            });
+            (runtime, node)
+        })
+        .join()
+        .unwrap()
+    }
+
+    fn base_of(node: &IrohNode) -> String {
+        format!("iroh://{}@{}", node.id(), node.direct_addr().unwrap())
+    }
+
+    /// Kill a peer, start it again with the same key, and call it.
+    async fn call_a_killed_and_restarted_peer(same_port: bool) {
+        let dir = tempfile::tempdir().unwrap();
+        let client_node = IrohNode::bind(&config(dir.path(), "client.key"))
+            .await
+            .unwrap();
+        let mut server_config = IrohConfig {
+            serve_app: true,
+            allowed_peers: vec![client_node.id().to_string()],
+            ..config(dir.path(), "server.key")
+        };
+        let (runtime, server) = serve_on_own_runtime(server_config.clone());
+        let client = Client::new()
+            .with_iroh(client_node.clone())
+            .allow_any_iroh_peer();
+        let first = client
+            .get(format!("{}/echo", base_of(&server)))
+            .send()
+            .await
+            .expect("sent");
+        assert_eq!(first.status(), 200);
+
+        if same_port {
+            server_config.bind_addr = server.direct_addr().unwrap().to_string();
+        }
+        let id = server.id();
+        drop(server);
+        runtime.shutdown_background();
+        // The old runtime frees the port when its tasks are gone.
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        assert_eq!(client_node.inner.clients.len(), 1, "no close arrived");
+
+        let (runtime, server) = serve_on_own_runtime(server_config);
+        assert_eq!(server.id(), id);
+        let start = std::time::Instant::now();
+        let again = client
+            .get(format!("{}/echo", base_of(&server)))
+            .send()
+            .await
+            .expect("dialed again");
+        assert_eq!(again.status(), 200);
+        let took = start.elapsed();
+        assert!(took < SILENCE_LIMIT * 2, "the call took {took:?}");
+        drop(server);
+        runtime.shutdown_background();
+        client_node.close().await;
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_peer_killed_and_restarted_on_its_port_is_dialed_again() {
+        call_a_killed_and_restarted_peer(true).await;
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_peer_killed_and_restarted_on_a_new_port_is_dialed_again() {
+        call_a_killed_and_restarted_peer(false).await;
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_post_to_a_killed_peer_fails_and_leaves_the_pool() {
+        let dir = tempfile::tempdir().unwrap();
+        let client_node = IrohNode::bind(&config(dir.path(), "client.key"))
+            .await
+            .unwrap();
+        let (runtime, server) = serve_on_own_runtime(IrohConfig {
+            serve_app: true,
+            allowed_peers: vec![client_node.id().to_string()],
+            ..config(dir.path(), "server.key")
+        });
+        let client = Client::new()
+            .with_iroh(client_node.clone())
+            .with_base_url(base_of(&server));
+        client.get("/echo").send().await.expect("sent");
+        drop(server);
+        runtime.shutdown_background();
+        tokio::time::sleep(Duration::from_millis(500)).await;
+
+        // The peer may have run the POST, so it is not sent again.
+        let error = tokio::time::timeout(
+            SILENCE_LIMIT * 2,
+            client.post("/echo").text_body("once").send(),
+        )
+        .await
+        .expect("in time")
+        .expect_err("the peer is gone");
+        assert!(matches!(error, ClientError::Iroh(_)), "{error}");
+        assert_eq!(client_node.inner.clients.len(), 0, "the next call dials");
+        client_node.close().await;
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_slow_answer_does_not_close_the_connection() {
+        let dir = tempfile::tempdir().unwrap();
+        let client_node = IrohNode::bind(&config(dir.path(), "client.key"))
+            .await
+            .unwrap();
+        let (runtime, server) = serve_on_own_runtime(IrohConfig {
+            serve_app: true,
+            allowed_peers: vec![client_node.id().to_string()],
+            ..config(dir.path(), "server.key")
+        });
+        let client = Client::new()
+            .with_iroh(client_node.clone())
+            .with_base_url(base_of(&server));
+        client.get("/echo").send().await.expect("sent");
+        let generation = client_node.inner.clients.get(&server.id()).unwrap().0;
+        let slow = client.get("/slow").no_retry().send().await.expect("sent");
+        assert_eq!(slow.text(), "slow");
+        let after = client_node.inner.clients.get(&server.id()).unwrap().0;
+        assert_eq!(after, generation, "the same connection");
+        drop(server);
+        runtime.shutdown_background();
+        client_node.close().await;
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

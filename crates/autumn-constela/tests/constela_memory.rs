@@ -28,6 +28,9 @@ use serde_json::{Map, Value, json};
 /// `tree_mix` below, is about 22 MB, and its render peaks at about 25 MiB
 /// with 4 MiB of markup; with a long title in the allocation budget as well
 /// the peak is about 25.3 MiB.
+///
+/// A `markdown` node also holds the parser's tree or the sanitizer's tree
+/// while it renders. Its node limit keeps each near 10 MiB.
 const FIXED: u64 = 40 * 1024 * 1024;
 
 /// Bytes the pipeline may use for each byte of input. Parse keeps a JSON tree
@@ -246,6 +249,259 @@ fn tree_mix() -> Case {
         source,
         state,
         state_bytes: 759 * 8,
+    }
+}
+
+/// One `markdown` node that reads `text` from state.
+#[cfg(feature = "markdown")]
+fn markdown_state(text: String) -> Case {
+    let source = r#"{"version":"1.0",
+        "state":{"text":{"type":"string","initial":""}},
+        "view":{"kind":"markdown","content":{"expr":"state","name":"text"}}}"#;
+    let state_bytes = text.len();
+    let mut state = Map::new();
+    state.insert("text".into(), Value::String(text));
+    Case {
+        source: source.to_string(),
+        state,
+        state_bytes,
+    }
+}
+
+/// One `markdown` node that holds `text` in the document.
+#[cfg(feature = "markdown")]
+fn markdown_literal(text: &str) -> Case {
+    let content = Value::String(text.to_string());
+    Case {
+        source: format!(
+            r#"{{"version":"1.0","view":{{"kind":"markdown","content":{{"expr":"lit","value":{content}}}}}}}"#
+        ),
+        state: Map::new(),
+        state_bytes: 0,
+    }
+}
+
+/// 200 × `codes` empty code nodes, then a `markdown` node whose source is
+/// `unit` joined to itself up to 2^`doublings` times. The tree is alive while
+/// the Markdown renders, and the input stays small.
+#[cfg(feature = "markdown")]
+fn markdown_after_a_tree(unit: &str, doublings: usize, codes: usize) -> Case {
+    let mut components = Vec::new();
+    for level in 0..doublings {
+        let inner = if level + 1 == doublings {
+            r#"{"kind":"markdown","content":{"expr":"param","name":"p"}}"#.to_string()
+        } else {
+            let p = r#"{"expr":"param","name":"p"}"#;
+            format!(
+                r#"{{"kind":"component","name":"C{}","props":{{"p":{{"expr":"concat","items":[{p},{p}]}}}}}}"#,
+                level + 1
+            )
+        };
+        components.push(format!(
+            r#""C{level}":{{"params":{{"p":{{"type":"string"}}}},"view":{inner}}}"#
+        ));
+    }
+    let unit = Value::String(unit.to_string());
+    let source = format!(
+        r#"{{"version":"1.0",
+            "state":{{"rows":{{"type":"list","initial":[]}},"cols":{{"type":"list","initial":[]}}}},
+            "components":{{{}}},
+            "view":{{"kind":"element","tag":"div","children":[
+              {{"kind":"each","items":{{"expr":"state","name":"rows"}},"as":"r",
+                "body":{{"kind":"each","items":{{"expr":"state","name":"cols"}},"as":"c",
+                  "body":{{"kind":"code","language":{{"expr":"lit","value":""}},"content":{{"expr":"lit","value":""}}}}}}}},
+              {{"kind":"component","name":"C0","props":{{"p":{{"expr":"lit","value":{unit}}}}}}}]}}}}"#,
+        components.join(",")
+    );
+    let mut state = Map::new();
+    state.insert("rows".into(), Value::Array(vec![json!(1); 200]));
+    state.insert("cols".into(), Value::Array(vec![json!(1); codes]));
+    Case {
+        source,
+        state,
+        state_bytes: (200 + codes) * 8,
+    }
+}
+
+/// Markdown that makes many parser nodes or many sanitizer nodes for each
+/// byte.
+#[cfg(feature = "markdown")]
+const DENSE_MARKDOWN: &[&str] = &[
+    "*a* ",
+    "*a",
+    "**a**",
+    "`a` ",
+    "- a\n",
+    "- - ",
+    "1. ",
+    "a\n\n",
+    "a\n",
+    "a  \n",
+    "#\n",
+    "***\n",
+    "> ",
+    "<b>a</b>",
+    "<http:a>",
+    "[a](b)",
+    "[a][a]",
+    "[",
+    "]",
+    "\\*",
+    "&",
+    "&amp;",
+    "a\0",
+    "|a|b|\n|-|-|\n|a|b|\n\n",
+];
+
+/// A table with `cols` columns and `rows` one-cell rows. The parser fills in
+/// the cells that each row leaves out.
+#[cfg(feature = "markdown")]
+fn short_rows(cols: usize, rows: usize) -> String {
+    format!(
+        "{}\n{}\n{}",
+        "|a".repeat(cols),
+        "|-".repeat(cols),
+        "a\n".repeat(rows)
+    )
+}
+
+/// Each dense Markdown shape from state, from the document, and built by
+/// `concat` with a large tree alive.
+#[cfg(feature = "markdown")]
+#[test]
+fn dense_markdown_is_bounded() {
+    let mut cases = vec![
+        (
+            "two-column table".to_string(),
+            markdown_state(format!("|a|b|\n|-|-|\n{}", "|a|b|\n".repeat(150_000))),
+        ),
+        (
+            "one-column table".to_string(),
+            markdown_state(format!("|a|\n|-|\n{}", "a\n".repeat(500_000))),
+        ),
+        (
+            "short table rows".to_string(),
+            markdown_state(short_rows(512, 512)),
+        ),
+        (
+            "short table rows, few columns".to_string(),
+            markdown_state(short_rows(20, 12_000)),
+        ),
+    ];
+    for unit in DENSE_MARKDOWN {
+        // Near the node limit, and far over it.
+        for bytes in [48_000, 1_500_000] {
+            let text = unit.repeat(bytes / unit.len());
+            cases.push((
+                format!("state {unit:?} × {bytes}"),
+                markdown_state(text.clone()),
+            ));
+            if bytes < 512 * 1024 {
+                cases.push((format!("literal {unit:?}"), markdown_literal(&text)));
+            }
+        }
+        let unit_1k = unit.repeat(1024 / unit.len());
+        for doublings in [5, 7, 11] {
+            cases.push((
+                format!("concat {unit:?}, {doublings} doublings"),
+                markdown_after_a_tree(&unit_1k, doublings, 200),
+            ));
+        }
+    }
+    let failures: Vec<String> = cases
+        .iter()
+        .filter_map(|(name, case)| check(case).err().map(|err| format!("{name}: {err}")))
+        .collect();
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// Random Markdown: a start, with a wide table header in some cases, and a
+/// short unit repeated to 48 000 bytes.
+#[cfg(feature = "markdown")]
+fn random_markdown() -> impl Strategy<Value = Case> {
+    let token = || {
+        proptest::sample::select(vec![
+            "*",
+            "_",
+            "a",
+            " ",
+            "\n",
+            "\n\n",
+            "\r\n",
+            "\r",
+            "[",
+            "]",
+            "(b)",
+            "<",
+            ">",
+            "!",
+            "`",
+            "|",
+            "~",
+            "#",
+            "\t",
+            "- ",
+            "1. ",
+            "&amp;",
+            "\\",
+            "\0",
+            "\x0c",
+            "    ",
+            "|-|-|",
+            "<http:a>",
+            "[a](b \"t\")",
+            "```\n",
+        ])
+    };
+    let text = move |max| proptest::collection::vec(token(), 1..max).prop_map(|t| t.concat());
+    (
+        text(5),
+        proptest::sample::select(vec![0usize, 2, 20, 500]),
+        text(7),
+    )
+        .prop_map(|(start, cols, unit)| {
+            let header = format!("\n\n{}\n{}\n", "|a".repeat(cols), "|-".repeat(cols));
+            markdown_state(format!(
+                "{start}{header}{}",
+                unit.repeat(48_000 / unit.len())
+            ))
+        })
+}
+
+#[cfg(feature = "markdown")]
+proptest! {
+    #![proptest_config(ProptestConfig { cases: 48, ..ProptestConfig::default() })]
+
+    #[test]
+    fn random_markdown_uses_bounded_memory(case in random_markdown()) {
+        check(&case)?;
+    }
+}
+
+/// Text of an ordinary shape and a large size still renders: 512 KiB of prose,
+/// and a 2 000-row table.
+#[cfg(feature = "markdown")]
+#[test]
+fn large_ordinary_markdown_renders() {
+    let prose =
+        "Autumn renders this *line* of ordinary text, which has about ninety bytes in all, OK.\n";
+    let texts = [
+        format!("{}\n", prose.repeat(4)).repeat(512 * 1024 / (4 * prose.len())),
+        format!(
+            "| name | size | note |\n| --- | --- | --- |\n{}",
+            "| a name | 12 | `code` |\n".repeat(2_000)
+        ),
+    ];
+    for text in texts {
+        let case = markdown_state(text);
+        let document = Document::parse(&case.source, &Limits::default()).expect("valid");
+        let mut ctx = RenderContext {
+            state: document.initial_state(),
+            ..RenderContext::default()
+        };
+        ctx.state.extend(case.state);
+        let ui = document.render(&ctx).expect("inside every default limit");
+        assert!(ui.body.0.len() > case.state_bytes);
     }
 }
 

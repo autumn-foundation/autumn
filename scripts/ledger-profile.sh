@@ -36,14 +36,14 @@ capture="${LEDGER_CAPTURE_DIR:-$(mktemp -d -t ledger-capture.XXXXXX)}"
 # mirror. Start one unless AUTUMN_LEDGER_PLAN_URL names a server already.
 if [ -z "${AUTUMN_LEDGER_PLAN_URL:-}" ]; then
   docker rm -f autumn-ledger-plan >/dev/null 2>&1 || true
-  docker run -d --name autumn-ledger-plan -p 55432:5432 \
+  docker run -d --name autumn-ledger-plan -p 15432:5432 \
     -e POSTGRES_HOST_AUTH_METHOD=trust postgres:16-alpine >/dev/null
   trap 'docker rm -f autumn-ledger-plan >/dev/null 2>&1 || true' EXIT
   for _ in $(seq 1 60); do
     docker exec autumn-ledger-plan pg_isready -U postgres -q && break
     sleep 1
   done
-  export AUTUMN_LEDGER_PLAN_URL=postgres://postgres@127.0.0.1:55432/postgres
+  export AUTUMN_LEDGER_PLAN_URL=postgres://postgres@127.0.0.1:15432/postgres
 fi
 command -v pg_dump >/dev/null || echo "warning: no pg_dump on PATH; statements on pre-16 test databases get no plan" >&2
 mkdir -p "$capture"

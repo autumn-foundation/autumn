@@ -158,11 +158,12 @@ allowed_peers = ["af06a3e3291714e4f356c19c9b15cd1951ec6e6662aa77be07547f28938334
   `shutdown_timeout_secs` to finish, as on TCP.
 - **0-RTT.** The endpoint keeps no TLS session tickets, so Autumn's own
   clients (`http::Client`, the gateway, the cluster, the CLI) never send
-  early data. You cannot stop the server from accepting early data: iroh 1.5
-  has no switch for it. So another iroh client can send early data. rustls makes each session ticket single-use, so a captured
-  early request can run at most once more, in a race. A route that changes
-  state and must not run twice uses an idempotency key (the `idempotency`
-  feature).
+  early data. Another iroh client can, and the server accepts it: iroh has no
+  switch to refuse it. A request runs only after the handshake ends. A replay
+  of captured packets cannot end the handshake, so a replayed early request
+  never runs. If you accept connections yourself through
+  `IrohNode::endpoint()`, do not call `into_0rtt` on them: it gives out early
+  data before the handshake ends.
 - **Rate limits.** `[security.rate_limit]` keys on the peer's `fd00::/8`
   address, so each endpoint id has its own bucket. A forwarded header cannot
   move a request to another bucket. A new endpoint id costs nothing, so set
@@ -215,6 +216,10 @@ async fn order_count(state: &AppState) -> Result<String, autumn_web::http::Clien
   breaker apply as on HTTPS. Retry budgets and the breaker are keyed on the
   endpoint id. A request that failed after it was sent is retried only when
   its method is idempotent.
+- A peer that stops without a close (a crash, a lost host) acknowledges
+  nothing. After 5 seconds without an acknowledgement, the client closes the
+  connection and the requests on it fail. The next attempt dials the peer
+  again. A slow answer does not count: the peer still acknowledges.
 - The client sends the endpoint id as the authority, so a `Host` header is
   dropped. A `3xx` comes back as it is: the client does not follow
   redirects on iroh. `pin_to`, `get_ssrf_safe` and `follow_redirects` fail

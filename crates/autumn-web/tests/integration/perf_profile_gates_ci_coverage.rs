@@ -68,10 +68,10 @@ fn docker_sweep_builds_with_ledger_capture_and_gates_it() {
     let host = std::fs::read_to_string(workspace_root().join("xtask/src/host.rs"))
         .expect("read xtask/src/host.rs");
     assert!(
-        ci.contains("AUTUMN_LEDGER_PLAN_URL: postgres://postgres@127.0.0.1:55432/postgres")
+        ci.contains("AUTUMN_LEDGER_PLAN_URL: postgres://postgres@127.0.0.1:15432/postgres")
             && ci.contains("run: cargo xtask runner ledger-plan-server")
             && host.contains(r#"pub const LEDGER_PLAN: &str = "ledger-plan";"#)
-            && host.contains(r#""-p", "55432:5432""#),
+            && host.contains(r#""-p", "15432:5432""#),
         "the Docker job must start the Ledger plan server and point the capture at it"
     );
     assert!(

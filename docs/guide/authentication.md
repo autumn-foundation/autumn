@@ -88,6 +88,7 @@ Optional factors compose on top, each off by default:
 | `--totp` | Two-factor authentication (2FA) with a TOTP authenticator app: enrollment + login-verify, encrypted-at-rest secrets, single-use recovery codes |
 | `--passkeys` | WebAuthn ceremony handlers, `webauthn_credentials` table, a passkey list/revoke surface |
 | `--magic-link` | `/login/magic` request → email → verify, single-use digest tokens, per-email cooldown |
+| `--roles` | A nullable `role` column that each sign-in copies to `session["role"]`, the key that `#[secured("admin")]` and the [admin panel](./admin.md) read |
 
 The generator also writes `docs/guide/authentication.md`,
 `docs/guide/session-management.md`, and `docs/guide/gdpr-compliance.md` **into
@@ -1069,7 +1070,9 @@ app.on_session_rotation(|rotation| async move {
 
 The hook runs after the new session is stored. It sees one event per request,
 from the first old id to the last new id. `earlier_ids` lists every id in
-between. It does not run for a destroyed
+between. Each id is a `SessionId`: read its text with `as_str()`. Its
+`Debug` prints `SessionId(<redacted>)`, so a logged event never shows a
+live id. It does not run for a destroyed
 session. A hook error is logged and does not change the response.
 
 `autumn generate auth` registers a hook that re-points the tracked-session row.
