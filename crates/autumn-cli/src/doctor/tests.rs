@@ -2017,11 +2017,14 @@ fn iroh_data_reads_toml_env_and_the_key_file() {
         .with("AUTUMN_IROH__RELAY", "bogus")
         .with("AUTUMN_CLUSTER__TRANSPORT", "Iroh");
     let data = iroh_doctor_data_from(&table, &bogus, dir.path());
-    assert_eq!(
-        data.relay, "n0",
-        "an invalid env value keeps the TOML value"
-    );
+    assert_eq!(data.relay, "invalid", "boot refuses the env value");
     assert!(data.cluster.uses_iroh);
+
+    for (relay, expected) in [("n0,https://x.example", "invalid"), (" ", "n0")] {
+        let env = autumn_web::config::MockEnv::new().with("AUTUMN_IROH__RELAY", relay);
+        let data = iroh_doctor_data_from(&table, &env, dir.path());
+        assert_eq!(data.relay, expected, "{relay:?}");
+    }
 
     let env = autumn_web::config::MockEnv::new()
         .with("AUTUMN_IROH__ENABLED", "false")

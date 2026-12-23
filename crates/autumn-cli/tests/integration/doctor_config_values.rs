@@ -125,18 +125,31 @@ fn a_semantic_error_counts_for_the_active_profile_only() {
 #[test]
 fn an_environment_value_boot_ignores_warns() {
     let dir = project(&[("autumn.toml", "")]);
-    // One key per way the loader reports a dropped value: the shared parser,
-    // a hand-written match, and `tracing` alone.
+    // One key per way the loader reads a value: the shared parser and a
+    // hand-written match.
+    for (key, value) in [
+        ("AUTUMN_SERVER__PORT", "80a"),
+        ("AUTUMN_CACHE__BACKEND", "memcached"),
+    ] {
+        let (status, detail, _) = config_values(dir.path(), &[(key, value)]);
+        assert_eq!(status, "warn", "{key}: {detail}");
+        assert!(detail.contains(key) && detail.contains(value), "{detail}");
+    }
+}
+
+/// Boot refuses a security value it cannot read (#4065).
+#[test]
+fn an_unreadable_environment_security_value_fails() {
+    let dir = project(&[("autumn.toml", "")]);
     for (key, value) in [
         ("AUTUMN_SERVER__TLS__KEY_EXCHANGE", "post-quantum-only"),
-        ("AUTUMN_SERVER__PORT", "80a"),
         ("AUTUMN_SESSION__BACKEND", "memcached"),
         ("AUTUMN_SECURITY__TRUSTED_PROXIES__TRUSTED_HOPS", "one"),
         ("AUTUMN_SECURITY__FORBIDDEN_RESPONSE", "418"),
         ("AUTUMN_BOT_PROTECTION__PROVIDER", "recaptcha"),
     ] {
         let (status, detail, _) = config_values(dir.path(), &[(key, value)]);
-        assert_eq!(status, "warn", "{key}: {detail}");
+        assert_eq!(status, "fail", "{key}: {detail}");
         assert!(detail.contains(key) && detail.contains(value), "{detail}");
     }
 }

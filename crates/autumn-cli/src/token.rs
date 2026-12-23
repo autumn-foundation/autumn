@@ -196,7 +196,7 @@ fn os_random_bytes() -> [u8; 32] {
 }
 
 fn resolve_database_url() -> String {
-    crate::config::resolve_database_url()
+    crate::config::resolve_database_url().unwrap_or_else(|exit| exit.terminate())
 }
 
 fn check_psql() {

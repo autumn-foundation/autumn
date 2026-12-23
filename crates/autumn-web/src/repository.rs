@@ -398,6 +398,29 @@ macro_rules! maybe_for_update {
     };
 }
 
+/// [`maybe_for_update!`] with `SKIP LOCKED`: the read leaves out the rows that
+/// another transaction has locked.
+#[doc(hidden)]
+#[cfg(all(feature = "db", not(feature = "sqlite")))]
+#[macro_export]
+macro_rules! __maybe_for_update_skip_locked {
+    ($query:expr $(,)?) => {
+        $crate::reexports::diesel::query_dsl::QueryDsl::skip_locked(
+            $crate::reexports::diesel::query_dsl::QueryDsl::for_update($query),
+        )
+    };
+}
+
+/// `SQLite` arm of [`__maybe_for_update_skip_locked!`]: the identity.
+#[doc(hidden)]
+#[cfg(all(feature = "db", feature = "sqlite"))]
+#[macro_export]
+macro_rules! __maybe_for_update_skip_locked {
+    ($query:expr $(,)?) => {
+        $query
+    };
+}
+
 /// The `SQLite` name of a generated repository. `#[repository]` emits this
 /// macro after the `Pg<Trait>` struct.
 ///
@@ -526,6 +549,32 @@ pub async fn position_advisory_lock(
     _scope: ::core::option::Option<i64>,
 ) -> ::std::result::Result<(), diesel::result::Error> {
     Ok(())
+}
+
+/// Whether a generated position move must skip locked rows on this attempt,
+/// or wait for them. `retries` counts the attempts that found a locked row.
+///
+/// A delete locks its row, then takes the advisory lock in its trigger. A
+/// move takes the advisory lock, then the row locks. If each waits for the
+/// other, Postgres ends one of them with a deadlock. So the move does not wait
+/// for a row while it holds the advisory lock: it ends its transaction and
+/// starts again, and the delete finishes. After 50 attempts (about 1 second),
+/// another transaction holds a row for long, and the move waits for it.
+///
+/// `SQLite` has no row locks, so the answer there is always `false`.
+#[doc(hidden)]
+#[must_use]
+#[cfg(feature = "db")]
+pub const fn position_skips_locked_rows(retries: u32) -> bool {
+    cfg!(not(feature = "sqlite")) && retries < 50
+}
+
+/// The pause between two attempts of a position move that found a locked row.
+/// No transaction is open during the pause.
+#[doc(hidden)]
+#[cfg(feature = "db")]
+pub async fn position_retry_delay() {
+    tokio::time::sleep(std::time::Duration::from_millis(20)).await;
 }
 
 /// Where a generated repository routes its read-only methods (`find_by_id`,

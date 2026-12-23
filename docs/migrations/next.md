@@ -600,6 +600,35 @@ signature. `#[model]` generates `NewX` and `UpdateX`. Write an
 can make. The compiler names each type without a declaration, and each
 route whose guard is weaker than the level.
 
+### Config: an unreadable security value in the environment stops the boot
+
+**Why:** boot printed a warning and kept the old value, so
+`AUTUMN_SERVER__TLS__KEY_EXCHANGE=post-quantum-only` left the listener on
+`hybrid` (#4065). The same value in `autumn.toml` always stopped the boot.
+
+**You are affected if** an `AUTUMN_*` variable for one of these holds a value
+that Autumn cannot read: `server.tls`, `security`, `auth`, `session`, `cors`,
+`bot_protection`, `tenancy`, `cluster`, `iroh`, `actuator.sensitive`,
+`mail.smtp.tls`. A boolean is `true`, `false`, `1` or `0`, so `yes` and `on`
+now stop the boot. A blank value still gets the warning and is dropped.
+
+**Before (`{X.Y}`):**
+
+```text
+Warning: AUTUMN_SESSION__SECURE="yes" is not valid (expected true/false), ignoring
+```
+
+**After (`{(X+1).0}`):**
+
+```text
+configuration error: AUTUMN_SESSION__SECURE="yes" is not valid (expected true/false)
+```
+
+**Automation:** `manual` — run `autumn doctor` in the deploy environment. Its
+`config_values` check fails on each such value. Fix the value or unset it.
+
+`AutumnConfig::apply_env_overrides_with_env` cannot fail, and it still warns.
+
 ### Search: rebuild each Postgres index
 
 `PostgresSearchStore` now splits documents and queries into words at every

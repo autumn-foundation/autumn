@@ -1733,7 +1733,7 @@ fn run_guide_autumn_commands(dir: &Path, fence: &str) {
     }
 }
 
-/// Make the edits of the admin guide's steps 2 and 3 in a fresh app.
+/// Make the edits of the admin guide's step 2 in a fresh app.
 fn apply_admin_guide_edits(project: &Path, guide: &str) {
     let rust = |anchor: &str| guide_fence_after(guide, anchor, "rust");
     let main_path = project.join("src/main.rs");
@@ -1746,38 +1746,6 @@ fn apply_admin_guide_edits(project: &Path, guide: &str) {
         rust("change the mount to register the adapter"),
         1,
     );
-
-    // The end of the `users` table: its last column is `created_at`.
-    let schema_path = project.join("src/schema.rs");
-    let schema = fs::read_to_string(&schema_path).unwrap();
-    let (before, users) = schema
-        .split_once("    users (id) {\n")
-        .expect("users table");
-    let users = users.replacen(
-        "        created_at -> Timestamp,\n",
-        &format!(
-            "        created_at -> Timestamp,\n{}",
-            rust("end of the `users` table")
-        ),
-        1,
-    );
-    fs::write(&schema_path, format!("{before}    users (id) {{\n{users}")).unwrap();
-
-    let model_path = project.join("src/models/user.rs");
-    let created_at = "    pub created_at: autumn_web::time::civil::DateTime,\n";
-    let field = rust("Add the field at the end of `User`");
-    replace_in_file(&model_path, created_at, &format!("{created_at}{field}"), 1);
-    let created_at = "            created_at: autumn_web::";
-    let value = rust("Add the field there too");
-    replace_in_file(&model_path, created_at, &format!("{value}{created_at}"), 1);
-
-    let auth_path = project.join("src/routes/auth.rs");
-    let sign_in = "session.insert(state.auth_session_key(), user.id.to_string()).await;\n";
-    let set_role = rust("**each** `session.insert(state.auth_session_key(), …)` line");
-    replace_in_file(&auth_path, sign_in, &format!("{sign_in}{set_role}"), 3);
-    let restore = "session.insert(auth_session_key, user_id.to_string()).await;\n";
-    let drop_role = rust("A \"remember me\" cookie also restores a sign-in");
-    replace_in_file(&auth_path, restore, &format!("{drop_role}{restore}"), 1);
 }
 
 /// One browser on the admin guide's app.
@@ -1844,6 +1812,41 @@ impl AdminGuideBrowser {
         self.post("/login", &[("email", email), ("password", GUIDE_PASSWORD)])
             .await;
     }
+
+    /// The answer from `/admin/posts` for a browser that has only the
+    /// "remember me" cookie of `email`.
+    async fn admin_posts_from_remember_cookie(&self, email: &str) -> u16 {
+        let client = reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .unwrap();
+        let login = client
+            .post(format!("{}/login", self.base))
+            .form(&[
+                ("email", email),
+                ("password", GUIDE_PASSWORD),
+                ("remember", "on"),
+            ])
+            .send()
+            .await
+            .expect("POST /login");
+        let cookie = login
+            .headers()
+            .get_all("set-cookie")
+            .iter()
+            .filter_map(|value| value.to_str().ok()?.split(';').next())
+            .find(|pair| pair.contains("remember"))
+            .expect("a remember-me cookie")
+            .to_owned();
+        client
+            .get(format!("{}/admin/posts", self.base))
+            .header("Cookie", cookie)
+            .send()
+            .await
+            .expect("GET /admin/posts")
+            .status()
+            .as_u16()
+    }
 }
 
 const GUIDE_PASSWORD: &str = "maple-harbor-quartz-91";
@@ -1886,7 +1889,7 @@ async fn admin_guide_reaches_the_admin_page() {
     )
     .unwrap();
 
-    // The generated test modules compile too, with the edited `User` literal.
+    // The generated test modules compile too.
     let check = Command::new("cargo")
         .args(["check", "--tests"])
         .current_dir(&project)
@@ -1943,6 +1946,14 @@ async fn admin_guide_reaches_the_admin_page() {
     assert_eq!(browser.admin_posts().await.0, 403, "member signed in");
     browser.sign_in(admin).await;
     assert_eq!(browser.admin_posts().await.0, 200, "admin signed in again");
+    // A "remember me" cookie restores the role of its own account.
+    for (email, status) in [(admin, 200), (member, 403)] {
+        assert_eq!(
+            browser.admin_posts_from_remember_cookie(email).await,
+            status,
+            "{email} remembered"
+        );
+    }
     browser.post("/forgot-password", &[("email", member)]).await;
     let token = browser.take_mailed_token("/reset-password?token=");
     browser
@@ -5913,6 +5924,7 @@ fn generated_auth_full_cargo_checks() {
             "--totp",
             "--passkeys",
             "--magic-link",
+            "--roles",
         ],
     );
 

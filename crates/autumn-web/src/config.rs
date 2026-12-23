@@ -300,7 +300,7 @@ mod defaults;
 mod deploy;
 mod deprecation;
 mod env;
-mod env_overrides;
+pub(crate) mod env_overrides;
 mod error;
 mod http_client;
 mod jobs;
