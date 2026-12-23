@@ -57,6 +57,8 @@ pub(super) struct UiSettings {
     pub package: Option<String>,
     /// `[dev] ui_addr`.
     pub addr: Option<String>,
+    /// `[dev] ui_features`.
+    pub features: Vec<String>,
     /// `[dev.ui_plugin_assets]`: namespace to directory.
     pub plugin_assets: BTreeMap<String, String>,
     /// `[security.headers] content_security_policy`.
@@ -94,6 +96,7 @@ impl UiSettings {
         Ok(Self {
             package: slice.dev.ui_package,
             addr: slice.dev.ui_addr,
+            features: slice.dev.ui_features,
             plugin_assets: slice.dev.ui_plugin_assets,
             csp: slice.security.headers.content_security_policy,
         })
@@ -233,6 +236,15 @@ pub(super) fn preview_env(
     env
 }
 
+/// The `cargo build` command for the UI crate `package` with `features`.
+fn build_command(package: &str, features: &[String]) -> Command {
+    let mut command = super::build_cargo_command(Some(package), false);
+    if !features.is_empty() {
+        command.args(["--features", &features.join(",")]);
+    }
+    command
+}
+
 /// The preview environment from the app's `autumn.toml` as it is now.
 pub(super) fn current_env(
     app_dir: &Path,
@@ -252,6 +264,8 @@ pub(super) struct UiPreview {
     app_dir: PathBuf,
     reload_state: Option<PathBuf>,
     child: Option<Child>,
+    /// The features of the last build. `None` when it failed or there is none.
+    built_features: Option<Vec<String>>,
 }
 
 impl UiPreview {
@@ -294,7 +308,21 @@ impl UiPreview {
             app_dir: app_dir.to_path_buf(),
             reload_state: reload_state.map(Path::to_path_buf),
             child: None,
+            built_features: None,
         }
+    }
+
+    /// `[dev] ui_features` in the app's `autumn.toml` as it is now.
+    fn current_features(&self) -> Vec<String> {
+        UiSettings::load(&self.app_dir.join(super::AUTUMN_TOML)).features
+    }
+
+    /// Whether `plan` needs a build: a Rust change, or a config change when
+    /// the last build failed or did not use the current `ui_features`.
+    fn needs_build(&self, plan: ChangePlan) -> bool {
+        plan.build
+            || (plan.restart
+                && self.built_features.as_deref() != Some(self.current_features().as_slice()))
     }
 
     /// Whether the app runs beside the preview.
@@ -313,16 +341,25 @@ impl UiPreview {
         self.dir.as_deref()
     }
 
-    /// Build the preview binary.
+    /// Build the preview binary with the current `[dev] ui_features`.
     ///
     /// # Errors
     ///
     /// Returns the compiler errors when the build fails.
-    pub fn build(&self) -> Result<(), Vec<BuildDiagnostic>> {
+    pub fn build(&mut self) -> Result<(), Vec<BuildDiagnostic>> {
         eprintln!("  UI preview: {}", self.package);
-        match super::cargo_build_capturing(Some(&self.package)) {
-            (true, _) => Ok(()),
-            (false, diagnostics) => Err(diagnostics),
+        let features = self.current_features();
+        match super::cargo_build_capturing(build_command(&self.package, &features)) {
+            (true, _) => {
+                self.built_features = Some(features);
+                Ok(())
+            }
+            (false, diagnostics) => {
+                // The next config save must build, also when it restores the
+                // features of the last good build. Only a build clears the error.
+                self.built_features = None;
+                Err(diagnostics)
+            }
         }
     }
 
@@ -344,6 +381,11 @@ impl UiPreview {
             }
             Err(e) => {
                 eprintln!("  \u{2717} Failed to start {}: {e}", binary.display());
+                if e.kind() == std::io::ErrorKind::NotFound {
+                    eprintln!(
+                        "  Hint: if the binary has `required-features`, set `ui_features` under [dev] in autumn.toml"
+                    );
+                }
                 false
             }
         }
@@ -421,35 +463,35 @@ pub(super) fn start(
         Err(diagnostics) => {
             eprintln!("\u{2717} Initial UI build failed. Fix errors and save to retry.\n");
             if let Some(state) = reload_state.as_mut() {
-                report(state.signal_build_error(&diagnostics, false));
+                report(state.signal_ui_build_error(diagnostics, false));
             }
         }
     }
     Some(preview)
 }
 
-/// Apply `plan` when only the preview runs: rebuild on a Rust change,
-/// restart on a config change, run Tailwind on a CSS change, and signal the
+/// Apply `plan` when only the preview runs: rebuild on a Rust change or a
+/// changed `ui_features`, restart on a config change, run Tailwind on a CSS change, and signal the
 /// page.
 pub(super) fn execute_only(
     plan: ChangePlan,
     ui: &mut UiPreview,
     mut reload_state: Option<&mut DevReloadState>,
 ) {
-    if plan.build {
+    if ui.needs_build(plan) {
         // The app's build script compiles the CSS, and no app builds here. A
         // markup edit can use a new class, so every UI build runs Tailwind.
         ui.tailwind_build();
         match ui.rebuild() {
             Ok(()) => {
                 if let Some(state) = reload_state.as_mut() {
-                    report(state.signal_build_success(ReloadKind::Full));
+                    report(state.signal_ui_build_success());
                 }
             }
             Err(diagnostics) => {
                 eprintln!("  \u{2717} UI build failed. Waiting for changes...\n");
                 if let Some(state) = reload_state.as_mut() {
-                    report(state.signal_build_error(&diagnostics, ui.is_running()));
+                    report(state.signal_ui_build_error(diagnostics, ui.is_running()));
                 }
             }
         }
@@ -472,28 +514,41 @@ pub(super) fn execute_only(
 }
 
 /// Apply the preview's half of `plan` when the app runs too, before the
-/// app's half. The app's half signals the page. Returns the compiler errors
-/// of a failed preview build, for the overlay.
+/// app's half. The app's half signals the page. Returns the result of the
+/// preview build, or `None` when `plan` needs none.
 pub(super) fn execute_alongside(
     plan: ChangePlan,
     ui: &mut UiPreview,
-) -> Option<Vec<BuildDiagnostic>> {
-    if plan.build {
+) -> Option<Result<(), Vec<BuildDiagnostic>>> {
+    if ui.needs_build(plan) {
         // The app's build script does not watch the UI crate, so a new class
         // in its markup needs Tailwind here.
         ui.tailwind_build();
-        return match ui.rebuild() {
-            Ok(()) => None,
-            Err(diagnostics) => {
-                eprintln!("  \u{2717} UI build failed.");
-                Some(diagnostics)
-            }
-        };
+        let result = ui.rebuild();
+        if result.is_err() {
+            eprintln!("  \u{2717} UI build failed.");
+        }
+        return Some(result);
     }
     if plan.restart {
         ui.restart();
     }
     None
+}
+
+/// Show the preview build's `result` in the overlay, after the app's half of
+/// the plan. A green build signals only when it clears an error, because the
+/// app's half already reloaded the page.
+pub(super) fn report_alongside(
+    result: Result<(), Vec<BuildDiagnostic>>,
+    running: bool,
+    state: &mut DevReloadState,
+) {
+    match result {
+        Err(diagnostics) => report(state.signal_ui_build_error(diagnostics, running)),
+        Ok(()) if state.ui_build_error.is_some() => report(state.signal_ui_build_success()),
+        Ok(()) => {}
+    }
 }
 
 #[cfg(test)]
@@ -522,6 +577,7 @@ mod tests {
 watch_dirs = ["views"]
 ui_package = "shop-ui"
 ui_addr = "127.0.0.1:9000"
+ui_features = ["preview", "icons"]
 
 [dev.ui_plugin_assets]
 motion = "plugins/motion/assets"
@@ -533,6 +589,7 @@ content_security_policy = "default-src 'self'"
         .unwrap();
         assert_eq!(settings.package.as_deref(), Some("shop-ui"));
         assert_eq!(settings.addr.as_deref(), Some("127.0.0.1:9000"));
+        assert_eq!(settings.features, names(&["preview", "icons"]));
         assert_eq!(
             settings.plugin_assets.get("motion").map(String::as_str),
             Some("plugins/motion/assets")
@@ -552,6 +609,44 @@ content_security_policy = "default-src 'self'"
             UiSettings::load(&tmp.path().join("autumn.toml")),
             UiSettings::default()
         );
+    }
+
+    #[test]
+    fn the_build_passes_the_ui_features() {
+        let args = |features: &[&str]| -> Vec<String> {
+            build_command("shop-ui", &names(features))
+                .get_args()
+                .map(|arg| arg.to_string_lossy().into_owned())
+                .collect()
+        };
+        assert_eq!(args(&[]), ["build", "-p", "shop-ui"]);
+        assert_eq!(
+            args(&["preview", "icons"]),
+            ["build", "-p", "shop-ui", "--features", "preview,icons"]
+        );
+    }
+
+    #[test]
+    fn a_config_change_builds_only_when_ui_features_changed() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let toml = tmp.path().join("autumn.toml");
+        let mut preview = preview_over(UiMode::Only, tmp.path().join("none"), tmp.path());
+        let config = ChangePlan {
+            restart: true,
+            ..ChangePlan::default()
+        };
+        assert!(!preview.needs_build(config), "no features, as built");
+
+        std::fs::write(&toml, "[dev]\nui_features = [\"preview\"]\n").unwrap();
+        assert!(preview.needs_build(config), "a new feature");
+        assert!(!preview.needs_build(ChangePlan::default()));
+
+        preview.built_features = Some(names(&["preview"]));
+        assert!(!preview.needs_build(config), "the same feature");
+
+        // The workspace has no `shop-ui` package, so this build fails.
+        assert!(preview.build().is_err());
+        assert!(preview.needs_build(config), "the last build failed");
     }
 
     #[test]
@@ -671,7 +766,8 @@ content_security_policy = "default-src 'self'"
         );
     }
 
-    /// A preview over `binary` for an app in `app_dir`, with no UI crate.
+    /// A preview over `binary` for an app in `app_dir`, with no UI crate,
+    /// built with no features.
     fn preview_over(mode: UiMode, binary: PathBuf, app_dir: &Path) -> UiPreview {
         UiPreview {
             mode,
@@ -681,6 +777,7 @@ content_security_policy = "default-src 'self'"
             app_dir: app_dir.to_path_buf(),
             reload_state: None,
             child: None,
+            built_features: Some(Vec::new()),
         }
     }
 
@@ -700,6 +797,7 @@ content_security_policy = "default-src 'self'"
             path: dir.join("reload.json"),
             version: 0,
             active_build_error: None,
+            ui_build_error: None,
         }
     }
 
@@ -808,5 +906,48 @@ content_security_policy = "default-src 'self'"
         assert!(execute_alongside(plan, &mut preview).is_none());
         assert!(preview.is_running());
         assert!(execute_alongside(ChangePlan::default(), &mut preview).is_none());
+    }
+
+    #[test]
+    fn alongside_a_green_ui_build_clears_only_the_ui_errors() {
+        let error = |message: &str| BuildDiagnostic {
+            code: None,
+            message: message.to_owned(),
+            file: String::new(),
+            line: 0,
+            column: 0,
+            rendered: String::new(),
+        };
+        let tmp = tempfile::TempDir::new().unwrap();
+        let mut state = reload_state_in(tmp.path());
+        let messages = |state: &DevReloadState| -> Vec<String> {
+            let text = std::fs::read_to_string(&state.path).unwrap();
+            let json: serde_json::Value = serde_json::from_str(&text).unwrap();
+            json["build_error"]["diagnostics"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|d| d["message"].as_str().unwrap().to_owned())
+                .collect()
+        };
+
+        state.signal_build_error(&[error("app")], true).unwrap();
+        report_alongside(Err(vec![error("ui")]), true, &mut state);
+        assert_eq!(messages(&state), ["app", "ui"]);
+
+        // A config save restarts the app, then the preview builds.
+        state.signal(ReloadKind::Full).unwrap();
+        report_alongside(Ok(()), true, &mut state);
+        assert_eq!(messages(&state), ["app"], "the app is still broken");
+
+        report_alongside(Err(vec![error("ui")]), true, &mut state);
+        state.signal_build_success(ReloadKind::Full).unwrap();
+        assert_eq!(messages(&state), ["ui"], "the UI crate is still broken");
+
+        report_alongside(Ok(()), true, &mut state);
+        assert!(messages(&state).is_empty());
+        let version = state.version;
+        report_alongside(Ok(()), true, &mut state);
+        assert_eq!(state.version, version, "no second reload");
     }
 }

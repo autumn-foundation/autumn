@@ -68,6 +68,10 @@ struct DevConfig {
     /// The address of the UI preview. Default: `127.0.0.1:7878`.
     #[serde(default)]
     ui_addr: Option<String>,
+    /// Cargo features for the UI crate's build. Default: none, so the
+    /// crate's default features.
+    #[serde(default)]
+    ui_features: Vec<String>,
     /// Plugin asset directories the UI preview serves, by namespace.
     #[serde(default)]
     ui_plugin_assets: std::collections::BTreeMap<String, String>,
@@ -592,6 +596,9 @@ struct DevReloadState {
     /// still-broken stale app. Only a green Rust build clears it, via
     /// [`Self::signal_build_success`].
     active_build_error: Option<(Vec<BuildDiagnostic>, bool)>,
+    /// The same payload for a broken UI crate build. It has its own slot, so
+    /// a green build of one crate does not dismiss the errors of the other.
+    ui_build_error: Option<(Vec<BuildDiagnostic>, bool)>,
 }
 
 impl DevReloadState {
@@ -606,6 +613,7 @@ impl DevReloadState {
             path,
             version: 0,
             active_build_error: None,
+            ui_build_error: None,
         };
         state.write(ReloadKind::Full)?;
         Ok(state)
@@ -633,12 +641,36 @@ impl DevReloadState {
             .checked_add(1)
             .ok_or("live reload version overflowed")?;
 
-        if let Some((diagnostics, stale)) = self.active_build_error.as_ref() {
-            let (diagnostics, stale) = (diagnostics.clone(), *stale);
-            self.write_build_error(&diagnostics, stale)
-        } else {
-            self.write(kind)
+        self.write_current(kind)
+    }
+
+    /// Write the errors of every broken build, or an ordinary reload when
+    /// there are none.
+    fn write_current(&self, kind: ReloadKind) -> Result<(), String> {
+        let errors = || self.active_build_error.iter().chain(&self.ui_build_error);
+        if errors().next().is_none() {
+            return self.write(kind);
         }
+        let diagnostics: Vec<_> = errors().flat_map(|(d, _)| d.iter().cloned()).collect();
+        let stale = errors().any(|(_, stale)| *stale);
+        self.write_build_error(&diagnostics, stale)
+    }
+
+    /// Signal a failed build of the UI crate.
+    fn signal_ui_build_error(
+        &mut self,
+        diagnostics: Vec<BuildDiagnostic>,
+        stale: bool,
+    ) -> Result<(), String> {
+        self.ui_build_error = Some((diagnostics, stale));
+        self.signal(ReloadKind::Full)
+    }
+
+    /// Signal a green build of the UI crate. The app's build error, if any,
+    /// stays in the overlay.
+    fn signal_ui_build_success(&mut self) -> Result<(), String> {
+        self.ui_build_error = None;
+        self.signal(ReloadKind::Full)
     }
 
     /// Bump the version and write a full-reload state carrying compiler
@@ -664,14 +696,16 @@ impl DevReloadState {
             .ok_or("live reload version overflowed")?;
 
         self.active_build_error = Some((diagnostics.to_vec(), stale));
-        self.write_build_error(diagnostics, stale)
+        self.write_current(ReloadKind::Full)
     }
 
     /// Clear a previously-signaled build error after a GREEN Rust build, then
     /// write ordinary reload state (with NO `build_error` field) so the client
     /// dismisses the overlay and reloads into the freshly-built app.
     ///
-    /// This is the ONLY path that clears the overlay: an ordinary
+    /// A broken UI crate keeps its own errors in the overlay.
+    ///
+    /// This is the ONLY path that clears the app's error: an ordinary
     /// [`Self::signal`] carries an active build error forward instead.
     fn signal_build_success(&mut self, kind: ReloadKind) -> Result<(), String> {
         self.active_build_error = None;
@@ -687,7 +721,7 @@ impl DevReloadState {
             .version
             .checked_add(1)
             .ok_or("live reload version overflowed")?;
-        self.write(kind)
+        self.write_current(kind)
     }
 
     /// Write full-reload state carrying a `build_error` payload.
@@ -939,7 +973,7 @@ fn start_app(
 ) -> Option<Child> {
     // Cold start: no server is up to render the overlay, so the terminal errors are the
     // feedback. The state file still records a failure; the first green build dismisses it.
-    let (built, diagnostics) = cargo_build_capturing(package);
+    let (built, diagnostics) = cargo_build_capturing(build_cargo_command(package, false));
 
     if !built {
         eprintln!("\u{2717} Initial build failed. Fix errors and save to retry.\n");
@@ -1133,7 +1167,7 @@ fn process_events(
                     ui::execute_only(plan, preview, reload_state);
                 }
                 Some(preview) => {
-                    let ui_errors = ui::execute_alongside(plan, preview);
+                    let ui_build = ui::execute_alongside(plan, preview);
                     let mut reload_state = reload_state;
                     execute_plan(
                         plan,
@@ -1142,11 +1176,8 @@ fn process_events(
                         reload_state.as_deref_mut(),
                         show_config,
                     );
-                    // A broken UI crate shows its errors even when the app built.
-                    if let (Some(errors), Some(state)) = (ui_errors, reload_state)
-                        && let Err(error) = state.signal_build_error(&errors, preview.is_running())
-                    {
-                        eprintln!("  Warning: live reload signal failed: {error}");
+                    if let (Some(result), Some(state)) = (ui_build, reload_state) {
+                        ui::report_alongside(result, preview.is_running(), state);
                     }
                 }
                 None => execute_plan(plan, package, child, reload_state, show_config),
@@ -1265,7 +1296,7 @@ fn execute_plan(
             stop_server(child, package);
         }
 
-        let (built, diagnostics) = cargo_build_capturing(package);
+        let (built, diagnostics) = cargo_build_capturing(build_cargo_command(package, false));
 
         if built {
             if !stop_before_build {
@@ -1469,17 +1500,16 @@ fn parse_build_diagnostics(stdout: &[u8]) -> Vec<BuildDiagnostic> {
     diagnostics
 }
 
-/// Run `cargo build` for the given package while capturing compiler
-/// diagnostics as JSON.
+/// Run the `cargo build` command `cmd` while capturing compiler diagnostics
+/// as JSON.
 ///
 /// Returns `(success, error_diagnostics)`. Diagnostics are echoed to stderr via
 /// their `rendered` form so the terminal experience matches a plain build.
 /// Used by the watch loop so a failed rebuild can surface errors as a browser
 /// overlay; `serve` keeps using [`cargo_build`].
-fn cargo_build_capturing(package: Option<&str>) -> (bool, Vec<BuildDiagnostic>) {
+fn cargo_build_capturing(mut cmd: Command) -> (bool, Vec<BuildDiagnostic>) {
     use std::io::{BufRead, BufReader};
 
-    let mut cmd = build_cargo_command(package, false);
     cmd.arg("--message-format=json");
     // JSON diagnostics come in on stdout as the compiler emits them; cargo's progress lines
     // stream through on inherited stderr, so the terminal stays live during the build.
@@ -4487,6 +4517,7 @@ mod tests {
             path,
             version: 0,
             active_build_error: None,
+            ui_build_error: None,
         };
 
         state.signal(ReloadKind::Css).expect("css signal");
@@ -4599,6 +4630,7 @@ mod tests {
             path,
             version: 0,
             active_build_error: None,
+            ui_build_error: None,
         };
 
         let diags = sample_build_diagnostics();
@@ -4637,6 +4669,7 @@ mod tests {
             path,
             version: 0,
             active_build_error: None,
+            ui_build_error: None,
         };
 
         let diags = sample_build_diagnostics();
@@ -4681,6 +4714,7 @@ mod tests {
             path,
             version: 0,
             active_build_error: None,
+            ui_build_error: None,
         };
 
         let diags = sample_build_diagnostics();
@@ -4722,6 +4756,7 @@ mod tests {
             path,
             version: 41,
             active_build_error: None,
+            ui_build_error: None,
         };
 
         state.signal(ReloadKind::None).expect("noop signal");
@@ -4742,6 +4777,7 @@ mod tests {
             path,
             version: u64::MAX,
             active_build_error: None,
+            ui_build_error: None,
         };
 
         let error = state

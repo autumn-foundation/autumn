@@ -732,6 +732,12 @@ const DB_IGNORED: &[Run] = &[
         "cargo llvm-cov --no-report -p autumn-cli --bin autumn -- a11y:: edge_scan:: tests::parse_a11y",
         "cli a11y",
     ),
+    // Issue #4079: same gap for `dev::ui::` (the UI preview of `autumn dev`).
+    // Check the count.
+    ran(
+        "cargo llvm-cov --no-report -p autumn-cli --bin autumn -- dev::ui::",
+        "cli dev ui",
+    ),
     // Issue #2589: same gap for `deploy::` (the SQLite data-file ops and
     // `deploy plan`) and `db::sqlite_snapshot::` (backup and restore).
     // Check the count.
