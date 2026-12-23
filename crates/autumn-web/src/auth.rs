@@ -1729,17 +1729,49 @@ fn refused_oauth_request(
     reqwest::Response::from(response).error_for_status()
 }
 
+/// How long a connection to a provider stays open after its last request.
+///
+/// Shorter than the 60 s and more that servers and load balancers keep an idle
+/// connection. A token request on a connection that the provider is closing
+/// fails, and the authorization code in it is not sent again.
+#[cfg(feature = "oauth2")]
+const OAUTH_POOL_IDLE_TIMEOUT_SECS: u64 = 30;
+
+/// The client of the last runtime that made an `OAuth2` request.
+///
+/// A new client has an empty connection pool, so a client per request opens a
+/// new connection (and, for `https`, makes a new TLS handshake) for each of the
+/// two requests of a login. The runtime is part of the entry because a pooled
+/// connection is driven by the runtime that opened it, and does not answer when
+/// that runtime does not run.
+#[cfg(feature = "oauth2")]
+static OAUTH_HTTP_CLIENT: std::sync::Mutex<Option<(tokio::runtime::Id, HttpClient)>> =
+    std::sync::Mutex::new(None);
+
 #[cfg(feature = "oauth2")]
 fn oauth_http_client() -> crate::AutumnResult<HttpClient> {
+    let runtime = tokio::runtime::Handle::current().id();
+    let mut kept = OAUTH_HTTP_CLIENT
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some((owner, client)) = kept.as_ref()
+        && *owner == runtime
+    {
+        return Ok(client.clone());
+    }
     let client = crate::reqwest_tls::client_builder()
         .timeout(Duration::from_secs(OAUTH_HTTP_TIMEOUT_SECS))
+        .pool_idle_timeout(Duration::from_secs(OAUTH_POOL_IDLE_TIMEOUT_SECS))
         .build()
         .map_err(|e| {
             crate::AutumnError::service_unavailable_msg(format!(
                 "failed to build oauth http client: {e}"
             ))
         })?;
-    Ok(HttpClient::new(client))
+    let client = HttpClient::new(client);
+    *kept = Some((runtime, client.clone()));
+    drop(kept);
+    Ok(client)
 }
 
 impl Default for AuthConfig {
@@ -5706,6 +5738,124 @@ mod oauth2_unit_tests {
             ),
             "default linking policy must be CreateAccount"
         );
+    }
+}
+
+#[cfg(all(test, feature = "oauth2"))]
+mod oauth_http_client_tests {
+    use super::{OAuth2Callback, OAuth2ProviderConfig, oauth_http_client, oauth2_finish_login};
+    use axum::serve::ListenerExt as _;
+    use std::collections::HashMap;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::time::Duration;
+
+    /// A provider without `id_token`s that keeps connections alive. Returns
+    /// its base URL and the number of connections it accepted.
+    async fn spawn_provider() -> (String, Arc<AtomicUsize>) {
+        let router = axum::Router::new()
+            .route(
+                "/token",
+                axum::routing::post(|| async { r#"{"access_token":"at"}"# }),
+            )
+            .route(
+                "/userinfo",
+                axum::routing::get(|| async { r#"{"sub":"42"}"# }),
+            );
+        let connections = Arc::new(AtomicUsize::new(0));
+        let accepted = Arc::clone(&connections);
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind the provider");
+        let base = format!("http://{}", listener.local_addr().expect("address"));
+        let listener = listener.tap_io(move |_| {
+            accepted.fetch_add(1, Ordering::SeqCst);
+        });
+        tokio::spawn(async move { axum::serve(listener, router).await });
+        (base, connections)
+    }
+
+    async fn login(base: &str) -> String {
+        let session = crate::session::Session::new_for_test(
+            "s1".into(),
+            HashMap::from([
+                ("oauth2:idp:state".to_owned(), "state".to_owned()),
+                ("oauth2:idp:code_verifier".to_owned(), "verifier".to_owned()),
+            ]),
+        );
+        let provider = OAuth2ProviderConfig {
+            client_id: "cid".into(),
+            client_secret: "secret".into(),
+            authorize_url: format!("{base}/authorize"),
+            token_url: format!("{base}/token"),
+            userinfo_url: Some(format!("{base}/userinfo")),
+            redirect_uri: "http://localhost:3000/callback".into(),
+            scope: String::new(),
+            issuer: None,
+            jwks_url: None,
+            discovery_url: None,
+        };
+        let callback = OAuth2Callback {
+            code: "code".into(),
+            state: "state".into(),
+        };
+        oauth2_finish_login(&session, "idp", &provider, &callback)
+            .await
+            .expect("the login finishes")
+            .subject
+    }
+
+    /// Both requests of a login, and later logins, share a connection. The
+    /// bound is loose because a test on another runtime can replace the kept
+    /// client while this one runs.
+    #[tokio::test]
+    async fn logins_reuse_the_connection_to_the_provider() {
+        const LOGINS: usize = 20;
+        let (base, connections) = spawn_provider().await;
+        for _ in 0..LOGINS {
+            assert_eq!(login(&base).await, "42");
+        }
+        let opened = connections.load(Ordering::SeqCst);
+        assert!(
+            opened <= LOGINS,
+            "{LOGINS} logins ({} requests) opened {opened} connections",
+            2 * LOGINS
+        );
+    }
+
+    /// A connection that a stopped runtime opened never answers, so the next
+    /// runtime must not get it from the pool.
+    #[test]
+    fn a_runtime_does_not_get_a_connection_of_another_runtime() {
+        let runtime = || {
+            tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .expect("runtime")
+        };
+        let provider = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(1)
+            .enable_all()
+            .build()
+            .expect("provider runtime");
+        let (base, _) = provider.block_on(spawn_provider());
+        let get = || async {
+            let response = oauth_http_client()
+                .expect("client")
+                .get(&format!("{base}/userinfo"))
+                .send()
+                .await
+                .expect("response");
+            response.text().await.expect("body")
+        };
+
+        let stopped = runtime();
+        assert_eq!(stopped.block_on(get()), r#"{"sub":"42"}"#);
+        let body = runtime()
+            .block_on(async { tokio::time::timeout(Duration::from_secs(5), get()).await })
+            .expect("the second runtime gets an answer");
+        assert_eq!(body, r#"{"sub":"42"}"#);
+        drop(stopped);
     }
 }
 

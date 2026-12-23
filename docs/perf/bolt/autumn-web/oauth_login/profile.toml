@@ -3,7 +3,7 @@ package = "autumn-web"
 bench = "oauth_login"
 mode = "marginal"
 date = "2026-12-23"
-commit = "95e5804269dd"
+commit = "01c6810a8527"
 rustc = "rustc 1.97.0 (2d8144b78 2026-07-07)"
 valgrind = "valgrind-3.22.0"
 source_sha256 = "059498bc14f52dbce687eb96ff6c11f59f4f9d8f8a4c6376c0d425e9e002cb06"
@@ -13,15 +13,15 @@ dhat = "valgrind --tool=dhat --dhat-out-file=dhat-run.json \"$BIN\" --logins 200
 
 [totals]
 unit = "per iteration (N-iteration run minus zero-iteration run, divided by N)"
-instructions = 1483036
-alloc_bytes = 236771
-alloc_blocks = 520
-peak_live_bytes = 171065
+instructions = 1289888
+alloc_bytes = 82591
+alloc_blocks = 319
+peak_live_bytes = 239564
 callgrind_n = 500
 dhat_n = 200
-instructions_base = 30673118
-instructions_run = 772191221
-alloc_bytes_base = 4840441
-alloc_bytes_run = 52194705
+instructions_base = 26897235
+instructions_run = 671841141
+alloc_bytes_base = 1690354
+alloc_bytes_run = 18208485
 top_function = "<crypto_bigint::modular::boxed_monty_form::mul::BoxedMontyMultiplier>::mul_amm_assign"
-top_function_share = 29.0
+top_function_share = 33.3
