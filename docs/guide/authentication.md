@@ -915,6 +915,33 @@ revocation, and account deletion; scrub stale rows on a schedule aligned with
 `session.max_age_secs`; truncate IPs if full addresses are more than you need;
 and include the table in your GDPR export.
 
+### Revocation and session stores
+
+An edge Worker with [`--identity session`](./edge.md) reads a copy of the
+session, and a capsule cannot call `require_tracked_session`. So the generated
+revoke paths also pass the deleted digests to the session store, through
+`autumn_web::session::revoke_digests`. A custom store implements
+`SessionStore::revoke_digests` to remove its copies. The built-in stores have
+none and do nothing. If the store returns an error, the revocation rolls back
+and the user can try again.
+
+Revoke with the generated methods, or with `revoke_session_rows` in your own
+transaction. A plain `DELETE` does not tell the store. An app generated before
+this change must add the call to each place that deletes tracked rows:
+
+```rust
+let digests: Vec<TokenDigest> = diesel::delete(/* the same filter */)
+    .returning(user_sessions::token_digest)
+    .get_results(conn)
+    .await?;
+autumn_web::session::revoke_digests(&state, &digests).await?; // roll back on an error
+```
+
+The in-process edge host with
+[`with_edge_identity_provider`](./edge.md#authenticated-edge-routes) reads the
+session store itself, as `#[secured]` does. If your app tracks sessions, check
+the tracked row in your `EdgeIdentityProvider`.
+
 ---
 
 ## Impersonation ("log in as this user")

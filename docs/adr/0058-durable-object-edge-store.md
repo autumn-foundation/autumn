@@ -225,6 +225,26 @@ live at the origin too. So the origin and the edge do not disagree. A short
 `expires_at` (shorter than the cookie's max age) limits the time a lost
 tombstone can matter.
 
+### Revocation
+
+Session tracking from `autumn generate auth` revokes a session with a delete
+of its tracked row. The session store sees no save and no destroy, and the
+row has only the SHA-256 of the id. A client that uses only edge routes never
+reaches `require_tracked_session`. Without more, its record stays live until
+`expires_at`.
+
+So `SessionStore` has a third way to end a session: `revoke_digests`. The
+tracked digest is also the hash in the record key, so a publisher can write
+the tombstone from it. The generated code deletes with
+`RETURNING token_digest` and calls `autumn_web::session::revoke_digests` in the
+same transaction. If a tombstone fails, the revocation rolls back and the
+user gets an error, as for a sign-out. The default method does nothing, so an
+app with no edge store pays only for the `RETURNING`.
+
+The transaction stays open during the publish. A store must set a short time
+limit. The alternative, a publish after the commit, cannot be tried again:
+the rows with the digests are gone.
+
 ### Work
 
 - Done: the `autumn-edge` JS host exports `sessionIdentity`,
@@ -239,7 +259,7 @@ tombstone can matter.
 - Done: the origin publishes the records. `autumn-plugin-cloudflare`
   wraps the app's `SessionStore` in `EdgeSessionStore` (its ADR 0003). A
   save with a user publishes the record. A save without one, and a destroy,
-  publish a tombstone. A failed tombstone fails the sign-out. No
-  `autumn-web` hook is needed: the store sees each change. The session
+  publish a tombstone. A failed tombstone fails the sign-out. The session
   layer runs outside tenancy, so the store reads the tenant from session
   data.
+- Done: revocation reaches the store too (#3970). See "Revocation".

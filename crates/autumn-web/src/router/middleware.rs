@@ -366,6 +366,7 @@ pub(super) fn apply_middleware(
     // final tenant, not the one resolved before the handler ran.
     let tenancy_session_key = (config.tenancy.enabled && config.tenancy.source == "session")
         .then(|| Arc::<str>::from(config.tenancy.session_key.as_str()));
+    crate::session::install_store(state, session_store.as_ref());
     let session_layer = crate::session::build_session_layer(
         &config.session,
         config.profile.as_deref(),

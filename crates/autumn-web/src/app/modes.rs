@@ -2018,6 +2018,8 @@ impl AppBuilder {
             #[cfg(feature = "ws")]
             channels_backend,
         );
+        // A one-off task can revoke sessions.
+        crate::session::install_store(&state, session_store.as_ref());
         if let Some(buf) = telemetry_guard.log_buffer.clone() {
             state.insert_extension(buf);
         }

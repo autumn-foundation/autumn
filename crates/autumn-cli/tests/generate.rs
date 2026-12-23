@@ -7241,7 +7241,7 @@ fn generate_auth_totp_changes_revoke_other_sessions() {
         let body = &routes[start..];
         let body = &body[..body.find("\n/// `").unwrap_or(body.len())];
         assert!(
-            body.contains("token_digest.ne(") || body.contains("revoke_other_sessions"),
+            body.contains("revoke_session_rows("),
             "{handler} must revoke other sessions"
         );
         assert!(
@@ -7279,7 +7279,7 @@ fn generate_auth_passkeys_changes_revoke_other_sessions() {
         let body = &routes[start..];
         let body = &body[..body.find("\n/// `").unwrap_or(body.len())];
         assert!(
-            body.contains("token_digest.ne(") || body.contains("revoke_other_sessions"),
+            body.contains("revoke_session_rows("),
             "{handler} must revoke other sessions"
         );
         assert!(
@@ -7834,7 +7834,7 @@ fn generate_auth_totp_revocation_is_atomic() {
         );
         // The other-sessions delete lives inside the credential txn.
         assert!(
-            body.contains("token_digest.ne("),
+            body.contains("revoke_session_rows("),
             "{handler} must revoke other sessions inside its transaction"
         );
         assert!(
@@ -7932,7 +7932,7 @@ fn generate_auth_passkeys_revocation_is_atomic() {
             "{handler} must commit the credential change and revocation atomically"
         );
         assert!(
-            body.contains("token_digest.ne("),
+            body.contains("revoke_session_rows("),
             "{handler} must revoke other sessions inside the transaction"
         );
         assert!(

@@ -104,6 +104,8 @@ use tower::{Layer, Service};
 use uuid::Uuid;
 use uuid::fmt::Hyphenated;
 
+use crate::auth::TokenDigest;
+
 mod id;
 pub use id::SessionId;
 
@@ -610,6 +612,83 @@ pub trait SessionStore: Send + Sync + 'static {
     /// Delete session data for the given ID.
     fn destroy(&self, id: &SessionId)
     -> impl Future<Output = Result<(), SessionStoreError>> + Send;
+
+    /// The app revoked the sessions with these digests.
+    ///
+    /// A digest is the lowercase hex SHA-256 of a session id. Session tracking
+    /// from `autumn generate auth` stores only the digest, so a revocation
+    /// cannot call [`destroy`](Self::destroy) with the id.
+    ///
+    /// Implement this in a store that copies session data to a place that does
+    /// not see the app's revocation check, for example an edge store. Remove
+    /// each copy, and do not write it again for that digest. Return an error
+    /// when a copy can still be live, so that the caller does not revoke. A
+    /// store that wraps another store must forward the call.
+    ///
+    /// The default does nothing. The record in this store then stays until it
+    /// expires or `require_tracked_session` destroys it.
+    ///
+    /// Call [`revoke_digests`] to reach this method.
+    fn revoke_digests(
+        &self,
+        digests: &[TokenDigest],
+    ) -> impl Future<Output = Result<(), SessionStoreError>> + Send {
+        let _ = digests;
+        std::future::ready(Ok(()))
+    }
+}
+
+/// The store from `AppBuilder::with_session_store`, in the [`AppState`].
+///
+/// [`AppState`]: crate::AppState
+struct InstalledStore(Arc<dyn BoxedSessionStore>);
+
+/// Make a custom store reachable from [`revoke_digests`].
+///
+/// The built-in stores hold no copies, so they are not installed.
+pub(crate) fn install_store(state: &crate::AppState, store: Option<&Arc<dyn BoxedSessionStore>>) {
+    if let Some(store) = store {
+        state.insert_extension(InstalledStore(Arc::clone(store)));
+    }
+}
+
+/// Tell the app's session store that the sessions with these digests are
+/// revoked. See [`SessionStore::revoke_digests`].
+///
+/// Call this inside the transaction that deletes the tracked session rows,
+/// after the delete. If it fails, roll back: the rows stay and the user can
+/// try again. Without a custom store it does nothing.
+///
+/// ```rust,no_run
+/// use autumn_web::auth::TokenDigest;
+///
+/// # async fn f(state: autumn_web::AppState, deleted: Vec<TokenDigest>)
+/// # -> Result<(), autumn_web::session::SessionStoreError> {
+/// autumn_web::session::revoke_digests(&state, &deleted).await?;
+/// # Ok(())
+/// # }
+/// ```
+///
+/// # Errors
+///
+/// Returns the store's error. A copy of a session can then still be live.
+pub async fn revoke_digests(
+    state: &crate::AppState,
+    digests: &[TokenDigest],
+) -> Result<(), SessionStoreError> {
+    if digests.is_empty() {
+        return Ok(());
+    }
+    let Some(store) = state.extension::<InstalledStore>() else {
+        return Ok(());
+    };
+    store
+        .0
+        .boxed_revoke_digests(digests)
+        .await
+        .inspect_err(|error| {
+            tracing::error!(%error, sessions = digests.len(), "session revocation failed");
+        })
 }
 
 /// An error that occurred during a session store operation.
@@ -699,6 +778,8 @@ pub(crate) trait BoxedSessionStore: Send + Sync + 'static {
     ) -> BoxedUnitFuture<'a>;
 
     fn boxed_destroy<'a>(&'a self, id: &'a SessionId) -> BoxedUnitFuture<'a>;
+
+    fn boxed_revoke_digests<'a>(&'a self, digests: &'a [TokenDigest]) -> BoxedUnitFuture<'a>;
 }
 
 impl<S: SessionStore> BoxedSessionStore for S {
@@ -716,6 +797,10 @@ impl<S: SessionStore> BoxedSessionStore for S {
 
     fn boxed_destroy<'a>(&'a self, id: &'a SessionId) -> BoxedUnitFuture<'a> {
         Box::pin(SessionStore::destroy(self, id))
+    }
+
+    fn boxed_revoke_digests<'a>(&'a self, digests: &'a [TokenDigest]) -> BoxedUnitFuture<'a> {
+        Box::pin(SessionStore::revoke_digests(self, digests))
     }
 }
 
@@ -740,6 +825,10 @@ impl SessionStore for ArcSessionStore {
 
     async fn destroy(&self, id: &SessionId) -> Result<(), SessionStoreError> {
         self.0.boxed_destroy(id).await
+    }
+
+    async fn revoke_digests(&self, digests: &[TokenDigest]) -> Result<(), SessionStoreError> {
+        self.0.boxed_revoke_digests(digests).await
     }
 }
 
@@ -1735,6 +1824,97 @@ mod tests {
         let boxed: Arc<dyn BoxedSessionStore> = Arc::new(store);
         let result = boxed.boxed_load(&"session-id".into()).await.unwrap();
         assert!(result.is_some());
+    }
+
+    /// Records each revoked digest, or refuses the revocation.
+    #[derive(Clone, Default)]
+    struct RevokeLog {
+        seen: Arc<std::sync::Mutex<Vec<String>>>,
+        down: bool,
+    }
+
+    impl SessionStore for RevokeLog {
+        async fn load(
+            &self,
+            _id: &SessionId,
+        ) -> Result<Option<HashMap<String, String>>, SessionStoreError> {
+            Ok(None)
+        }
+
+        async fn save(
+            &self,
+            _id: &SessionId,
+            _data: HashMap<String, String>,
+        ) -> Result<(), SessionStoreError> {
+            Ok(())
+        }
+
+        async fn destroy(&self, _id: &SessionId) -> Result<(), SessionStoreError> {
+            Ok(())
+        }
+
+        async fn revoke_digests(&self, digests: &[TokenDigest]) -> Result<(), SessionStoreError> {
+            if self.down {
+                return Err(SessionStoreError::backend("revoke", "edge down"));
+            }
+            self.seen
+                .lock()
+                .unwrap()
+                .extend(digests.iter().map(|d| d.expose_secret().to_owned()));
+            Ok(())
+        }
+    }
+
+    fn state_with(store: impl SessionStore) -> crate::AppState {
+        let state = crate::AppState::for_test();
+        let store: Arc<dyn BoxedSessionStore> = Arc::new(store);
+        install_store(&state, Some(&store));
+        state
+    }
+
+    #[tokio::test]
+    async fn revoke_digests_reaches_the_custom_store() {
+        let log = RevokeLog::default();
+        let state = state_with(log.clone());
+        revoke_digests(&state, &[TokenDigest::new("aa"), TokenDigest::new("bb")])
+            .await
+            .unwrap();
+        assert_eq!(*log.seen.lock().unwrap(), ["aa", "bb"]);
+
+        // Through the wrapper that the session layer uses.
+        let arc = ArcSessionStore(Arc::new(log.clone()));
+        SessionStore::revoke_digests(&arc, &[TokenDigest::new("cc")])
+            .await
+            .unwrap();
+        assert_eq!(*log.seen.lock().unwrap(), ["aa", "bb", "cc"]);
+    }
+
+    #[tokio::test]
+    async fn revoke_digests_returns_the_store_error() {
+        let state = state_with(RevokeLog {
+            down: true,
+            ..RevokeLog::default()
+        });
+        assert!(
+            revoke_digests(&state, &[TokenDigest::new("aa")])
+                .await
+                .is_err()
+        );
+        // Nothing to revoke: the store is not asked.
+        assert!(revoke_digests(&state, &[]).await.is_ok());
+    }
+
+    #[tokio::test]
+    async fn revoke_digests_is_a_no_op_for_a_store_with_no_copies() {
+        let digests = [TokenDigest::new("aa")];
+        let bare = crate::AppState::for_test();
+        install_store(&bare, None);
+        assert!(revoke_digests(&bare, &digests).await.is_ok());
+        assert!(
+            revoke_digests(&state_with(MemoryStore::new()), &digests)
+                .await
+                .is_ok()
+        );
     }
 
     #[derive(Clone)]

@@ -1434,6 +1434,10 @@ to a downloadable PDF `IntoResponse` built on `Download`.
   with a redacted `Debug` and no `Display`/`Serialize`.
   `SessionStore::{load, save, destroy}` take `&SessionId`; `Session::id`
   and `SessionRotation`'s ids are `SessionId`.
+- **(next, #3970)**: `SessionStore::revoke_digests(&[TokenDigest])` (default
+  no-op) and `autumn_web::session::revoke_digests(&state, &digests)`: tells a
+  custom store which tracked sessions the app revoked. Call it in the
+  transaction that deletes the rows. A wrapper store must forward it.
 - **(next, ADR 0061)**: `autumn_web::job::JobId`.
   `JobAdminBackend::{retry, discard, cancel}` take `&JobId`;
   `JobAdminRecord::id` is one.

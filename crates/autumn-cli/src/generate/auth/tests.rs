@@ -3375,7 +3375,7 @@ fn change_password_verifies_current_rotates_and_revokes_others() {
         "must re-stamp the step-up claim on success"
     );
     assert!(
-        body.contains("user_sessions::token_digest.ne"),
+        body.contains("Some(&pre_rotation_digest)"),
         "must revoke other tracked sessions"
     );
     assert!(
@@ -3581,7 +3581,7 @@ fn change_password_gates_other_session_revocation_on_opt_out() {
         .find("if revoke_other_sessions_in_txn {")
         .expect("other-session delete must be gated on the flag");
     let other_delete_pos = body
-        .find("user_sessions::token_digest.ne")
+        .find("revoke_session_rows(conn, &txn_state, user_id, Some(&pre_rotation_digest))")
         .expect("other-session delete present");
     assert!(
         flag_pos < gate_pos && gate_pos < other_delete_pos,
@@ -7458,15 +7458,11 @@ fn schedule_account_deletion_revokes_all_credentials_in_one_txn() {
     for needle in [
         "users::delete_requested_at.eq(Some(",
         "users::delete_scheduled_at.eq(Some(",
-        "user_sessions::table.filter(user_sessions::user_id.eq(user_id))",
+        "revoke_session_rows(conn, &txn_state, user_id, None)",
         "user_remember_tokens::table.filter(user_remember_tokens::user_id.eq(user_id))",
     ] {
         assert!(txn.contains(needle), "txn must contain `{needle}`: {txn}");
     }
-    assert!(
-        !txn.contains("token_digest.ne("),
-        "the txn must revoke every session, the current one too: {txn}"
-    );
 }
 
 /// #3915: the self-service and the admin route both use the helper.
@@ -7476,11 +7472,11 @@ fn both_deletion_routes_use_schedule_account_deletion() {
     for (handler, call) in [
         (
             "delete_account",
-            "schedule_account_deletion(&mut db, user_id).await?",
+            "schedule_account_deletion(&mut db, &state, user_id).await?",
         ),
         (
             "admin_delete_account",
-            "let updated = schedule_account_deletion(&mut db, user_id).await?",
+            "let updated = schedule_account_deletion(&mut db, &state, user_id).await?",
         ),
     ] {
         let body = handler_body(&routes, handler);
@@ -7628,4 +7624,79 @@ fn walkdir_rs(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
 fn an_inline_table_without_its_closing_brace_is_left_unchanged() {
     let toml = "[dependencies]\nautumn-web = { version = \"0.12\"\n";
     assert_eq!(ensure_autumn_web_mail_feature(toml), toml);
+}
+
+// ── Revocation reaches the session store (issue #3970) ───────────────────
+
+/// The only raw delete of tracked rows in the handlers is the current
+/// session's own row, whose store record the handler destroys or rotates.
+/// Each other delete goes through `revoke_session_rows`, which tells the store.
+#[test]
+fn every_revocation_tells_the_session_store() {
+    let features = AuthFeatures {
+        totp: true,
+        passkeys: true,
+        magic_link: true,
+        ..AuthFeatures::default()
+    };
+    let routes = render_routes_file("User", "user", "users", &[], features);
+    let passkeys = super::passkey::render_passkeys_routes_file("User", "user", "users", false);
+    let compact = |text: &str| text.split_whitespace().collect::<String>();
+    for (file, expected) in [(&routes, 1), (&passkeys, 0)] {
+        let text = compact(file).replace("crate::schema::", "");
+        assert_eq!(
+            text.matches("diesel::delete(user_sessions::table").count(),
+            expected,
+            "a revoke path must call revoke_session_rows, not delete rows itself"
+        );
+    }
+    assert!(handler_body(&routes, "untrack_current_session").contains("diesel::delete("));
+
+    for handler in [
+        "account_destroy",
+        "change_password",
+        "reset_password",
+        "two_factor_confirm",
+        "two_factor_disable",
+        "login_verify",
+    ] {
+        let body = handler_body(&routes, handler);
+        let txn = body.find(".transaction::<").expect("a transaction");
+        assert!(
+            body[txn..].contains("revoke_session_rows(conn, &txn_state, user_id, "),
+            "{handler} must revoke inside its transaction: {body}"
+        );
+    }
+    for handler in ["passkey_register_finish", "passkey_revoke"] {
+        assert!(
+            handler_body(&passkeys, handler)
+                .contains("revoke_session_rows(conn, &txn_state, user_id, "),
+            "{handler} must revoke through the helper"
+        );
+    }
+}
+
+/// The model deletes with `RETURNING token_digest`, so it revokes exactly the
+/// rows it deleted, and a store failure rolls the delete back.
+#[test]
+fn session_model_passes_deleted_digests_to_the_store() {
+    let model = render_session_model_file("User", "user", "users");
+    assert_eq!(
+        model
+            .matches(".returning(user_sessions::token_digest)")
+            .count(),
+        2,
+        "{model}"
+    );
+    assert_eq!(model.matches("state, &digests).await?;").count(), 2);
+    assert!(model.contains("autumn_web::session::revoke_digests(state, digests)"));
+    for method in [
+        "revoke_session",
+        "revoke_other_sessions",
+        "revoke_all_sessions",
+    ] {
+        let body = handler_body(&model, method);
+        assert!(body.contains("state: &autumn_web::AppState"), "{body}");
+        assert!(body.contains(".transaction::<"), "{method}: {body}");
+    }
 }
