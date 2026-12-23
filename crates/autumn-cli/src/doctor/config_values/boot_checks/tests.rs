@@ -155,13 +155,38 @@ fn an_actuator_prefix_must_mount_beside_the_probes() {
         assert!(refusal.starts_with("actuator.prefix"), "{refusal}");
     }
     for prefix in ["ops", "/ops", "/ops/"] {
-        assert_eq!(actuator_health_path(prefix), "/ops/health");
+        assert_eq!(actuator_prefix(prefix), "/ops");
         assert_clean("dev", &format!("[actuator]\nprefix = \"{prefix}\"\n"));
     }
     assert_clean(
         "dev",
         "[actuator]\nprefix = \"/\"\n[health]\nenabled = false\n",
     );
+}
+
+#[test]
+fn a_probe_cannot_take_the_path_of_an_actuator_endpoint() {
+    let probe = |path: &str, actuator: &str| {
+        format!("[health]\nready_path = \"{path}\"\n[actuator]\n{actuator}\n")
+    };
+    for (path, actuator) in [
+        ("/actuator/info", ""),
+        ("/actuator/prometheus", ""),
+        ("/ops/metrics", "prefix = \"ops\""),
+        ("/actuator/env", "sensitive = true"),
+    ] {
+        let refusal = refusal("dev", &probe(path, actuator));
+        assert!(refusal.starts_with("health.ready_path"), "{refusal}");
+    }
+    for (path, actuator) in [
+        ("/actuator/ready", ""),
+        ("/actuatorinfo", ""),
+        ("/actuator/prometheus", "prometheus = false"),
+        ("/actuator/env", "sensitive = false"),
+        ("/actuator/info", "prefix = \"ops\""),
+    ] {
+        assert_clean("dev", &probe(path, actuator));
+    }
 }
 
 #[test]

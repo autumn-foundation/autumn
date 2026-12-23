@@ -11,6 +11,8 @@
 use std::collections::BTreeSet;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
+use autumn_web::AppState;
+use autumn_web::actuator::actuator_router;
 use autumn_web::config::{AutumnConfig, IdempotencyBackend, ProcessRole};
 use autumn_web::redis_tls;
 use autumn_web::reexports::axum;
@@ -175,7 +177,8 @@ fn idempotency_database(config: &AutumnConfig) -> Option<String> {
 /// path. Its rules have no other public form.
 fn framework_paths(config: &AutumnConfig) -> Option<String> {
     let health = &config.health;
-    let actuator = actuator_health_path(&config.actuator.prefix);
+    let prefix = actuator_prefix(&config.actuator.prefix);
+    let actuator = format!("{prefix}/health");
     let probes = [
         ("health.live_path", &health.live_path),
         ("health.ready_path", &health.ready_path),
@@ -191,32 +194,61 @@ fn framework_paths(config: &AutumnConfig) -> Option<String> {
 
     let mut router = axum::Router::<()>::new();
     for (key, path) in paths {
-        let handler = axum::routing::get(|| std::future::ready(()));
-        match catch_unwind(AssertUnwindSafe(|| router.route(path, handler))) {
+        match mount(router, path) {
             Ok(next) => router = next,
-            Err(panic) => {
-                let reason = panic
-                    .downcast_ref::<String>()
-                    .map(String::as_str)
-                    .or_else(|| panic.downcast_ref::<&str>().copied())
-                    .unwrap_or("the path cannot be mounted");
-                return Some(format!("{key} (path {path:?}): {reason}"));
-            }
+            Err(reason) => return Some(format!("{key} (path {path:?}): {reason}")),
         }
     }
-    None
+    probes
+        .into_iter()
+        .find(|(_, path)| health.enabled && actuator_serves(config, &prefix, path))
+        .map(|(key, path)| format!("{key} (path {path:?}): the actuator has this path"))
 }
 
-/// `<prefix>/health`, with the prefix read as the app reads it: `ops`,
-/// `/ops` and `/ops/` are one prefix, and `/` is none.
-fn actuator_health_path(prefix: &str) -> String {
-    let prefix = prefix.trim().trim_end_matches('/');
-    let slash = if prefix.is_empty() || prefix.starts_with('/') {
-        ""
-    } else {
-        "/"
+/// Mount a `GET` handler on `path`, or give axum's reason why it cannot.
+fn mount<S>(router: axum::Router<S>, path: &str) -> Result<axum::Router<S>, String>
+where
+    S: Clone + Send + Sync + 'static,
+{
+    let handler = axum::routing::get(|| std::future::ready(()));
+    catch_unwind(AssertUnwindSafe(|| router.route(path, handler))).map_err(|panic| {
+        panic
+            .downcast_ref::<String>()
+            .cloned()
+            .or_else(|| panic.downcast_ref::<&str>().map(|text| (*text).to_owned()))
+            .unwrap_or_else(|| "the path cannot be mounted".to_owned())
+    })
+}
+
+/// Whether the actuator answers `GET` on `path`.
+///
+/// The public router has the endpoints under `/actuator`, so the path is
+/// tried there under the same suffix.
+fn actuator_serves(config: &AutumnConfig, prefix: &str, path: &str) -> bool {
+    let Some(suffix) = path
+        .strip_prefix(prefix)
+        .filter(|suffix| suffix.starts_with('/'))
+    else {
+        return false;
     };
-    format!("{slash}{prefix}/health")
+    // That router always has the scrape endpoint. The app's has it when
+    // `actuator.prometheus` is on.
+    if suffix == "/prometheus" && !config.actuator.prometheus {
+        return false;
+    }
+    let actuator = actuator_router::<AppState>(config.actuator.sensitive);
+    mount(actuator, &format!("/actuator{suffix}")).is_err()
+}
+
+/// The prefix as the app reads it: `ops`, `/ops` and `/ops/` are one prefix,
+/// and `/` is none.
+fn actuator_prefix(prefix: &str) -> String {
+    let prefix = prefix.trim().trim_end_matches('/');
+    if prefix.is_empty() || prefix.starts_with('/') {
+        prefix.to_owned()
+    } else {
+        format!("/{prefix}")
+    }
 }
 
 /// The names `autumn_web::job` starts a runtime for. Any other name starts
