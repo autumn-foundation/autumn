@@ -9471,7 +9471,7 @@ mod pg {
         assert_eq!(blocked("free"), 0);
 
         let mut conn = pool.get().await.unwrap();
-        let stats = diesel::sql_query(
+        let survey = diesel::sql_query(
             "SELECT calls, (shared_blks_hit + shared_blks_read) AS buffers \
              FROM pg_stat_statements \
              WHERE dbid = (SELECT oid FROM pg_database WHERE datname = current_database()) \
@@ -9480,11 +9480,11 @@ mod pg {
         .get_result::<Stats>(&mut *conn)
         .await
         .unwrap();
-        assert_eq!(stats.calls, 1);
+        assert_eq!(survey.calls, 1);
         assert!(
-            stats.buffers < 1_000,
+            survey.buffers < 1_000,
             "5,000 waiting rows must not each probe the running jobs: {} buffers",
-            stats.buffers
+            survey.buffers
         );
     }
 
