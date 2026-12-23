@@ -102,7 +102,7 @@ pub fn run_command(command: Commands) -> Result<(), exit::Exit> {
             if let Some(service_action) = service_action {
                 return exit::Exit::check(service::run(service_action, &opts));
             }
-            serve::run(lifecycle, &opts);
+            serve::run(lifecycle, &opts)?;
         }
         Commands::Schema { action } => schema::run(action)?,
         Commands::Migrate {
@@ -498,7 +498,7 @@ pub fn run_command(command: Commands) -> Result<(), exit::Exit> {
             prometheus_url: args.prometheus_url,
             rule_labels: args.rule_label,
             check: args.check,
-        }),
+        })?,
         Commands::Slo(SloCommands::Check { log }) => {
             let code = slo::check::run(&log);
             if code != 0 {
@@ -724,7 +724,7 @@ pub fn run_command(command: Commands) -> Result<(), exit::Exit> {
                 targets,
                 strict,
                 format,
-            } => schema_org::audit::run(&targets, strict, format),
+            } => schema_org::audit::run(&targets, strict, format)?,
         },
         Commands::Agents(AgentsSubcommands::Manifest(args)) => {
             let features = routes::CargoFeatures {

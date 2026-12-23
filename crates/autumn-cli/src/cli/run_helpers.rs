@@ -445,13 +445,13 @@ pub fn run_plan(
 }
 
 /// Run one `autumn graph` subcommand.
-pub fn run_graph(command: GraphSubcommands) -> Result<(), graph::GraphError> {
+pub fn run_graph(command: GraphSubcommands) -> Result<(), exit::Exit> {
     let (query, args) = match command {
         GraphSubcommands::Show(args) => (graph::Query::Show, args),
         GraphSubcommands::Touches { name, args } => (graph::Query::Touches(name), args),
         GraphSubcommands::Impact { name, args } => (graph::Query::Impact(name), args),
         GraphSubcommands::CheckBoundaries(args) => {
-            boundaries::run(&boundaries::CheckBoundariesOptions {
+            return boundaries::run(&boundaries::CheckBoundariesOptions {
                 config: &args.config,
                 graph: args.graph.as_deref(),
                 baseline: args.baseline.as_deref(),
@@ -468,7 +468,6 @@ pub fn run_graph(command: GraphSubcommands) -> Result<(), graph::GraphError> {
                     release: args.release,
                 },
             });
-            return Ok(());
         }
     };
     let features = routes::CargoFeatures {
@@ -485,7 +484,8 @@ pub fn run_graph(command: GraphSubcommands) -> Result<(), graph::GraphError> {
         check: args.check.as_deref(),
         features,
         release: args.release,
-    })
+    })?;
+    Ok(())
 }
 
 /// The value of `result`, or a failure that prints `error: <err>` and exits 1.

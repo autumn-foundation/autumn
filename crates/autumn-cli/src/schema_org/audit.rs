@@ -24,10 +24,6 @@
 //! notice, not an error: it may be a real type the CLI does not know. A type
 //! close to a known one is a warning with a "did you mean" hint.
 
-// This module still calls `process::exit`. Return errors to `main` instead,
-// then remove this line.
-#![allow(clippy::exit)]
-
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
@@ -937,17 +933,20 @@ pub fn unreadable_report(source: &str, error: String) -> PageReport {
 
 /// Run `autumn schema-org audit`. Exits 1 when the audit fails or a target
 /// cannot be read.
-pub fn run(targets: &[String], strict: bool, format: super::Format) {
+pub fn run(
+    targets: &[String],
+    strict: bool,
+    format: super::Format,
+) -> Result<(), crate::exit::Exit> {
+    use crate::exit::Exit;
     let targets = match expand_targets(targets) {
         Ok(t) if !t.is_empty() => t,
         Ok(_) => {
-            eprintln!("error: give a URL, an HTML file or a directory to audit");
-            std::process::exit(1);
+            return Err(Exit::failure(
+                "error: give a URL, an HTML file or a directory to audit",
+            ));
         }
-        Err(e) => {
-            eprintln!("error: {e}");
-            std::process::exit(1);
-        }
+        Err(e) => return Err(Exit::failure(format!("error: {e}"))),
     };
     let reports: Vec<PageReport> = targets
         .iter()
@@ -961,8 +960,9 @@ pub fn run(targets: &[String], strict: bool, format: super::Format) {
         super::Format::Json => print!("{}", render_json(&reports, strict)),
     }
     if failed(&reports, strict) {
-        std::process::exit(1);
+        return Err(Exit::silent(1));
     }
+    Ok(())
 }
 
 #[cfg(test)]

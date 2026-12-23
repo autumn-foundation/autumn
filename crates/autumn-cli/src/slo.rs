@@ -20,10 +20,6 @@
 //! - `autumn_http_request_duration_seconds_{count,bucket}`: availability for
 //!   one route, and latency. This histogram comes from issue #3064.
 
-// This module still calls `process::exit`. Return errors to `main` instead,
-// then remove this line.
-#![allow(clippy::exit)]
-
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
@@ -1204,14 +1200,10 @@ fn default_app(config: &autumn_web::config::AutumnConfig, project: &Path) -> Str
 }
 
 /// Run `autumn slo generate`.
-pub fn run_generate(args: &GenerateArgs) {
-    let config = match autumn_web::config::AutumnConfig::load_lenient_unknown_roots() {
-        Ok(config) => config,
-        Err(e) => {
-            eprintln!("Error: failed to load configuration: {e}");
-            std::process::exit(1);
-        }
-    };
+pub fn run_generate(args: &GenerateArgs) -> Result<(), crate::exit::Exit> {
+    let config = autumn_web::config::AutumnConfig::load_lenient_unknown_roots().map_err(|e| {
+        crate::exit::Exit::failure(format!("Error: failed to load configuration: {e}"))
+    })?;
     let app = default_app(&config, Path::new("."));
     match execute(&config.slo, &app, args) {
         Ok((outcome, warnings)) => {
@@ -1226,11 +1218,9 @@ pub fn run_generate(args: &GenerateArgs) {
                 }
                 Outcome::UpToDate => println!("SLO files are up to date."),
             }
+            Ok(())
         }
-        Err(e) => {
-            eprintln!("Error: {e}");
-            std::process::exit(1);
-        }
+        Err(e) => Err(crate::exit::Exit::failure(format!("Error: {e}"))),
     }
 }
 

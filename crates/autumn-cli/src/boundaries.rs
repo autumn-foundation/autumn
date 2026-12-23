@@ -6,11 +6,7 @@
 //!
 //! See `docs/guide/table-ownership.md`.
 
-// This module still calls `process::exit`. Return errors to `main` instead,
-// then remove this line.
-#![allow(clippy::exit)]
-
-use crate::exit::OrExit as _;
+use crate::exit::Exit;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -320,20 +316,19 @@ pub struct CheckBoundariesOptions<'a> {
     pub build: BuildTarget<'a>,
 }
 
-/// Print a message and exit 1.
-fn fail(message: &str) -> ! {
-    eprintln!("\u{2717} {message}");
-    std::process::exit(1);
+/// A failure that prints `message` and exits 1.
+fn fail(message: &str) -> Exit {
+    Exit::failure(format!("\u{2717} {message}"))
 }
 
 /// Run `autumn graph check-boundaries`.
 ///
 /// It builds the app (or reads `--graph`) and runs `cargo metadata` in the
 /// current directory, as the build does.
-pub fn run(opts: &CheckBoundariesOptions<'_>) {
+pub fn run(opts: &CheckBoundariesOptions<'_>) -> Result<(), Exit> {
     eprintln!("\u{1F342} autumn graph check-boundaries\n");
     let config_path = Path::new(opts.config);
-    let config = load_config(config_path).unwrap_or_else(|e| fail(&e));
+    let config = load_config(config_path).map_err(|e| fail(&e))?;
     let baseline_path = opts.baseline.map(PathBuf::from).or_else(|| {
         config
             .baseline
@@ -341,20 +336,22 @@ pub fn run(opts: &CheckBoundariesOptions<'_>) {
             .map(|p| relative_to_config(config_path, p))
     });
     if opts.update_baseline && baseline_path.is_none() {
-        fail("--update-baseline needs --baseline PATH or `baseline` in boundaries.toml");
+        return Err(fail(
+            "--update-baseline needs --baseline PATH or `baseline` in boundaries.toml",
+        ));
     }
     let baseline = match (&baseline_path, opts.update_baseline) {
-        (Some(path), false) => load_baseline(path).unwrap_or_else(|e| fail(&e)),
+        (Some(path), false) => load_baseline(path).map_err(|e| fail(&e))?,
         _ => None,
     };
-    let graph = opts.graph.map_or_else(
-        || crate::graph::dump(&opts.build).or_exit(),
-        |path| load_graph(Path::new(path)).unwrap_or_else(|e| fail(&e)),
-    );
+    let graph = match opts.graph {
+        None => crate::graph::dump(&opts.build)?,
+        Some(path) => load_graph(Path::new(path)).map_err(|e| fail(&e))?,
+    };
     let facts = cargo_facts(Path::new("."), &opts.build.features.to_args(), false, None)
-        .unwrap_or_else(|e| fail(&format!("crate rule: {e}")));
-    let (result, all) = evaluate(config, Some(&graph), Some(&facts), baseline.as_ref())
-        .unwrap_or_else(|e| fail(&e));
+        .map_err(|e| fail(&format!("crate rule: {e}")))?;
+    let (result, all) =
+        evaluate(config, Some(&graph), Some(&facts), baseline.as_ref()).map_err(|e| fail(&e))?;
 
     if let (true, Some(path)) = (opts.update_baseline, &baseline_path) {
         // The old file may hold a merge conflict. It only gives the count.
@@ -363,27 +360,28 @@ pub fn run(opts: &CheckBoundariesOptions<'_>) {
             .flatten()
             .map_or(0, |b| b.violations.len());
         let next = Baseline::from_violations(&all);
-        write_baseline(path, &next).unwrap_or_else(|e| fail(&e));
+        write_baseline(path, &next).map_err(|e| fail(&e))?;
         eprintln!(
             "\u{2713} Wrote {} violation(s) to {} (was {old}).",
             next.violations.len(),
             path.display()
         );
-        return;
+        return Ok(());
     }
 
     if opts.json {
         println!(
             "{}",
             serde_json::to_string_pretty(&result)
-                .unwrap_or_else(|e| fail(&format!("cannot write the JSON report: {e}")))
+                .map_err(|e| fail(&format!("cannot write the JSON report: {e}")))?
         );
     } else {
         print!("{}", result.render());
     }
     if !result.passes() {
-        std::process::exit(1);
+        return Err(Exit::silent(1));
     }
+    Ok(())
 }
 
 /// Write a baseline, creating parent directories as needed.

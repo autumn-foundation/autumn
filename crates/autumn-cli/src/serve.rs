@@ -9,10 +9,8 @@
 //! drain via `SIGTERM`.
 
 #![allow(dead_code, clippy::missing_const_for_fn)]
-// This module still calls `process::exit`. Return errors to `main` instead,
-// then remove this line.
-#![allow(clippy::exit)]
 
+use crate::exit::Exit;
 use crate::paths::RuntimePaths;
 use crate::process::{self, AcquireError};
 use serde::{Deserialize, Serialize};
@@ -151,12 +149,12 @@ impl AddrFile {
 }
 
 /// Entry point dispatched from `main::run_command`.
-pub fn run(action: Option<ServeAction>, opts: &ServeOptions) {
+pub fn run(action: Option<ServeAction>, opts: &ServeOptions) -> Result<(), Exit> {
     #[cfg(any(unix, windows))]
     let code = run_lifecycle(action, opts);
     #[cfg(not(any(unix, windows)))]
     let code = run_without_lifecycle(action, opts);
-    std::process::exit(code);
+    Exit::check(code)
 }
 
 /// The refusal printed on a platform with neither POSIX signals nor the Windows
@@ -550,13 +548,11 @@ fn lifecycle_target(paths: &RuntimePaths) -> Option<process::PidRecord> {
     })
 }
 
-/// Resolve the project's runtime paths, exiting on failure.
-fn resolve_paths(package: Option<&str>) -> RuntimePaths {
+/// Resolve the project's runtime paths. A command that ends with its own
+/// code reports the failure with [`Exit::report`].
+fn resolve_paths(package: Option<&str>) -> Result<RuntimePaths, Exit> {
     let project = project_identity(package);
-    RuntimePaths::resolve(&project).unwrap_or_else(|e| {
-        eprintln!("autumn serve: {e}");
-        std::process::exit(1);
-    })
+    RuntimePaths::resolve(&project).map_err(|e| Exit::failure(format!("autumn serve: {e}")))
 }
 
 /// The transient startup lock `launch_daemon_child` holds (with its own pid)
@@ -699,7 +695,10 @@ fn start(opts: &ServeOptions) -> i32 {
 /// Build and launch the background daemon: requires the runtime dirs (pidfile,
 /// socket, log) and rejects a second start while a live daemon holds the lock.
 fn start_daemon(opts: &ServeOptions) -> i32 {
-    let paths = resolve_paths(opts.package.as_deref());
+    let paths = match resolve_paths(opts.package.as_deref()) {
+        Ok(paths) => paths,
+        Err(exit) => return exit.report(),
+    };
     if let Err(e) = paths.ensure_dirs() {
         eprintln!("autumn serve: cannot create runtime dirs: {e}");
         return 1;
@@ -752,7 +751,10 @@ fn start_foreground(opts: &ServeOptions) -> i32 {
     let binary = crate::dev::find_binary(opts.package.as_deref(), opts.release);
 
     let paths = if opts.bundled_pg {
-        let paths = resolve_paths(opts.package.as_deref());
+        let paths = match resolve_paths(opts.package.as_deref()) {
+            Ok(paths) => paths,
+            Err(exit) => return exit.report(),
+        };
         if let Err(e) = paths.ensure_dirs() {
             eprintln!("autumn serve: cannot create runtime dirs: {e}");
             return 1;
@@ -1389,7 +1391,10 @@ fn running_daemon_mode(package: Option<&str>) -> Option<ModeFile> {
 
 /// Stop the running daemon. Returns the exit code.
 fn stop(opts: &ServeOptions) -> i32 {
-    let paths = resolve_paths(opts.package.as_deref());
+    let paths = match resolve_paths(opts.package.as_deref()) {
+        Ok(paths) => paths,
+        Err(exit) => return exit.report(),
+    };
     let socket = paths.socket_file();
     let Some(rec) = lifecycle_target(&paths) else {
         println!("autumn serve: not running");
@@ -1971,7 +1976,10 @@ fn env_u64_from(env: &dyn Fn(&str) -> Option<String>, key: &str) -> Option<u64> 
 
 /// Report daemon status. Exit code 0 = running, 3 = stopped.
 fn status(opts: &ServeOptions) -> i32 {
-    let paths = resolve_paths(opts.package.as_deref());
+    let paths = match resolve_paths(opts.package.as_deref()) {
+        Ok(paths) => paths,
+        Err(exit) => return exit.report(),
+    };
     let Some(rec) = lifecycle_target(&paths) else {
         println!("autumn serve: stopped");
         return 3;
