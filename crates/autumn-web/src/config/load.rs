@@ -22,9 +22,10 @@ use super::env::{
     resolve_profile_input, should_warn_missing_profile_file, warn_profile_typo,
 };
 use super::env_overrides::{
-    apply_deploy_env_overrides, apply_fleet_replica_env_overrides, parse_env, parse_env_bool,
-    parse_env_csv, parse_env_csv_allow_list, parse_env_option, parse_env_option_bool,
-    parse_env_option_duration, parse_env_option_secret, parse_env_option_string, parse_env_string,
+    EnvOverrides, apply_deploy_env_overrides, apply_fleet_replica_env_overrides, parse_env,
+    parse_env_bool, parse_env_choice, parse_env_csv, parse_env_csv_allow_list, parse_env_option,
+    parse_env_option_bool, parse_env_option_duration, parse_env_option_secret,
+    parse_env_option_string, parse_env_string,
 };
 use super::error::ConfigError;
 use super::realtime::{ChannelBackend, ClusterTransport};
@@ -746,7 +747,11 @@ impl AutumnConfig {
         // An undeclared preset name in the file is a bad role too (#3543).
         config.check_role("role")?;
 
-        config.apply_env_overrides_with_env(env);
+        // A bad value for a security key fails the load, as it does in the
+        // file (#4065).
+        let overrides = EnvOverrides::new(env);
+        config.apply_overrides(&overrides);
+        overrides.finish()?;
 
         // An undeclared role name fails the load (#3543).
         config.check_role(if role_from_env { "AUTUMN_ROLE" } else { "role" })?;
@@ -1345,12 +1350,21 @@ impl AutumnConfig {
 
     /// Apply environment overrides using the provided env abstraction.
     ///
-    /// This does not fail. An `AUTUMN_ROLE` that is not a role name leaves
-    /// `role` as it is and prints a warning. A valid preset name is applied
+    /// This does not fail. A value that does not parse leaves the setting as it
+    /// is and prints a warning. The loaders, such as
+    /// [`load_with_env`](Self::load_with_env), reject such a value for a
+    /// security setting (#4065). An `AUTUMN_ROLE` that is not a role name
+    /// leaves `role` as it is and prints a warning. A valid preset name is applied
     /// without a check that it is declared. The loaders, such as
     /// [`load_with_env`](Self::load_with_env), reject both. The boot also
     /// stops on a role that does not resolve.
     pub fn apply_env_overrides_with_env(&mut self, env: &dyn Env) {
+        let overrides = EnvOverrides::new(env);
+        self.apply_overrides(&overrides);
+        overrides.finish_with_warnings();
+    }
+
+    fn apply_overrides(&mut self, env: &EnvOverrides) {
         self.apply_server_env_overrides_with_env(env);
         self.apply_deploy_env_overrides_with_env(env);
         self.apply_database_env_overrides_with_env(env);
@@ -1416,7 +1430,7 @@ impl AutumnConfig {
     /// every send failing `NotConfigured` and the public-key endpoint serving
     /// `503`, with the operator looking at a variable they did set.
     #[cfg(feature = "push")]
-    fn apply_push_env_overrides_with_env(&mut self, env: &dyn Env) {
+    fn apply_push_env_overrides_with_env(&mut self, env: &EnvOverrides) {
         // Not `parse_env_option_secret`, which clears the setting on a blank value. A blank key is
         // usually a secret that failed to interpolate; clearing it would silently disable push and
         // erase the TOML key. Keep it so `load_vapid_key` rejects it at boot, naming the variable.
@@ -1434,7 +1448,7 @@ impl AutumnConfig {
     /// without a word. The value is not kept: the table records only which
     /// variable set the key, so a private key never reaches the config.
     #[cfg(not(feature = "push"))]
-    fn apply_push_env_overrides_with_env(&mut self, env: &dyn Env) {
+    fn apply_push_env_overrides_with_env(&mut self, env: &EnvOverrides) {
         for (var, key) in PUSH_ENV_KEYS {
             if env.var(var).is_ok() {
                 self.push
@@ -1444,7 +1458,7 @@ impl AutumnConfig {
         }
     }
 
-    fn apply_shadow_env_overrides_with_env(&mut self, env: &dyn Env) {
+    fn apply_shadow_env_overrides_with_env(&mut self, env: &EnvOverrides) {
         parse_env_bool(env, "AUTUMN_SHADOW__ENABLED", &mut self.shadow.enabled);
         parse_env_option_string(env, "AUTUMN_SHADOW__TARGET", &mut self.shadow.target);
         parse_env(
@@ -1482,7 +1496,7 @@ impl AutumnConfig {
         );
     }
 
-    fn apply_cluster_env_overrides_with_env(&mut self, env: &dyn Env) {
+    fn apply_cluster_env_overrides_with_env(&mut self, env: &EnvOverrides) {
         parse_env_bool(env, "AUTUMN_CLUSTER__ENABLED", &mut self.cluster.enabled);
         parse_env_option_secret(env, "AUTUMN_CLUSTER__SECRET", &mut self.cluster.secret);
         parse_env_string(
@@ -1516,7 +1530,7 @@ impl AutumnConfig {
             "AUTUMN_CLUSTER__SUSPICION_TIMEOUT_MS",
             &mut self.cluster.suspicion_timeout_ms,
         );
-        parse_env(
+        parse_env_choice(
             env,
             "AUTUMN_CLUSTER__TRANSPORT",
             &mut self.cluster.transport,
@@ -1528,7 +1542,7 @@ impl AutumnConfig {
         );
     }
 
-    fn apply_iroh_env_overrides_with_env(&mut self, env: &dyn Env) {
+    fn apply_iroh_env_overrides_with_env(&mut self, env: &EnvOverrides) {
         parse_env_bool(env, "AUTUMN_IROH__ENABLED", &mut self.iroh.enabled);
         parse_env(
             env,
@@ -1546,11 +1560,11 @@ impl AutumnConfig {
                         self.iroh.relay_urls = urls;
                     }
                 }
-                Err(_) => eprintln!("Warning: AUTUMN_IROH__RELAY={value:?} is not valid, ignoring"),
+                Err(e) => env.invalid("AUTUMN_IROH__RELAY", &value, e),
             }
         }
         parse_env_csv(env, "AUTUMN_IROH__RELAY_URLS", &mut self.iroh.relay_urls);
-        parse_env(
+        parse_env_choice(
             env,
             "AUTUMN_IROH__ADDRESS_LOOKUP",
             &mut self.iroh.address_lookup,
@@ -1578,7 +1592,7 @@ impl AutumnConfig {
         );
     }
 
-    fn apply_tenancy_env_overrides_with_env(&mut self, env: &dyn Env) {
+    fn apply_tenancy_env_overrides_with_env(&mut self, env: &EnvOverrides) {
         parse_env_bool(env, "AUTUMN_TENANCY__ENABLED", &mut self.tenancy.enabled);
         parse_env_string(env, "AUTUMN_TENANCY__SOURCE", &mut self.tenancy.source);
         parse_env_string(
@@ -1586,11 +1600,20 @@ impl AutumnConfig {
             "AUTUMN_TENANCY__HEADER_NAME",
             &mut self.tenancy.header_name,
         );
-        parse_env_option(
-            env,
-            "AUTUMN_TENANCY__HEADER_TRUST",
-            &mut self.tenancy.header_trust,
-        );
+        if let Ok(val) = env.var("AUTUMN_TENANCY__HEADER_TRUST") {
+            if val.is_empty() {
+                self.tenancy.header_trust = None;
+            } else {
+                match val.parse() {
+                    Ok(trust) => self.tenancy.header_trust = Some(trust),
+                    Err(()) => env.invalid(
+                        "AUTUMN_TENANCY__HEADER_TRUST",
+                        &val,
+                        "expected trusted_proxy or any_client",
+                    ),
+                }
+            }
+        }
         parse_env_string(
             env,
             "AUTUMN_TENANCY__SESSION_KEY",
@@ -1659,7 +1682,7 @@ impl AutumnConfig {
     }
 
     #[cfg(feature = "alerts")]
-    fn apply_alerts_env_overrides_with_env(&mut self, env: &dyn Env) {
+    fn apply_alerts_env_overrides_with_env(&mut self, env: &EnvOverrides) {
         parse_env_bool(env, "AUTUMN_ALERTS__ENABLED", &mut self.alerts.enabled);
         parse_env_option_string(env, "AUTUMN_ALERTS__EMAIL", &mut self.alerts.email);
         parse_env_option_string(
@@ -1740,7 +1763,7 @@ impl AutumnConfig {
         );
     }
 
-    fn apply_time_zone_env_overrides_with_env(&mut self, env: &dyn Env) {
+    fn apply_time_zone_env_overrides_with_env(&mut self, env: &EnvOverrides) {
         parse_env_string(
             env,
             "AUTUMN_TIME_ZONE__IDENTIFIER",
@@ -1749,7 +1772,7 @@ impl AutumnConfig {
     }
 
     #[cfg(feature = "error-reporting")]
-    fn apply_reporting_env_overrides_with_env(&mut self, env: &dyn Env) {
+    fn apply_reporting_env_overrides_with_env(&mut self, env: &EnvOverrides) {
         parse_env_bool(
             env,
             "AUTUMN_REPORTING__ENABLED",
@@ -1762,7 +1785,7 @@ impl AutumnConfig {
         );
     }
 
-    fn apply_failure_capture_env_overrides_with_env(&mut self, env: &dyn Env) {
+    fn apply_failure_capture_env_overrides_with_env(&mut self, env: &EnvOverrides) {
         parse_env_bool(
             env,
             "AUTUMN_FAILURE_CAPTURE__ENABLED",
@@ -1790,7 +1813,7 @@ impl AutumnConfig {
         );
     }
 
-    fn apply_dev_env_overrides_with_env(&mut self, env: &dyn Env) {
+    fn apply_dev_env_overrides_with_env(&mut self, env: &EnvOverrides) {
         parse_env_string(
             env,
             "AUTUMN_DEV__INSPECTOR_PATH",
@@ -1824,7 +1847,7 @@ impl AutumnConfig {
         );
     }
 
-    fn apply_compression_env_overrides_with_env(&mut self, env: &dyn Env) {
+    fn apply_compression_env_overrides_with_env(&mut self, env: &EnvOverrides) {
         parse_env_bool(
             env,
             "AUTUMN_COMPRESSION__ENABLED",
@@ -1832,7 +1855,7 @@ impl AutumnConfig {
         );
     }
 
-    fn apply_cost_env_overrides_with_env(&mut self, env: &dyn Env) {
+    fn apply_cost_env_overrides_with_env(&mut self, env: &EnvOverrides) {
         parse_env_bool(env, "AUTUMN_COST__ENABLED", &mut self.cost.enabled);
         parse_env_option(
             env,
@@ -1852,7 +1875,7 @@ impl AutumnConfig {
         );
     }
 
-    fn apply_observability_env_overrides_with_env(&mut self, env: &dyn Env) {
+    fn apply_observability_env_overrides_with_env(&mut self, env: &EnvOverrides) {
         parse_env_option_bool(
             env,
             "AUTUMN_OBSERVABILITY__SERVER_TIMING",
@@ -1861,11 +1884,11 @@ impl AutumnConfig {
     }
 
     #[cfg(feature = "maud")]
-    fn apply_stories_env_overrides_with_env(&mut self, env: &dyn Env) {
+    fn apply_stories_env_overrides_with_env(&mut self, env: &EnvOverrides) {
         parse_env_bool(env, "AUTUMN_STORIES__ENABLED", &mut self.stories.enabled);
     }
 
-    fn apply_actuator_env_overrides_with_env(&mut self, env: &dyn Env) {
+    fn apply_actuator_env_overrides_with_env(&mut self, env: &EnvOverrides) {
         parse_env_string(env, "AUTUMN_ACTUATOR__PREFIX", &mut self.actuator.prefix);
         parse_env_bool(
             env,
@@ -1879,7 +1902,7 @@ impl AutumnConfig {
         );
     }
 
-    fn apply_metrics_env_overrides_with_env(&mut self, env: &dyn Env) {
+    fn apply_metrics_env_overrides_with_env(&mut self, env: &EnvOverrides) {
         parse_env(
             env,
             "AUTUMN_METRICS__MAX_SERIES_PER_METRIC",
@@ -1897,7 +1920,7 @@ impl AutumnConfig {
         );
     }
 
-    fn apply_idempotency_env_overrides_with_env(&mut self, env: &dyn Env) {
+    fn apply_idempotency_env_overrides_with_env(&mut self, env: &EnvOverrides) {
         parse_env_option_bool(
             env,
             "AUTUMN_IDEMPOTENCY__ENABLED",
@@ -1939,7 +1962,7 @@ impl AutumnConfig {
     }
 
     /// `[server.admission]` env overrides (issue #3068).
-    fn apply_admission_env_overrides_with_env(&mut self, env: &dyn Env) {
+    fn apply_admission_env_overrides_with_env(&mut self, env: &EnvOverrides) {
         let admission = &mut self.server.admission;
         parse_env(env, "AUTUMN_SERVER__ADMISSION__MODE", &mut admission.mode);
         parse_env(
@@ -1985,7 +2008,7 @@ impl AutumnConfig {
     }
 
     /// `[server.http]` connection limits (issue #3065).
-    fn apply_server_http_env_overrides_with_env(&mut self, env: &dyn Env) {
+    fn apply_server_http_env_overrides_with_env(&mut self, env: &EnvOverrides) {
         let http = &mut self.server.http;
         parse_env_option(
             env,
@@ -2014,7 +2037,7 @@ impl AutumnConfig {
         );
     }
 
-    fn apply_server_http3_env_overrides_with_env(&mut self, env: &dyn Env) {
+    fn apply_server_http3_env_overrides_with_env(&mut self, env: &EnvOverrides) {
         let h3 = &mut self.server.http3;
         parse_env_bool(env, "AUTUMN_SERVER__HTTP3__ENABLED", &mut h3.enabled);
         parse_env_option(env, "AUTUMN_SERVER__HTTP3__PORT", &mut h3.port);
@@ -2035,7 +2058,7 @@ impl AutumnConfig {
         );
     }
 
-    pub(super) fn apply_server_env_overrides_with_env(&mut self, env: &dyn Env) {
+    pub(super) fn apply_server_env_overrides_with_env(&mut self, env: &EnvOverrides) {
         parse_env(env, "AUTUMN_SERVER__PORT", &mut self.server.port);
         self.apply_server_http_env_overrides_with_env(env);
         parse_env_string(env, "AUTUMN_SERVER__HOST", &mut self.server.host);
@@ -2112,13 +2135,21 @@ impl AutumnConfig {
             if let Some(key) = tls_key {
                 tls.key_path = Some(PathBuf::from(key));
             }
-            if let Some(reload) = tls_reload.and_then(|v| v.trim().parse::<u64>().ok()) {
-                tls.reload_interval_secs = reload;
+            if let Some(reload) = tls_reload {
+                match reload.trim().parse() {
+                    Ok(secs) => tls.reload_interval_secs = secs,
+                    Err(e) => env.invalid("AUTUMN_SERVER__TLS__RELOAD_INTERVAL_SECS", &reload, e),
+                }
             }
-            if let Some(handshake) = tls_handshake.and_then(|v| v.trim().parse::<u64>().ok()) {
-                tls.handshake_timeout_secs = handshake;
+            if let Some(handshake) = tls_handshake {
+                match handshake.trim().parse() {
+                    Ok(secs) => tls.handshake_timeout_secs = secs,
+                    Err(e) => {
+                        env.invalid("AUTUMN_SERVER__TLS__HANDSHAKE_TIMEOUT_SECS", &handshake, e);
+                    }
+                }
             }
-            parse_env(
+            parse_env_choice(
                 env,
                 "AUTUMN_SERVER__TLS__KEY_EXCHANGE",
                 &mut tls.key_exchange,
@@ -2126,12 +2157,12 @@ impl AutumnConfig {
         }
     }
 
-    fn apply_deploy_env_overrides_with_env(&mut self, env: &dyn Env) {
+    fn apply_deploy_env_overrides_with_env(&mut self, env: &EnvOverrides) {
         apply_deploy_env_overrides(&mut self.deploy, env);
     }
 
     /// `database.mmap_size` and `database.cache_size_kib`.
-    fn apply_sqlite_tuning_env_overrides(&mut self, env: &dyn Env) {
+    fn apply_sqlite_tuning_env_overrides(&mut self, env: &EnvOverrides) {
         parse_env(
             env,
             "AUTUMN_DATABASE__MMAP_SIZE",
@@ -2145,7 +2176,7 @@ impl AutumnConfig {
     }
 
     /// `database.replica_max_lag_ms` and `database.warn_on_pooler` (issue #3065).
-    fn apply_replica_lag_and_pooler_env_overrides(&mut self, env: &dyn Env) {
+    fn apply_replica_lag_and_pooler_env_overrides(&mut self, env: &EnvOverrides) {
         parse_env_option(
             env,
             "AUTUMN_DATABASE__REPLICA_MAX_LAG_MS",
@@ -2158,7 +2189,7 @@ impl AutumnConfig {
         );
     }
 
-    fn apply_database_env_overrides_with_env(&mut self, env: &dyn Env) {
+    fn apply_database_env_overrides_with_env(&mut self, env: &EnvOverrides) {
         if let Ok(val) = env.var("AUTUMN_DATABASE__URL") {
             self.database.url = Some(val);
             self.database.primary_url = None;
@@ -2264,7 +2295,7 @@ impl AutumnConfig {
     ///
     /// With no `[database.fleet]` in TOML, setting both `..._MODE` and
     /// `..._ROOT` creates one; the other keys then adjust it.
-    fn apply_fleet_env_overrides(&mut self, env: &dyn Env) {
+    fn apply_fleet_env_overrides(&mut self, env: &EnvOverrides) {
         if self.database.fleet.is_none() {
             let mode = env.var("AUTUMN_DATABASE__FLEET__MODE").ok();
             let root = env.var("AUTUMN_DATABASE__FLEET__ROOT").ok();
@@ -2368,7 +2399,7 @@ impl AutumnConfig {
     /// when both `__NAME` and `__PRIMARY_URL` are provided for the next
     /// free index. Probing stops at the first index that neither exists in
     /// TOML nor defines a complete new shard (bounded at 64).
-    fn apply_shard_env_overrides(&mut self, env: &dyn Env) {
+    fn apply_shard_env_overrides(&mut self, env: &EnvOverrides) {
         const MAX_ENV_SHARDS: usize = 64;
         for i in 0..MAX_ENV_SHARDS {
             let key = |field: &str| format!("AUTUMN_DATABASE__SHARDS__{i}__{field}");
@@ -2406,7 +2437,7 @@ impl AutumnConfig {
         }
     }
 
-    fn apply_log_env_overrides_with_env(&mut self, env: &dyn Env) {
+    fn apply_log_env_overrides_with_env(&mut self, env: &EnvOverrides) {
         parse_env_string(env, "AUTUMN_LOG__LEVEL", &mut self.log.level);
         parse_env_bool(env, "AUTUMN_LOG__ACCESS_LOG", &mut self.log.access_log);
         parse_env_csv(
@@ -2419,15 +2450,12 @@ impl AutumnConfig {
                 "Auto" => self.log.format = LogFormat::Auto,
                 "Pretty" => self.log.format = LogFormat::Pretty,
                 "Json" => self.log.format = LogFormat::Json,
-                _ => eprintln!(
-                    "Warning: AUTUMN_LOG__FORMAT={val:?} is not valid \
-                     (expected Auto, Pretty, or Json), ignoring"
-                ),
+                _ => env.invalid("AUTUMN_LOG__FORMAT", &val, "expected Auto, Pretty, or Json"),
             }
         }
     }
 
-    fn apply_telemetry_env_overrides_with_env(&mut self, env: &dyn Env) {
+    fn apply_telemetry_env_overrides_with_env(&mut self, env: &EnvOverrides) {
         parse_env_bool(
             env,
             "AUTUMN_TELEMETRY__ENABLED",
@@ -2461,9 +2489,10 @@ impl AutumnConfig {
         if let Ok(val) = env.var("AUTUMN_TELEMETRY__PROTOCOL") {
             match TelemetryProtocol::from_env_value(&val) {
                 Some(protocol) => self.telemetry.protocol = protocol,
-                None => eprintln!(
-                    "Warning: AUTUMN_TELEMETRY__PROTOCOL={val:?} is not valid \
-                     (expected Grpc or HttpProtobuf), ignoring"
+                None => env.invalid(
+                    "AUTUMN_TELEMETRY__PROTOCOL",
+                    &val,
+                    "expected Grpc or HttpProtobuf",
                 ),
             }
         }
@@ -2478,7 +2507,7 @@ impl AutumnConfig {
         }
     }
 
-    fn apply_health_env_overrides_with_env(&mut self, env: &dyn Env) {
+    fn apply_health_env_overrides_with_env(&mut self, env: &EnvOverrides) {
         parse_env_string(env, "AUTUMN_HEALTH__PATH", &mut self.health.path);
         parse_env_string(env, "AUTUMN_HEALTH__LIVE_PATH", &mut self.health.live_path);
         parse_env_string(
@@ -2515,7 +2544,7 @@ impl AutumnConfig {
         );
     }
 
-    fn apply_cors_env_overrides_with_env(&mut self, env: &dyn Env) {
+    fn apply_cors_env_overrides_with_env(&mut self, env: &EnvOverrides) {
         parse_env_csv(
             env,
             "AUTUMN_CORS__ALLOWED_ORIGINS",
@@ -2543,7 +2572,7 @@ impl AutumnConfig {
         );
     }
 
-    fn apply_session_env_overrides_with_env(&mut self, env: &dyn Env) {
+    fn apply_session_env_overrides_with_env(&mut self, env: &EnvOverrides) {
         parse_env_string(
             env,
             "AUTUMN_SESSION__COOKIE_NAME",
@@ -2552,10 +2581,7 @@ impl AutumnConfig {
         if let Ok(val) = env.var("AUTUMN_SESSION__BACKEND") {
             match crate::session::SessionBackend::from_env_value(&val) {
                 Some(backend) => self.session.backend = backend,
-                None => eprintln!(
-                    "Warning: AUTUMN_SESSION__BACKEND={val:?} is not valid \
-                     (expected memory or redis), ignoring"
-                ),
+                None => env.invalid("AUTUMN_SESSION__BACKEND", &val, "expected memory or redis"),
             }
         }
         parse_env(
@@ -2592,14 +2618,11 @@ impl AutumnConfig {
         );
     }
 
-    fn apply_cache_env_overrides_with_env(&mut self, env: &dyn Env) {
+    fn apply_cache_env_overrides_with_env(&mut self, env: &EnvOverrides) {
         if let Ok(val) = env.var("AUTUMN_CACHE__BACKEND") {
             match CacheBackend::from_env_value(&val) {
                 Some(backend) => self.cache.backend = backend,
-                None => eprintln!(
-                    "Warning: AUTUMN_CACHE__BACKEND={val:?} is not valid \
-                     (expected memory or redis), ignoring"
-                ),
+                None => env.invalid("AUTUMN_CACHE__BACKEND", &val, "expected memory or redis"),
             }
         }
         parse_env_option_string(env, "AUTUMN_CACHE__REDIS__URL", &mut self.cache.redis.url);
@@ -2610,7 +2633,7 @@ impl AutumnConfig {
         );
     }
 
-    pub(super) fn apply_realtime_env_overrides_with_env(&mut self, env: &dyn Env) {
+    pub(super) fn apply_realtime_env_overrides_with_env(&mut self, env: &EnvOverrides) {
         let realtime = &mut self.realtime;
         parse_env_option(
             env,
@@ -2634,13 +2657,14 @@ impl AutumnConfig {
         );
     }
 
-    fn apply_channels_env_overrides_with_env(&mut self, env: &dyn Env) {
+    fn apply_channels_env_overrides_with_env(&mut self, env: &EnvOverrides) {
         if let Ok(val) = env.var("AUTUMN_CHANNELS__BACKEND") {
             match ChannelBackend::from_env_value(&val) {
                 Some(backend) => self.channels.backend = backend,
-                None => eprintln!(
-                    "Warning: AUTUMN_CHANNELS__BACKEND={val:?} is not valid \
-                     (expected in_process or redis), ignoring"
+                None => env.invalid(
+                    "AUTUMN_CHANNELS__BACKEND",
+                    &val,
+                    "expected in_process or redis",
                 ),
             }
         }
@@ -2666,7 +2690,7 @@ impl AutumnConfig {
         );
     }
 
-    pub(super) fn apply_jobs_env_overrides_with_env(&mut self, env: &dyn Env) {
+    pub(super) fn apply_jobs_env_overrides_with_env(&mut self, env: &EnvOverrides) {
         parse_env_string(env, "AUTUMN_JOBS__BACKEND", &mut self.jobs.backend);
         parse_env(env, "AUTUMN_JOBS__WORKERS", &mut self.jobs.workers);
         if let Ok(val) = env.var("AUTUMN_JOBS__PIN") {
@@ -2760,7 +2784,7 @@ impl AutumnConfig {
         );
     }
 
-    fn apply_outbox_env_overrides_with_env(&mut self, env: &dyn Env) {
+    fn apply_outbox_env_overrides_with_env(&mut self, env: &EnvOverrides) {
         parse_env_bool(env, "AUTUMN_OUTBOX__ENABLED", &mut self.outbox.enabled);
         parse_env(
             env,
@@ -2799,7 +2823,7 @@ impl AutumnConfig {
     /// Set `role` from `AUTUMN_ROLE`. A blank value leaves it. A value that is
     /// not a role name leaves it and prints a warning. The loaders reject that
     /// value before they get here.
-    fn apply_role_env_overrides_with_env(&mut self, env: &dyn Env) {
+    fn apply_role_env_overrides_with_env(&mut self, env: &EnvOverrides) {
         match Self::role_env_override(env) {
             Ok(Some(role)) => self.role = role,
             Ok(None) => {}
@@ -2822,7 +2846,7 @@ impl AutumnConfig {
     /// Each window uses [`parse_env_option_string`], so an empty value is the
     /// documented way to *clear* a window `autumn.toml` declared — restoring
     /// today's behavior for that one dataset without editing the file.
-    fn apply_retention_env_overrides_with_env(&mut self, env: &dyn Env) {
+    fn apply_retention_env_overrides_with_env(&mut self, env: &EnvOverrides) {
         parse_env_string(
             env,
             "AUTUMN_RETENTION__SWEEP_INTERVAL",
@@ -2875,13 +2899,14 @@ impl AutumnConfig {
         );
     }
 
-    fn apply_scheduler_env_overrides_with_env(&mut self, env: &dyn Env) {
+    fn apply_scheduler_env_overrides_with_env(&mut self, env: &EnvOverrides) {
         if let Ok(val) = env.var("AUTUMN_SCHEDULER__BACKEND") {
             match SchedulerBackend::from_env_value(&val) {
                 Some(backend) => self.scheduler.backend = backend,
-                None => eprintln!(
-                    "Warning: AUTUMN_SCHEDULER__BACKEND={val:?} is not valid \
-                     (expected in_process, postgres or sqlite), ignoring"
+                None => env.invalid(
+                    "AUTUMN_SCHEDULER__BACKEND",
+                    &val,
+                    "expected in_process, postgres or sqlite",
                 ),
             }
         }
@@ -2902,10 +2927,10 @@ impl AutumnConfig {
         );
     }
 
-    fn apply_auth_env_overrides_with_env(&mut self, env: &dyn Env) {
+    fn apply_auth_env_overrides_with_env(&mut self, env: &EnvOverrides) {
         parse_env(env, "AUTUMN_AUTH__BCRYPT_COST", &mut self.auth.bcrypt_cost);
         parse_env_string(env, "AUTUMN_AUTH__SESSION_KEY", &mut self.auth.session_key);
-        parse_env(
+        parse_env_bool(
             env,
             "AUTUMN_AUTH__LOCKOUT__ENABLED",
             &mut self.auth.lockout.enabled,
@@ -2942,9 +2967,10 @@ impl AutumnConfig {
                 "fail_closed" => {
                     self.auth.password.breach_check = crate::auth::BreachCheck::FailClosed;
                 }
-                other => eprintln!(
-                    "Warning: AUTUMN_AUTH__PASSWORD__BREACH_CHECK={other:?} is not valid \
-                     (expected off, fail_open, or fail_closed), ignoring"
+                other => env.invalid(
+                    "AUTUMN_AUTH__PASSWORD__BREACH_CHECK",
+                    other,
+                    "expected off, fail_open, or fail_closed",
                 ),
             }
         }
@@ -3004,7 +3030,7 @@ impl AutumnConfig {
 
     /// Apply `AUTUMN_SECURITY__*` environment variable overrides.
     #[allow(clippy::too_many_lines)]
-    fn apply_security_env_overrides_with_env(&mut self, env: &dyn Env) {
+    fn apply_security_env_overrides_with_env(&mut self, env: &EnvOverrides) {
         parse_env_string(
             env,
             "AUTUMN_SECURITY__HEADERS__X_FRAME_OPTIONS",
@@ -3091,9 +3117,7 @@ impl AutumnConfig {
         if let Ok(value) = env.var("AUTUMN_SECURITY__FORBIDDEN_RESPONSE") {
             match value.parse::<crate::authorization::ForbiddenResponse>() {
                 Ok(parsed) => self.security.forbidden_response = parsed,
-                Err(err) => tracing::warn!(
-                    "ignoring invalid AUTUMN_SECURITY__FORBIDDEN_RESPONSE={value:?}: {err}"
-                ),
+                Err(e) => env.invalid("AUTUMN_SECURITY__FORBIDDEN_RESPONSE", &value, e),
             }
         }
         parse_env_bool(
@@ -3125,20 +3149,20 @@ impl AutumnConfig {
             &mut self.security.trusted_proxies.trust_forwarded_headers,
         );
         if let Ok(val) = env.var("AUTUMN_SECURITY__TRUSTED_PROXIES__TRUSTED_HOPS") {
-            if let Ok(hops) = val.trim().parse::<u32>() {
-                self.security.trusted_proxies.trusted_hops = Some(hops);
-            } else {
-                tracing::warn!(
-                    "ignoring invalid AUTUMN_SECURITY__TRUSTED_PROXIES__TRUSTED_HOPS={val:?}: \
-                     expected a non-negative integer"
-                );
+            match val.trim().parse::<u32>() {
+                Ok(hops) => self.security.trusted_proxies.trusted_hops = Some(hops),
+                Err(_) => env.invalid(
+                    "AUTUMN_SECURITY__TRUSTED_PROXIES__TRUSTED_HOPS",
+                    &val,
+                    "expected a non-negative integer",
+                ),
             }
         }
 
         self.security.webhooks.apply_env_overrides_with_env(env);
     }
 
-    fn apply_bot_protection_env_overrides_with_env(&mut self, env: &dyn Env) {
+    fn apply_bot_protection_env_overrides_with_env(&mut self, env: &EnvOverrides) {
         parse_env_bool(
             env,
             "AUTUMN_BOT_PROTECTION__ENABLED",
@@ -3159,9 +3183,10 @@ impl AutumnConfig {
                     self.bot_protection.provider =
                         crate::security::captcha::CaptchaProviderKind::HCaptcha;
                 }
-                _ => tracing::warn!(
-                    "ignoring unrecognised AUTUMN_BOT_PROTECTION__PROVIDER={val:?}: \
-                     expected \"turnstile\" or \"hcaptcha\""
+                _ => env.invalid(
+                    "AUTUMN_BOT_PROTECTION__PROVIDER",
+                    &val,
+                    "expected turnstile or hcaptcha",
                 ),
             }
         }
@@ -3182,7 +3207,7 @@ impl AutumnConfig {
         );
     }
 
-    fn apply_rate_limit_env_overrides_with_env(&mut self, env: &dyn Env) {
+    fn apply_rate_limit_env_overrides_with_env(&mut self, env: &EnvOverrides) {
         parse_env_bool(
             env,
             "AUTUMN_SECURITY__RATE_LIMIT__ENABLED",
@@ -3211,9 +3236,10 @@ impl AutumnConfig {
         if let Ok(val) = env.var("AUTUMN_SECURITY__RATE_LIMIT__KEY_STRATEGY") {
             match crate::security::config::KeyStrategy::from_env_value(&val) {
                 Some(strategy) => self.security.rate_limit.key_strategy = strategy,
-                None => eprintln!(
-                    "Warning: AUTUMN_SECURITY__RATE_LIMIT__KEY_STRATEGY={val:?} is not valid \
-                     (expected ip, api_token, or authenticated_principal), ignoring"
+                None => env.invalid(
+                    "AUTUMN_SECURITY__RATE_LIMIT__KEY_STRATEGY",
+                    &val,
+                    "expected ip, api_token, or authenticated_principal",
                 ),
             }
         }
@@ -3222,9 +3248,10 @@ impl AutumnConfig {
         if let Ok(val) = env.var("AUTUMN_SECURITY__RATE_LIMIT__BACKEND") {
             match crate::security::config::RateLimitBackend::from_env_value(&val) {
                 Some(backend) => self.security.rate_limit.backend = backend,
-                None => eprintln!(
-                    "Warning: AUTUMN_SECURITY__RATE_LIMIT__BACKEND={val:?} is not valid \
-                     (expected memory or redis), ignoring"
+                None => env.invalid(
+                    "AUTUMN_SECURITY__RATE_LIMIT__BACKEND",
+                    &val,
+                    "expected memory or redis",
                 ),
             }
         }
@@ -3234,9 +3261,10 @@ impl AutumnConfig {
             if let Ok(val) = env.var("AUTUMN_SECURITY__RATE_LIMIT__ON_BACKEND_FAILURE") {
                 match RateLimitBackendFailure::from_env_value(&val) {
                     Some(mode) => self.security.rate_limit.on_backend_failure = mode,
-                    None => eprintln!(
-                        "Warning: AUTUMN_SECURITY__RATE_LIMIT__ON_BACKEND_FAILURE={val:?} is not \
-                         valid (expected fail_open or fail_closed), ignoring"
+                    None => env.invalid(
+                        "AUTUMN_SECURITY__RATE_LIMIT__ON_BACKEND_FAILURE",
+                        &val,
+                        "expected fail_open or fail_closed",
                     ),
                 }
             }
@@ -3254,13 +3282,14 @@ impl AutumnConfig {
     }
 
     #[cfg(feature = "storage")]
-    fn apply_storage_env_overrides_with_env(&mut self, env: &dyn Env) {
+    fn apply_storage_env_overrides_with_env(&mut self, env: &EnvOverrides) {
         if let Ok(val) = env.var("AUTUMN_STORAGE__BACKEND") {
             match crate::storage::StorageBackend::from_env_value(&val) {
                 Some(backend) => self.storage.backend = backend,
-                None => eprintln!(
-                    "Warning: AUTUMN_STORAGE__BACKEND={val:?} is not valid \
-                     (expected disabled, local, or s3), ignoring"
+                None => env.invalid(
+                    "AUTUMN_STORAGE__BACKEND",
+                    &val,
+                    "expected disabled, local, or s3",
                 ),
             }
         }
@@ -3354,7 +3383,7 @@ impl AutumnConfig {
     /// destination honors the same `AUTUMN_*` env convention. When no offsite
     /// section exists in TOML, a default one is materialized only if at least
     /// one offsite env var is present, so an all-env deployment still works.
-    fn apply_backup_env_overrides_with_env(&mut self, env: &dyn Env) {
+    fn apply_backup_env_overrides_with_env(&mut self, env: &EnvOverrides) {
         // Only keys a working upload requires (a bucket, or the credential key-env names)
         // materialize `[backup.offsite]` (#1791). Optional keys (`region`, `endpoint`, ...) and the
         // opt-out toggles alone must not create a section that then fails validation; they still
@@ -3424,7 +3453,7 @@ impl AutumnConfig {
     /// key materializes the section for an all-env deployment, while
     /// optional-only keys never conjure a section that would then fail
     /// validation.
-    fn apply_replication_env_overrides_with_env(&mut self, env: &dyn Env) {
+    fn apply_replication_env_overrides_with_env(&mut self, env: &EnvOverrides) {
         // Keys that name a destination. A lone region/endpoint/prefix cannot replicate anywhere, so
         // it does not materialize the section; `ENABLED=true` does, so validation reports the
         // missing destination.
@@ -3519,13 +3548,14 @@ impl AutumnConfig {
     }
 
     #[cfg(feature = "mail")]
-    pub(super) fn apply_mail_env_overrides_with_env(&mut self, env: &dyn Env) {
+    pub(super) fn apply_mail_env_overrides_with_env(&mut self, env: &EnvOverrides) {
         if let Ok(val) = env.var("AUTUMN_MAIL__TRANSPORT") {
             match crate::mail::Transport::from_env_value(&val) {
                 Some(transport) => self.mail.transport = transport,
-                None => eprintln!(
-                    "Warning: AUTUMN_MAIL__TRANSPORT={val:?} is not valid \
-                     (expected log, file, smtp, or disabled), ignoring"
+                None => env.invalid(
+                    "AUTUMN_MAIL__TRANSPORT",
+                    &val,
+                    "expected log, file, smtp, or disabled",
                 ),
             }
         }
@@ -3591,9 +3621,10 @@ impl AutumnConfig {
         if let Ok(val) = env.var("AUTUMN_MAIL__SMTP__TLS") {
             match crate::mail::TlsMode::from_env_value(&val) {
                 Some(tls) => self.mail.smtp.tls = tls,
-                None => eprintln!(
-                    "Warning: AUTUMN_MAIL__SMTP__TLS={val:?} is not valid \
-                     (expected disabled, starttls, or tls), ignoring"
+                None => env.invalid(
+                    "AUTUMN_MAIL__SMTP__TLS",
+                    &val,
+                    "expected disabled, starttls, or tls",
                 ),
             }
         }

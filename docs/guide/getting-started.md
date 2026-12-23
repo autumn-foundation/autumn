@@ -258,10 +258,15 @@ them, with the loader the app boots with:
   fails in every profile the project declares, so a broken `[profile.prod]`
   shows up on your machine. A rule about the values, such as a secret that must
   be set, is checked only for the profile in `AUTUMN_ENV`.
-- It **warns** on an `AUTUMN_*` value that boot cannot read. Boot drops such a
-  value and goes on with the one from `autumn.toml` or the default, so
-  `AUTUMN_SERVER__TLS__KEY_EXCHANGE=post-quantum-only` (hyphens, not
-  underscores) leaves the app on `hybrid`. Use `--strict` in CI to stop there.
+  An `AUTUMN_*` value that boot cannot read also fails when it sets a security
+  control, for example `AUTUMN_SERVER__TLS__KEY_EXCHANGE=post-quantum-only`
+  (hyphens, not underscores). These are the TLS, `security`, `auth`, `session`,
+  `cors`, `bot_protection`, `tenancy`, `cluster` and `iroh` sections,
+  `actuator.sensitive` and `mail.smtp.tls`.
+- It **warns** on any other `AUTUMN_*` value that boot cannot read. Boot drops
+  such a value and goes on with the one from `autumn.toml` or the default, so
+  `AUTUMN_SERVER__PORT=80a` leaves the app on its old port. Use `--strict` in CI
+  to stop there. A blank value also only warns, in every section.
 
 **Exit codes:** `0` when every check passes (warnings allowed), `1` when any
 check fails. Two flags matter in automation:

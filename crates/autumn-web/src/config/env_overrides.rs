@@ -1,9 +1,90 @@
 //! `AUTUMN_*` environment overrides and their parsers.
 
+use std::cell::RefCell;
+
 use super::database::DatabaseFleetConfig;
 use super::deploy::DeployConfig;
 use super::env::Env;
+use super::error::ConfigError;
 use super::loader::parse_duration_str;
+
+/// The `AUTUMN_*` keys that set a security control: a whole section by its
+/// prefix, or one key by its full name.
+///
+/// To drop a bad value here would leave a weaker control than the operator
+/// asked for, so the loaders refuse it, as they do in `autumn.toml` (#4065).
+const SECURITY_KEYS: [&str; 11] = [
+    "AUTUMN_SERVER__TLS__",
+    "AUTUMN_SECURITY__",
+    "AUTUMN_AUTH__",
+    "AUTUMN_SESSION__",
+    "AUTUMN_CORS__",
+    "AUTUMN_BOT_PROTECTION__",
+    "AUTUMN_TENANCY__",
+    "AUTUMN_CLUSTER__",
+    "AUTUMN_IROH__",
+    "AUTUMN_ACTUATOR__SENSITIVE",
+    "AUTUMN_MAIL__SMTP__TLS",
+];
+
+/// The environment that one pass of overrides reads, and the security values
+/// that the pass could not read.
+pub struct EnvOverrides<'a> {
+    env: &'a dyn Env,
+    refused: RefCell<Vec<String>>,
+}
+
+impl Env for EnvOverrides<'_> {
+    fn var(&self, key: &str) -> Result<String, std::env::VarError> {
+        self.env.var(key)
+    }
+}
+
+impl<'a> EnvOverrides<'a> {
+    pub const fn new(env: &'a dyn Env) -> Self {
+        Self {
+            env,
+            refused: RefCell::new(Vec::new()),
+        }
+    }
+
+    /// Report a value that did not parse. The caller keeps the old one.
+    ///
+    /// A security key is held for [`finish`](Self::finish). Any other key gets
+    /// a warning, and so does a blank value, which is an unfilled template
+    /// slot. The warning goes to stderr because the config loads before a
+    /// `tracing` subscriber exists.
+    pub fn invalid(&self, key: &str, value: &str, reason: impl std::fmt::Display) {
+        let message = format!("{key}={value:?} is not valid ({reason})");
+        let is_security = SECURITY_KEYS.iter().any(|known| key.starts_with(known));
+        if is_security && !value.trim().is_empty() {
+            self.refused.borrow_mut().push(message);
+        } else {
+            eprintln!("Warning: {message}, ignoring");
+        }
+    }
+
+    /// End the pass.
+    ///
+    /// # Errors
+    ///
+    /// [`ConfigError::Validation`] that names every refused security value.
+    pub(super) fn finish(self) -> Result<(), ConfigError> {
+        let refused = self.refused.into_inner();
+        if refused.is_empty() {
+            Ok(())
+        } else {
+            Err(ConfigError::Validation(refused.join("; ")))
+        }
+    }
+
+    /// End the pass for a caller that cannot fail: warn instead.
+    pub(super) fn finish_with_warnings(self) {
+        for message in self.refused.into_inner() {
+            eprintln!("Warning: {message}, ignoring");
+        }
+    }
+}
 
 /// Apply `AUTUMN_DEPLOY__*` environment overrides to an optional deploy config.
 ///
@@ -44,6 +125,7 @@ pub fn apply_deploy_env_overrides(deploy: &mut Option<DeployConfig>, env: &dyn E
     if !KEYS.iter().any(|key| env.var(key).is_ok()) {
         return;
     }
+    let env = &EnvOverrides::new(env);
     let deploy = deploy.get_or_insert_with(DeployConfig::default);
     // `host` and `hosts` are mutually exclusive (#1621), so a non-empty env spelling clears the
     // TOML alternate below; env wins over TOML. A value blank after trimming (an unfilled
@@ -122,7 +204,10 @@ pub fn apply_deploy_env_overrides(deploy: &mut Option<DeployConfig>, env: &dyn E
 }
 
 /// The replica lifecycle keys of `[database.fleet]` (issue #3235).
-pub(super) fn apply_fleet_replica_env_overrides(fleet: &mut DatabaseFleetConfig, env: &dyn Env) {
+pub(super) fn apply_fleet_replica_env_overrides(
+    fleet: &mut DatabaseFleetConfig,
+    env: &EnvOverrides,
+) {
     let mut retention = Some(fleet.replica_retention_after_delete);
     parse_env_option_duration(
         env,
@@ -157,12 +242,33 @@ pub(super) fn apply_fleet_replica_env_overrides(fleet: &mut DatabaseFleetConfig,
     );
 }
 
-/// Parse an environment variable into a typed target, logging a warning on failure.
-pub(super) fn parse_env<T: std::str::FromStr>(env: &dyn Env, key: &str, target: &mut T) {
+/// The reason for a value that did not parse as `T`, by the type's short name.
+fn expected_type<T>() -> String {
+    let name = std::any::type_name::<T>();
+    format!("expected {}", name.rsplit("::").next().unwrap_or(name))
+}
+
+/// [`parse_env`] for a type whose error lists the accepted values.
+pub(super) fn parse_env_choice<T: std::str::FromStr<Err: std::fmt::Display>>(
+    env: &EnvOverrides,
+    key: &str,
+    target: &mut T,
+) {
     if let Ok(val) = env.var(key) {
         match val.parse::<T>() {
             Ok(v) => *target = v,
-            Err(_) => eprintln!("Warning: {key}={val:?} is not valid, ignoring"),
+            Err(e) => env.invalid(key, &val, e),
+        }
+    }
+}
+
+/// Parse an environment variable into a typed target. A value that does not
+/// parse goes to [`EnvOverrides::invalid`].
+pub(super) fn parse_env<T: std::str::FromStr>(env: &EnvOverrides, key: &str, target: &mut T) {
+    if let Ok(val) = env.var(key) {
+        match val.parse::<T>() {
+            Ok(v) => *target = v,
+            Err(_) => env.invalid(key, &val, expected_type::<T>()),
         }
     }
 }
@@ -193,7 +299,7 @@ pub(super) fn parse_env_option_secret(
 }
 
 pub(super) fn parse_env_option<T: std::str::FromStr>(
-    env: &dyn Env,
+    env: &EnvOverrides,
     key: &str,
     target: &mut Option<T>,
 ) {
@@ -203,7 +309,7 @@ pub(super) fn parse_env_option<T: std::str::FromStr>(
         } else {
             match val.parse::<T>() {
                 Ok(v) => *target = Some(v),
-                Err(_) => eprintln!("Warning: {key}={val:?} is not valid, ignoring"),
+                Err(_) => env.invalid(key, &val, expected_type::<T>()),
             }
         }
     }
@@ -212,7 +318,7 @@ pub(super) fn parse_env_option<T: std::str::FromStr>(
 /// Parse a duration env var (`"30s"`, `"500ms"`, or bare milliseconds).
 /// An empty value clears the target.
 pub(super) fn parse_env_option_duration(
-    env: &dyn Env,
+    env: &EnvOverrides,
     key: &str,
     target: &mut Option<std::time::Duration>,
 ) {
@@ -223,7 +329,7 @@ pub(super) fn parse_env_option_duration(
         } else {
             match parse_duration_str(val) {
                 Ok(d) => *target = Some(d),
-                Err(e) => eprintln!("Warning: {key}={val:?} is not valid ({e}), ignoring"),
+                Err(e) => env.invalid(key, val, e),
             }
         }
     }
@@ -235,22 +341,22 @@ pub(super) fn parse_env_string(env: &dyn Env, key: &str, target: &mut String) {
     }
 }
 
-pub(super) fn parse_env_bool(env: &dyn Env, key: &str, target: &mut bool) {
+pub(super) fn parse_env_bool(env: &EnvOverrides, key: &str, target: &mut bool) {
     if let Ok(val) = env.var(key) {
         match val.as_str() {
             "true" | "1" => *target = true,
             "false" | "0" => *target = false,
-            _ => eprintln!("Warning: {key}={val:?} is not valid (expected true/false), ignoring"),
+            _ => env.invalid(key, &val, "expected true/false"),
         }
     }
 }
 
-pub(super) fn parse_env_option_bool(env: &dyn Env, key: &str, target: &mut Option<bool>) {
+pub(super) fn parse_env_option_bool(env: &EnvOverrides, key: &str, target: &mut Option<bool>) {
     if let Ok(val) = env.var(key) {
         match val.as_str() {
             "true" | "1" => *target = Some(true),
             "false" | "0" => *target = Some(false),
-            _ => eprintln!("Warning: {key}={val:?} is not valid (expected true/false), ignoring"),
+            _ => env.invalid(key, &val, "expected true/false"),
         }
     }
 }

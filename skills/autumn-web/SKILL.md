@@ -5080,9 +5080,10 @@ touches a database — it only reverses generated files/migrations.
 production defaults, missing primaries, stale replica migrations, missing
 signing secrets, and other config problems without printing credentials. Its
 `config_values` check loads the config as boot does: it fails on a value boot
-refuses (a wrong type counts in every declared profile) and warns on an
-`AUTUMN_*` value boot drops, such as
-`AUTUMN_SERVER__TLS__KEY_EXCHANGE=post-quantum-only`.
+refuses (a wrong type counts in every declared profile), and that includes an
+unreadable `AUTUMN_*` security value such as
+`AUTUMN_SERVER__TLS__KEY_EXCHANGE=post-quantum-only`. It warns on any other
+`AUTUMN_*` value boot drops, such as `AUTUMN_SERVER__PORT=80a`.
 
 ## System tests (browser, feature `system-tests`)
 

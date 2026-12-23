@@ -3,8 +3,7 @@
 use serde::Deserialize;
 
 use super::AutumnConfig;
-use super::env::Env;
-use super::env_overrides::parse_env_option;
+use super::env_overrides::{EnvOverrides, parse_env_option};
 
 /// Resilience policy configurations.
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -50,7 +49,7 @@ pub struct CircuitBreakerPolicyConfig {
 }
 
 impl AutumnConfig {
-    pub(super) fn apply_resilience_env_overrides_with_env(&mut self, env: &dyn Env) {
+    pub(super) fn apply_resilience_env_overrides_with_env(&mut self, env: &EnvOverrides) {
         parse_env_option(
             env,
             "AUTUMN_RESILIENCE__CIRCUIT_BREAKER__DEFAULTS__FAILURE_RATIO_THRESHOLD",
