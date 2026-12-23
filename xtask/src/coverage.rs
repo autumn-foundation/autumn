@@ -523,10 +523,11 @@ const DB_IGNORED: &[Run] = &[
     ),
     // Same gap for the typed command errors: `exit::`, the commands that
     // return them (`task::`, `graph::`, `openapi::`, `build::`,
-    // `routes_audit::`, `db backup`, `canary`, `maintenance`) and `main`'s
+    // `routes_audit::`, `db backup`, `canary`, `maintenance`, `schema-org
+    // audit`) and `main`'s
     // exit point. Check the count.
     ran(
-        "cargo llvm-cov --no-report -p autumn-cli --bin autumn -- exit:: task::tests:: graph::tests:: openapi::tests:: build::tests:: routes_audit::tests:: db::backup::tests::a_backup_error_ db::backup::tests::a_dotenv_error_ tests::routes_with_an_unknown_format canary::tests:: maintenance::tests::",
+        "cargo llvm-cov --no-report -p autumn-cli --bin autumn -- exit:: task::tests:: graph::tests:: openapi::tests:: build::tests:: routes_audit::tests:: db::backup::tests::a_backup_error_ db::backup::tests::a_dotenv_error_ tests::routes_with_an_unknown_format canary::tests:: maintenance::tests:: schema_org::audit::tests::run_",
         "cli exit",
     ),
     // The `exit_contract_` tests run the real binary for each failure a

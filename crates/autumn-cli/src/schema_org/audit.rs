@@ -969,6 +969,16 @@ pub fn run(
 mod tests {
     use super::*;
 
+    #[test]
+    fn run_without_targets_fails_with_exit_1() {
+        let exit = run(&[], false, crate::schema_org::Format::Text).expect_err("no targets");
+        assert_eq!(exit.code(), 1);
+        assert_eq!(
+            exit.message(),
+            Some("error: give a URL, an HTML file or a directory to audit")
+        );
+    }
+
     fn page(json: &str) -> String {
         format!(
             "<html><head><script type=\"application/ld+json\">{json}</script></head><body></body></html>"
