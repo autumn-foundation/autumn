@@ -1,6 +1,6 @@
 //! Pins the exit codes and stderr of `autumn graph check-boundaries`,
-//! `autumn slo generate` and `autumn schema-org audit` where they fail
-//! before or after the report.
+//! `autumn slo generate`, `autumn schema-org audit` and `autumn serve`
+//! where they fail before or after the report.
 //!
 //! The commands return their result to one exit point in `main`. The tests
 //! run the real binary, so they hold the code and the message a user sees.
@@ -165,4 +165,54 @@ fn schema_org_audit_exit_code_follows_the_report() {
     let bad = autumn(dir.path(), &["schema-org", "audit", "bad.html", "--strict"]);
     assert_eq!(bad.status.code(), Some(1), "{}", describe(&bad));
     assert!(stderr(&bad).is_empty(), "{}", describe(&bad));
+}
+
+// ── autumn serve ─────────────────────────────────────────────────────
+
+/// Runs `autumn serve` with its runtime state in `dir`, so no test touches
+/// the user's data directory.
+fn serve(dir: &Path, args: &[&str]) -> Output {
+    let mut full = vec!["serve"];
+    full.extend_from_slice(args);
+    Command::new(env!("CARGO_BIN_EXE_autumn"))
+        .args(&full)
+        .current_dir(dir)
+        .env("AUTUMN_RUNTIME_DIR", dir.join("runtime"))
+        .env_remove("AUTUMN_ENV")
+        .env_remove("AUTUMN_PROFILE")
+        .stdin(std::process::Stdio::null())
+        .output()
+        .expect("run autumn serve")
+}
+
+#[test]
+fn serve_stop_with_nothing_running_exits_0() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let output = serve(dir.path(), &["stop"]);
+    assert_eq!(output.status.code(), Some(0), "{}", describe(&output));
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout).replace("\r\n", "\n"),
+        "autumn serve: not running\n"
+    );
+}
+
+#[test]
+fn serve_exits_1_when_the_build_fails() {
+    // No `Cargo.toml`, so the build fails at once, in the foreground and as a
+    // daemon.
+    for args in [&[][..], &["--daemon"]] {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let output = serve(dir.path(), args);
+        assert_eq!(
+            output.status.code(),
+            Some(1),
+            "{args:?}\n{}",
+            describe(&output)
+        );
+        assert!(
+            stderr(&output).ends_with("\u{2717} Build failed. Fix the errors above and retry.\n"),
+            "{args:?}\n{}",
+            describe(&output)
+        );
+    }
 }

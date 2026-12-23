@@ -151,9 +151,9 @@ impl AddrFile {
 /// Entry point dispatched from `main::run_command`.
 pub fn run(action: Option<ServeAction>, opts: &ServeOptions) -> Result<(), Exit> {
     #[cfg(any(unix, windows))]
-    let code = run_lifecycle(action, opts);
+    let code = run_lifecycle(action, opts)?;
     #[cfg(not(any(unix, windows)))]
-    let code = run_without_lifecycle(action, opts);
+    let code = run_without_lifecycle(action, opts)?;
     Exit::check(code)
 }
 
@@ -176,10 +176,10 @@ fn daemon_unsupported_message() -> String {
 /// `autumn serve` still works: it builds and runs the app binary, which binds
 /// TCP per its config.
 #[cfg(not(any(unix, windows)))]
-fn run_without_lifecycle(action: Option<ServeAction>, opts: &ServeOptions) -> i32 {
+fn run_without_lifecycle(action: Option<ServeAction>, opts: &ServeOptions) -> Result<i32, Exit> {
     if action.is_some() || opts.daemon {
         eprintln!("{}", daemon_unsupported_message());
-        return 1;
+        return Ok(1);
     }
     start_foreground(opts)
 }
@@ -188,7 +188,7 @@ fn run_without_lifecycle(action: Option<ServeAction>, opts: &ServeOptions) -> i3
 /// diverge only in how the daemon's endpoint is chosen and how it is asked to
 /// drain, both of which are behind helpers below.
 #[cfg(any(unix, windows))]
-fn run_lifecycle(action: Option<ServeAction>, opts: &ServeOptions) -> i32 {
+fn run_lifecycle(action: Option<ServeAction>, opts: &ServeOptions) -> Result<i32, Exit> {
     match action {
         None => start(opts),
         Some(ServeAction::Stop) => stop(opts),
@@ -200,13 +200,13 @@ fn run_lifecycle(action: Option<ServeAction>, opts: &ServeOptions) -> i32 {
             if let Some(outcome) =
                 crate::service::restart_registered(&project_identity(opts.package.as_deref()))
             {
-                return match outcome {
+                return Ok(match outcome {
                     Ok(()) => 0,
                     Err(message) => {
                         eprintln!("autumn serve restart: {message}");
                         1
                     }
-                };
+                });
             }
             // `opts` holds the restart command's flags, not the original start's.
             // Recover the running daemon's mode so a bare `restart` relaunches it
@@ -264,7 +264,7 @@ fn run_lifecycle(action: Option<ServeAction>, opts: &ServeOptions) -> i32 {
             // Stop with the recovered mode: without `serve.addr`, `stop` derives the
             // budget from release/profile, and the bare flags would give a short
             // `dev` budget that SIGKILLs a release daemon mid-drain.
-            let _ = stop(&daemon_opts);
+            let _ = stop(&daemon_opts)?;
             start(&daemon_opts)
         }
     }
@@ -548,8 +548,7 @@ fn lifecycle_target(paths: &RuntimePaths) -> Option<process::PidRecord> {
     })
 }
 
-/// Resolve the project's runtime paths. A command that ends with its own
-/// code reports the failure with [`Exit::report`].
+/// Resolve the project's runtime paths.
 fn resolve_paths(package: Option<&str>) -> Result<RuntimePaths, Exit> {
     let project = project_identity(package);
     RuntimePaths::resolve(&project).map_err(|e| Exit::failure(format!("autumn serve: {e}")))
@@ -684,7 +683,7 @@ fn workspace_anchor_from(start: &Path) -> Option<PathBuf> {
 }
 
 /// Build, then start the server (foreground or daemon). Returns the exit code.
-fn start(opts: &ServeOptions) -> i32 {
+fn start(opts: &ServeOptions) -> Result<i32, Exit> {
     if opts.daemon {
         start_daemon(opts)
     } else {
@@ -694,11 +693,13 @@ fn start(opts: &ServeOptions) -> i32 {
 
 /// Build and launch the background daemon: requires the runtime dirs (pidfile,
 /// socket, log) and rejects a second start while a live daemon holds the lock.
-fn start_daemon(opts: &ServeOptions) -> i32 {
-    let paths = match resolve_paths(opts.package.as_deref()) {
-        Ok(paths) => paths,
-        Err(exit) => return exit.report(),
-    };
+fn start_daemon(opts: &ServeOptions) -> Result<i32, Exit> {
+    let paths = resolve_paths(opts.package.as_deref())?;
+    Ok(start_daemon_at(opts, &paths))
+}
+
+/// [`start_daemon`] once the runtime paths are resolved.
+fn start_daemon_at(opts: &ServeOptions, paths: &RuntimePaths) -> i32 {
     if let Err(e) = paths.ensure_dirs() {
         eprintln!("autumn serve: cannot create runtime dirs: {e}");
         return 1;
@@ -707,7 +708,7 @@ fn start_daemon(opts: &ServeOptions) -> i32 {
     // Socket-confirmed identity, so a stale pidfile whose PID was reused (notably
     // on macOS, with no start time) doesn't block a legitimate start.
     if let Some(rec) = process::read_pidfile(&paths.pid_file())
-        && confirmed_running(&rec, &paths, startup_in_progress(&paths))
+        && confirmed_running(&rec, paths, startup_in_progress(paths))
     {
         eprintln!(
             "autumn serve: already running (pid {}). \
@@ -724,8 +725,8 @@ fn start_daemon(opts: &ServeOptions) -> i32 {
     // Skip while another start holds the startup lock (it may be provisioning
     // this cluster), and while a server is live on the socket (a healthy daemon
     // whose `serve.pid` is missing); this start is rejected later in both cases.
-    if opts.bundled_pg && !startup_in_progress(&paths) && !forced_endpoint_is_live(&paths) {
-        reap_managed_postgres(&paths);
+    if opts.bundled_pg && !startup_in_progress(paths) && !forced_endpoint_is_live(paths) {
+        reap_managed_postgres(paths);
     }
 
     eprintln!("\u{1F342} autumn serve\n");
@@ -734,7 +735,7 @@ fn start_daemon(opts: &ServeOptions) -> i32 {
         return 1;
     }
     let binary = crate::dev::find_binary(opts.package.as_deref(), opts.release);
-    spawn_daemon(&binary, &paths, opts)
+    spawn_daemon(&binary, paths, opts)
 }
 
 /// Build and run a plain foreground server. Unlike the daemon, this needs no
@@ -742,28 +743,25 @@ fn start_daemon(opts: &ServeOptions) -> i32 {
 /// dir. Resolving the platform runtime dirs is therefore deferred and skipped
 /// entirely for a non-bundled TCP server, so foreground `autumn serve` works in
 /// minimal containers without a discoverable home/platform directory.
-fn start_foreground(opts: &ServeOptions) -> i32 {
+fn start_foreground(opts: &ServeOptions) -> Result<i32, Exit> {
     eprintln!("\u{1F342} autumn serve\n");
     if !crate::dev::cargo_build(opts.package.as_deref(), opts.release) {
         eprintln!("\u{2717} Build failed. Fix the errors above and retry.");
-        return 1;
+        return Ok(1);
     }
     let binary = crate::dev::find_binary(opts.package.as_deref(), opts.release);
 
     let paths = if opts.bundled_pg {
-        let paths = match resolve_paths(opts.package.as_deref()) {
-            Ok(paths) => paths,
-            Err(exit) => return exit.report(),
-        };
+        let paths = resolve_paths(opts.package.as_deref())?;
         if let Err(e) = paths.ensure_dirs() {
             eprintln!("autumn serve: cannot create runtime dirs: {e}");
-            return 1;
+            return Ok(1);
         }
         Some(paths)
     } else {
         None
     };
-    run_foreground(&binary, paths.as_ref(), opts)
+    Ok(run_foreground(&binary, paths.as_ref(), opts))
 }
 
 /// Base command for the app binary: for daemon starts bind the Unix socket via
@@ -1390,25 +1388,27 @@ fn running_daemon_mode(package: Option<&str>) -> Option<ModeFile> {
 }
 
 /// Stop the running daemon. Returns the exit code.
-fn stop(opts: &ServeOptions) -> i32 {
-    let paths = match resolve_paths(opts.package.as_deref()) {
-        Ok(paths) => paths,
-        Err(exit) => return exit.report(),
-    };
+fn stop(opts: &ServeOptions) -> Result<i32, Exit> {
+    let paths = resolve_paths(opts.package.as_deref())?;
+    Ok(stop_at(opts, &paths))
+}
+
+/// [`stop`] once the runtime paths are resolved.
+fn stop_at(opts: &ServeOptions, paths: &RuntimePaths) -> i32 {
     let socket = paths.socket_file();
-    let Some(rec) = lifecycle_target(&paths) else {
+    let Some(rec) = lifecycle_target(paths) else {
         println!("autumn serve: not running");
         return 0;
     };
     // Even with a stale app PID, its managed Postgres can still be alive: it
     // `setsid`s out of the daemon's process group.
-    let addr = read_addr_file(&paths);
-    if !confirmed_running(&rec, &paths, startup_in_progress(&paths)) {
+    let addr = read_addr_file(paths);
+    if !confirmed_running(&rec, paths, startup_in_progress(paths)) {
         // A concurrent start may have brought up a successor since the check
         // above. Touch nothing if so, or we'd delete its state and its Postgres.
         if process::read_pidfile(&paths.pid_file()).is_some_and(|r| r.pid != rec.pid)
-            || startup_in_progress(&paths)
-            || forced_endpoint_is_live(&paths)
+            || startup_in_progress(paths)
+            || forced_endpoint_is_live(paths)
         {
             println!("autumn serve: not running (a newer daemon has since started)");
             return 0;
@@ -1417,10 +1417,10 @@ fn stop(opts: &ServeOptions) -> i32 {
         // counts: a daemon can start the postmaster before writing `serve.addr`.
         // Without a `postmaster.pid` the reaper is a no-op.
         if addr.as_ref().is_none_or(|a| a.managed_pg) {
-            reap_managed_postgres(&paths);
+            reap_managed_postgres(paths);
         }
         println!("autumn serve: not running (removed stale files)");
-        cleanup(&paths, &socket);
+        cleanup(paths, &socket);
         return 0;
     }
 
@@ -1478,9 +1478,9 @@ fn stop(opts: &ServeOptions) -> i32 {
     // or forced exit), and a group kill can't reach it after `setsid`. An absent
     // address file counts: a daemon stopped mid-boot may have a live postmaster.
     if addr.as_ref().is_none_or(|a| a.managed_pg) {
-        reap_managed_postgres(&paths);
+        reap_managed_postgres(paths);
     }
-    cleanup(&paths, &socket);
+    cleanup(paths, &socket);
     println!("autumn serve: stopped");
     0
 }
@@ -1975,21 +1975,23 @@ fn env_u64_from(env: &dyn Fn(&str) -> Option<String>, key: &str) -> Option<u64> 
 }
 
 /// Report daemon status. Exit code 0 = running, 3 = stopped.
-fn status(opts: &ServeOptions) -> i32 {
-    let paths = match resolve_paths(opts.package.as_deref()) {
-        Ok(paths) => paths,
-        Err(exit) => return exit.report(),
-    };
-    let Some(rec) = lifecycle_target(&paths) else {
+fn status(opts: &ServeOptions) -> Result<i32, Exit> {
+    let paths = resolve_paths(opts.package.as_deref())?;
+    Ok(status_at(&paths))
+}
+
+/// [`status`] once the runtime paths are resolved.
+fn status_at(paths: &RuntimePaths) -> i32 {
+    let Some(rec) = lifecycle_target(paths) else {
         println!("autumn serve: stopped");
         return 3;
     };
-    if confirmed_running(&rec, &paths, startup_in_progress(&paths)) {
+    if confirmed_running(&rec, paths, startup_in_progress(paths)) {
         // `<transport>:<address>` on both platforms — `unix:/run/.../serve.sock`
         // or `tcp:127.0.0.1:3000` — so a script reads one shape everywhere.
-        let where_it_serves = read_addr_file(&paths)
+        let where_it_serves = read_addr_file(paths)
             .map(|a| format!("{}:{}", a.transport, a.address))
-            .or_else(|| daemon_endpoint(&paths).map(|e| format!("{}:{}", e.transport, e.address)))
+            .or_else(|| daemon_endpoint(paths).map(|e| format!("{}:{}", e.transport, e.address)))
             .unwrap_or_else(|| "unknown".to_owned());
         println!(
             "autumn serve: running (pid {}) on {where_it_serves}",
