@@ -90,6 +90,7 @@ repositories, `ShardedDb`, `Tenant` and the tenant cell all use that id.
 | `header` | the header `tenancy.header_name` | see `header_trust` |
 
 `source = "header"` needs `header_trust`. Without it, the app does not start.
+The app also does not start when `source` is none of these names.
 
 ```toml
 [tenancy]

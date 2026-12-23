@@ -134,7 +134,8 @@ impl AutumnConfig {
     /// [`ConfigError::Validation`] when tenancy is enabled and:
     /// - `source = "jwt"` and the `jwt` feature is off;
     /// - `source = "header"` and `header_trust` is not set;
-    /// - `header_trust = "trusted_proxy"` and no proxy range is trusted.
+    /// - `header_trust = "trusted_proxy"` and no proxy range is trusted;
+    /// - `source` is not the name of a source.
     pub fn validate_tenancy_source(&self) -> Result<(), ConfigError> {
         if !self.tenancy.enabled {
             return Ok(());
@@ -157,6 +158,14 @@ impl AutumnConfig {
                 }
                 Some(_) => {}
             }
+        }
+        // Tenant resolution answers 500 to every request for any other name.
+        let source = self.tenancy.source.as_str();
+        if !matches!(source, "session" | "jwt" | "subdomain" | "header") {
+            return Err(ConfigError::Validation(format!(
+                "tenancy.source = {source:?} is not known. Use \"session\", \"jwt\", \
+                 \"subdomain\" or \"header\"."
+            )));
         }
         Ok(())
     }

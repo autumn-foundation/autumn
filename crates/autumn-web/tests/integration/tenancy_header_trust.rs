@@ -177,6 +177,23 @@ fn explicit_trust_modes_pass_boot_validation() {
     assert!(disabled.validate_tenancy_source().is_ok());
 }
 
+/// An unknown source answers 500 to every request, while `/health` stays 200.
+#[test]
+fn an_unknown_source_fails_boot_validation() {
+    let mut config = enabled_only();
+    "subdomain".clone_into(&mut config.tenancy.source);
+    assert!(config.validate_tenancy_source().is_ok());
+
+    "subdomian".clone_into(&mut config.tenancy.source);
+    let err = config
+        .validate_tenancy_source()
+        .expect_err("a misspelt source must not boot");
+    assert!(err.to_string().contains("subdomian"), "{err}");
+
+    config.tenancy.enabled = false;
+    assert!(config.validate_tenancy_source().is_ok());
+}
+
 /// With no range, `trusted_proxy` must not trust every peer. A hop count
 /// does not count: a client that connects directly can forge the chain.
 #[test]
