@@ -1826,9 +1826,11 @@ mod tests {
         assert!(result.is_some());
     }
 
-    /// Records each revoked digest, or refuses the revocation.
+    /// Wraps a memory store. Records each revoked digest, or refuses the
+    /// revocation.
     #[derive(Clone, Default)]
     struct RevokeLog {
+        inner: MemoryStore,
         seen: Arc<std::sync::Mutex<Vec<String>>>,
         down: bool,
     }
@@ -1836,21 +1838,21 @@ mod tests {
     impl SessionStore for RevokeLog {
         async fn load(
             &self,
-            _id: &SessionId,
+            id: &SessionId,
         ) -> Result<Option<HashMap<String, String>>, SessionStoreError> {
-            Ok(None)
+            self.inner.load(id).await
         }
 
         async fn save(
             &self,
-            _id: &SessionId,
-            _data: HashMap<String, String>,
+            id: &SessionId,
+            data: HashMap<String, String>,
         ) -> Result<(), SessionStoreError> {
-            Ok(())
+            self.inner.save(id, data).await
         }
 
-        async fn destroy(&self, _id: &SessionId) -> Result<(), SessionStoreError> {
-            Ok(())
+        async fn destroy(&self, id: &SessionId) -> Result<(), SessionStoreError> {
+            self.inner.destroy(id).await
         }
 
         async fn revoke_digests(&self, digests: &[TokenDigest]) -> Result<(), SessionStoreError> {
@@ -1880,13 +1882,28 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(*log.seen.lock().unwrap(), ["aa", "bb"]);
+    }
 
-        // Through the wrapper that the session layer uses.
+    /// The session layer holds the store in an `ArcSessionStore`. Each call,
+    /// a revocation included, must reach the store that the app installed.
+    #[tokio::test]
+    async fn arc_session_store_forwards_each_call_to_the_custom_store() {
+        let log = RevokeLog::default();
         let arc = ArcSessionStore(Arc::new(log.clone()));
+        let id = SessionId::new("arc-forwarding");
+        let data = HashMap::from([("user_id".to_owned(), "7".to_owned())]);
+
+        arc.save(&id, data.clone()).await.unwrap();
+        assert_eq!(log.load(&id).await.unwrap(), Some(data.clone()));
+        assert_eq!(arc.load(&id).await.unwrap(), Some(data));
+
         SessionStore::revoke_digests(&arc, &[TokenDigest::new("cc")])
             .await
             .unwrap();
-        assert_eq!(*log.seen.lock().unwrap(), ["aa", "bb", "cc"]);
+        assert_eq!(*log.seen.lock().unwrap(), ["cc"]);
+
+        arc.destroy(&id).await.unwrap();
+        assert_eq!(log.load(&id).await.unwrap(), None);
     }
 
     #[tokio::test]
