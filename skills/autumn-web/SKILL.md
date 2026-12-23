@@ -5079,7 +5079,9 @@ touches a database — it only reverses generated files/migrations.
 `autumn doctor --strict` is the deployment sanity check. It reports unsafe
 production defaults, missing primaries, stale replica migrations, missing
 signing secrets, and other config problems without printing credentials. Its
-`config_values` check loads the config as boot does: it fails on a value boot
+`config_values` check loads the config as boot does, then runs boot's checks on
+the loaded values (tenancy, `[push]`, probe paths, idempotency store, session
+and storage backends, `jobs.backend` name): it fails on a value boot
 refuses (a wrong type counts in every declared profile) and warns on an
 `AUTUMN_*` value boot drops, such as
 `AUTUMN_SERVER__TLS__KEY_EXCHANGE=post-quantum-only`.

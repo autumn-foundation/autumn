@@ -165,6 +165,60 @@ fn a_plugin_section_and_an_unknown_key_are_not_this_checks_business() {
     assert_eq!(status, "pass", "{detail}");
 }
 
+/// Production needs a secret and a host list. These two are good.
+const PROD: &str = "[security.trusted_hosts]\nhosts = [\"example.com\"]\n\
+                    [security.signing_secret]\n\
+                    secret = \"x9KfQ2mZ7LwP4tVb8NcR1dHy6GsJ3aUe5TqXoWiM\"\n";
+
+/// The loader accepts these values. The app stops on them before it serves.
+#[test]
+fn a_value_that_loads_and_then_stops_the_boot_fails() {
+    for (profile, toml, named) in [
+        (
+            "dev",
+            "[tenancy]\nenabled = true\nsource = \"header\"\n",
+            "tenancy.header_trust",
+        ),
+        (
+            "dev",
+            "[push]\nprivate_key = \"nope\"\nsubject = \"mailto:a@example.com\"\n",
+            "VAPID",
+        ),
+        ("dev", "[health]\npath = \"health\"\n", "health.path"),
+        (
+            "prod",
+            "[idempotency]\nenabled = true\n",
+            "idempotency.backend",
+        ),
+        // Continues the `[security.signing_secret]` table that ends `PROD`.
+        (
+            "prod",
+            "previous_secrets = [\"short\"]\n",
+            "previous_secrets[0]",
+        ),
+    ] {
+        let dir = project(&[("autumn.toml", &format!("{PROD}{toml}"))]);
+        let (status, detail, _) = config_values(dir.path(), &[("AUTUMN_ENV", profile)]);
+        assert_eq!(status, "fail", "{toml}: {detail}");
+        assert!(detail.contains(named), "{named}: {detail}");
+    }
+}
+
+/// The app's code or a plugin can replace the session store, so this is not
+/// a certain refusal.
+#[test]
+fn a_value_boot_does_not_use_as_written_warns() {
+    for (toml, named) in [
+        ("[session]\nbackend = \"redis\"\n", "session.redis.url"),
+        ("[jobs]\nbackend = \"postgresql\"\n", "postgresql"),
+    ] {
+        let dir = project(&[("autumn.toml", toml)]);
+        let (status, detail, _) = config_values(dir.path(), &[]);
+        assert_eq!(status, "warn", "{toml}: {detail}");
+        assert!(detail.contains(named), "{named}: {detail}");
+    }
+}
+
 /// Every example boots, so none of them may fail or warn.
 #[test]
 fn the_examples_pass() {
