@@ -147,7 +147,7 @@ use diesel_async::RunQueryDsl;
 use serde::Deserialize;
 
 use crate::models::{snake_name}::{{New{pascal_name}, {pascal_name}}};
-use crate::models::{snake_name}_session::{{New{pascal_name}Session, {pascal_name}Session}};
+use crate::models::{snake_name}_session::{{New{pascal_name}Session, {pascal_name}Session, revoke_session_rows}};
 use crate::models::{snake_name}_remember_token::{{
     New{pascal_name}RememberToken, {pascal_name}RememberToken, delete_remember_series,
     find_remember_token, insert_remember_token, rotate_remember_token,
@@ -976,7 +976,7 @@ pub async fn sessions_revoke(
     Path(id): Path<i64>,
 ) -> AutumnResult<Response> {{
     let {snake_name} = require_tracked_session(&session, &mut db, &state).await?;
-    {snake_name}.revoke_session(&mut *db, id).await?;
+    {snake_name}.revoke_session(&mut *db, &state, id).await?;
     sessions_after_mutation(&session, &mut db, &state, hx, csrf, csrf_field).await
 }}
 
@@ -1015,7 +1015,7 @@ pub async fn sessions_revoke_others(
     let {snake_name} = require_tracked_session(&session, &mut db, &state).await?;
     let current_digest = session_token_digest(&session).await;
     {snake_name}
-        .revoke_other_sessions(&mut *db, &current_digest)
+        .revoke_other_sessions(&mut *db, &state, &current_digest)
         .await?;
     // Also revoke every persistent remember-me chain for this account (issue
     // #1397): a "sign out everywhere" that left a live remember cookie behind
@@ -1750,10 +1750,16 @@ pub async fn account_destroy(
 ) -> AutumnResult<Response> {{
     let {snake_name}_id: i64 = require_tracked_session(&session, &mut db, &state).await?.id;
 
-    // Deleting the account cascades to {sess_table} (FK ON DELETE CASCADE),
-    // signing every device out immediately.
-    diesel::delete({table}::table.find({snake_name}_id))
-        .execute(&mut *db)
+    // Sign every device out, then delete the account. The FK cascade also
+    // deletes the {sess_table} rows, but it does not tell the session store.
+    let txn_state = state.clone();
+    (*db)
+        .transaction::<_, diesel::result::Error, _>(async move |conn| {{
+            revoke_session_rows(conn, &txn_state, {snake_name}_id, None).await?;
+            diesel::delete({table}::table.find({snake_name}_id))
+                .execute(conn)
+                .await
+        }})
         .await
         .map_err(|_| AutumnError::internal_server_error_msg("Failed to delete account."))?;
 
@@ -1922,6 +1928,7 @@ pub async fn change_password(
     session.rotate_id().await;
     let post_rotation_digest = session_token_digest(&session).await;
     let {snake_name}_id = {snake_name}.id;
+    let txn_state = state.clone();
     (*db)
         .transaction::<_, diesel::result::Error, _>(async move |conn| {{
             diesel::update({table}::table.find({snake_name}_id))
@@ -1940,13 +1947,8 @@ pub async fn change_password(
             // device's pre-rotation digest) unless the opt-out is set, then
             // always rebind this device onto the rotated id below.
             if revoke_other_sessions_in_txn {{
-                diesel::delete(
-                    {sess_table}::table
-                        .filter({sess_table}::user_id.eq({snake_name}_id))
-                        .filter({sess_table}::token_digest.ne(&pre_rotation_digest)),
-                )
-                .execute(conn)
-                .await?;
+                revoke_session_rows(conn, &txn_state, {snake_name}_id, Some(&pre_rotation_digest))
+                    .await?;
             }}
             diesel::update(
                 {sess_table}::table.filter({sess_table}::token_digest.eq(&pre_rotation_digest)),
@@ -2792,6 +2794,7 @@ pub async fn reset_password(
     // [auth.sessions].revoke_on_credential_change).
     let revoke_existing_sessions = state.config_arc().auth.sessions.revoke_on_credential_change;
     let {snake_name}_id = {snake_name}.id;
+    let txn_state = state.clone();
     (*db)
         .transaction::<_, diesel::result::Error, _>(async move |conn| {{
             diesel::update({table}::table.find({snake_name}_id))
@@ -2805,11 +2808,7 @@ pub async fn reset_password(
             // Revoke before inserting so the bulk delete cannot eat the
             // fresh row.
             if revoke_existing_sessions {{
-                diesel::delete(
-                    {sess_table}::table.filter({sess_table}::user_id.eq({snake_name}_id)),
-                )
-                .execute(conn)
-                .await?;
+                revoke_session_rows(conn, &txn_state, {snake_name}_id, None).await?;
             }}
             // Persistent remember-me chains are ALWAYS revoked on a credential
             // change (issue #1397): the old password is compromised, so a
@@ -3335,9 +3334,14 @@ pub async fn delete_account_form(
 /// soft schedule deletes no account row, so the FK cascade does not do this.
 /// Returns the count of updated account rows: 0 when the account does not
 /// exist.
-async fn schedule_account_deletion(db: &mut Db, {snake_name}_id: i64) -> AutumnResult<usize> {{
+async fn schedule_account_deletion(
+    db: &mut Db,
+    state: &AppState,
+    {snake_name}_id: i64,
+) -> AutumnResult<usize> {{
     let now = autumn_web::time::ambient_civil_utc();
     let grace_until = now + autumn_web::time::SignedDuration::from_hours(30 * 24);
+    let txn_state = state.clone();
     (**db)
         .transaction::<_, diesel::result::Error, _>(async move |conn| {{
             let updated = diesel::update({table}::table.find({snake_name}_id))
@@ -3347,9 +3351,7 @@ async fn schedule_account_deletion(db: &mut Db, {snake_name}_id: i64) -> AutumnR
                 ))
                 .execute(conn)
                 .await?;
-            diesel::delete({sess_table}::table.filter({sess_table}::user_id.eq({snake_name}_id)))
-                .execute(conn)
-                .await?;
+            revoke_session_rows(conn, &txn_state, {snake_name}_id, None).await?;
             diesel::delete({rem_table}::table.filter({rem_table}::user_id.eq({snake_name}_id)))
                 .execute(conn)
                 .await?;
@@ -3388,7 +3390,7 @@ pub async fn delete_account(
         }}).into_response());
     }}
 
-    schedule_account_deletion(&mut db, {snake_name}_id).await?;
+    schedule_account_deletion(&mut db, &state, {snake_name}_id).await?;
 
     autumn_web::audit::write_from_state(
         &state,
@@ -3563,7 +3565,7 @@ pub async fn admin_delete_account(
         return Err(AutumnError::unprocessable_msg("Reason is required for admin GDPR actions."));
     }}
 
-    let updated = schedule_account_deletion(&mut db, user_id).await?;
+    let updated = schedule_account_deletion(&mut db, &state, user_id).await?;
 
     if updated == 0 {{
         return Err(AutumnError::not_found_msg("User not found."));

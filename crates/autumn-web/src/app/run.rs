@@ -686,6 +686,8 @@ impl AppBuilder {
             #[cfg(feature = "ws")]
             channels_backend,
         );
+        // Every role: a worker has no session layer, but a job can revoke sessions.
+        crate::session::install_store(&state, session_store.as_ref());
         let capabilities = state.capabilities();
         tracing::info!(
             role = state.role().name(),

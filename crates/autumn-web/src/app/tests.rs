@@ -2548,6 +2548,26 @@ fn static_builds_run_state_initializers_before_router_build() {
     );
 }
 
+/// A worker and a one-off task have no session layer, but both can revoke
+/// sessions. So both modes install the custom store themselves (#3970).
+#[test]
+fn custom_session_store_is_installed_without_a_session_layer() {
+    let source = app_source().replace("\r\n", "\n");
+    for start in [
+        "pub async fn run(self)",
+        "async fn run_one_off_task_mode(self, requested_name: String)",
+    ] {
+        let at = source.find(start).expect("the run mode exists");
+        let body = &source[at..];
+        let build = body.find("let mut state = build_state(").expect("state");
+        let install = body
+            .find("crate::session::install_store(&state, session_store.as_ref());")
+            .expect("the run mode installs the store");
+        let jobs = body.find("initialize_job_runtime(").expect("jobs");
+        assert!(build < install && install < jobs, "{start}");
+    }
+}
+
 #[test]
 fn graph_installed_before_every_router_build() {
     // `/actuator/graph` answers from the graph published before a router build

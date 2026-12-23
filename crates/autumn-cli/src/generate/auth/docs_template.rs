@@ -56,15 +56,21 @@ From any request handler that has loaded the current {pascal_name}:
 let sessions = current_{snake_name}.sessions(&mut *db).await?;
 
 // Revoke one session by row id (scoped to this account).
-current_{snake_name}.revoke_session(&mut *db, session_id).await?;
+current_{snake_name}.revoke_session(&mut *db, &state, session_id).await?;
 
 // "Sign out everywhere else."
 let digest = session_token_digest(&session).await;
-current_{snake_name}.revoke_other_sessions(&mut *db, &digest).await?;
+current_{snake_name}.revoke_other_sessions(&mut *db, &state, &digest).await?;
 
 // Revoke everything, including the current session (password change).
-current_{snake_name}.revoke_all_sessions(&mut *db).await?;
+current_{snake_name}.revoke_all_sessions(&mut *db, &state).await?;
 ```
+
+Revoke with these methods, or with `revoke_session_rows` inside your own
+transaction. Do not use a plain `DELETE`. The session store can hold a copy of
+a session where `require_tracked_session` does not run, for example at an edge
+Worker with `--identity session`. These functions tell the store, so it can
+remove the copy. If it cannot, the revocation rolls back and returns an error.
 
 Protect your own routes the same way the generated ones are protected:
 
