@@ -12,11 +12,7 @@
 //! `.jobs(jobs![...])`, so the standalone CLI (which links `autumn-web` but never
 //! the user's job functions) cannot see the `#[job(queue = …)]` set on its own.
 
-// This module still calls `process::exit`. Return errors to `main` instead,
-// then remove this line.
-#![allow(clippy::exit)]
-
-use crate::exit::OrExit as _;
+use crate::exit::Exit;
 use std::path::Path;
 use std::process::Command;
 
@@ -36,10 +32,10 @@ pub struct ManifestOptions<'a> {
 }
 
 /// Run `autumn jobs manifest`.
-pub fn run(opts: &ManifestOptions<'_>) {
+pub fn run(opts: &ManifestOptions<'_>) -> Result<(), Exit> {
     eprintln!("\u{1F342} autumn jobs manifest\n");
-    compile_binary(opts.package, opts.bin).or_exit();
-    let binary = find_binary(opts.package, opts.bin).or_exit();
+    compile_binary(opts.package, opts.bin)?;
+    let binary = find_binary(opts.package, opts.bin)?;
 
     let mut command = Command::new(&binary);
     command
@@ -47,41 +43,31 @@ pub fn run(opts: &ManifestOptions<'_>) {
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::inherit());
     clear_other_dump_modes(&mut command, DUMP_ENV);
-    let output = command.output().unwrap_or_else(|e| {
-        eprintln!("\u{2717} Failed to run {}: {e}", binary.display());
-        std::process::exit(1);
-    });
+    let output = command
+        .output()
+        .map_err(|e| Exit::failure(format!("\u{2717} Failed to run {}: {e}", binary.display())))?;
 
-    let stdout = match manifest_from_child(
+    let stdout = manifest_from_child(
         output.status.success(),
         output.status.code(),
         &output.stdout,
-    ) {
-        Ok(stdout) => stdout,
-        Err(code) => {
-            eprintln!(
-                "\u{2717} Binary exited with status {} while dumping jobs manifest",
-                output.status
-            );
-            std::process::exit(code);
-        }
-    };
+    )
+    .map_err(|code| {
+        Exit::failure(format!(
+            "\u{2717} Binary exited with status {} while dumping jobs manifest",
+            output.status
+        ))
+        .with_code(code)
+    })?;
 
     // A clean exit is not enough: anything else the app prints to stdout would make a corrupt
     // manifest that `autumn doctor` rejects (#2419).
-    let manifest = match validate_manifest(&stdout) {
-        Ok(manifest) => manifest,
-        Err(message) => {
-            eprintln!("\u{2717} {message}");
-            std::process::exit(1);
-        }
-    };
+    let manifest = validate_manifest(&stdout)
+        .map_err(|message| Exit::failure(format!("\u{2717} {message}")))?;
 
-    if let Err(message) = write_manifest(Path::new(opts.output), &manifest) {
-        eprintln!("{message}");
-        std::process::exit(1);
-    }
+    write_manifest(Path::new(opts.output), &manifest).map_err(Exit::failure)?;
     eprintln!("\u{2713} Wrote jobs manifest \u{2192} {}", opts.output);
+    Ok(())
 }
 
 /// Interpret a finished dump child: `Ok(stdout)` when it exited cleanly,

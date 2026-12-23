@@ -5,16 +5,14 @@
 //! is resolved from `autumn.toml` or environment variables using the same
 //! logic as `autumn migrate`.
 
-// This module still calls `process::exit`. Return errors to `main` instead,
-// then remove this line.
-#![allow(clippy::exit)]
-
 use hex::encode as hex_encode;
 use jiff::SignedDuration;
 use jiff::civil;
 use jiff::fmt::temporal::Pieces;
 use jiff::tz::Offset;
 use sha2::{Digest as _, Sha256};
+
+use crate::exit::Exit;
 use std::process::{Command, Stdio};
 
 /// Issue a new API token for `principal_id` and print the raw token to stdout.
@@ -22,9 +20,14 @@ use std::process::{Command, Stdio};
 /// `name` is a human-readable label, `scopes` are flat permission strings
 /// (e.g. `posts:read`) stored as a JSON array, and `expires_at` is an optional
 /// SQL/ISO-8601 timestamp after which the token is rejected.
-pub fn run_issue(principal_id: &str, name: &str, scopes: &[String], expires_at: Option<&str>) {
-    let database_url = resolve_database_url();
-    check_psql();
+pub fn run_issue(
+    principal_id: &str,
+    name: &str,
+    scopes: &[String],
+    expires_at: Option<&str>,
+) -> Result<(), Exit> {
+    let database_url = crate::config::resolve_database_url()?;
+    check_psql()?;
 
     let raw_token = generate_token();
     let token_hash = sha256_hex(&raw_token);
@@ -55,31 +58,32 @@ pub fn run_issue(principal_id: &str, name: &str, scopes: &[String], expires_at: 
             ("scopes", &scopes_json),
             ("expires_at", expires_at),
         ],
-    );
+    )?;
 
     // The raw token is the only stdout line, so `$(...)` captures it.
     println!("{raw_token}");
     eprintln!("\u{2713} Token issued for principal: {principal_id}");
+    Ok(())
 }
 
 /// List non-secret metadata for a principal's tokens.
-pub fn run_list(principal_id: &str) {
-    let database_url = resolve_database_url();
-    check_psql();
+pub fn run_list(principal_id: &str) -> Result<(), Exit> {
+    let database_url = crate::config::resolve_database_url()?;
+    check_psql()?;
 
-    run_psql_with_vars_or_die(
+    run_psql_with_vars(
         &database_url,
         "SELECT id, name, principal_id, scopes, created_at, expires_at, last_used_at, revoked_at \
          FROM api_tokens WHERE principal_id = :'principal' ORDER BY id;",
         &[("principal", principal_id)],
-    );
+    )
 }
 
 /// Rotate a token: revoke `raw_token` and issue a replacement carrying the same
 /// name, scopes, and expiry. Prints the new raw token to stdout.
-pub fn run_rotate(raw_token: &str) {
-    let database_url = resolve_database_url();
-    check_psql();
+pub fn run_rotate(raw_token: &str) -> Result<(), Exit> {
+    let database_url = crate::config::resolve_database_url()?;
+    check_psql()?;
 
     let old_hash = sha256_hex(raw_token);
     let new_token = generate_token();
@@ -102,25 +106,27 @@ pub fn run_rotate(raw_token: &str) {
          ) \
          SELECT 1 / COUNT(*) FROM inserted;",
         &[("oldhash", &old_hash), ("newhash", &new_hash)],
-    );
+    )?;
 
     println!("{new_token}");
     eprintln!("\u{2713} Token rotated.");
+    Ok(())
 }
 
 /// Revoke the token identified by `raw_token`.
-pub fn run_revoke(raw_token: &str) {
-    let database_url = resolve_database_url();
-    check_psql();
+pub fn run_revoke(raw_token: &str) -> Result<(), Exit> {
+    let database_url = crate::config::resolve_database_url()?;
+    check_psql()?;
 
     let token_hash = sha256_hex(raw_token);
 
-    run_psql_with_vars_or_die(
+    run_psql_with_vars(
         &database_url,
         "UPDATE api_tokens SET revoked_at = NOW() AT TIME ZONE 'utc' WHERE token_hash = :'hash' AND revoked_at IS NULL;",
         &[("hash", &token_hash)],
-    );
+    )?;
     eprintln!("\u{2713} Token revoked.");
+    Ok(())
 }
 
 // ── internals ─────────────────────────────────────────────────────────────────────────────
@@ -195,21 +201,17 @@ fn os_random_bytes() -> [u8; 32] {
     buf
 }
 
-fn resolve_database_url() -> String {
-    crate::config::resolve_database_url().unwrap_or_else(|exit| exit.terminate())
-}
-
-fn check_psql() {
+fn check_psql() -> Result<(), Exit> {
     match Command::new("psql").arg("--version").output() {
         Ok(out) if out.status.success() => {
             let v = String::from_utf8_lossy(&out.stdout);
             eprintln!("  Using {}", v.trim());
+            Ok(())
         }
-        _ => {
-            eprintln!("\u{2717} psql not found on PATH.");
-            eprintln!("  Install PostgreSQL client tools (e.g. `apt install postgresql-client`).");
-            std::process::exit(1);
-        }
+        _ => Err(Exit::failure(
+            "\u{2717} psql not found on PATH.\n  \
+             Install PostgreSQL client tools (e.g. `apt install postgresql-client`).",
+        )),
     }
 }
 
@@ -218,18 +220,23 @@ fn check_psql() {
 /// Each `(name, value)` in `vars` is passed as `-v name=value`, and the SQL
 /// may reference them as `:'name'` (psql quotes the value as a SQL string
 /// literal, preventing SQL injection).
-fn run_psql_with_vars_or_die(database_url: &str, sql: &str, vars: &[(&str, &str)]) {
-    run_psql_impl(database_url, sql, vars, false);
+fn run_psql_with_vars(database_url: &str, sql: &str, vars: &[(&str, &str)]) -> Result<(), Exit> {
+    run_psql_impl(database_url, sql, vars, false)
 }
 
-/// Like [`run_psql_with_vars_or_die`] but discards psql stdout so that
+/// Like [`run_psql_with_vars`] but discards psql stdout so that
 /// validation-only SELECT results don't pollute the caller's stdout capture
 /// (e.g. `TOKEN=$(autumn token rotate …)`).
-fn run_psql_silent(database_url: &str, sql: &str, vars: &[(&str, &str)]) {
-    run_psql_impl(database_url, sql, vars, true);
+fn run_psql_silent(database_url: &str, sql: &str, vars: &[(&str, &str)]) -> Result<(), Exit> {
+    run_psql_impl(database_url, sql, vars, true)
 }
 
-fn run_psql_impl(database_url: &str, sql: &str, vars: &[(&str, &str)], suppress_stdout: bool) {
+fn run_psql_impl(
+    database_url: &str,
+    sql: &str,
+    vars: &[(&str, &str)],
+    suppress_stdout: bool,
+) -> Result<(), Exit> {
     let mut cmd = Command::new("psql");
     cmd.arg(database_url);
     for (name, value) in vars {
@@ -240,15 +247,11 @@ fn run_psql_impl(database_url: &str, sql: &str, vars: &[(&str, &str)], suppress_
         cmd.stdout(Stdio::null());
     }
     match cmd.status() {
-        Ok(s) if s.success() => {}
-        Ok(_) => {
-            eprintln!("\u{2717} psql command failed. Check the output above.");
-            std::process::exit(1);
-        }
-        Err(e) => {
-            eprintln!("\u{2717} Failed to run psql: {e}");
-            std::process::exit(1);
-        }
+        Ok(s) if s.success() => Ok(()),
+        Ok(_) => Err(Exit::failure(
+            "\u{2717} psql command failed. Check the output above.",
+        )),
+        Err(e) => Err(Exit::failure(format!("\u{2717} Failed to run psql: {e}"))),
     }
 }
 
@@ -303,9 +306,9 @@ mod tests {
                 ("AUTUMN_DATABASE__URL", Some("postgres://autumn-primary")),
                 ("DATABASE_URL", Some("postgres://fallback")),
             ],
-            resolve_database_url,
+            crate::config::resolve_database_url,
         );
-        assert_eq!(url, "postgres://autumn-primary");
+        assert_eq!(url.ok().as_deref(), Some("postgres://autumn-primary"));
     }
 
     #[test]
@@ -316,20 +319,20 @@ mod tests {
                 ("AUTUMN_DATABASE__URL", None::<&str>),
                 ("DATABASE_URL", Some("postgres://fallback")),
             ],
-            resolve_database_url,
+            crate::config::resolve_database_url,
         );
-        assert_eq!(url, "postgres://fallback");
+        assert_eq!(url.ok().as_deref(), Some("postgres://fallback"));
     }
 
     #[test]
     fn check_psql_does_not_panic_when_available() {
-        // Run only when psql is on PATH; skip otherwise to avoid process::exit.
+        // Run only when psql is on PATH; the error case is pinned end to end.
         if std::process::Command::new("psql")
             .arg("--version")
             .output()
             .is_ok_and(|o| o.status.success())
         {
-            check_psql();
+            assert!(check_psql().is_ok());
         }
     }
 
