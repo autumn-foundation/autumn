@@ -141,7 +141,8 @@ fn idempotency_store_key(
     }
 }
 
-/// Boot reads this URL in every role when `[idempotency]` is on.
+/// With `[idempotency]` on, boot refuses a blank URL in every role. Only a
+/// role that serves HTTP opens the store and parses the URL.
 fn idempotency_redis_url(config: &AutumnConfig) -> Option<String> {
     let key = idempotency_store_key(config, IdempotencyBackend::Redis)?;
     let url = config.idempotency.redis.url.as_deref().unwrap_or_default();
@@ -149,6 +150,9 @@ fn idempotency_redis_url(config: &AutumnConfig) -> Option<String> {
         return Some(format!(
             "{key} = \"redis\" needs a URL in idempotency.redis.url"
         ));
+    }
+    if !serves_http(config) {
+        return None;
     }
     redis_tls::open_client(url)
         .err()

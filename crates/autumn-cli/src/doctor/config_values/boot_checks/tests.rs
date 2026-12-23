@@ -128,6 +128,9 @@ fn a_worker_is_not_judged_on_the_stores_of_requests() {
     assert!(refusal("prod", &on).starts_with("idempotency.backend"));
     let redis = format!("{on}backend = \"redis\"\n");
     assert!(refusal("prod", &redis).contains("idempotency.redis.url"));
+    // It does not parse the URL there.
+    let malformed = format!("{redis}[idempotency.redis]\nurl = \"localhost\"\n");
+    assert_clean("prod", &malformed);
 }
 
 #[test]
