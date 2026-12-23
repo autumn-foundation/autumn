@@ -1541,6 +1541,30 @@ mod tests {
     }
 
     #[test]
+    fn route_macro_rejects_a_zero_timeout_ms() {
+        for args in [
+            quote! { "/report", timeout_ms = 0 },
+            quote! { "/report", timeout_ms = 0u64 },
+            quote! { "/report", timeout_ms = 0x0 },
+        ] {
+            let generated = route_macro(
+                "GET",
+                "get",
+                args,
+                quote! {
+                    async fn report() -> &'static str { "report" }
+                },
+            )
+            .to_string();
+            assert!(
+                generated.contains("compile_error")
+                    && generated.contains("`timeout_ms` must be greater than zero"),
+                "a zero `timeout_ms` must not compile: {generated}"
+            );
+        }
+    }
+
+    #[test]
     fn route_macro_parses_timeout_ms_override() {
         let generated = route_macro(
             "GET",

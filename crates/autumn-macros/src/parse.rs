@@ -173,7 +173,7 @@ pub struct RouteAttrArgs {
 pub enum RouteTimeoutAttr {
     /// No override — inherit the global `request_timeout_ms` deadline.
     Inherit,
-    /// Override the global deadline with this many milliseconds.
+    /// Override the global deadline with this many milliseconds. Never zero.
     Ms(u64),
     /// Exempt this route from the global deadline entirely.
     Disabled,
@@ -251,7 +251,17 @@ impl syn::parse::Parse for RouteAttrArgs {
                 sunset_opt_out = val.value();
             } else if key == "timeout_ms" {
                 let val: syn::LitInt = input.parse()?;
-                timeout = RouteTimeoutAttr::Ms(val.base10_parse::<u64>()?);
+                let ms = val.base10_parse::<u64>()?;
+                // In config, 0 means "no deadline". On a route it would expire
+                // each request before the handler runs, so refuse it.
+                if ms == 0 {
+                    return Err(syn::Error::new(
+                        val.span(),
+                        "`timeout_ms` must be greater than zero. Use `timeout = \"off\"` to \
+                         disable the request deadline.",
+                    ));
+                }
+                timeout = RouteTimeoutAttr::Ms(ms);
             } else if key == "timeout" {
                 // Only the disabling form is accepted as a string: `timeout = "off"`.
                 let val: LitStr = input.parse()?;
