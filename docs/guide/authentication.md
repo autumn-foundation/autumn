@@ -88,6 +88,7 @@ Optional factors compose on top, each off by default:
 | `--totp` | Two-factor authentication (2FA) with a TOTP authenticator app: enrollment + login-verify, encrypted-at-rest secrets, single-use recovery codes |
 | `--passkeys` | WebAuthn ceremony handlers, `webauthn_credentials` table, a passkey list/revoke surface |
 | `--magic-link` | `/login/magic` request → email → verify, single-use digest tokens, per-email cooldown |
+| `--roles` | A nullable `role` column that each sign-in copies to `session["role"]`, the key that `#[secured("admin")]` and the [admin panel](./admin.md) read |
 
 The generator also writes `docs/guide/authentication.md`,
 `docs/guide/session-management.md`, and `docs/guide/gdpr-compliance.md` **into

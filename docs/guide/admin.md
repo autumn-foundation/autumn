@@ -50,58 +50,31 @@ Then change the mount to register the adapter:
 ### 3. Give accounts a role
 
 The panel opens only for a signed-in session that has `role = "admin"`.
-`autumn generate auth` makes the accounts, but it does not write a role. Add
-the role yourself:
+Generate the accounts with a role:
 
 ```bash
-autumn generate auth User
-autumn generate migration AddRoleToUsers 'role:Option<String>'
+autumn generate auth User --roles
 ```
 
-Add the column at the end of the `users` table in `src/schema.rs`:
+`--roles` adds a nullable `role` column to `users`. Each sign-in copies it to
+the session: password, email confirmation, password reset, "remember me", and
+the ones that `--totp`, `--passkeys` and `--magic-link` add. No form sets the
+role, so a visitor cannot sign up as an admin. With `--oauth`, you complete the
+callback yourself; the example in `src/routes/oauth.rs` shows the role line.
 
-```rust,ignore
-role -> Nullable<Text>,
-```
-
-Add the field at the end of `User` in `src/models/user.rs`. `#[default]` keeps
-it out of `NewUser`, so a sign-up form cannot set it:
-
-```rust,ignore
-#[default]
-pub role: Option<String>,
-```
-
-The test module in that file builds a `User` by hand. Add the field there too:
-
-```rust,ignore
-role: None,
-```
-
-In `src/routes/auth.rs`, put the role in the session. Add this line after
-**each** `session.insert(state.auth_session_key(), …)` line. There are three:
-login, password reset and email confirmation.
+If your app already has accounts from `autumn generate auth`, add the column
+with `autumn generate migration AddRoleToUsers 'role:Option<String>'`, and add
+it to `src/schema.rs` and the model. Then write the role next to **every**
+`session.insert(state.auth_session_key(), …)`:
 
 ```rust,ignore
 session.insert("role", user.role.as_deref().unwrap_or_default()).await;
 ```
 
-A sign-in keeps the data that is already in the session. If you miss one of
-the three, an account can get the role of the account that used the browser
-before it.
-
-A "remember me" cookie also restores a sign-in. Remove the role there, before
-the `session.insert(auth_session_key, …)` line in `establish_remember_login`.
-An admin who comes back with that cookie must then sign in again to open the
-panel:
-
-```rust,ignore
-session.remove("role").await;
-```
-
-If you generate auth with `--totp`, `--passkeys`, `--magic-link` or `--oauth`,
-more places sign a user in. Search `src/routes/` for `auth_session_key()` and
-set the role at each `insert`. At each `remove`, remove the role.
+A sign-in keeps the data that is already in the session. If you miss one, an
+account can get the role of the account that used the browser before it. In
+`establish_remember_login`, read the role from the table, or remove it with
+`session.remove("role").await`.
 
 ### 4. Create the first admin
 
