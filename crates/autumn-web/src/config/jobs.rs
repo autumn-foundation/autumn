@@ -1,6 +1,37 @@
 //! The `[jobs]` section.
 
 use serde::Deserialize;
+use serde::de::IntoDeserializer;
+
+use super::ConfigError;
+
+/// Every name `jobs.backend` accepts. The match is exact.
+///
+/// An enum, not a list of names: the walk that collects the known config keys
+/// can answer an enum, and it stops at a string that a parser refuses.
+#[derive(Clone, Copy, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum JobBackendName {
+    Local,
+    Postgres,
+    Redis,
+    Sqlite,
+}
+
+impl JobBackendName {
+    const fn as_str(self) -> &'static str {
+        match self {
+            Self::Local => "local",
+            Self::Postgres => "postgres",
+            Self::Redis => "redis",
+            Self::Sqlite => "sqlite",
+        }
+    }
+
+    fn parse(name: &str) -> Result<Self, serde::de::value::Error> {
+        Self::deserialize(name.into_deserializer())
+    }
+}
 
 /// Background job runtime configuration.
 #[derive(Debug, Clone, Deserialize)]
@@ -12,7 +43,13 @@ pub struct JobConfig {
     /// - `redis`: Redis-backed durable queue (requires `redis` feature)
     /// - `sqlite`: durable queue in the app's own `SQLite` file (requires the
     ///   `sqlite` feature)
-    #[serde(default = "default_job_backend")]
+    ///
+    /// Any other name stops the boot: the in-process queue loses its jobs at
+    /// a restart, so it never stands in for a misspelt durable one (#4199).
+    #[serde(
+        default = "default_job_backend",
+        deserialize_with = "deserialize_job_backend"
+    )]
     pub backend: String,
     /// Number of concurrent worker loops to spawn.
     #[serde(default = "default_job_workers")]
@@ -90,6 +127,24 @@ pub struct JobTenantsConfig {
     /// The number of lanes that serve each tenant. `0` means 1.
     #[serde(default)]
     pub lanes_per_tenant: u16,
+}
+
+impl JobConfig {
+    /// Refuse a `backend` that names no job backend.
+    ///
+    /// A bad name in `autumn.toml` already fails to parse. This covers
+    /// `AUTUMN_JOBS__BACKEND` and a config built in code.
+    ///
+    /// # Errors
+    ///
+    /// [`ConfigError::Validation`] that names the value and the valid names.
+    pub(crate) fn validate_backend(&self) -> Result<(), ConfigError> {
+        JobBackendName::parse(&self.backend)
+            .map(|_| ())
+            .map_err(|error| {
+                ConfigError::Validation(format!("jobs.backend (AUTUMN_JOBS__BACKEND): {error}"))
+            })
+    }
 }
 
 impl Default for JobConfig {
@@ -555,6 +610,13 @@ pub(super) const fn default_jobs_pg_visibility_timeout_ms() -> u64 {
 
 pub(super) fn default_job_backend() -> String {
     "local".to_owned()
+}
+
+fn deserialize_job_backend<'de, D>(deserializer: D) -> Result<String, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    JobBackendName::deserialize(deserializer).map(|name| name.as_str().to_owned())
 }
 
 pub(super) const fn default_job_workers() -> usize {

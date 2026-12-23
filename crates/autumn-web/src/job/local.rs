@@ -38,6 +38,7 @@ use super::tenant_lanes;
 ///
 /// Returns an error if:
 /// - There are duplicate job names registered in the workspace
+/// - `config.backend` names no job backend
 /// - Redis or Postgres connection/initialization fails (if those backends are selected)
 pub fn start_runtime(
     jobs: Vec<JobInfo>,
@@ -52,6 +53,12 @@ pub fn start_runtime(
             "invalid jobs configuration: {error}"
         )))
     })?;
+
+    // The `local` queue loses its jobs at a restart, so it never stands in for
+    // a misspelt durable backend (#4199).
+    config
+        .validate_backend()
+        .map_err(|error| AutumnError::internal_server_error(std::io::Error::other(error)))?;
 
     crate::job_tracking::ensure_tracking_store_installed_from_config(state, config);
     if config.max_backoff_ms == 0 {
@@ -125,22 +132,9 @@ pub fn start_runtime(
                 )))
             }
         }
-        other => {
-            tracing::warn!(backend = %other, "unknown jobs backend; falling back to local backend");
-            start_local_runtime_inner(
-                jobs,
-                state,
-                shutdown,
-                config.workers,
-                config.max_attempts,
-                config.initial_backoff_ms,
-                &config.queues,
-                &config.pin,
-                &config.tenants,
-                run_workers,
-            );
-            Ok(())
-        }
+        other => Err(AutumnError::internal_server_error(std::io::Error::other(
+            format!("unknown jobs.backend {other:?}"),
+        ))),
     }
 }
 

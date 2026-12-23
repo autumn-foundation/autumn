@@ -23,9 +23,9 @@ use super::env::{
 };
 use super::env_overrides::{
     EnvOverrides, apply_deploy_env_overrides, apply_fleet_replica_env_overrides, parse_env,
-    parse_env_bool, parse_env_choice, parse_env_csv, parse_env_csv_allow_list, parse_env_option,
-    parse_env_option_bool, parse_env_option_duration, parse_env_option_secret,
-    parse_env_option_string, parse_env_string,
+    parse_env_bool, parse_env_choice, parse_env_csv, parse_env_csv_allow_list,
+    parse_env_job_backend, parse_env_option, parse_env_option_bool, parse_env_option_duration,
+    parse_env_option_secret, parse_env_option_string, parse_env_string,
 };
 use super::error::ConfigError;
 use super::realtime::{ChannelBackend, ClusterTransport};
@@ -1037,6 +1037,7 @@ impl AutumnConfig {
         #[cfg(feature = "http-client")]
         self.http.client.retry_budget.validate()?;
         self.scheduler.validate()?;
+        self.jobs.validate_backend()?;
         self.outbox.validate()?;
         self.outbox.validate_signing_secrets(matches!(
             self.profile.as_deref(),
@@ -1282,7 +1283,7 @@ impl AutumnConfig {
     /// - `AUTUMN_HEALTH__DB_READINESS` → `health.db_readiness` (bool)
     ///
     /// # Jobs
-    /// - `AUTUMN_JOBS__BACKEND` → `jobs.backend` (`local` / `redis` / `sqlite`)
+    /// - `AUTUMN_JOBS__BACKEND` → `jobs.backend` (`local` / `postgres` / `redis` / `sqlite`)
     /// - `AUTUMN_JOBS__WORKERS` → `jobs.workers` (`usize`)
     /// - `AUTUMN_JOBS__PIN` → `jobs.pin` (comma-separated queue names)
     /// - `AUTUMN_JOBS__MAX_ATTEMPTS` → `jobs.max_attempts` (`u32`)
@@ -2691,7 +2692,7 @@ impl AutumnConfig {
     }
 
     pub(super) fn apply_jobs_env_overrides_with_env(&mut self, env: &EnvOverrides) {
-        parse_env_string(env, "AUTUMN_JOBS__BACKEND", &mut self.jobs.backend);
+        parse_env_job_backend(env, &mut self.jobs.backend);
         parse_env(env, "AUTUMN_JOBS__WORKERS", &mut self.jobs.workers);
         if let Ok(val) = env.var("AUTUMN_JOBS__PIN") {
             self.jobs.pin = val

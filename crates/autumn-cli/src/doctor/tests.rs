@@ -7107,8 +7107,8 @@ fn split_topology_fails_for_sqlite_on_an_in_memory_database() {
 
 #[test]
 fn split_topology_fails_on_web_role_with_backend_typo() {
-    // An unrecognized backend such as `postgresql` falls through to the in-process local
-    // runtime, so a split role is rejected as for `local`.
+    // An unrecognized backend such as `postgresql` is not durable, so a split role is
+    // rejected as for `local`.
     let result = check_split_topology_on_local(&ProcessRole::Web.into(), "postgresql", None);
     assert_eq!(result.status, CheckStatus::Fail);
     let detail = result.detail.unwrap_or_default();
@@ -7125,7 +7125,7 @@ fn split_topology_fails_on_web_role_with_backend_typo() {
 
 #[test]
 fn split_topology_fails_on_web_role_with_blank_backend() {
-    // A blank backend also falls through to the local runtime.
+    // A blank backend is not durable either.
     let result = check_split_topology_on_local(&ProcessRole::Web.into(), "", None);
     assert_eq!(result.status, CheckStatus::Fail);
     assert!(result.detail.unwrap_or_default().contains("web"));

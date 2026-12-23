@@ -165,6 +165,9 @@ poll_interval_ms = 250          # default: 250 ms
 | `redis` | Yes | Every replica | Redis |
 | `sqlite` | Yes | Every process on the host | DB only — no Redis |
 
+The name must match exactly. An unknown name, such as `postgresql`, stops the
+boot in every role, and `autumn doctor` fails on it.
+
 - `local`: in-process channel, zero configuration. Jobs are lost on restart. Fine
   for development or single-process demos.
 - `postgres`: Postgres-backed queue that reuses your existing `[database]` pool.
