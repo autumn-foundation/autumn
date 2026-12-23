@@ -1,0 +1,30 @@
+# Bolt profile: autumn-web/oauth_login
+# unit: per iteration (N-iteration run minus zero-iteration run, divided by N)
+# tool: valgrind --tool=dhat, by first workspace frame
+
+bytes allocated: 236,771
+blocks allocated: 520
+peak live bytes (whole run): 171,065
+
+         bytes      blocks  site
+
+        81,920           8  <hyper::proto::h1::io::Buffered>::poll_read_from_io
+        22,432         149  autumn_web::auth::oauth2_finish_login::{closure#0}
+        19,784          87  autumn_web::auth::run_http_chain::{closure#0}
+        16,928           4  <hyper::server::conn::http1::Builder>::serve_connection
+        16,384           2  <hyper::proto::h1::io::Buffered>::new
+        14,912           2  tokio::sync::mpsc::chan::channel
+        11,732          90  autumn_web::auth::oauth_http_client
+         7,056           2  <hyper_util::client::legacy::connect::http::HttpConnector as tower_service::Service>::call
+         6,656          12  __rustc::__rdl_alloc
+         5,040           6  <axum::routing::Router as tower_service::Service>::call
+         4,688           4  <axum::routing::Router>::into_inner
+         2,832           2  <futures_util::fns::MapOkFn as futures_util::fns::FnOnce1>::call_once
+         2,640           6  <axum::boxed::MakeErasedHandler as axum::boxed::ErasedIntoRoute>::clone_box
+         2,416           2  <reqwest::connect::ConnectorService as tower_service::Service>::call
+         2,279           4  <tower::util::map_future::MapFuture as tower::util::boxed_clone_sync::CloneService>::clone_box
+         2,279           4  <tower::util::map_future::MapFuture as tower_service::Service>::call
+         2,269          15  <tokio::runtime::scheduler::current_thread::Context>::enter
+         2,231           2  <oauth_login::json::{closure#0} as axum::handler::Handler>::call::{closure#0}
+         2,208           2  <reqwest::connect::verbose::Wrapper>::wrap
+         1,312           4  <http::header::map::HeaderMap>::try_reserve_one
