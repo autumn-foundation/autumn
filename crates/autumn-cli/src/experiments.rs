@@ -17,10 +17,7 @@
 //! autumn experiments srm <name>                            # sample ratio mismatch check
 //! ```
 
-// This module still calls `process::exit`. Return errors to `main` instead,
-// then remove this line.
-#![allow(clippy::exit)]
-
+use crate::exit::Exit;
 use crate::pg::{self, ResultExt as _};
 use crate::srm;
 
@@ -143,30 +140,31 @@ const EXPERIMENT_AUDIT_SQL: &str =
 // ── Public runners ────────────────────────────────────────────────────────────
 
 /// Run `autumn experiments list`.
-pub fn run_list(_opts: &ListOptions) {
-    let db_url = resolve_database_url();
-    let rows = pg::block_on_or_die("experiments list", async {
+pub fn run_list(_opts: &ListOptions) -> Result<(), Exit> {
+    let db_url = resolve_database_url()?;
+    let rows = pg::block_on_or_exit("experiments list", async {
         let client = pg::connect("experiments list", &db_url).await?;
         client.query(LIST_SQL, &[]).await.pg()
-    });
+    })?;
     pg::print_table(
         &["name", "state", "variants", "winner", "updated_at"],
         &rows.iter().map(pg::row_to_strings).collect::<Vec<_>>(),
     );
+    Ok(())
 }
 
 /// Run `autumn experiments status <name>`.
-pub fn run_status(opts: &StatusOptions) {
-    let db_url = resolve_database_url();
-    let rows = pg::block_on_or_die("experiments status", async {
+pub fn run_status(opts: &StatusOptions) -> Result<(), Exit> {
+    let db_url = resolve_database_url()?;
+    let rows = pg::block_on_or_exit("experiments status", async {
         let client = pg::connect("experiments status", &db_url).await?;
         client.query(STATUS_SQL, &[&opts.name]).await.pg()
-    });
+    })?;
     if rows.is_empty() {
-        pg::die(
+        return Err(pg::failure(
             "experiments status",
             format!("experiment '{}' not found", opts.name),
-        );
+        ));
     }
     pg::print_table(
         &[
@@ -180,28 +178,25 @@ pub fn run_status(opts: &StatusOptions) {
         ],
         &rows.iter().map(pg::row_to_strings).collect::<Vec<_>>(),
     );
+    Ok(())
 }
 
 /// Run `autumn experiments set-weights <name> <weights>`.
-pub fn run_set_weights(opts: &SetWeightsOptions) {
-    let db_url = resolve_database_url();
+pub fn run_set_weights(opts: &SetWeightsOptions) -> Result<(), Exit> {
+    let db_url = resolve_database_url()?;
     let actor = opts.actor.as_deref().unwrap_or("cli");
-    let variants_json = parse_weights_to_json(&opts.weights).unwrap_or_else(|e| {
-        eprintln!("autumn experiments set-weights: {e}");
-        std::process::exit(1);
-    });
+    let variants_json = parse_weights_to_json(&opts.weights)
+        .map_err(|e| pg::failure("experiments set-weights", e))?;
     let mutation = format!("set_weights={variants_json}");
     // Bind a JSON value, not a string: the `$1::jsonb` cast makes Postgres type the parameter as
     // jsonb, and `ToSql` for `String`/`&str` only accepts text types.
-    let variants_value: serde_json::Value = match serde_json::from_str(&variants_json) {
-        Ok(v) => v,
-        Err(e) => pg::die("experiments set-weights", e),
-    };
+    let variants_value: serde_json::Value = serde_json::from_str(&variants_json)
+        .map_err(|e| pg::failure("experiments set-weights", e))?;
     let not_found = format!(
         "experiment '{}' does not exist or is concluded/archived",
         opts.name
     );
-    pg::block_on_or_die("experiments set-weights", async {
+    pg::block_on_or_exit("experiments set-weights", async {
         let mut client = pg::connect("experiments set-weights", &db_url).await?;
         pg::execute_with_audit(
             &mut client,
@@ -212,23 +207,24 @@ pub fn run_set_weights(opts: &SetWeightsOptions) {
             &[&opts.name, &mutation, &actor],
         )
         .await
-    });
+    })?;
     println!(
         "✓ Experiment '{}' weights updated to {}.",
         opts.name, opts.weights
     );
+    Ok(())
 }
 
 /// Run `autumn experiments conclude <name> <winner>`.
-pub fn run_conclude(opts: &ConcludeOptions) {
-    let db_url = resolve_database_url();
+pub fn run_conclude(opts: &ConcludeOptions) -> Result<(), Exit> {
+    let db_url = resolve_database_url()?;
     let actor = opts.actor.as_deref().unwrap_or("cli");
     let mutation = format!("concluded={}", opts.winner);
     let not_found = format!(
         "'{}' is not a variant of a non-archived experiment '{}'",
         opts.winner, opts.name
     );
-    pg::block_on_or_die("experiments conclude", async {
+    pg::block_on_or_exit("experiments conclude", async {
         let mut client = pg::connect("experiments conclude", &db_url).await?;
         pg::execute_with_audit(
             &mut client,
@@ -239,23 +235,24 @@ pub fn run_conclude(opts: &ConcludeOptions) {
             &[&opts.name, &mutation, &actor],
         )
         .await
-    });
+    })?;
     println!(
         "✓ Experiment '{}' concluded with winner '{}'.",
         opts.name, opts.winner
     );
+    Ok(())
 }
 
 /// Run `autumn experiments override <name> <actor_id> <variant>`.
-pub fn run_override(opts: &OverrideOptions) {
-    let db_url = resolve_database_url();
+pub fn run_override(opts: &OverrideOptions) -> Result<(), Exit> {
+    let db_url = resolve_database_url()?;
     let actor = opts.actor.as_deref().unwrap_or("cli");
     let mutation = format!("override={}:{}", opts.actor_id, opts.variant);
     let not_found = format!(
         "'{}' is not a variant of experiment '{}'",
         opts.variant, opts.name
     );
-    pg::block_on_or_die("experiments override", async {
+    pg::block_on_or_exit("experiments override", async {
         let mut client = pg::connect("experiments override", &db_url).await?;
         pg::execute_with_audit(
             &mut client,
@@ -266,11 +263,12 @@ pub fn run_override(opts: &OverrideOptions) {
             &[&opts.name, &mutation, &actor],
         )
         .await
-    });
+    })?;
     println!(
         "✓ Actor '{}' pinned to variant '{}' in experiment '{}'.",
         opts.actor_id, opts.variant, opts.name
     );
+    Ok(())
 }
 
 /// Run `autumn experiments srm <name>`.
@@ -278,9 +276,9 @@ pub fn run_override(opts: &OverrideOptions) {
 /// Exits 0 when the split is healthy or there is too little to test, and 3 on
 /// a sample ratio mismatch (1 and 2 are taken by command and connection
 /// errors).
-pub fn run_srm(opts: &SrmOptions) {
-    let db_url = resolve_database_url();
-    let (config_rows, count_rows) = pg::block_on_or_die("experiments srm", async {
+pub fn run_srm(opts: &SrmOptions) -> Result<(), Exit> {
+    let db_url = resolve_database_url()?;
+    let (config_rows, count_rows) = pg::block_on_or_exit("experiments srm", async {
         let mut client = pg::connect("experiments srm", &db_url).await?;
         // One snapshot for both reads: a weight change committed between them
         // would otherwise test new-split counts against the old weights.
@@ -302,18 +300,18 @@ pub fn run_srm(opts: &SrmOptions) {
             .pg()?;
         txn.commit().await.pg()?;
         Ok((config, counts))
-    });
+    })?;
     let Some(config) = config_rows.first().map(pg::row_to_strings) else {
-        pg::die(
+        return Err(pg::failure(
             "experiments srm",
             format!("experiment '{}' not found", opts.name),
-        );
+        ));
     };
     let variants_json = config.get(1).cloned().flatten().unwrap_or_default();
     let since = config.get(2).cloned().flatten();
     let counts: Vec<Vec<Option<String>>> = count_rows.iter().map(pg::row_to_strings).collect();
     let (arms, unknown) =
-        srm_arms(&variants_json, &counts).unwrap_or_else(|e| pg::die("experiments srm", e));
+        srm_arms(&variants_json, &counts).map_err(|e| pg::failure("experiments srm", e))?;
 
     let report = srm::judge(&arms, &unknown, opts.alpha);
     if opts.json {
@@ -329,8 +327,9 @@ pub fn run_srm(opts: &SrmOptions) {
         print!("{}", srm::render_text(&opts.name, &window, &report));
     }
     if report.verdict == srm::Verdict::Mismatch {
-        std::process::exit(3);
+        return Err(Exit::silent(3));
     }
+    Ok(())
 }
 
 /// Configured variants with their counts, and counts for unknown variant names.
@@ -404,7 +403,7 @@ fn parse_weights_to_json(weights: &str) -> Result<String, String> {
     Ok(serde_json::to_string(&parts).unwrap_or_else(|_| "[]".to_owned()))
 }
 
-fn resolve_database_url() -> String {
+fn resolve_database_url() -> Result<String, Exit> {
     crate::config::resolve_database_url()
 }
 

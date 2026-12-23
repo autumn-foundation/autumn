@@ -8,16 +8,13 @@
 //! Tokio runtime rather than making `main` async.
 //!
 //! Every `run_*` command builds a single `async` block returning
-//! `Result<T, CommandError>` and hands it to [`block_on_or_die`]. Using `?`
-//! to bail out of that block (rather than calling [`die`] mid-flight) means
-//! any `Transaction` still open at that point is dropped — and therefore
-//! explicitly rolled back — *before* the process exits, instead of relying
-//! on the OS closing the socket to make Postgres abort it server-side.
+//! `Result<T, CommandError>` and hands it to [`block_on_or_exit`]. Using `?`
+//! to bail out of that block means any `Transaction` still open at that
+//! point is dropped — and therefore explicitly rolled back — before the
+//! command returns its [`Exit`] to `main`, instead of relying on the OS
+//! closing the socket to make Postgres abort it server-side.
 
-// This module still calls `process::exit`. Return errors to `main` instead,
-// then remove this line.
-#![allow(clippy::exit)]
-
+use crate::exit::Exit;
 use crate::text_width::display_width;
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
 use rustls::crypto::CryptoProvider;
@@ -68,8 +65,7 @@ impl CommandError {
 
 /// Converts any `Display`-able error into a [`CommandError::Other`], so
 /// `tokio_postgres`/`serde_json` results can be propagated with `.pg()?`
-/// instead of repeating `.unwrap_or_else(|e| die(label, e))` at every call
-/// site.
+/// instead of mapping each error by hand at every call site.
 pub trait ResultExt<T> {
     fn pg(self) -> Result<T, CommandError>;
 }
@@ -1216,31 +1212,25 @@ pub async fn connect(label: &str, db_url: &str) -> Result<Client, CommandError> 
     Ok(client)
 }
 
-/// Run `fut` on a fresh runtime; on `Err`, print `label`-prefixed message and
-/// exit. Because `fut` has already run to completion (including dropping any
-/// `Transaction` it held) by the time this function inspects the result,
-/// early-return error paths still trigger a normal Rust-level rollback.
-pub fn block_on_or_die<T>(
+/// Run `fut` on a fresh runtime. On `Err`, return an [`Exit`] with the
+/// error's exit code and a `label`-prefixed message. Because `fut` has
+/// already run to completion (including dropping any `Transaction` it held)
+/// by the time this function inspects the result, early-return error paths
+/// still trigger a normal Rust-level rollback.
+pub fn block_on_or_exit<T>(
     label: &str,
     fut: impl std::future::Future<Output = Result<T, CommandError>>,
-) -> T {
-    match block_on(fut) {
-        Ok(value) => value,
-        Err(e) => {
-            eprintln!("autumn {label}: {}", e.message());
-            std::process::exit(e.exit_code());
-        }
-    }
+) -> Result<T, Exit> {
+    block_on(fut).map_err(|e| {
+        Exit::failure(format!("autumn {label}: {}", e.message())).with_code(e.exit_code())
+    })
 }
 
-/// Print `label`-prefixed `err` to stderr and exit the process with status 1.
-///
-/// Only for use in plain synchronous code *after* [`block_on_or_die`] has
-/// already returned (e.g. an empty-result "not found" check) — never inside
-/// an open transaction, where it would skip that transaction's `Drop`.
-pub fn die(label: &str, err: impl std::fmt::Display) -> ! {
-    eprintln!("autumn {label}: {err}");
-    std::process::exit(1);
+/// An exit 1 with `label`-prefixed `err`, for a failure found after
+/// [`block_on_or_exit`] has returned (e.g. an empty-result "not found"
+/// check).
+pub fn failure(label: &str, err: impl std::fmt::Display) -> Exit {
+    Exit::failure(format!("autumn {label}: {err}"))
 }
 
 /// Run `mutation_sql` then `audit_sql` inside one transaction and commit.

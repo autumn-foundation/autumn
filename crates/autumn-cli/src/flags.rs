@@ -16,6 +16,7 @@
 //! autumn flags allow <key> <actor_id>     # add actor_id to the explicit allowlist
 //! ```
 
+use crate::exit::Exit;
 use crate::pg::{self, ResultExt as _};
 use tokio_postgres::types::ToSql;
 
@@ -102,12 +103,12 @@ const FLAG_AUDIT_SQL: &str =
 // ── Public runners ────────────────────────────────────────────────────────────
 
 /// Run `autumn flags list`.
-pub fn run_list(_opts: &ListOptions) {
-    let db_url = resolve_database_url();
-    let rows = pg::block_on_or_die("flags list", async {
+pub fn run_list(_opts: &ListOptions) -> Result<(), Exit> {
+    let db_url = resolve_database_url()?;
+    let rows = pg::block_on_or_exit("flags list", async {
         let client = pg::connect("flags list", &db_url).await?;
         client.query(LIST_SQL, &[]).await.pg()
-    });
+    })?;
     pg::print_table(
         &[
             "key",
@@ -119,13 +120,14 @@ pub fn run_list(_opts: &ListOptions) {
         ],
         &rows.iter().map(pg::row_to_strings).collect::<Vec<_>>(),
     );
+    Ok(())
 }
 
 /// Run `autumn flags enable <key>`.
-pub fn run_enable(opts: &EnableOptions) {
-    let db_url = resolve_database_url();
+pub fn run_enable(opts: &EnableOptions) -> Result<(), Exit> {
+    let db_url = resolve_database_url()?;
     let actor = opts.actor.as_deref().unwrap_or("cli");
-    pg::block_on_or_die("flags enable", async {
+    pg::block_on_or_exit("flags enable", async {
         let mut client = pg::connect("flags enable", &db_url).await?;
         pg::execute_with_audit(
             &mut client,
@@ -136,15 +138,16 @@ pub fn run_enable(opts: &EnableOptions) {
             &[&opts.key, &"enabled", &actor],
         )
         .await
-    });
+    })?;
     println!("✓ Flag '{}' enabled globally.", opts.key);
+    Ok(())
 }
 
 /// Run `autumn flags disable <key>`.
-pub fn run_disable(opts: &DisableOptions) {
-    let db_url = resolve_database_url();
+pub fn run_disable(opts: &DisableOptions) -> Result<(), Exit> {
+    let db_url = resolve_database_url()?;
     let actor = opts.actor.as_deref().unwrap_or("cli");
-    pg::block_on_or_die("flags disable", async {
+    pg::block_on_or_exit("flags disable", async {
         let mut client = pg::connect("flags disable", &db_url).await?;
         pg::execute_with_audit(
             &mut client,
@@ -155,17 +158,18 @@ pub fn run_disable(opts: &DisableOptions) {
             &[&opts.key, &"disabled", &actor],
         )
         .await
-    });
+    })?;
     println!("✓ Flag '{}' disabled globally.", opts.key);
+    Ok(())
 }
 
 /// Run `autumn flags set-rollout <key> <pct>`.
-pub fn run_set_rollout(opts: &SetRolloutOptions) {
-    let db_url = resolve_database_url();
+pub fn run_set_rollout(opts: &SetRolloutOptions) -> Result<(), Exit> {
+    let db_url = resolve_database_url()?;
     let actor = opts.actor.as_deref().unwrap_or("cli");
     let pct = i16::from(opts.pct);
     let mutation = format!("rollout={}", opts.pct);
-    pg::block_on_or_die("flags set-rollout", async {
+    pg::block_on_or_exit("flags set-rollout", async {
         let mut client = pg::connect("flags set-rollout", &db_url).await?;
         pg::execute_with_audit(
             &mut client,
@@ -176,16 +180,17 @@ pub fn run_set_rollout(opts: &SetRolloutOptions) {
             &[&opts.key, &mutation, &actor],
         )
         .await
-    });
+    })?;
     println!("✓ Flag '{}' rollout set to {}%.", opts.key, opts.pct);
+    Ok(())
 }
 
 /// Run `autumn flags allow <key> <actor_id>`.
-pub fn run_allow(opts: &AllowOptions) {
-    let db_url = resolve_database_url();
+pub fn run_allow(opts: &AllowOptions) -> Result<(), Exit> {
+    let db_url = resolve_database_url()?;
     let actor = opts.actor.as_deref().unwrap_or("cli");
     let mutation = format!("allowed_actor={}", opts.actor_id);
-    pg::block_on_or_die("flags allow", async {
+    pg::block_on_or_exit("flags allow", async {
         let mut client = pg::connect("flags allow", &db_url).await?;
         let upsert_params: &[&(dyn ToSql + Sync)] = &[&opts.key];
         let update_params: &[&(dyn ToSql + Sync)] = &[&opts.actor_id, &opts.key];
@@ -200,16 +205,17 @@ pub fn run_allow(opts: &AllowOptions) {
             &[&opts.key, &mutation, &actor],
         )
         .await
-    });
+    })?;
     println!(
         "✓ Actor '{}' added to allowlist for flag '{}'.",
         opts.actor_id, opts.key
     );
+    Ok(())
 }
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
-fn resolve_database_url() -> String {
+fn resolve_database_url() -> Result<String, Exit> {
     crate::config::resolve_database_url()
 }
 

@@ -1258,28 +1258,28 @@ pub fn run_command(command: Commands) -> Result<(), exit::Exit> {
             }
         },
         Commands::Config(cmd) => match cmd {
-            ConfigCommands::List => config::run_list(&config::ListOptions),
-            ConfigCommands::Get { key } => config::run_get(&config::GetOptions { key }),
+            ConfigCommands::List => config::run_list(&config::ListOptions)?,
+            ConfigCommands::Get { key } => config::run_get(&config::GetOptions { key })?,
             ConfigCommands::Set { key, value, actor } => {
-                config::run_set(&config::SetOptions { key, value, actor });
+                config::run_set(&config::SetOptions { key, value, actor })?;
             }
             ConfigCommands::Unset { key, actor } => {
-                config::run_unset(&config::UnsetOptions { key, actor });
+                config::run_unset(&config::UnsetOptions { key, actor })?;
             }
             ConfigCommands::History { key, limit } => {
-                config::run_history(&config::HistoryOptions { key, limit });
+                config::run_history(&config::HistoryOptions { key, limit })?;
             }
         },
         Commands::Flags(cmd) => match cmd {
-            FlagsCommands::List => flags::run_list(&flags::ListOptions),
+            FlagsCommands::List => flags::run_list(&flags::ListOptions)?,
             FlagsCommands::Enable { key, actor } => {
-                flags::run_enable(&flags::EnableOptions { key, actor });
+                flags::run_enable(&flags::EnableOptions { key, actor })?;
             }
             FlagsCommands::Disable { key, actor } => {
-                flags::run_disable(&flags::DisableOptions { key, actor });
+                flags::run_disable(&flags::DisableOptions { key, actor })?;
             }
             FlagsCommands::SetRollout { key, pct, actor } => {
-                flags::run_set_rollout(&flags::SetRolloutOptions { key, pct, actor });
+                flags::run_set_rollout(&flags::SetRolloutOptions { key, pct, actor })?;
             }
             FlagsCommands::Allow {
                 key,
@@ -1290,13 +1290,13 @@ pub fn run_command(command: Commands) -> Result<(), exit::Exit> {
                     key,
                     actor_id,
                     actor,
-                });
+                })?;
             }
         },
         Commands::Experiments(cmd) => match cmd {
-            ExperimentsCommands::List => experiments::run_list(&experiments::ListOptions),
+            ExperimentsCommands::List => experiments::run_list(&experiments::ListOptions)?,
             ExperimentsCommands::Status { name } => {
-                experiments::run_status(&experiments::StatusOptions { name });
+                experiments::run_status(&experiments::StatusOptions { name })?;
             }
             ExperimentsCommands::SetWeights {
                 name,
@@ -1307,7 +1307,7 @@ pub fn run_command(command: Commands) -> Result<(), exit::Exit> {
                     name,
                     weights,
                     actor,
-                });
+                })?;
             }
             ExperimentsCommands::Conclude {
                 name,
@@ -1318,7 +1318,7 @@ pub fn run_command(command: Commands) -> Result<(), exit::Exit> {
                     name,
                     winner,
                     actor,
-                });
+                })?;
             }
             ExperimentsCommands::Override {
                 name,
@@ -1331,7 +1331,7 @@ pub fn run_command(command: Commands) -> Result<(), exit::Exit> {
                     actor_id,
                     variant,
                     actor,
-                });
+                })?;
             }
             ExperimentsCommands::Srm {
                 name,
@@ -1344,7 +1344,7 @@ pub fn run_command(command: Commands) -> Result<(), exit::Exit> {
                     alpha,
                     json,
                     settle_secs: settle,
-                });
+                })?;
             }
         },
         Commands::DevLoopBench {
