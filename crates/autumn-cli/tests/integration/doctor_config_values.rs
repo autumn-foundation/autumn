@@ -154,6 +154,28 @@ fn an_unreadable_environment_security_value_fails() {
     }
 }
 
+/// A misspelt job backend must not pass: the default queue is in memory (#4199).
+#[test]
+fn a_misspelt_jobs_backend_fails() {
+    let misspelt = "[jobs]\nbackend = \"postgresql\"\n";
+    let dir = project(&[("autumn.toml", misspelt)]);
+    let (status, detail, _) = config_values(dir.path(), &[]);
+    assert_eq!(status, "fail", "{detail}");
+    assert!(detail.contains("postgresql"), "{detail}");
+
+    // Another profile's file is graded too.
+    let dir = project(&[("autumn.toml", ""), ("autumn-prod.toml", misspelt)]);
+    let (status, detail, _) = config_values(dir.path(), &[]);
+    assert_eq!(status, "fail", "{detail}");
+
+    let dir = project(&[("autumn.toml", "")]);
+    let (status, detail, _) = config_values(dir.path(), &[("AUTUMN_JOBS__BACKEND", "postgresql")]);
+    assert_eq!(status, "fail", "{detail}");
+    assert!(detail.contains("AUTUMN_JOBS__BACKEND"), "{detail}");
+    let (status, detail, _) = config_values(dir.path(), &[("AUTUMN_JOBS__BACKEND", "")]);
+    assert_eq!(status, "warn", "{detail}");
+}
+
 #[test]
 fn a_dotenv_value_is_read_too() {
     let dir = project(&[

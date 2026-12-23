@@ -341,6 +341,22 @@ pub(super) fn parse_env_string(env: &dyn Env, key: &str, target: &mut String) {
     }
 }
 
+/// Read `AUTUMN_JOBS__BACKEND`. A blank value keeps the configured backend.
+/// `JobConfig::validate_backend` refuses an unknown one.
+pub(super) fn parse_env_job_backend(env: &EnvOverrides, target: &mut String) {
+    if let Ok(val) = env.var("AUTUMN_JOBS__BACKEND") {
+        if val.trim().is_empty() {
+            env.invalid(
+                "AUTUMN_JOBS__BACKEND",
+                &val,
+                "expected local, postgres, redis or sqlite",
+            );
+        } else {
+            *target = val;
+        }
+    }
+}
+
 pub(super) fn parse_env_bool(env: &EnvOverrides, key: &str, target: &mut bool) {
     if let Ok(val) = env.var(key) {
         match val.as_str() {

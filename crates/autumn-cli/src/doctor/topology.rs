@@ -117,10 +117,10 @@ pub(super) fn check_process_role(
 /// **separate processes**, so it needs a durable jobs backend the two processes
 /// can share. Only the recognized durable backends
 /// (`postgres`/`redis`/`sqlite`) qualify — `sqlite` because its queue is a table
-/// both processes on the host open (issue #1907). Any other value — the
-/// in-process `local` queue, a typo like `postgresql`, or a
-/// blank backend — falls through to the per-process local runtime, where a web
-/// replica's enqueue never reaches a worker replica's queue.
+/// both processes on the host open (issue #1907). The in-process
+/// `local` queue is private to its process, so a web replica's enqueue never
+/// reaches a worker. An unknown name fails here too; the `config_values` check
+/// fails on it in every role (#4199).
 /// [`autumn_web::config::split_role_requires_durable_backend`] flags that invalid
 /// combo; the app itself rejects it at startup, and doctor surfaces it up front.
 ///
@@ -157,8 +157,8 @@ pub(super) fn check_split_topology_on_local(
             detail: Some(format!(
                 "role={label} with jobs.backend=\"{backend}\": a split web/worker role needs a \
                  durable (postgres/redis/sqlite) jobs backend; \"{backend}\" is not a recognized \
-                 durable backend and falls through to the in-process `local` runtime, which cannot \
-                 share a job queue across the separate web and worker processes",
+                 durable backend, so the separate web and worker processes cannot share its job \
+                 queue",
             )),
             hint: Some(
                 "Set jobs.backend = \"postgres\" (or redis, or sqlite on the single-host SQLite tier) for split web/worker roles, or run the combined role",

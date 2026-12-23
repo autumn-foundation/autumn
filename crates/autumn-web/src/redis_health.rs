@@ -579,8 +579,8 @@ mod tests {
 
     #[test]
     fn jobs_backend_matches_the_runtime_exactly() {
-        // `job::start_runtime` matches `"redis"` exactly. Any other spelling
-        // runs the local backend, which does not use Redis.
+        // `job::start_runtime` matches `"redis"` exactly. Boot refuses any
+        // other spelling, so there is no Redis to probe.
         for backend in ["Redis", " redis", "REDIS"] {
             let mut config = AutumnConfig::default();
             config.jobs.backend = backend.to_owned();

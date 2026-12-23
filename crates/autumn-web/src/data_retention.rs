@@ -786,12 +786,7 @@ fn evicts_lazily(dataset: RetentionDataset, config: &AutumnConfig) -> bool {
         RetentionDataset::WebhookReplay => {
             config.security.webhooks.replay.backend == crate::webhook::WebhookReplayBackend::Memory
         }
-        // An unknown backend falls back to the local runtime and its
-        // in-memory tracking store.
-        RetentionDataset::JobTracking => !matches!(
-            config.jobs.backend.as_str(),
-            "postgres" | "redis" | "sqlite"
-        ),
+        RetentionDataset::JobTracking => config.jobs.backend == "local",
         _ => false,
     }
 }
@@ -2397,9 +2392,9 @@ mod tests {
     }
 
     #[test]
-    fn an_unknown_jobs_backend_warns_because_it_falls_back_to_memory() {
+    fn the_local_jobs_backend_warns_because_it_tracks_in_memory() {
         let mut config = AutumnConfig::default();
-        config.jobs.backend = "postgresql".to_owned();
+        config.jobs.backend = "local".to_owned();
         assert!(evicts_lazily(RetentionDataset::JobTracking, &config));
         config.jobs.backend = "redis".to_owned();
         assert!(!evicts_lazily(RetentionDataset::JobTracking, &config));

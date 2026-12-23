@@ -629,6 +629,34 @@ configuration error: AUTUMN_SESSION__SECURE="yes" is not valid (expected true/fa
 
 `AutumnConfig::apply_env_overrides_with_env` cannot fail, and it still warns.
 
+### Config: an unknown `jobs.backend` stops the boot
+
+**Why:** a misspelt name such as `"postgresql"` started the in-memory `local`
+queue, so queued jobs were lost at the next restart ([#4199](https://github.com/autumn-foundation/autumn/issues/4199)).
+The other backend keys already refuse an unknown name.
+
+**You are affected if** `jobs.backend` or `AUTUMN_JOBS__BACKEND` is not exactly
+`local`, `postgres`, `redis` or `sqlite`. A blank `AUTUMN_JOBS__BACKEND` does
+not stop the boot. It gets a warning, and the value from `autumn.toml` stays.
+
+**Before (`{X.Y}`):**
+
+```text
+WARN unknown jobs backend; falling back to local backend backend=postgresql
+```
+
+**After (`{(X+1).0}`):**
+
+```text
+unknown variant `postgresql`, expected one of `local`, `postgres`, `redis`, `sqlite`
+```
+
+Write the name of the backend you want. To keep the queue that ran until now,
+write `local`.
+
+**Automation:** `manual` — only you know which backend you meant. Run
+`autumn doctor`: its `config_values` check fails on an unknown name.
+
 ### Search: rebuild each Postgres index
 
 `PostgresSearchStore` now splits documents and queries into words at every

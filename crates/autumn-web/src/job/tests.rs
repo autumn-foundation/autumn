@@ -10816,8 +10816,7 @@ fn due_at_from_small_delay_is_exactly_offset() {
 }
 
 /// Issue #1907: `jobs.backend = "sqlite"` is refused on a build with no
-/// `SQLite` backend, rather than folding into the unknown-backend fallback to
-/// the non-durable local queue.
+/// `SQLite` backend, rather than started on the non-durable local queue.
 #[cfg(not(feature = "sqlite"))]
 #[tokio::test]
 async fn sqlite_jobs_backend_is_refused_without_the_sqlite_feature() {
@@ -10843,6 +10842,31 @@ async fn sqlite_jobs_backend_is_refused_without_the_sqlite_feature() {
         global_job_client().is_none(),
         "a refused backend must not install an enqueue client"
     );
+}
+
+/// Issue #4199: an unknown name never starts the non-durable local queue.
+#[tokio::test]
+async fn an_unknown_jobs_backend_is_refused() {
+    let _guard = global_job_runtime_test_lock().lock().await;
+    for backend in ["postgresql", "Postgres", ""] {
+        clear_global_job_client();
+        let state = AppState::for_test();
+        let shutdown = tokio_util::sync::CancellationToken::new();
+        let config = crate::config::JobConfig {
+            backend: backend.to_owned(),
+            ..crate::config::JobConfig::default()
+        };
+        let result = start_runtime(Vec::new(), &state, &shutdown, &config, true);
+        shutdown.cancel();
+        let message = result
+            .expect_err("an unknown backend must not start")
+            .to_string();
+        assert!(
+            message.contains(&format!("`{backend}`")) && message.contains("`postgres`"),
+            "the refusal names the value and the valid names; got: {message}"
+        );
+        assert!(global_job_client().is_none(), "{backend:?}");
+    }
 }
 
 // ── JobAdminMemoryBackend unit tests ──────────────────────────────────────
