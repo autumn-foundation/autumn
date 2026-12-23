@@ -1,0 +1,13 @@
+server: 16.16 (Ubuntu 16.16-0ubuntu0.24.04.1)
+--- edge-case fixture
+BEFORE: sat=1 xq=1 z=1
+AFTER: sat=1 xq=1 z=1
+--- random job tables
+2000 tables, 1780 with blocked jobs, 0 different
+--- trade-off: 10 waiting rows of one group, R running jobs of another name, one per heap page
+R=50 BEFORE: shared hit=25
+R=50 AFTER: shared hit=49
+R=500 BEFORE: shared hit=25
+R=500 AFTER: shared hit=424
+R=2000 BEFORE: shared hit=37
+R=2000 AFTER: shared hit=1677

@@ -450,9 +450,9 @@ const DB_IGNORED: &[Run] = &[
     // sweep does not run them, so this step names each test and checks
     // the count.
     ran_exactly(
-        r#"cargo llvm-cov --no-report -p autumn-web --features "$PG_FEATURES" --lib -- --ignored --test-threads=1 job::tests::pg::pg_deferred_claim_skips_parked_names_and_keeps_run_at_order job::tests::pg::pg_claim_drains_higher_priority_queue_first job::tests::pg::pg_multi_queue_claim_does_not_lock_lower_queue_heads job::tests::pg::pg_multi_queue_claim_cost_stays_flat_as_the_backlog_grows"#,
+        r#"cargo llvm-cov --no-report -p autumn-web --features "$PG_FEATURES" --lib -- --ignored --test-threads=1 job::tests::pg::pg_deferred_claim_skips_parked_names_and_keeps_run_at_order job::tests::pg::pg_claim_drains_higher_priority_queue_first job::tests::pg::pg_multi_queue_claim_does_not_lock_lower_queue_heads job::tests::pg::pg_multi_queue_claim_cost_stays_flat_as_the_backlog_grows job::tests::pg::pg_blocked_survey_counts_full_groups_and_reads_running_jobs_once"#,
         "pg claim",
-        4,
+        5,
     ),
     exit("cargo llvm-cov --no-report -p autumn-admin-plugin --test token_admin_db -- --ignored"),
     exit(

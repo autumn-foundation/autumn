@@ -9404,6 +9404,90 @@ mod pg {
         plans
     }
 
+    /// The blocked-on-concurrency survey counts the waiting rows of each full
+    /// group, and reads the running jobs once, not once per waiting row.
+    #[tokio::test]
+    #[ignore = "requires Docker (testcontainers)"]
+    async fn pg_blocked_survey_counts_full_groups_and_reads_running_jobs_once() {
+        #[derive(diesel::QueryableByName)]
+        struct Stats {
+            #[diesel(sql_type = diesel::sql_types::BigInt)]
+            calls: i64,
+            #[diesel(sql_type = diesel::sql_types::BigInt)]
+            buffers: i64,
+        }
+        let (url, _container) = pg_claim_test_url().await;
+        let pool = pg_test_pool(&url);
+        pg_exec(&pool, "CREATE EXTENSION IF NOT EXISTS pg_stat_statements").await;
+        pg_reset_jobs_table(&pool).await;
+        // `bulk`: one shared pool (NULL key), full, 5,000 waiting rows.
+        pg_exec(
+            &pool,
+            "INSERT INTO autumn_jobs (id, name, status, run_at, concurrency_limit) \
+             SELECT 'b' || g, 'bulk', CASE WHEN g <= 2 THEN 'running' ELSE 'enqueued' END, \
+                    NOW() - interval '1 minute', 2 \
+             FROM generate_series(1, 5002) g",
+        )
+        .await;
+        pg_exec(
+            &pool,
+            "INSERT INTO autumn_jobs \
+                 (id, name, status, run_at, concurrency_key, concurrency_limit) VALUES \
+             ('k1', 'keyed', 'running',  NOW(), NULL, 1), \
+             ('k2', 'keyed', 'enqueued', NOW(), NULL, 1), \
+             ('k3', 'keyed', 'enqueued', NOW(), '', 1), \
+             ('k4', 'keyed', 'enqueued', NOW(), 'null', 1), \
+             ('k5', 'keyed', 'enqueued', NOW() + interval '1 hour', NULL, 1), \
+             ('m1', 'mixed', 'running',  NOW(), 'a', NULL), \
+             ('m2', 'mixed', 'enqueued', NOW(), 'a', 1), \
+             ('m3', 'mixed', 'enqueued', NOW(), 'a', 1), \
+             ('m4', 'mixed', 'enqueued', NOW(), 'a', 2), \
+             ('m5', 'mixed', 'enqueued', NOW(), 'a', NULL), \
+             ('f1', 'free',  'enqueued', NOW(), 'a', 1)",
+        )
+        .await;
+        pg_exec(&pool, "ANALYZE autumn_jobs").await;
+
+        let state = AppState::for_test().with_profile("dev");
+        for name in ["bulk", "keyed", "mixed", "free"] {
+            state.job_registry().register(name);
+        }
+        pg_exec(&pool, "SELECT pg_stat_statements_reset()").await;
+        super::super::pg_worker::pg_update_concurrency_blocked_gauges(&pool, &state).await;
+
+        let snapshot = state.job_registry().snapshot();
+        let blocked = |name: &str| snapshot[name].blocked_on_concurrency;
+        assert_eq!(blocked("bulk"), 5_000);
+        assert_eq!(
+            blocked("keyed"),
+            1,
+            "a NULL key is not the key '' or 'null'"
+        );
+        assert_eq!(
+            blocked("mixed"),
+            2,
+            "a running row without a limit counts, and each row has its own limit"
+        );
+        assert_eq!(blocked("free"), 0);
+
+        let mut conn = pool.get().await.unwrap();
+        let stats = diesel::sql_query(
+            "SELECT calls, (shared_blks_hit + shared_blks_read) AS buffers \
+             FROM pg_stat_statements \
+             WHERE dbid = (SELECT oid FROM pg_database WHERE datname = current_database()) \
+               AND query LIKE 'SELECT blocked.name%'",
+        )
+        .get_result::<Stats>(&mut *conn)
+        .await
+        .unwrap();
+        assert_eq!(stats.calls, 1);
+        assert!(
+            stats.buffers < 1_000,
+            "5,000 waiting rows must not each probe the running jobs: {} buffers",
+            stats.buffers
+        );
+    }
+
     /// The enqueue INSERT is a cached statement, so Postgres may plan it once
     /// for every bind. Each uniqueness window's generic plan must still probe
     /// its own index: the in-flight windows `idx_autumn_jobs_unique_inflight`
