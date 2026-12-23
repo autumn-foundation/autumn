@@ -220,9 +220,6 @@ pub struct IrohPeerTransport {
     connections: Arc<Connections>,
     hints: Hints,
     known: Known,
-    /// Connections refused because the peer is not known.
-    #[cfg(test)]
-    refused: Arc<AtomicU64>,
     /// Accept any peer. Set by [`accept_any_peer`](Self::accept_any_peer).
     any_peer: Arc<AtomicBool>,
     budget: Arc<Budget>,
@@ -252,23 +249,22 @@ impl IrohPeerTransport {
     /// node advertises its own direct address.
     pub fn new(node: IrohNode, advertise: Option<SocketAddr>) -> Self {
         let known = Known::default();
-        let refused = Arc::new(AtomicU64::new(0));
         let any_peer = Arc::new(AtomicBool::new(false));
         let accepted = if node.allowed_peers().is_empty() {
             let filter = Arc::clone(&known);
-            let count = Arc::clone(&refused);
             let any = Arc::clone(&any_peer);
-            node.register_with_filter(CLUSTER_ALPN, move |id| {
-                let admitted = any.load(Ordering::Relaxed)
-                    || filter
-                        .read()
-                        .unwrap_or_else(PoisonError::into_inner)
-                        .contains(id);
-                if !admitted {
-                    note_refused(&count, id);
-                }
-                admitted
-            })
+            node.register_with_filter_and_hint(
+                CLUSTER_ALPN,
+                move |id| {
+                    any.load(Ordering::Relaxed)
+                        || filter
+                            .read()
+                            .unwrap_or_else(PoisonError::into_inner)
+                            .contains(id)
+                },
+                "add the peer to [cluster] seed_peers, or set [cluster] \
+                 accept_any_iroh_peer = true",
+            )
         } else {
             node.register(CLUSTER_ALPN)
         };
@@ -286,8 +282,6 @@ impl IrohPeerTransport {
             connections: Arc::new(Connections::default()),
             hints: Hints::default(),
             known,
-            #[cfg(test)]
-            refused,
             any_peer,
             budget: Arc::new(Budget::default()),
             live_inbound: Arc::new(AtomicUsize::new(0)),
@@ -305,13 +299,6 @@ impl IrohPeerTransport {
     pub fn accept_any_peer(self) -> Self {
         self.any_peer.store(true, Ordering::Relaxed);
         self
-    }
-
-    /// How many connections this node closed because it did not know the
-    /// peer.
-    #[cfg(test)]
-    fn refused_peers(&self) -> u64 {
-        self.refused.load(Ordering::Relaxed)
     }
 
     /// Set how long a connection may go without a frame from the peer
@@ -555,19 +542,6 @@ fn refused_by_peer(conn: &Connection) -> bool {
         Some(::iroh::endpoint::ConnectionError::ApplicationClosed(close))
             if close.error_code == VarInt::from_u32(crate::iroh::REFUSED)
     )
-}
-
-/// Count a refused peer. Log the first refusal and each 100th after it.
-fn note_refused(count: &AtomicU64, id: &EndpointId) {
-    let before = count.fetch_add(1, Ordering::Relaxed);
-    if before.checked_rem(100) == Some(0) {
-        tracing::warn!(
-            peer = %id,
-            refused = before.saturating_add(1),
-            "cluster: refused an iroh peer that this node does not know; add it to \
-             seed_peers, or set [cluster] accept_any_iroh_peer = true"
-        );
-    }
 }
 
 /// Take connections from the endpoint and read frames off each.
@@ -851,13 +825,12 @@ mod tests {
         handle: ClusterHandle,
         node: IrohNode,
         token: CancellationToken,
-        refused: Arc<AtomicU64>,
     }
 
     impl Started {
         /// How many connections this node refused as unknown.
         fn refused(&self) -> u64 {
-            self.refused.load(Ordering::Relaxed)
+            self.node.refused_peers(CLUSTER_ALPN)
         }
     }
 
@@ -891,7 +864,6 @@ mod tests {
         } else {
             transport
         };
-        let refused = Arc::clone(&transport.refused);
         tokio::spawn(node.clone().run(token.child_token()));
         let handle = ClusterNode::start(
             ClusterRuntimeConfig {
@@ -913,7 +885,6 @@ mod tests {
             handle,
             node,
             token,
-            refused,
         }
     }
 
@@ -1129,16 +1100,15 @@ mod tests {
         stop(vec![a, joiner]).await;
     }
 
-    /// `refused_peers` counts each connection that the transport closes as
-    /// unknown.
+    /// The endpoint counts each connection that the known-peer list closes.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn refused_peers_counts_unknown_connections() {
         let dir = tempfile::tempdir().unwrap();
         let node = iroh_node(dir.path(), "a").await;
         let token = CancellationToken::new();
-        let transport = IrohPeerTransport::new(node.clone(), None);
+        let _transport = IrohPeerTransport::new(node.clone(), None);
         tokio::spawn(node.clone().run(token.child_token()));
-        assert_eq!(transport.refused_peers(), 0);
+        assert_eq!(node.refused_peers(CLUSTER_ALPN), 0);
 
         let x = iroh_node(dir.path(), "x").await;
         for _ in 0..2 {
@@ -1151,7 +1121,7 @@ mod tests {
                 Some(&b"not allowed"[..])
             );
         }
-        assert_eq!(transport.refused_peers(), 2);
+        assert_eq!(node.refused_peers(CLUSTER_ALPN), 2);
         token.cancel();
     }
 
@@ -1242,6 +1212,11 @@ mod tests {
             close_reason(&refused).await.as_deref(),
             Some(&b"not allowed"[..]),
             "a seed that is not on allowed_peers is refused"
+        );
+        assert_eq!(
+            a.refused(),
+            1,
+            "the allow-list counts a refusal, as the known-peer list does"
         );
         let kept = listed
             .connect(&a.node.dial_addr(), CLUSTER_ALPN)

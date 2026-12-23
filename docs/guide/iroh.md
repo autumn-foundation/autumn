@@ -104,6 +104,16 @@ peer not on the list completes the handshake, then the node closes the
 connection. No protocol handler sees it. When you set the list, add the
 cluster nodes too.
 
+Each refusal counts in `autumn_iroh_refused_peers_total`, on
+`/actuator/metrics` and `/actuator/prometheus`:
+
+| Metric | Kind | Notes |
+| --- | --- | --- |
+| `autumn_iroh_refused_peers_total` | counter | Connections closed because the peer may not connect. Labelled `alpn`: `h3` for the app, `autumn/cluster/1` for the cluster. A series starts at zero when its protocol registers. |
+
+The node also logs a warning with the peer's endpoint id. It logs the first
+refusal of each protocol and then each 100th, so alert on the counter.
+
 With no `allowed_peers`, the cluster accepts only its seeds and the members
 that it knows, unless `[cluster] accept_any_iroh_peer = true`. See
 [who may connect over iroh](clustering.md#who-may-connect-over-iroh).

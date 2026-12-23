@@ -2197,6 +2197,9 @@ allowed_peers = []                           # endpoint ids that may connect
   `register(alpn)` (applies `allowed_peers`), `register_with_filter(alpn, f)` (ignores `allowed_peers`),
   `connect(peer, alpn)`, `id()`,
   `dial_addr()`. Env: `AUTUMN_IROH__<KEY>`. See `docs/guide/iroh.md`.
+- `autumn_iroh_refused_peers_total{alpn}` counts each connection closed
+  because the peer may not connect (not on `allowed_peers`, or unknown to the
+  cluster). Alert on it: the warning logs only the first and each 100th.
 - `autumn_web::iroh::Gateway::new(node, peer)?.serve(listener, shutdown)`
   (with `http-client`) is a local HTTP/1.1 port to one iroh peer
   (`max_body_bytes`, `max_response_bytes`, `max_in_flight`, `timeout`). It

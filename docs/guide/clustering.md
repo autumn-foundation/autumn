@@ -221,7 +221,10 @@ Keep these limits in mind:
   endpoint id, and its peers do not know it. Keep `[iroh] secret_key_path`
   on a persistent volume, or give peers the new id.
 - A refused node waits longer between each dial, up to two seconds. The node
-  that refuses logs a warning with the peer's endpoint id.
+  that refuses counts the refusal in
+  `autumn_iroh_refused_peers_total{alpn="autumn/cluster/1"}`. It logs a
+  warning with the peer's endpoint id for the first refusal and each 100th.
+  This is the same with and without `[iroh] allowed_peers`.
 
 ## Using the counter
 

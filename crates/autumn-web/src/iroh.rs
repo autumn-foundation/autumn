@@ -34,6 +34,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::str::FromStr as _;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
@@ -78,6 +79,13 @@ const HANDLER_QUEUE: usize = 64;
 
 /// The QUIC close code when this node refuses a connection.
 pub(crate) const REFUSED: u32 = 1;
+
+/// The first refusal on an ALPN logs a warning, then each one after this
+/// many. A peer that dials in a loop cannot fill the log.
+const REFUSALS_PER_WARNING: u64 = 100;
+
+/// The name of the endpoint's metrics source.
+const METRICS_SOURCE: &str = "iroh:endpoint";
 
 /// A failure to set up or use the iroh endpoint.
 #[derive(Debug, thiserror::Error)]
@@ -303,6 +311,27 @@ pub type PeerFilter = Arc<dyn Fn(&EndpointId) -> bool + Send + Sync>;
 struct Handler {
     queue: mpsc::Sender<Connection>,
     allow: Option<PeerFilter>,
+    /// How to admit a refused peer. The refusal warning shows it.
+    hint: &'static str,
+    /// Connections closed because `allow` did not accept the peer.
+    refused: Arc<AtomicU64>,
+}
+
+impl Handler {
+    /// Count a refused peer. Log the first refusal, and each
+    /// [`REFUSALS_PER_WARNING`]th after it.
+    fn note_refused(&self, alpn: &[u8], peer: &EndpointId) {
+        let before = self.refused.fetch_add(1, Ordering::Relaxed);
+        if before.checked_rem(REFUSALS_PER_WARNING) == Some(0) {
+            tracing::warn!(
+                peer = %peer,
+                alpn = %alpn.escape_ascii(),
+                refused = before.saturating_add(1),
+                hint = self.hint,
+                "iroh: refused a peer that may not connect"
+            );
+        }
+    }
 }
 
 struct Inner {
@@ -463,7 +492,7 @@ impl IrohNode {
     pub fn register(&self, alpn: &[u8]) -> mpsc::Receiver<Connection> {
         let allow = (!self.inner.allowed_peers.is_empty())
             .then(|| set_filter(self.inner.allowed_peers.clone()));
-        self.add_handler(alpn, allow)
+        self.add_handler(alpn, allow, "add the peer to [iroh] allowed_peers")
     }
 
     /// Accept connections for `alpn` only from the peers in `allow`.
@@ -476,7 +505,11 @@ impl IrohNode {
         alpn: &[u8],
         allow: impl IntoIterator<Item = EndpointId>,
     ) -> mpsc::Receiver<Connection> {
-        self.add_handler(alpn, Some(set_filter(allow.into_iter().collect())))
+        self.add_handler(
+            alpn,
+            Some(set_filter(allow.into_iter().collect())),
+            "the allow-list of this protocol does not name the peer",
+        )
     }
 
     /// Accept connections for `alpn` only from the peers that `allow`
@@ -489,13 +522,47 @@ impl IrohNode {
         alpn: &[u8],
         allow: impl Fn(&EndpointId) -> bool + Send + Sync + 'static,
     ) -> mpsc::Receiver<Connection> {
-        self.add_handler(alpn, Some(Arc::new(allow)))
+        self.add_handler(
+            alpn,
+            Some(Arc::new(allow)),
+            "the filter of this protocol does not accept the peer",
+        )
     }
 
-    fn add_handler(&self, alpn: &[u8], allow: Option<PeerFilter>) -> mpsc::Receiver<Connection> {
+    /// [`register_with_filter`](Self::register_with_filter), with the `hint`
+    /// that the refusal warning shows.
+    #[cfg(feature = "cluster")]
+    pub(crate) fn register_with_filter_and_hint(
+        &self,
+        alpn: &[u8],
+        allow: impl Fn(&EndpointId) -> bool + Send + Sync + 'static,
+        hint: &'static str,
+    ) -> mpsc::Receiver<Connection> {
+        self.add_handler(alpn, Some(Arc::new(allow)), hint)
+    }
+
+    fn add_handler(
+        &self,
+        alpn: &[u8],
+        allow: Option<PeerFilter>,
+        hint: &'static str,
+    ) -> mpsc::Receiver<Connection> {
         let (queue, accepted) = mpsc::channel(HANDLER_QUEUE);
         let mut handlers = self.lock_handlers();
-        handlers.insert(alpn.to_vec(), Handler { queue, allow });
+        // A counter never goes back, so a new handler keeps the old count.
+        let refused = handlers
+            .get(alpn)
+            .map(|handler| Arc::clone(&handler.refused))
+            .unwrap_or_default();
+        handlers.insert(
+            alpn.to_vec(),
+            Handler {
+                queue,
+                allow,
+                hint,
+                refused,
+            },
+        );
         // Under the lock: two registrations at once must not install an older
         // list over a newer one.
         self.inner
@@ -510,6 +577,28 @@ impl IrohNode {
             .handlers
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// How many connections each ALPN closed because the peer may not
+    /// connect.
+    fn refused_by_alpn(&self) -> Vec<(String, u64)> {
+        self.lock_handlers()
+            .iter()
+            .map(|(alpn, handler)| {
+                (
+                    alpn.escape_ascii().to_string(),
+                    handler.refused.load(Ordering::Relaxed),
+                )
+            })
+            .collect()
+    }
+
+    /// How many connections `alpn` closed because the peer may not connect.
+    #[cfg(test)]
+    pub(crate) fn refused_peers(&self, alpn: &[u8]) -> u64 {
+        self.lock_handlers()
+            .get(alpn)
+            .map_or(0, |handler| handler.refused.load(Ordering::Relaxed))
     }
 
     /// Connect to `peer` (`<id>` or `<id>@<ip:port>`) on `alpn`.
@@ -625,7 +714,8 @@ impl IrohNode {
         };
         let remote = conn.remote_id();
         if handler.allow.as_ref().is_some_and(|allow| !allow(&remote)) {
-            tracing::debug!(peer = %remote, "iroh: peer is not on the allow-list; closing");
+            // Before the close, so a peer that sees the close is counted.
+            handler.note_refused(conn.alpn(), &remote);
             conn.close(VarInt::from_u32(REFUSED), b"not allowed");
             return;
         }
@@ -648,11 +738,46 @@ fn set_filter(set: BTreeSet<EndpointId>) -> PeerFilter {
     Arc::new(move |id| set.contains(id))
 }
 
+/// The `autumn_iroh_*` families on the actuator, per the table in
+/// `docs/guide/iroh.md`.
+struct IrohMetricsSource {
+    node: IrohNode,
+}
+
+impl crate::actuator::MetricsSource for IrohMetricsSource {
+    #[allow(
+        clippy::cast_precision_loss,
+        reason = "Prometheus values are f64 by definition; this counter would \
+                  have to pass 2^53 refusals to lose a unit"
+    )]
+    fn collect(&self) -> Vec<crate::actuator::MetricFamily> {
+        use crate::actuator::{MetricFamily, MetricKind, MetricSample};
+
+        // The app registers its ALPNs, so the label is a closed set.
+        vec![MetricFamily {
+            name: "autumn_iroh_refused_peers_total".to_owned(),
+            help: "Incoming iroh connections closed because the peer may not connect, \
+                   by ALPN."
+                .to_owned(),
+            kind: MetricKind::Counter,
+            samples: self
+                .node
+                .refused_by_alpn()
+                .into_iter()
+                .map(|(alpn, count)| MetricSample {
+                    labels: vec![("alpn".to_owned(), alpn)],
+                    value: count as f64,
+                })
+                .collect(),
+        }]
+    }
+}
+
 /// Time limit to close the endpoint at shutdown.
 pub(crate) const CLOSE_BUDGET: Duration = Duration::from_secs(2);
 
-/// Bind the `[iroh]` endpoint at boot, put it on `state`, and accept
-/// connections until `shutdown` fires.
+/// Bind the `[iroh]` endpoint at boot, put it and its metrics source on
+/// `state`, and accept connections until `shutdown` fires.
 ///
 /// Returns `None` when `[iroh] enabled = false`. The endpoint id is public and
 /// is logged. The secret key is never logged.
@@ -676,6 +801,12 @@ pub async fn start_from_config(
         address_lookup = ?config.address_lookup,
         "iroh endpoint bound"
     );
+    if let Err(error) = state.metrics_source_registry().register(
+        METRICS_SOURCE,
+        Arc::new(IrohMetricsSource { node: node.clone() }),
+    ) {
+        tracing::warn!("iroh: the endpoint's metrics are not published: {error}");
+    }
     state.insert_extension(node.clone());
     tokio::spawn(node.clone().run(shutdown.clone()));
     Ok(Some(node))
@@ -1236,6 +1367,119 @@ mod tests {
         for node in [server, friend, stranger] {
             node.close().await;
         }
+    }
+
+    /// The first refusal logs, and then each hundredth.
+    #[test]
+    fn a_flood_of_refusals_logs_one_warning_in_a_hundred() {
+        let sink = Sink::default();
+        let writer = sink.clone();
+        let subscriber = tracing_subscriber::fmt()
+            .with_ansi(false)
+            .with_writer(move || writer.clone())
+            .finish();
+        let handler = Handler {
+            queue: mpsc::channel(1).0,
+            allow: None,
+            hint: "test",
+            refused: Arc::default(),
+        };
+        let peer = SecretKey::from_bytes(&[7; 32]).public();
+        tracing::subscriber::with_default(subscriber, || {
+            for _ in 0..201 {
+                handler.note_refused(ALPN, &peer);
+            }
+        });
+        assert_eq!(handler.refused.load(Ordering::Relaxed), 201);
+        let logs = String::from_utf8(sink.0.lock().unwrap().clone()).unwrap();
+        assert_eq!(logs.lines().count(), 3, "refusals 1, 101 and 201: {logs}");
+        assert!(logs.contains("refused=101"), "{logs}");
+    }
+
+    /// The samples of the refusal counter on the actuator, as
+    /// `(alpn, value)`.
+    fn refusal_samples(state: &crate::state::AppState) -> Vec<(String, f64)> {
+        state
+            .metrics_source_registry()
+            .collect_all()
+            .into_iter()
+            .flat_map(|(_, families)| families)
+            .filter(|family| family.name == "autumn_iroh_refused_peers_total")
+            .flat_map(|family| family.samples)
+            .map(|sample| (sample.labels[0].1.clone(), sample.value))
+            .collect()
+    }
+
+    /// A peer that is not on `[iroh] allowed_peers` moves the counter on the
+    /// actuator, and the first refusal logs a warning that names the peer.
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_peer_off_the_allow_list_is_counted_and_warned_about() {
+        let sink = Sink::default();
+        let writer = sink.clone();
+        let subscriber = tracing_subscriber::fmt()
+            .with_max_level(tracing::Level::WARN)
+            .with_ansi(false)
+            .with_writer(move || writer.clone())
+            .finish();
+        let _guard = tracing::dispatcher::set_default(&tracing::Dispatch::new(subscriber));
+
+        let dir = tempfile::tempdir().unwrap();
+        let friend = IrohNode::bind(&config(dir.path(), "friend.key"))
+            .await
+            .unwrap();
+        let stranger = IrohNode::bind(&config(dir.path(), "stranger.key"))
+            .await
+            .unwrap();
+        let state = crate::state::AppState::for_test();
+        let shutdown = CancellationToken::new();
+        let server = start_from_config(
+            &state,
+            &crate::config::IrohConfig {
+                allowed_peers: vec![friend.id().to_string()],
+                ..config(dir.path(), "server.key")
+            },
+            &shutdown,
+        )
+        .await
+        .expect("binds")
+        .expect("enabled");
+        let _accepted = server.register(ALPN);
+        assert_eq!(
+            refusal_samples(&state),
+            [("autumn/test/1".to_owned(), 0.0)],
+            "the series exists before the first refusal"
+        );
+
+        for _ in 0..2 {
+            let conn = stranger.connect(&server.dial_addr(), ALPN).await.unwrap();
+            tokio::time::timeout(DEADLINE, conn.closed())
+                .await
+                .expect("the server closes the stranger");
+        }
+        let _conn = friend.connect(&server.dial_addr(), ALPN).await.unwrap();
+        assert_eq!(
+            refusal_samples(&state),
+            [("autumn/test/1".to_owned(), 2.0)],
+            "each refusal counts, and an admitted peer does not"
+        );
+
+        // A second registration replaces the handler. The counter goes on.
+        let _accepted = server.register(ALPN);
+        assert_eq!(refusal_samples(&state), [("autumn/test/1".to_owned(), 2.0)]);
+
+        shutdown.cancel();
+        for node in [server, friend, stranger.clone()] {
+            node.close().await;
+        }
+        let logs = String::from_utf8(sink.0.lock().unwrap().clone()).unwrap();
+        let warnings: Vec<_> = logs
+            .lines()
+            .filter(|line| line.contains("refused a peer"))
+            .collect();
+        assert_eq!(warnings.len(), 1, "the second refusal is quiet: {logs}");
+        assert!(warnings[0].contains("WARN"), "{logs}");
+        assert!(warnings[0].contains(&stranger.id().to_string()), "{logs}");
+        assert!(warnings[0].contains("allowed_peers"), "{logs}");
     }
 
     #[test]
