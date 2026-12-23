@@ -107,6 +107,29 @@ fn an_idempotency_database_that_is_not_there_is_doubtful() {
     assert_clean("dev", &format!("{toml}{database}"));
 }
 
+/// A worker mounts no app route, so it never opens these stores.
+#[test]
+fn a_worker_is_not_judged_on_the_stores_of_requests() {
+    let worker = "role = \"worker\"\n[jobs]\nbackend = \"redis\"\n";
+    for toml in [
+        "[security.submit_token]\nbackend = \"memory\"\n",
+        "[security.submit_token]\nbackend = \"redis\"\n",
+        "[idempotency]\nbackend = \"redis\"\n",
+        "[idempotency]\nenabled = true\nbackend = \"database\"\n",
+    ] {
+        assert_ne!(
+            boot_findings(&config("prod", toml)),
+            BootFindings::default()
+        );
+        assert_clean("prod", &format!("{worker}{toml}"));
+    }
+    // Boot checks `[idempotency]` itself in every role.
+    let on = format!("{worker}[idempotency]\nenabled = true\n");
+    assert!(refusal("prod", &on).starts_with("idempotency.backend"));
+    let redis = format!("{on}backend = \"redis\"\n");
+    assert!(refusal("prod", &redis).contains("idempotency.redis.url"));
+}
+
 #[test]
 fn a_probe_path_axum_cannot_mount_is_refused() {
     for (toml, key) in [

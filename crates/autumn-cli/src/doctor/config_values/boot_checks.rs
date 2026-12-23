@@ -97,16 +97,26 @@ fn idempotency_in_memory(config: &AutumnConfig, is_production: bool) -> Option<S
         })
 }
 
+/// Whether the process mounts the app's routes. A `worker` mounts only the
+/// probes and the actuator, so it opens no store for a request.
+fn serves_http(config: &AutumnConfig) -> bool {
+    config.resolve_role().is_ok_and(|role| role.serves_http())
+}
+
+/// Submit tokens are on, and the process takes form submissions.
+fn guards_submits(config: &AutumnConfig) -> bool {
+    config.security.submit_token.enabled && serves_http(config)
+}
+
 fn submit_token_in_memory(config: &AutumnConfig, is_production: bool) -> Option<String> {
     let token = &config.security.submit_token;
     // An inherited `memory` only logs a warning at boot.
-    (is_production && token.enabled && token.backend == Some(IdempotencyBackend::Memory)).then(
-        || {
+    (is_production && guards_submits(config) && token.backend == Some(IdempotencyBackend::Memory))
+        .then(|| {
             "security.submit_token.backend = \"memory\" is refused in production: set it to \
              \"redis\", or remove it to use idempotency.backend"
                 .to_owned()
-        },
-    )
+        })
 }
 
 /// The key that makes boot open an idempotency store on `backend`.
@@ -119,17 +129,19 @@ fn idempotency_store_key(
 ) -> Option<&'static str> {
     let idempotency = &config.idempotency;
     let token = &config.security.submit_token;
+    let guards_submits = guards_submits(config);
     if idempotency.backend == backend
-        && (idempotency.enabled == Some(true) || (token.enabled && token.backend.is_none()))
+        && (idempotency.enabled == Some(true) || (guards_submits && token.backend.is_none()))
     {
         Some("idempotency.backend")
-    } else if token.enabled && token.backend == Some(backend) {
+    } else if guards_submits && token.backend == Some(backend) {
         Some("security.submit_token.backend")
     } else {
         None
     }
 }
 
+/// Boot reads this URL in every role when `[idempotency]` is on.
 fn idempotency_redis_url(config: &AutumnConfig) -> Option<String> {
     let key = idempotency_store_key(config, IdempotencyBackend::Redis)?;
     let url = config.idempotency.redis.url.as_deref().unwrap_or_default();
@@ -145,7 +157,7 @@ fn idempotency_redis_url(config: &AutumnConfig) -> Option<String> {
 
 fn idempotency_database(config: &AutumnConfig) -> Option<String> {
     let key = idempotency_store_key(config, IdempotencyBackend::Database)?;
-    config.database.effective_primary_url().is_none().then(|| {
+    (serves_http(config) && config.database.effective_primary_url().is_none()).then(|| {
         format!(
             "{key} = \"database\" and no database is configured: boot stops, unless the app \
              brings its own pool"
