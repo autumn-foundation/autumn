@@ -1,7 +1,7 @@
 //! Passkey (`WebAuthn`) login: route entries, migration, model, routes,
 //! tests and docs.
 
-use super::models::{AuthDdl, sessions_table_name};
+use super::models::AuthDdl;
 
 // ── Passkey (WebAuthn) helpers ────────────────────────────────────────────────
 
@@ -109,6 +109,8 @@ use diesel_async::AsyncConnection as _;
 use diesel_async::RunQueryDsl;
 use serde::{Deserialize, Serialize};
 use webauthn_rs::prelude::*;
+
+use crate::models::__SNAKE___session::revoke_session_rows;
 
 /// Encode an opaque credential ID as a base64url (no padding) string.
 ///
@@ -351,6 +353,7 @@ pub async fn passkey_register_finish(
     // retry without storing a duplicate.
     let revoke_other_sessions_in_txn = state.config_arc().auth.sessions.revoke_on_credential_change;
     let current_token_digest = crate::routes::auth::session_token_digest(&session).await;
+    let txn_state = state.clone();
     (*db)
         .transaction::<_, diesel::result::Error, _>(async move |conn| {
             diesel::insert_into(crate::schema::webauthn_credentials::table)
@@ -363,13 +366,7 @@ pub async fn passkey_register_finish(
                 .execute(conn)
                 .await?;
             if revoke_other_sessions_in_txn {
-                diesel::delete(
-                    crate::schema::__SESSTABLE__::table
-                        .filter(crate::schema::__SESSTABLE__::user_id.eq(__SNAKE___id))
-                        .filter(crate::schema::__SESSTABLE__::token_digest.ne(current_token_digest)),
-                )
-                .execute(conn)
-                .await?;
+                revoke_session_rows(conn, &txn_state, __SNAKE___id, Some(&current_token_digest)).await?;
             }
             Ok(())
         })
@@ -656,6 +653,7 @@ pub async fn passkey_revoke(
     let credential_id = form.id;
     let revoke_other_sessions_in_txn = state.config_arc().auth.sessions.revoke_on_credential_change;
     let current_token_digest = crate::routes::auth::session_token_digest(&session).await;
+    let txn_state = state.clone();
     (*db)
         .transaction::<_, diesel::result::Error, _>(async move |conn| {
             diesel::delete(
@@ -666,13 +664,7 @@ pub async fn passkey_revoke(
             .execute(conn)
             .await?;
             if revoke_other_sessions_in_txn {
-                diesel::delete(
-                    crate::schema::__SESSTABLE__::table
-                        .filter(crate::schema::__SESSTABLE__::user_id.eq(user_id))
-                        .filter(crate::schema::__SESSTABLE__::token_digest.ne(current_token_digest)),
-                )
-                .execute(conn)
-                .await?;
+                revoke_session_rows(conn, &txn_state, user_id, Some(&current_token_digest)).await?;
             }
             Ok(())
         })
@@ -686,7 +678,6 @@ pub async fn passkey_revoke(
         .replace("__SET_ROLE__", set_role)
         .replace("__SNAKE__", snake_name)
         .replace("__TABLE__", user_table)
-        .replace("__SESSTABLE__", &sessions_table_name(snake_name))
 }
 
 pub(super) fn render_passkeys_tests_file(pascal_name: &str, _snake_name: &str) -> String {

@@ -27,6 +27,7 @@
 //! `cargo test -p autumn-web --features sqlite --test sqlite_tracked_sessions`.
 #![cfg(feature = "sqlite")]
 
+use autumn_web::auth::TokenDigest;
 use autumn_web::config::DatabaseConfig;
 use autumn_web::db::{AsSqlTime as _, RuntimeConnection, create_pool};
 use autumn_web::reexports::{diesel, diesel_async};
@@ -34,6 +35,7 @@ use autumn_web::reexports::{diesel, diesel_async};
 // The named (non-glob) import shadows `diesel::prelude`'s sync `RunQueryDsl`,
 // exactly as the generated store's header does.
 use diesel::prelude::*;
+use diesel_async::AsyncConnection as _;
 use diesel_async::RunQueryDsl;
 use diesel_async::pooled_connection::deadpool::Pool;
 
@@ -124,45 +126,74 @@ async fn sessions_for(
         .expect("load sessions")
 }
 
-async fn revoke_session(
-    conn: &mut impl diesel_async::AsyncConnection<Backend = ::autumn_web::RuntimeBackend>,
-    user_id: i64,
-    session_id: i64,
-) -> bool {
-    let rows = diesel::delete(
-        user_sessions::table
-            .filter(user_sessions::id.eq(session_id))
-            .filter(user_sessions::user_id.eq(user_id)),
-    )
-    .execute(conn)
+/// Stands in for `autumn_web::session::revoke_digests`: `Err` is a session
+/// store that could not remove its copy of a session.
+type Notify = fn(&[TokenDigest]) -> Result<(), diesel::result::Error>;
+
+fn store_ok(_: &[TokenDigest]) -> Result<(), diesel::result::Error> {
+    Ok(())
+}
+
+fn store_down(_: &[TokenDigest]) -> Result<(), diesel::result::Error> {
+    Err(diesel::result::Error::DatabaseError(
+        diesel::result::DatabaseErrorKind::Unknown,
+        Box::new("edge down".to_owned()),
+    ))
+}
+
+async fn revoke_session(conn: &mut RuntimeConnection, user_id: i64, session_id: i64) -> bool {
+    conn.transaction::<_, diesel::result::Error, _>(async move |conn| {
+        let digests: Vec<TokenDigest> = diesel::delete(
+            user_sessions::table
+                .filter(user_sessions::id.eq(session_id))
+                .filter(user_sessions::user_id.eq(user_id)),
+        )
+        .returning(user_sessions::token_digest)
+        .get_results(conn)
+        .await?;
+        store_ok(&digests)?;
+        Ok(digests.len() == 1)
+    })
     .await
-    .expect("revoke session");
-    rows == 1
+    .expect("revoke session")
+}
+
+async fn revoke_session_rows(
+    conn: &mut impl diesel_async::AsyncConnection<Backend = ::autumn_web::RuntimeBackend>,
+    notify: Notify,
+    user_id: i64,
+    keep_token_digest: Option<&str>,
+) -> Result<usize, diesel::result::Error> {
+    let digests: Vec<TokenDigest> = diesel::delete(
+        user_sessions::table
+            .filter(user_sessions::user_id.eq(user_id))
+            .filter(user_sessions::token_digest.ne(keep_token_digest.unwrap_or_default())),
+    )
+    .returning(user_sessions::token_digest)
+    .get_results(conn)
+    .await?;
+    notify(&digests)?;
+    Ok(digests.len())
 }
 
 async fn revoke_other_sessions(
-    conn: &mut impl diesel_async::AsyncConnection<Backend = ::autumn_web::RuntimeBackend>,
+    conn: &mut RuntimeConnection,
     user_id: i64,
     current_token_digest: &str,
 ) -> usize {
-    diesel::delete(
-        user_sessions::table
-            .filter(user_sessions::user_id.eq(user_id))
-            .filter(user_sessions::token_digest.ne(current_token_digest)),
-    )
-    .execute(conn)
+    conn.transaction::<_, diesel::result::Error, _>(async move |conn| {
+        revoke_session_rows(conn, store_ok, user_id, Some(current_token_digest)).await
+    })
     .await
     .expect("revoke other sessions")
 }
 
-async fn revoke_all_sessions(
-    conn: &mut impl diesel_async::AsyncConnection<Backend = ::autumn_web::RuntimeBackend>,
-    user_id: i64,
-) -> usize {
-    diesel::delete(user_sessions::table.filter(user_sessions::user_id.eq(user_id)))
-        .execute(conn)
-        .await
-        .expect("revoke all sessions")
+async fn revoke_all_sessions(conn: &mut RuntimeConnection, user_id: i64) -> usize {
+    conn.transaction::<_, diesel::result::Error, _>(async move |conn| {
+        revoke_session_rows(conn, store_ok, user_id, None).await
+    })
+    .await
+    .expect("revoke all sessions")
 }
 
 // ── The per-request gate from the generated `routes/auth.rs` ────────────────
@@ -507,4 +538,25 @@ async fn retention_sweep_and_cascade_run_on_sqlite() {
         1,
         "the other account's session survives"
     );
+}
+
+/// Issue #3970: when the session store cannot remove its copy of a session,
+/// the revocation rolls back, so the user can try again.
+#[tokio::test]
+async fn a_store_failure_rolls_the_revocation_back() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let pool = boot_pool(&dir).await;
+    let mut conn = pool.get().await.expect("checkout a sqlite connection");
+    record_login_session(&mut conn, &new_session(1, "digest-a", "Firefox")).await;
+    record_login_session(&mut conn, &new_session(1, "digest-b", "Safari")).await;
+
+    let result = (*conn)
+        .transaction::<_, diesel::result::Error, _>(async move |conn| {
+            revoke_session_rows(conn, store_down, 1, Some("digest-a")).await
+        })
+        .await;
+    assert!(result.is_err());
+    assert_eq!(sessions_for(&mut conn, 1).await.len(), 2);
+
+    assert_eq!(revoke_other_sessions(&mut conn, 1, "digest-a").await, 1);
 }

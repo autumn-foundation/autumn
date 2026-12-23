@@ -464,8 +464,12 @@ pub(super) fn render_session_model_file(
 //! - Revocation deletes the row. The per-request gate in `routes/auth.rs`
 //!   (`require_tracked_session`) treats a missing row as revoked and
 //!   responds 401 immediately, even if the cookie is replayed.
+//! - Revoke through the functions here, not with a plain `DELETE`. They also
+//!   tell the session store, which can hold a copy of the session elsewhere.
 
+use autumn_web::auth::TokenDigest;
 use diesel::prelude::*;
+use diesel_async::AsyncConnection as _;
 use diesel_async::RunQueryDsl;
 
 use crate::models::{user_snake}::{user_pascal};
@@ -534,22 +538,26 @@ impl {user_pascal} {{
     /// was actually revoked.
     pub async fn revoke_session(
         &self,
-        conn: &mut impl diesel_async::AsyncConnection<Backend = ::autumn_web::RuntimeBackend>,
+        conn: &mut ::autumn_web::RuntimeConnection,
+        state: &autumn_web::AppState,
         session_id: i64,
     ) -> autumn_web::AutumnResult<bool> {{
-        let rows = diesel::delete(
-            {sess_table}::table
-                .filter({sess_table}::id.eq(session_id))
-                .filter({sess_table}::user_id.eq(self.id)),
-        )
-        .execute(conn)
+        let user_id = self.id;
+        let state = state.clone();
+        conn.transaction::<_, diesel::result::Error, _>(async move |conn| {{
+            let digests: Vec<TokenDigest> = diesel::delete(
+                {sess_table}::table
+                    .filter({sess_table}::id.eq(session_id))
+                    .filter({sess_table}::user_id.eq(user_id)),
+            )
+            .returning({sess_table}::token_digest)
+            .get_results(conn)
+            .await?;
+            notify_session_store(&state, &digests).await?;
+            Ok(digests.len() == 1)
+        }})
         .await
-        .map_err(|e| {{
-            autumn_web::AutumnError::internal_server_error_msg(format!(
-                "Failed to revoke session: {{e}}"
-            ))
-        }})?;
-        Ok(rows == 1)
+        .map_err(revoke_error)
     }}
 
     /// Revoke every session except the one identified by
@@ -557,38 +565,83 @@ impl {user_pascal} {{
     /// number of sessions revoked.
     pub async fn revoke_other_sessions(
         &self,
-        conn: &mut impl diesel_async::AsyncConnection<Backend = ::autumn_web::RuntimeBackend>,
+        conn: &mut ::autumn_web::RuntimeConnection,
+        state: &autumn_web::AppState,
         current_token_digest: &str,
     ) -> autumn_web::AutumnResult<usize> {{
-        diesel::delete(
-            {sess_table}::table
-                .filter({sess_table}::user_id.eq(self.id))
-                .filter({sess_table}::token_digest.ne(current_token_digest)),
-        )
-        .execute(conn)
-        .await
-        .map_err(|e| {{
-            autumn_web::AutumnError::internal_server_error_msg(format!(
-                "Failed to revoke sessions: {{e}}"
-            ))
+        let user_id = self.id;
+        let state = state.clone();
+        let current = current_token_digest.to_owned();
+        conn.transaction::<_, diesel::result::Error, _>(async move |conn| {{
+            revoke_session_rows(conn, &state, user_id, Some(&current)).await
         }})
+        .await
+        .map_err(revoke_error)
     }}
 
     /// Revoke every session for this account, including the current one.
-    /// Used on password change, where all existing sessions are suspect.
     pub async fn revoke_all_sessions(
         &self,
-        conn: &mut impl diesel_async::AsyncConnection<Backend = ::autumn_web::RuntimeBackend>,
+        conn: &mut ::autumn_web::RuntimeConnection,
+        state: &autumn_web::AppState,
     ) -> autumn_web::AutumnResult<usize> {{
-        diesel::delete({sess_table}::table.filter({sess_table}::user_id.eq(self.id)))
-            .execute(conn)
-            .await
-            .map_err(|e| {{
-                autumn_web::AutumnError::internal_server_error_msg(format!(
-                    "Failed to revoke sessions: {{e}}"
-                ))
-            }})
+        let user_id = self.id;
+        let state = state.clone();
+        conn.transaction::<_, diesel::result::Error, _>(async move |conn| {{
+            revoke_session_rows(conn, &state, user_id, None).await
+        }})
+        .await
+        .map_err(revoke_error)
     }}
+}}
+
+/// Delete the tracked rows of an account and tell the session store. With
+/// `keep_token_digest`, that session stays signed in. Returns the number of
+/// sessions revoked.
+///
+/// Call it inside a transaction, next to the change that revokes the
+/// sessions. A session store can copy sessions to an edge that never runs
+/// `require_tracked_session`. If the store cannot remove a copy, this returns
+/// an error, the transaction rolls back, and the user can try again.
+pub async fn revoke_session_rows(
+    conn: &mut impl diesel_async::AsyncConnection<Backend = ::autumn_web::RuntimeBackend>,
+    state: &autumn_web::AppState,
+    user_id: i64,
+    keep_token_digest: Option<&str>,
+) -> Result<usize, diesel::result::Error> {{
+    let digests: Vec<TokenDigest> = diesel::delete(
+        {sess_table}::table
+            .filter({sess_table}::user_id.eq(user_id))
+            // A digest is never empty, so `""` keeps no row.
+            .filter({sess_table}::token_digest.ne(keep_token_digest.unwrap_or_default())),
+    )
+    .returning({sess_table}::token_digest)
+    .get_results(conn)
+    .await?;
+    notify_session_store(state, &digests).await?;
+    Ok(digests.len())
+}}
+
+/// Pass the revoked digests to the session store. The error is a diesel
+/// error, so it rolls the transaction back.
+async fn notify_session_store(
+    state: &autumn_web::AppState,
+    digests: &[TokenDigest],
+) -> Result<(), diesel::result::Error> {{
+    autumn_web::session::revoke_digests(state, digests)
+        .await
+        .map_err(|error| {{
+            diesel::result::Error::DatabaseError(
+                diesel::result::DatabaseErrorKind::Unknown,
+                Box::new(error.to_string()),
+            )
+        }})
+}}
+
+fn revoke_error(error: diesel::result::Error) -> autumn_web::AutumnError {{
+    autumn_web::AutumnError::internal_server_error_msg(format!(
+        "Failed to revoke sessions: {{error}}"
+    ))
 }}
 "#
     )

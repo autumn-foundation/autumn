@@ -1434,6 +1434,10 @@ to a downloadable PDF `IntoResponse` built on `Download`.
   with a redacted `Debug` and no `Display`/`Serialize`.
   `SessionStore::{load, save, destroy}` take `&SessionId`; `Session::id`
   and `SessionRotation`'s ids are `SessionId`.
+- **(next, #3970)**: `SessionStore::revoke_digests(&[TokenDigest])` (default
+  no-op) and `autumn_web::session::revoke_digests(&state, &digests)`: tells a
+  custom store which tracked sessions the app revoked. Call it in the
+  transaction that deletes the rows. A wrapper store must forward it.
 - **(next, ADR 0061)**: `autumn_web::job::JobId`.
   `JobAdminBackend::{retry, discard, cancel}` take `&JobId`;
   `JobAdminRecord::id` is one.
@@ -2197,6 +2201,9 @@ allowed_peers = []                           # endpoint ids that may connect
   `register(alpn)` (applies `allowed_peers`), `register_with_filter(alpn, f)` (ignores `allowed_peers`),
   `connect(peer, alpn)`, `id()`,
   `dial_addr()`. Env: `AUTUMN_IROH__<KEY>`. See `docs/guide/iroh.md`.
+- `autumn_iroh_refused_peers_total{alpn}` counts each connection closed
+  because the peer may not connect (not on `allowed_peers`, or unknown to the
+  cluster). Alert on it: the warning logs only the first and each 100th.
 - `autumn_web::iroh::Gateway::new(node, peer)?.serve(listener, shutdown)`
   (with `http-client`) is a local HTTP/1.1 port to one iroh peer
   (`max_body_bytes`, `max_response_bytes`, `max_in_flight`, `timeout`). It

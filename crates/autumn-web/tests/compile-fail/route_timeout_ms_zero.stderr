@@ -1,0 +1,5 @@
+error: `timeout_ms` must be greater than zero. Use `timeout = "off"` to disable the request deadline.
+ --> tests/compile-fail/route_timeout_ms_zero.rs:3:31
+  |
+3 | #[get("/report", timeout_ms = 0)]
+  |                               ^

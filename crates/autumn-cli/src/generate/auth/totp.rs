@@ -3,7 +3,6 @@
 use super::magic_link::{
     magic_link_reset_commit_clear_txn_src, magic_link_totp_disable_clear_txn_src,
 };
-use super::models::sessions_table_name;
 
 // ── TOTP (two-factor) template fragments ────────────────────────────────────────
 //
@@ -659,6 +658,7 @@ pub async fn two_factor_confirm(
     // would 500 before the one-time recovery codes are ever shown).
     let revoke_other_sessions_in_txn = state.config_arc().auth.sessions.revoke_on_credential_change;
     let current_token_digest = session_token_digest(&session).await;
+    let txn_state = state.clone();
     let txn_result = (*db)
         .transaction::<_, diesel::result::Error, _>(async move |conn| {
             diesel::update(__TABLE__::table.find(user_id))
@@ -702,13 +702,7 @@ pub async fn two_factor_confirm(
             // *other* device in the same transaction (defaulted on,
             // configurable via [auth.sessions].revoke_on_credential_change).
             if revoke_other_sessions_in_txn {
-                diesel::delete(
-                    __SESSTABLE__::table
-                        .filter(__SESSTABLE__::user_id.eq(user_id))
-                        .filter(__SESSTABLE__::token_digest.ne(current_token_digest)),
-                )
-                .execute(conn)
-                .await?;
+                revoke_session_rows(conn, &txn_state, user_id, Some(&current_token_digest)).await?;
             }
             Ok(())
         })
@@ -807,6 +801,7 @@ pub async fn two_factor_disable(
     let user_id = __SNAKE__.id;
     let revoke_other_sessions_in_txn = state.config_arc().auth.sessions.revoke_on_credential_change;
     let current_token_digest = session_token_digest(&session).await;
+    let txn_state = state.clone();
     (*db)
         .transaction::<_, diesel::result::Error, _>(async move |conn| {
             diesel::update(__TABLE__::table.find(user_id))
@@ -821,13 +816,7 @@ pub async fn two_factor_disable(
                 .execute(conn)
                 .await?;
 __MAGIC_LINK_TOTP_DISABLE_CLEAR__            if revoke_other_sessions_in_txn {
-                diesel::delete(
-                    __SESSTABLE__::table
-                        .filter(__SESSTABLE__::user_id.eq(user_id))
-                        .filter(__SESSTABLE__::token_digest.ne(current_token_digest)),
-                )
-                .execute(conn)
-                .await?;
+                revoke_session_rows(conn, &txn_state, user_id, Some(&current_token_digest)).await?;
             }
             Ok(())
         })
@@ -974,6 +963,7 @@ pub async fn login_verify(
             let revoke_existing_sessions =
                 state.config_arc().auth.sessions.revoke_on_credential_change;
             let user_id = __SNAKE__.id;
+            let txn_state = state.clone();
             (*db)
                 .transaction::<_, diesel::result::Error, _>(async move |conn| {
                     let updated = diesel::update(__TABLE__::table.find(user_id))
@@ -991,11 +981,7 @@ pub async fn login_verify(
                     // [auth.sessions].revoke_on_credential_change). The
                     // fresh login is recorded below.
                     if updated == 1 && revoke_existing_sessions {
-                        diesel::delete(
-                            __SESSTABLE__::table.filter(__SESSTABLE__::user_id.eq(user_id)),
-                        )
-                        .execute(conn)
-                        .await?;
+                        revoke_session_rows(conn, &txn_state, user_id, None).await?;
                     }
 __MAGIC_LINK_RESET_CLEAR__                    Ok(updated == 1)
                 })
@@ -1072,5 +1058,4 @@ __MAGIC_LINK_RESET_CLEAR__                    Ok(updated == 1)
         .replace("__PASCAL__", pascal_name)
         .replace("__SNAKE__", snake_name)
         .replace("__TABLE__", table)
-        .replace("__SESSTABLE__", &sessions_table_name(snake_name))
 }

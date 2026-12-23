@@ -298,6 +298,9 @@ async fn export() -> &'static str { "…" }
 async fn events() -> &'static str { "…" }
 ```
 
+`timeout_ms = 0` does not compile. Use `timeout = "off"` to disable the deadline
+on a route.
+
 > **WebSocket routes inherit only.** `#[ws]` does not accept `timeout_ms` /
 > `timeout = "off"`. The handshake is always bounded by the global
 > `request_timeout_ms` and the established socket is never bounded (see above).

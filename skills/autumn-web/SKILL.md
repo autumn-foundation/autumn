@@ -1458,7 +1458,8 @@ with `autumn token issue <principal> --name ... --scope ...` / `list` /
 Active session management ships with `autumn generate auth` (0.5.0):
 a `{user}_sessions` row per login, generated `sessions()`,
 `revoke_session(id)`, `revoke_other_sessions(...)`, `revoke_all_sessions()`
-methods, an `/account/sessions` Maud + htmx page, and `[auth.sessions]`
+methods (next release: each also takes `&state`, and tells the session store
+through `autumn_web::session::revoke_digests`, #3970), an `/account/sessions` Maud + htmx page, and `[auth.sessions]`
 config (incl. `revoke_on_credential_change`, default on).
 
 In `prod` / `production`, configure a stable signing secret or startup fails:

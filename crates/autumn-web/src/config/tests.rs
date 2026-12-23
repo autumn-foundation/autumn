@@ -3374,6 +3374,58 @@ fn env_override_database_auto_migrate() {
     assert_eq!(config_false.database.auto_migrate, Some(false));
 }
 
+/// Issue #4199: the default queue is in memory, so a misspelt durable backend
+/// must not reach it.
+#[test]
+fn a_misspelt_jobs_backend_in_toml_is_refused_like_its_siblings() {
+    for name in ["postgresql", "Postgres", " postgres", ""] {
+        let text = format!("[jobs]\nbackend = {name:?}\n");
+        let error = toml::from_str::<AutumnConfig>(&text)
+            .expect_err(name)
+            .to_string();
+        assert!(
+            error.contains(&format!("unknown variant `{name}`"))
+                && error.contains("expected one of `local`, `postgres`, `redis`, `sqlite`"),
+            "{error}"
+        );
+    }
+}
+
+#[test]
+fn every_jobs_backend_name_is_accepted() {
+    for name in ["local", "postgres", "redis", "sqlite"] {
+        let text = format!("[jobs]\nbackend = {name:?}\n");
+        let config: AutumnConfig = toml::from_str(&text).expect(name);
+        assert_eq!(config.jobs.backend, name);
+        config.validate().expect(name);
+    }
+}
+
+#[test]
+fn a_misspelt_jobs_backend_in_the_environment_is_refused() {
+    let env = MockEnv::new().with("AUTUMN_JOBS__BACKEND", "postgresql");
+    let mut config = AutumnConfig::default();
+    config.apply_env_overrides_with_env(&env);
+    let Err(ConfigError::Validation(message)) = config.validate() else {
+        panic!("an unknown jobs backend must fail validation");
+    };
+    assert!(
+        message.contains("AUTUMN_JOBS__BACKEND") && message.contains("`postgresql`"),
+        "{message}"
+    );
+}
+
+#[test]
+fn a_blank_jobs_backend_in_the_environment_keeps_the_configured_one() {
+    for blank in ["", "  "] {
+        let env = MockEnv::new().with("AUTUMN_JOBS__BACKEND", blank);
+        let mut config = AutumnConfig::default();
+        config.jobs.backend = "postgres".to_owned();
+        config.apply_env_overrides_with_env(&env);
+        assert_eq!(config.jobs.backend, "postgres", "{blank:?}");
+    }
+}
+
 #[test]
 fn env_override_jobs_fields() {
     let env = MockEnv::new()
@@ -11345,8 +11397,8 @@ fn split_role_requires_durable_backend_truth_table() {
         ProcessRole::Web,
         "unknown"
     ));
-    // The match is exact, as in `start_runtime`'s dispatch, so `LOCAL` falls
-    // through too.
+    // The match is exact, as in `start_runtime`'s dispatch, so `LOCAL` is
+    // no backend.
     assert!(split_role_requires_durable_backend(
         ProcessRole::Web,
         "LOCAL"

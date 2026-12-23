@@ -739,13 +739,19 @@ autumn edge bundle --origin https://origin.example.com \
   also goes to the origin.
 - Sign-out publishes `null` for the key. Publish it before the origin
   answers the sign-out request.
+- Revocation publishes `null` too: "sign out everywhere else", a password
+  change, or a scheduled account deletion. The digest in the tracked session
+  row is the hash in the key. The generated auth code passes it to the session
+  store. See [Revocation and session stores](./authentication.md#revocation-and-session-stores).
 - The capsule never sees the cookie, the id or the record. Its `needs(kv)`
   reads miss every `session:` key. The Worker holds no signing key.
 
 To publish the records from the origin, wrap your session store in
 `EdgeSessionStore` from `autumn-plugin-cloudflare`. It publishes a record
-when a session gets a user, and a tombstone at sign-out. See that crate's
-README, "Edge sign-in".
+when a session gets a user, and a tombstone at sign-out. Its
+`revoke_digests` publishes the tombstones of a revocation. See that crate's
+README, "Edge sign-in". Keep `expires_at` short: it limits how long a lost
+tombstone can matter.
 
 Choose by the data. An object lives in one location, near its first caller,
 so a far read is slower than Workers KV. Use `kv` for global, read-mostly

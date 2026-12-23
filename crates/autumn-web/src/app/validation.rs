@@ -226,8 +226,8 @@ pub(super) fn validate_config_preconditions(
     if crate::config::split_role_requires_durable_backend(base, &config.jobs.backend) {
         return Err(format!(
             "process role '{role_label}' requires a durable jobs backend: backend '{backend}' is \
-             not a recognized durable backend and falls through to the in-process 'local' \
-             runtime, which cannot be shared across a split web/worker topology. Set \
+             not a recognized durable backend, so a split web/worker topology cannot share its \
+             queue. Set \
              jobs.backend = \"postgres\" or \"redis\", or run the combined role.",
             backend = config.jobs.backend,
         ));

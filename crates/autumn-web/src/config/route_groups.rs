@@ -84,10 +84,10 @@ pub fn derive_fleet_tiers(
 /// qualify. The `"sqlite"` queue is a table in the app's own database file, so
 /// two processes on the **same host** share it; a `SQLite` deployment is
 /// single-host by definition, and a multi-replica `SQLite` topology is already
-/// refused at boot (issue #1907). Every
-/// other value (the in-process `"local"` queue, a typo like `"postgresql"`, or a
-/// blank backend) falls through to the per-process local runtime, where a
-/// [`Web`](ProcessRole::Web) replica would enqueue into a queue no separate
+/// refused at boot (issue #1907). An
+/// unknown name also answers `true`; boot refuses it in every role (#4199). The
+/// in-process `"local"` queue is private to its process: a
+/// [`Web`](ProcessRole::Web) replica enqueues into a queue no separate
 /// worker can drain and a [`Worker`](ProcessRole::Worker) replica's queue starts
 /// empty. The match is intentionally exact (no trim/case-fold) so this guard and
 /// `start_runtime`'s dispatch agree precisely on which backends are durable.

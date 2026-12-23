@@ -438,6 +438,33 @@ pub(super) async fn pg_evict_expired_unique_key(
     .await;
 }
 
+/// A failed job INSERT. It keeps the diesel error as its source, so
+/// [`pg_refused_the_row`] can read the SQLSTATE.
+#[cfg(feature = "postgres")]
+#[derive(Debug, thiserror::Error)]
+#[error("pg job enqueue failed: {0}")]
+struct PgEnqueueError(#[source] diesel::result::Error);
+
+/// Whether a healthy Postgres refused this enqueue because of its own row or
+/// its own transaction. Such an error is not an outage, so the `job_queue`
+/// breaker must not count it as one (issue #3995).
+///
+/// The classes are data errors (22), constraint violations (23) and program
+/// limits (54, for example a unique key too long for its index). `25P02` is
+/// a caller's transaction that an earlier statement aborted. Every other
+/// error is a possible outage, also one with no SQLSTATE.
+#[cfg(feature = "postgres")]
+pub(super) fn pg_refused_the_row(error: &AutumnError) -> bool {
+    let Some(diesel::result::Error::DatabaseError(_, info)) =
+        error.downcast_chain_ref::<diesel::result::Error>()
+    else {
+        return false;
+    };
+    info.sqlstate().is_some_and(|state| {
+        matches!(state.class().as_str(), "22" | "23" | "54") || state.as_str() == "25P02"
+    })
+}
+
 /// A job's due time as it reaches the Postgres INSERT.
 ///
 /// `RelativeMs` keeps a relative delay distinct from an absolute instant so
@@ -670,9 +697,7 @@ pub(super) async fn pg_insert_job(
     let inserted = crate::db::cached_sql::cached(query)
         .execute(conn)
         .await
-        .map_err(|e| {
-            AutumnError::internal_server_error_msg(format!("pg job enqueue failed: {e}"))
-        })?;
+        .map_err(|e| AutumnError::internal_server_error(PgEnqueueError(e)))?;
     if inserted == 0 && has_unique_key {
         return Ok(EnqueueOutcome::Deduplicated);
     }
@@ -776,7 +801,7 @@ pub(super) async fn pg_insert_jobs_many(
     )
     .get_results::<InsertedId>(&mut conn)
     .await
-    .map_err(|e| AutumnError::internal_server_error_msg(format!("pg job enqueue failed: {e}")))?;
+    .map_err(|e| AutumnError::internal_server_error(PgEnqueueError(e)))?;
 
     #[cfg(feature = "telemetry-otlp")]
     let inserted = {
@@ -825,7 +850,7 @@ pub(super) async fn pg_insert_jobs_many(
         .get_results::<InsertedId>(&mut conn)
         .await
         .map_err(|e| {
-            AutumnError::internal_server_error_msg(format!("pg job enqueue failed: {e}"))
+            AutumnError::internal_server_error(PgEnqueueError(e))
         })?
     };
 
