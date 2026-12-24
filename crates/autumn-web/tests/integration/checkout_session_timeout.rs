@@ -51,6 +51,9 @@ struct Proxy {
     /// Close the connection at the client's next message, as a firewall that
     /// dropped an idle connection does.
     reset_on_send: Arc<AtomicBool>,
+    /// Keep the connection open but lose the client's next message and all
+    /// after it, as a peer that vanished does.
+    mute_on_send: Arc<AtomicBool>,
     /// Hold back replies from the `SET LOCAL` pair until the client sends
     /// another message.
     hold_set_local: Arc<AtomicBool>,
@@ -74,9 +77,11 @@ impl Proxy {
 
         let (replies, gate) = watch::channel(true);
         let reset_on_send = Arc::new(AtomicBool::new(false));
+        let mute_on_send = Arc::new(AtomicBool::new(false));
         let hold_set_local = Arc::new(AtomicBool::new(false));
         let accepted = Arc::new(AtomicUsize::new(0));
         let (reset, hold) = (Arc::clone(&reset_on_send), Arc::clone(&hold_set_local));
+        let mute = Arc::clone(&mute_on_send);
         let (gate_control, count) = (replies.clone(), Arc::clone(&accepted));
         tokio::spawn(async move {
             while let Ok((client, _)) = listener.accept().await {
@@ -87,6 +92,7 @@ impl Proxy {
                     server,
                     gate.clone(),
                     Arc::clone(&reset),
+                    Arc::clone(&mute),
                     Arc::clone(&hold),
                     gate_control.clone(),
                 ));
@@ -95,6 +101,7 @@ impl Proxy {
         Self {
             replies,
             reset_on_send,
+            mute_on_send,
             hold_set_local,
             accepted,
             url: url.to_string(),
@@ -105,6 +112,8 @@ impl Proxy {
         create_pool(&DatabaseConfig {
             url: Some(self.url.clone()),
             pool_size: 1,
+            // Bounds the idle check of a peer that does not answer.
+            connect_timeout_secs: 2,
             ..Default::default()
         })
         .expect("pool")
@@ -117,6 +126,7 @@ async fn relay(
     server: TcpStream,
     mut gate: watch::Receiver<bool>,
     reset_on_send: Arc<AtomicBool>,
+    mute_on_send: Arc<AtomicBool>,
     hold_set_local: Arc<AtomicBool>,
     replies: watch::Sender<bool>,
 ) {
@@ -132,6 +142,9 @@ async fn relay(
                     .rfind("SET LOCAL")
                     .is_some_and(|at| !message[at..].contains("current_setting"));
                 replies.send_replace(!pair_is_last);
+            }
+            if mute_on_send.swap(false, Ordering::SeqCst) {
+                std::future::pending::<()>().await;
             }
             if reset_on_send.swap(false, Ordering::SeqCst)
                 || server_write.write_all(&buf[..n]).await.is_err()
@@ -231,6 +244,22 @@ async fn a_warm_checkout_does_not_wait_for_postgres() {
 
 #[tokio::test]
 #[ignore = "requires Docker (testcontainers)"]
+async fn an_idle_live_connection_is_kept_at_checkout() {
+    let (_container, url) = upstream().await;
+    let proxy = Proxy::start(&url).await;
+    let pool = proxy.one_connection_pool();
+    drop(checkout(&pool).await);
+
+    // Longer than the pool's idle limit (1 s).
+    tokio::time::sleep(Duration::from_millis(1200)).await;
+
+    let mut db = checkout(&pool).await;
+    assert_eq!(statement_timeout(&mut db).await, "0");
+    assert_eq!(proxy.accepted.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+#[ignore = "requires Docker (testcontainers)"]
 async fn an_idle_dead_connection_is_replaced_at_checkout() {
     let (_container, url) = upstream().await;
     let proxy = Proxy::start(&url).await;
@@ -248,6 +277,25 @@ async fn an_idle_dead_connection_is_replaced_at_checkout() {
         2,
         "the pool opened a new connection in place of the dead one"
     );
+}
+
+/// A peer that vanished never answers the idle check. The checkout stops
+/// waiting for it and gets a new connection.
+#[tokio::test]
+#[ignore = "requires Docker (testcontainers)"]
+async fn an_idle_connection_that_does_not_answer_is_replaced_at_checkout() {
+    let (_container, url) = upstream().await;
+    let proxy = Proxy::start(&url).await;
+    let pool = proxy.one_connection_pool();
+    drop(checkout(&pool).await);
+
+    // Longer than the pool's idle limit (1 s).
+    tokio::time::sleep(Duration::from_millis(1200)).await;
+    proxy.mute_on_send.store(true, Ordering::SeqCst);
+
+    let mut db = checkout(&pool).await;
+    assert_eq!(statement_timeout(&mut db).await, "0");
+    assert_eq!(proxy.accepted.load(Ordering::SeqCst), 2);
 }
 
 /// A transaction sends its first statement while the reply of the `SET LOCAL`
