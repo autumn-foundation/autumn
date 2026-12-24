@@ -7700,3 +7700,50 @@ fn session_model_passes_deleted_digests_to_the_store() {
         assert!(body.contains(".transaction::<"), "{method}: {body}");
     }
 }
+
+// ── Remember-me chains end with every credential change ──────────────────
+
+/// A remember-me cookie signs in with no password and no second factor. Each
+/// credential change must delete the account's chains inside its transaction,
+/// whatever `revoke_on_credential_change` says.
+#[test]
+fn every_credential_change_revokes_remember_chains() {
+    let features = AuthFeatures {
+        totp: true,
+        passkeys: true,
+        magic_link: true,
+        ..AuthFeatures::default()
+    };
+    let routes = render_routes_file("User", "user", "users", &[], features);
+    let passkeys = super::passkey::render_passkeys_routes_file("User", "user", "users", false);
+    let mut kept = Vec::new();
+    for (file, handler) in [
+        (&routes, "change_password"),
+        (&routes, "reset_password"),
+        (&routes, "two_factor_confirm"),
+        (&routes, "two_factor_disable"),
+        (&routes, "login_verify"),
+        (&passkeys, "passkey_register_finish"),
+        (&passkeys, "passkey_revoke"),
+    ] {
+        let body = handler_body(file, handler);
+        let start = body.find(".transaction::<").expect("a transaction");
+        let end = start
+            + body[start..]
+                .find(".await\n        .")
+                .unwrap_or(body.len() - start);
+        let txn: String = body[start..end].split_whitespace().collect();
+        let txn = txn.replace("crate::schema::", "");
+        let revokes = [
+            "user_remember_tokens::table.filter(user_remember_tokens::user_id.eq(user_id))",
+            "revoke_remember_rows(conn,user_id)",
+        ];
+        if !revokes.iter().any(|revoke| txn.contains(revoke)) {
+            kept.push(handler);
+        }
+    }
+    assert!(
+        kept.is_empty(),
+        "these handlers keep the old remember-me logins: {kept:?}"
+    );
+}
