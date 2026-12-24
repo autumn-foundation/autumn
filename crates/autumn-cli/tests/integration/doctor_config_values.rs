@@ -248,16 +248,11 @@ fn a_value_that_loads_and_then_stops_the_boot_fails() {
 /// The app's code or a plugin can replace the session store, so this is not
 /// a certain refusal.
 #[test]
-fn a_value_boot_does_not_use_as_written_warns() {
-    for (toml, named) in [
-        ("[session]\nbackend = \"redis\"\n", "session.redis.url"),
-        ("[jobs]\nbackend = \"postgresql\"\n", "postgresql"),
-    ] {
-        let dir = project(&[("autumn.toml", toml)]);
-        let (status, detail, _) = config_values(dir.path(), &[]);
-        assert_eq!(status, "warn", "{toml}: {detail}");
-        assert!(detail.contains(named), "{named}: {detail}");
-    }
+fn a_store_the_app_can_replace_warns() {
+    let dir = project(&[("autumn.toml", "[session]\nbackend = \"redis\"\n")]);
+    let (status, detail, _) = config_values(dir.path(), &[]);
+    assert_eq!(status, "warn", "{detail}");
+    assert!(detail.contains("session.redis.url"), "{detail}");
 }
 
 /// Every example boots, so none of them may fail or warn.

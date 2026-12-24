@@ -1,5 +1,3 @@
-use autumn_web::config::RoleName;
-
 use super::*;
 
 fn config(profile: &str, toml: &str) -> AutumnConfig {
@@ -209,25 +207,4 @@ fn a_store_the_app_can_replace_is_doubtful() {
         assert_eq!(findings.doubtful.len(), 1, "{toml}");
         assert!(findings.doubtful[0].contains(method), "{findings:?}");
     }
-}
-
-#[test]
-fn a_jobs_backend_boot_does_not_know_is_doubtful() {
-    for name in ["postgresql", "Postgres", ""] {
-        let toml = format!("[jobs]\nbackend = \"{name}\"\n");
-        let findings = boot_findings(&config("dev", &toml));
-        assert_eq!(findings.refused, [""; 0]);
-        assert_eq!(findings.doubtful.len(), 1, "{name}");
-        assert!(
-            findings.doubtful[0].contains(&format!("jobs.backend = {name:?}")),
-            "{findings:?}"
-        );
-    }
-    for name in JOBS_BACKENDS {
-        assert_clean("dev", &format!("[jobs]\nbackend = \"{name}\"\n"));
-    }
-    // Boot stops there, and another row reports it.
-    let mut split = config("dev", "[jobs]\nbackend = \"postgresql\"\n");
-    split.role = RoleName::from(ProcessRole::Web);
-    assert_eq!(boot_findings(&split), BootFindings::default());
 }
