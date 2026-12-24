@@ -2,10 +2,6 @@
 //!
 //! Generates a complete Autumn project directory from embedded templates.
 
-// This module still calls `process::exit`. Return errors to `main` instead,
-// then remove this line.
-#![allow(clippy::exit)]
-
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::Write;
@@ -115,20 +111,16 @@ pub enum NewError {
 }
 
 /// Entry point called from `main.rs` and delegates to [`generate_with`].
-pub fn run(name: &str, opts: GenerateOptions) {
-    let cwd = std::env::current_dir().unwrap_or_else(|e| {
-        eprintln!("Error: cannot determine current directory: {e}");
-        std::process::exit(1);
-    });
+pub fn run(name: &str, opts: GenerateOptions) -> Result<(), crate::exit::Exit> {
+    let cwd = std::env::current_dir().map_err(|e| {
+        crate::exit::Exit::failure(format!("Error: cannot determine current directory: {e}"))
+    })?;
     let result = if opts == GenerateOptions::default() {
         generate(name, &cwd)
     } else {
         generate_with(name, &cwd, opts)
     };
-    if let Err(e) = result {
-        eprintln!("Error: {e}");
-        std::process::exit(1);
-    }
+    result.map_err(|e| crate::exit::Exit::failure(format!("Error: {e}")))
 }
 
 /// Optional toggles applied to project generation.

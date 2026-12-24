@@ -39,6 +39,7 @@ mod exit_contract_ops;
 mod exit_contract_pg;
 mod exit_contract_reports;
 mod exit_contract_routes_audit;
+mod exit_contract_scaffold;
 mod exit_contract_schema;
 mod exit_contract_shard;
 mod exit_contract_task_routes;

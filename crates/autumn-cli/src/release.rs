@@ -3,10 +3,6 @@
 //! Emits a curated set of files (Dockerfile, .dockerignore, config example,
 //! and optional target-specific scaffolds) at the project root.
 
-// This module still calls `process::exit`. Return errors to `main` instead,
-// then remove this line.
-#![allow(clippy::exit)]
-
 use crate::git_root::find_git_root;
 use std::fs;
 use std::path::Path;
@@ -304,13 +300,12 @@ impl Workers {
     }
 }
 
-pub fn run(action: ReleaseAction) {
+pub fn run(action: ReleaseAction) -> Result<(), crate::exit::Exit> {
     eprintln!("🍂 autumn release\n");
 
-    let cwd = std::env::current_dir().unwrap_or_else(|e| {
-        eprintln!("Error: cannot determine current directory: {e}");
-        std::process::exit(1);
-    });
+    let cwd = std::env::current_dir().map_err(|e| {
+        crate::exit::Exit::failure(format!("Error: cannot determine current directory: {e}"))
+    })?;
 
     match action {
         ReleaseAction::Init {
@@ -319,10 +314,8 @@ pub fn run(action: ReleaseAction) {
             split_workers,
             roles,
         } => {
-            let project_name = read_project_name(&cwd).unwrap_or_else(|e| {
-                eprintln!("Error: {e}");
-                std::process::exit(1);
-            });
+            let project_name = read_project_name(&cwd)
+                .map_err(|e| crate::exit::Exit::failure(format!("Error: {e}")))?;
 
             match init_with_roles(
                 &cwd,
@@ -393,13 +386,11 @@ pub fn run(action: ReleaseAction) {
                         println!("{}", kubernetes_next_steps(&project_name));
                     }
                 }
-                Err(e) => {
-                    eprintln!("Error: {e}");
-                    std::process::exit(1);
-                }
+                Err(e) => return Err(crate::exit::Exit::failure(format!("Error: {e}"))),
             }
         }
     }
+    Ok(())
 }
 
 /// Validate a generated production config file for signing-secret compliance.
