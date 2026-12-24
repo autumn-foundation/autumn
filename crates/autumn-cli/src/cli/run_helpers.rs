@@ -311,7 +311,7 @@ pub fn run_release_command(cmd: ReleaseCommands) -> Result<(), exit::Exit> {
                 target: t,
                 split_workers,
                 roles,
-            });
+            })?;
         }
     }
     Ok(())
