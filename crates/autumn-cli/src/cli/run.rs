@@ -247,7 +247,7 @@ pub fn run_command(command: Commands) -> Result<(), exit::Exit> {
                 db::run(&command, profile.as_deref())?;
             }
         },
-        Commands::Test { reset, cargo_args } => test_cmd::run(reset, &cargo_args),
+        Commands::Test { reset, cargo_args } => test_cmd::run(reset, &cargo_args)?,
         Commands::Fleet(cmd) => fleet::run(&cmd.into_command())?,
         Commands::Shard(cmd) => match cmd.command {
             ShardSubcommand::MoveSlot {
@@ -489,7 +489,7 @@ pub fn run_command(command: Commands) -> Result<(), exit::Exit> {
             secret,
             payload,
             event,
-        }) => webhook::run_sim(&provider, &url, &secret, &payload, event.as_deref()),
+        }) => webhook::run_sim(&provider, &url, &secret, &payload, event.as_deref())?,
         Commands::Alert(AlertCommands::Test { channel }) => alert::run_test(channel.as_deref())?,
         Commands::Slo(SloCommands::Generate(args)) => slo::run_generate(&slo::GenerateArgs {
             out_dir: args.out_dir,

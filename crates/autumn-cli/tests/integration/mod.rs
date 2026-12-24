@@ -43,6 +43,7 @@ mod exit_contract_schema;
 mod exit_contract_shard;
 mod exit_contract_task_routes;
 mod exit_contract_token;
+mod exit_contract_webhook_test_cmd;
 mod fleet_cli;
 mod generate_json_postgres;
 mod generate_lock_version_postgres;
