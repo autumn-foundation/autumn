@@ -84,13 +84,13 @@ pub const RUNS: &[Run] = &[
         "pg claim",
         5,
     ),
-    // Issue #2576: the Postgres admin-retry unique-key tests are `--lib` (they
-    // drive the crate-private `PgJobAdminBackend`). Named by full path, with a
-    // pass count, as above.
+    // The Postgres job-admin tests are `--lib` (they drive the crate-private
+    // `PgJobAdminBackend`): the unique key of an admin retry (#2576) and the
+    // totals that the dashboard polls. Named by full path, with a pass count, as above.
     ran_exactly(
-        r#"cargo test -p autumn-web --features "test-support,offline-sync,ws,mail,redis,i18n" --lib -- --ignored --test-threads=1 job::tests::pg::pg_admin_retry_restores_pending_window_unique_key job::tests::pg::pg_admin_retry_leaves_pending_key_when_a_live_twin_holds_it"#,
-        "pg admin-retry key",
-        2,
+        r#"cargo test -p autumn-web --features "test-support,offline-sync,ws,mail,redis,i18n" --lib -- --ignored --test-threads=1 job::tests::pg::pg_admin_retry_restores_pending_window_unique_key job::tests::pg::pg_admin_retry_leaves_pending_key_when_a_live_twin_holds_it job::tests::pg::pg_admin_counts_equal_the_snapshot_totals_and_read_no_job"#,
+        "pg job admin",
+        3,
     ),
     // The cached job statements (`db::cached_sql`) on every claim and settle
     // path, and the generic plans of the cached enqueue, are `--lib`: they

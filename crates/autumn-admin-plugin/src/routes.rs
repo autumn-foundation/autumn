@@ -12,7 +12,9 @@ use std::convert::Infallible;
 
 use autumn_web::extract::Multipart;
 use autumn_web::flash::{Flash, FlashLevel, FlashMessage};
-use autumn_web::job::{JobAdminQuery, JobAdminSnapshot, JobScheduleSummary, job_admin_backend};
+use autumn_web::job::{
+    JobAdminCounts, JobAdminQuery, JobAdminSnapshot, JobScheduleSummary, job_admin_backend,
+};
 use autumn_web::prelude::{HxRequest, HxResponseExt};
 use autumn_web::security::{CsrfFormField, CsrfToken, CsrfTokenHeader};
 use autumn_web::{AppState, AutumnError, AutumnResult};
@@ -620,14 +622,12 @@ async fn jobs_dashboard(
 async fn jobs_counters(
     State(state): State<AppState>,
     axum::Extension(AdminPrefix(prefix)): axum::Extension<AdminPrefix>,
-    Query(query): Query<JobsQuery>,
 ) -> AutumnResult<Response> {
-    let mut snapshot = match job_admin_backend(&state) {
-        Some(backend) => backend.snapshot(query.into()).await?,
-        None => JobAdminSnapshot::empty(),
+    let counts = match job_admin_backend(&state) {
+        Some(backend) => backend.counts().await?,
+        None => JobAdminCounts::default(),
     };
-    snapshot.schedules = scheduled_job_summaries(&state);
-    Ok(render(templates::jobs_counters(&snapshot, &prefix)))
+    Ok(render(templates::jobs_counters(counts, &prefix)))
 }
 
 /// `POST /admin/jobs/{id}/retry` -- retry a failed job.
@@ -2179,6 +2179,86 @@ mod tests {
                 ("cancel", "job-7".to_owned()),
             ]
         );
+    }
+
+    /// Counts only: a snapshot is an error.
+    struct CountsOnlyJobBackend;
+
+    impl autumn_web::job::JobAdminBackend for CountsOnlyJobBackend {
+        fn snapshot(
+            &self,
+            _query: JobAdminQuery,
+        ) -> autumn_web::job::JobAdminFuture<'_, JobAdminSnapshot> {
+            Box::pin(async { Err(AutumnError::internal_server_error_msg("read the job lists")) })
+        }
+
+        fn counts(&self) -> autumn_web::job::JobAdminFuture<'_, JobAdminCounts> {
+            Box::pin(async {
+                Ok(JobAdminCounts {
+                    enqueued: 11,
+                    scheduled: 22,
+                    running: 33,
+                    completed: 44,
+                    failed: 55,
+                })
+            })
+        }
+
+        fn retry(&self, _id: &autumn_web::job::JobId) -> autumn_web::job::JobAdminFuture<'_, ()> {
+            Box::pin(async { Ok(()) })
+        }
+
+        fn discard(&self, _id: &autumn_web::job::JobId) -> autumn_web::job::JobAdminFuture<'_, ()> {
+            Box::pin(async { Ok(()) })
+        }
+
+        fn cancel(&self, _id: &autumn_web::job::JobId) -> autumn_web::job::JobAdminFuture<'_, ()> {
+            Box::pin(async { Ok(()) })
+        }
+    }
+
+    #[tokio::test]
+    async fn jobs_counters_poll_reads_the_totals_and_not_the_job_lists() {
+        let state = AppState::for_test().with_extension(JobAdminBackendEntry(std::sync::Arc::new(
+            CountsOnlyJobBackend,
+        )));
+        let response = jobs_counters(
+            State(state),
+            axum::Extension(AdminPrefix("/admin".to_owned())),
+        )
+        .await
+        .expect("counters");
+        let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .expect("body");
+        let html = String::from_utf8(body.to_vec()).expect("utf8");
+        for (label, total) in [
+            ("Enqueued", 11),
+            ("Scheduled", 22),
+            ("Running", 33),
+            ("Completed 24h", 44),
+            ("Failed 7d", 55),
+        ] {
+            assert!(
+                html.contains(&format!("{label}</span><strong>{total}</strong>")),
+                "{label}: {html}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn jobs_counters_are_zero_without_a_job_backend() {
+        let response = jobs_counters(
+            State(AppState::for_test()),
+            axum::Extension(AdminPrefix("/admin".to_owned())),
+        )
+        .await
+        .expect("counters");
+        let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .expect("body");
+        let html = String::from_utf8(body.to_vec()).expect("utf8");
+        assert_eq!(html.matches("<strong>0</strong>").count(), 5, "{html}");
     }
 
     #[tokio::test]
