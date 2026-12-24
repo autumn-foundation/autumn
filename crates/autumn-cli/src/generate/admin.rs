@@ -151,18 +151,6 @@ fn encrypted_placeholder_stmt(options: &AdminOptions) -> String {
     )
 }
 
-/// Whether the backing model carries any at-rest encrypted column./// Whether the backing model carries any at-rest encrypted column.
-///
-/// `AdminOptions::encrypted`/`encrypted_visible` are populated exclusively by
-/// [`detect_encrypted_fields`] reading the model's own AST — there is no
-/// `--encrypted` CLI flag — so this is exactly "does the `#[model]` struct have
-/// a `#[diesel(serialize_as = …)]` field", which is what decides whether diesel
-/// implements `Insertable`/`AsChangeset` for the borrowed or only the owned
-/// form (issue #1340).
-const fn model_has_encrypted_columns(options: &AdminOptions) -> bool {
-    !options.encrypted.is_empty() || !options.encrypted_visible.is_empty()
-}
-
 /// Compute the file actions for `autumn generate admin` with default options.
 ///
 /// # Errors
@@ -712,14 +700,6 @@ fn render_admin_file(
     options: &AdminOptions,
     lock_version_field: Option<&str>,
 ) -> String {
-    // `serialize_as` on an `#[encrypted]` column consumes the value, so diesel implements
-    // `Insertable` for the owned `New{Model}` only (#1340). Plain models keep `&` so their output
-    // is unchanged.
-    let insert_record = if model_has_encrypted_columns(options) {
-        "new_row"
-    } else {
-        "&new_row"
-    };
     let fields_vec = render_fields_vec(fields, options, lock_version_field);
     let apply_filters = render_apply_filters(plural, fields, options, lock_version_field);
     let apply_sort = render_apply_sort(plural, fields, options, lock_version_field);
@@ -866,8 +846,10 @@ impl AdminModel for {pascal_name}Admin {{
             let new_row: New{pascal_name} =
                 serde_json::from_value(data).map_err(Self::validation_error)?;
             let mut conn = pool.get().await.map_err(Self::pool_error)?;
+            // By value: diesel has no `Insertable` for a reference when a column, such as a
+            // date or a time, uses `serialize_as`.
             let created = diesel::insert_into({plural}::table)
-                .values({insert_record})
+                .values(new_row)
                 .returning({pascal_name}::as_returning())
                 .get_result::<{pascal_name}>(&mut conn)
                 .await
@@ -1320,14 +1302,6 @@ fn render_update_body(
             name = f.name
         );
     }
-    // As with the insert: once a column is encrypted, diesel implements `AsChangeset` for the
-    // owned changeset only (#1340).
-    let changeset_record = if model_has_encrypted_columns(options) {
-        "diesel_changeset"
-    } else {
-        "&diesel_changeset"
-    };
-
     let encrypted_placeholders = encrypted_placeholder_stmt(options);
     format!(
         "{encrypted_placeholders}\
@@ -1340,7 +1314,7 @@ fn render_update_body(
          \t\t\tlet diesel_changeset = changes.__to_changeset();\n\
          \t\t\tlet mut conn = pool.get().await.map_err(Self::pool_error)?;\n\
          \t\t\tlet updated = diesel::update({plural}::table.find(id))\n\
-         \t\t\t\t.set({changeset_record})\n\
+         \t\t\t\t.set(diesel_changeset)\n\
          \t\t\t\t.returning({pascal_name}::as_returning())\n\
          \t\t\t\t.get_result::<{pascal_name}>(&mut conn)\n\
          \t\t\t\t.await\n\
@@ -2187,7 +2161,7 @@ mod tests {
         assert!(admin.contains("published: Patch::Set(new_row.published)"));
         assert!(admin.contains("..Default::default()"));
         assert!(admin.contains("let diesel_changeset = changes.__to_changeset()"));
-        assert!(admin.contains(".set(&diesel_changeset)"));
+        assert!(admin.contains(".set(diesel_changeset)"));
     }
 
     #[test]
@@ -3049,42 +3023,29 @@ pub struct Account {
         );
     }
 
-    /// Diesel implements `Insertable`/`AsChangeset` for the OWNED value only once
-    /// a column uses `serialize_as`, so a generated admin over an encrypted model
-    /// must not borrow — otherwise it does not compile.
+    /// Diesel implements `Insertable` and `AsChangeset` only for the value, not
+    /// a reference, once a column uses `serialize_as`. Encrypted, date and time
+    /// columns do, so a borrow there does not compile.
     #[test]
-    fn admin_over_an_encrypted_model_passes_owned_insert_and_changeset() {
-        let tokens = [
-            "username:String".to_owned(),
-            "api_token:String{encrypted}".to_owned(),
-        ];
-        let fields = crate::generate::dsl::parse_fields(&tokens).unwrap();
-        let model_source =
-            crate::generate::model::render_model_file_for_test("Account", "accounts", &fields);
-        let tmp = project_with_model_source("account", &model_source);
-        let admin = admin_adapter_contents(&plan_admin(tmp.path(), "Account", &tokens).unwrap());
+    fn admin_passes_the_insert_and_the_changeset_by_value() {
+        for token in [
+            "title:String",
+            "api_token:String{encrypted}",
+            "day:Date",
+            "starts_at:DateTime",
+            "starts_at:Option<DateTime>",
+        ] {
+            let tokens = ["name:String".to_owned(), token.to_owned()];
+            let fields = crate::generate::dsl::parse_fields(&tokens).unwrap();
+            let model_source =
+                crate::generate::model::render_model_file_for_test("Account", "accounts", &fields);
+            let tmp = project_with_model_source("account", &model_source);
+            let admin =
+                admin_adapter_contents(&plan_admin(tmp.path(), "Account", &tokens).unwrap());
 
-        assert!(admin.contains(".values(new_row)"), "admin: {admin}");
-        assert!(!admin.contains(".values(&new_row)"), "admin: {admin}");
-        assert!(admin.contains(".set(diesel_changeset)"), "admin: {admin}");
-        assert!(!admin.contains(".set(&diesel_changeset)"), "admin: {admin}");
-    }
-
-    /// …and a plaintext model keeps the borrowed form byte-for-byte.
-    #[test]
-    fn admin_over_a_plaintext_model_keeps_the_borrowed_insert_and_changeset() {
-        let model_source = "#[autumn_web::model]\n\
-            pub struct Account {\n\
-            \x20   #[id]\n\
-            \x20   pub id: i64,\n\
-            \x20   pub username: String,\n\
-            }\n";
-        let tmp = project_with_model_source("account", model_source);
-        let admin = admin_adapter_contents(
-            &plan_admin(tmp.path(), "Account", &["username:String".to_owned()]).unwrap(),
-        );
-        assert!(admin.contains(".values(&new_row)"), "admin: {admin}");
-        assert!(admin.contains(".set(&diesel_changeset)"), "admin: {admin}");
+            assert!(admin.contains(".values(new_row)"), "{token}: {admin}");
+            assert!(admin.contains(".set(diesel_changeset)"), "{token}: {admin}");
+        }
     }
 
     /// An at-rest encrypted column is never updatable through the admin, on
