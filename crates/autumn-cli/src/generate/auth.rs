@@ -13,12 +13,10 @@
 //! - Logout clears the session data and rotates the ID, invalidating the old
 //!   session (old cookie cannot be replayed) while carrying a one-shot notice.
 
-// This module still calls `process::exit`. Return errors to `main` instead,
-// then remove this line.
-#![allow(clippy::exit)]
-
 use std::path::Path;
 
+#[cfg(test)]
+use super::Flags;
 use super::emit::Plan;
 use super::model::ensure_cargo_dependencies;
 use super::naming::{pascal, pluralize, snake};
@@ -26,7 +24,7 @@ use super::schema_edit::{
     add_mod_declaration, add_remember_middleware_to_app, append_schema_table, schema_has_table,
     update_main_rs,
 };
-use super::{Flags, GenerateError, ensure_project_root, migration_timestamp, read_or_empty};
+use super::{GenerateError, ensure_project_root, read_or_empty};
 
 mod cargo_toml;
 mod docs_template;
@@ -1107,42 +1105,6 @@ fn find_plan_content_for_path(plan: &Plan, path: &std::path::Path) -> Option<Str
             // Binary/verbatim files have no textual content to inspect.
             Action::CreateBytes { .. } => None,
         })
-}
-
-/// CLI entry point for `autumn generate auth <Name>` (no OAuth providers).
-#[allow(dead_code)]
-pub fn run(name: &str, flags: Flags) {
-    run_with_options(
-        name,
-        flags,
-        &AuthOAuthOptions::default(),
-        AuthFeatures::default(),
-    );
-}
-
-/// CLI entry point for `autumn generate auth <Name> --oauth <providers> [--totp] [--passkeys]`.
-pub fn run_with_options(
-    name: &str,
-    flags: Flags,
-    oauth: &AuthOAuthOptions,
-    features: AuthFeatures,
-) {
-    let cwd = match std::env::current_dir() {
-        Ok(d) => d,
-        Err(e) => {
-            eprintln!("Error: cannot determine current directory: {e}");
-            std::process::exit(1);
-        }
-    };
-    let timestamp = migration_timestamp(&cwd);
-    let plan = plan_auth_full_ex(&cwd, name, &timestamp, oauth, features);
-    match plan.and_then(|p| p.execute(flags)) {
-        Ok(()) => {}
-        Err(e) => {
-            eprintln!("Error: {e}");
-            std::process::exit(1);
-        }
-    }
 }
 
 // ── Unit tests ────────────────────────────────────────────────────────────────

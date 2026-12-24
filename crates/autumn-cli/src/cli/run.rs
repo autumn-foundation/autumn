@@ -461,7 +461,7 @@ pub fn run_command(command: Commands) -> Result<(), exit::Exit> {
                     starter_ref.as_deref(),
                     yes,
                     generate::Flags::default(),
-                );
+                )?;
                 wire_scaffold_plugins_into(&name, &plugins)?;
             } else {
                 let opts = new::GenerateOptions {
@@ -478,7 +478,7 @@ pub fn run_command(command: Commands) -> Result<(), exit::Exit> {
                 new::check_with_plugins(opts, with.len())
                     .map_err(|err| exit::Exit::failure(format!("Error: {err}")))?;
                 let plugins = resolve_scaffold_plugins(&with, Some(plugin::first_party_version()))?;
-                new::run(&name, opts);
+                new::run(&name, opts)?;
                 wire_scaffold_plugins_into(&name, &plugins)?;
             }
         }
@@ -700,13 +700,13 @@ pub fn run_command(command: Commands) -> Result<(), exit::Exit> {
             expect_version,
         })?,
         Commands::Assets { action } => match action {
-            AssetsCommands::Add { spec, url } => assets::run_add(&spec, url.as_deref()),
-            AssetsCommands::List => assets::run_list(),
-            AssetsCommands::Update { name } => assets::run_update(name.as_deref()),
+            AssetsCommands::Add { spec, url } => assets::run_add(&spec, url.as_deref())?,
+            AssetsCommands::List => assets::run_list()?,
+            AssetsCommands::Update { name } => assets::run_update(name.as_deref())?,
             AssetsCommands::Verify => {
                 let manifest_path = std::path::PathBuf::from(assets::VENDOR_MANIFEST_PATH);
                 let static_dir = std::path::PathBuf::from("static");
-                assets::run_verify(&manifest_path, &static_dir);
+                assets::run_verify(&manifest_path, &static_dir)?;
             }
         },
         Commands::Aeo(AeoSubcommands::Dns {

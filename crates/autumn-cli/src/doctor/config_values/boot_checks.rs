@@ -13,7 +13,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use autumn_web::AppState;
 use autumn_web::actuator::actuator_router;
-use autumn_web::config::{AutumnConfig, IdempotencyBackend, ProcessRole};
+use autumn_web::config::{AutumnConfig, IdempotencyBackend};
 use autumn_web::redis_tls;
 use autumn_web::reexports::axum;
 use autumn_web::security::validate_signing_secret;
@@ -23,8 +23,7 @@ use autumn_web::security::validate_signing_secret;
 pub(super) struct BootFindings {
     /// Boot stops, whatever the app's code does.
     pub refused: Vec<String>,
-    /// Boot goes on with another value, or stops unless the app's code
-    /// replaces the part. Each text says which.
+    /// Boot stops, unless the app's code replaces the part.
     pub doubtful: Vec<String>,
 }
 
@@ -52,15 +51,10 @@ pub(super) fn boot_findings(config: &AutumnConfig) -> BootFindings {
     });
     BootFindings {
         refused: refused.into_iter().flatten().collect(),
-        doubtful: [
-            session,
-            storage,
-            idempotency_database(config),
-            jobs_backend(config),
-        ]
-        .into_iter()
-        .flatten()
-        .collect(),
+        doubtful: [session, storage, idempotency_database(config)]
+            .into_iter()
+            .flatten()
+            .collect(),
     }
 }
 
@@ -249,25 +243,6 @@ fn actuator_prefix(prefix: &str) -> String {
     } else {
         format!("/{prefix}")
     }
-}
-
-/// The names `autumn_web::job` starts a runtime for. Any other name starts
-/// the `local` one.
-const JOBS_BACKENDS: [&str; 4] = ["local", "postgres", "redis", "sqlite"];
-
-fn jobs_backend(config: &AutumnConfig) -> Option<String> {
-    let backend = config.jobs.backend.as_str();
-    // A split role stops on this name. The `process_role_backend` row says so.
-    let combined = config
-        .resolve_role()
-        .is_ok_and(|role| role.guard_base() == ProcessRole::Combined);
-    (combined && !JOBS_BACKENDS.contains(&backend)).then(|| {
-        format!(
-            "jobs.backend = {backend:?} is not a backend (expected {}): boot uses the in-memory \
-             `local` queue, which loses queued jobs at a restart",
-            JOBS_BACKENDS.join(", ")
-        )
-    })
 }
 
 #[cfg(test)]
