@@ -867,6 +867,13 @@ required-features = ["postgres"]
 name = "webhook_send"
 harness = false
 
+# SMTP transport workload for profilers: transactional and list mail through
+# `Mailer::send` against a loopback mail server. See the file header.
+[[bench]]
+name = "mail_smtp"
+harness = false
+required-features = ["mail"]
+
 # Ingress-pipeline workload for profilers (issue #2193): drives real requests
 # through the production router so `valgrind --tool=callgrind|dhat` can attribute
 # the per-request framework overhead. Asserts nothing — see the file header for

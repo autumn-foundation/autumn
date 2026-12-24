@@ -1,0 +1,38 @@
+# Bolt profile: autumn-web/mail_smtp
+# unit: per iteration (N-iteration run minus zero-iteration run, divided by N)
+# tool: valgrind --tool=callgrind, self cost by function
+
+              Ir   share  function
+
+          42,672   13.4%  <lettre::transport::smtp::async_transport::AsyncSmtpTransport as lettre::transport::AsyncTransport>::send_raw::{closure#0}
+          27,010    8.5%  quoted_printable::_encode
+          16,489    5.2%  __memset_avx2_unaligned_erms
+          12,205    3.8%  _int_free
+          10,424    3.3%  __memcpy_avx_unaligned_erms
+           8,534    2.7%  _int_malloc
+           7,847    2.5%  malloc
+           6,957    2.2%  <email_encoding::body::Encoding>::choose_impl
+           5,794    1.8%  <lettre::message::mailbox::parsers::rfc2822::atext as core::ops::function::FnMut>::call_mut
+           5,673    1.8%  free
+           5,151    1.6%  <&str as nom::traits::FindToken>::find_token
+           4,954    1.6%  <lettre::transport::smtp::client::async_connection::AsyncSmtpConnection>::command::{closure#0}
+           4,406    1.4%  <nom::character::complete::satisfy::{closure#0} as nom::internal::Parser>::process
+           3,994    1.3%  <alloc::raw_vec::RawVecInner>::finish_grow
+           3,582    1.1%  <tokio::io::util::read_until::ReadUntil as core::future::future::Future>::poll
+           3,497    1.1%  <alloc::string::String as core::fmt::Write>::write_str
+           3,407    1.1%  lettre::transport::smtp::response::parse_line
+           3,374    1.1%  <nom::bytes::Tag as nom::internal::Parser>::process
+           3,319    1.0%  <tokio::runtime::io::registration::Registration>::poll_ready
+           3,099    1.0%  mime::parse::params_from_str
+           2,912    0.9%  realloc
+           2,751    0.9%  <alloc::raw_vec::RawVecInner>::reserve::do_reserve_and_handle
+           2,611    0.8%  base64::engine::general_purpose::encode_scalar_tail
+           2,530    0.8%  <nom::multi::Many1 as nom::internal::Parser>::process
+           2,477    0.8%  <lettre::message::header::HeaderValue>::new
+           2,275    0.7%  <tokio::runtime::io::scheduled_io::ScheduledIo>::poll_readiness
+           2,183    0.7%  <std::sys::pal::unix::time::Timespec>::sub_timespec
+           2,171    0.7%  _int_realloc
+           2,158    0.7%  <tokio::io::poll_evented::PollEvented>::poll_read
+           2,108    0.7%  <&str as nom::traits::FindSubstring>::find_substring
+
+         317,269  100.0%  TOTAL
