@@ -78,8 +78,8 @@ pub(super) struct ProfileLoad {
     pub error: Option<LoadError>,
     /// Values that load and then stop the boot.
     pub refused: Vec<String>,
-    /// Values that boot replaces, or that stop it unless the app's code
-    /// replaces the part they configure.
+    /// Values that stop the boot, unless the app's code replaces the part they
+    /// configure.
     pub doubtful: Vec<String>,
     /// `AUTUMN_*` values the loader dropped, in its own words.
     pub ignored: Vec<String>,
