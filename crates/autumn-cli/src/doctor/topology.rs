@@ -843,16 +843,7 @@ pub fn parse_db_host_port(url: &str) -> Option<(String, u16)> {
     }
 }
 
-/// Resolve the configured HTTP port from `autumn.toml` (fallback: 3000).
+/// The TCP port the app listens on, from the config that boot loads.
 pub(super) fn resolve_server_port() -> u16 {
-    std::fs::read_to_string("autumn.toml")
-        .ok()
-        .and_then(|c| toml::from_str::<toml::Table>(&c).ok())
-        .and_then(|t| {
-            t.get("server")
-                .and_then(|s| s.get("port"))
-                .and_then(toml::Value::as_integer)
-                .and_then(|p| u16::try_from(p).ok())
-        })
-        .unwrap_or(3000)
+    super::http3_iroh::resolve_http3_doctor_data().tcp_port
 }

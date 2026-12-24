@@ -2040,6 +2040,7 @@ fn http3_data(enabled: bool, tls: bool, rmem_max: Option<u64>) -> Http3DoctorDat
     Http3DoctorData {
         enabled,
         tls_configured: tls,
+        tcp_port: 443,
         udp_port: 443,
         rmem_max,
     }

@@ -509,6 +509,12 @@ fn encrypted_admin_scaffold_cargo_checks() {
     let mut admin_args = vec!["generate", "admin", "Account"];
     admin_args.extend_from_slice(&fields);
     run_autumn_ok(&project, &admin_args);
+    // Date and time columns use `serialize_as` too, and `Event` has no
+    // `lock_version`, so this is the ordinary changeset path.
+    for command in ["scaffold", "admin"] {
+        let event = ["Event", "day:Date", "starts_at:DateTime"];
+        run_autumn_ok(&project, &[&["generate", command], &event[..]].concat());
+    }
 
     // Wire the generated adapter in, per docs/guide/admin.md — `generate admin`
     // deliberately leaves both steps to the developer.

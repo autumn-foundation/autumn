@@ -1,6 +1,7 @@
-//! `autumn doctor` reports the config values that boot refuses or ignores.
+//! `autumn doctor` reports the config values that boot refuses or ignores, and
+//! tests the port that boot binds.
 //!
-//! The check starts the `autumn` binary to load the config, so it needs the
+//! The config check starts the `autumn` binary to load the config, so it needs the
 //! real binary.
 
 use std::path::Path;
@@ -9,6 +10,11 @@ use std::process::Command;
 /// Run doctor in `dir` and return its `config_values` row as
 /// `(status, detail)`, plus everything it wrote to stderr.
 fn config_values(dir: &Path, env: &[(&str, &str)]) -> (String, String, String) {
+    doctor_row(dir, env, "config_values")
+}
+
+/// Run doctor in `dir` and return the row of the check `name`.
+fn doctor_row(dir: &Path, env: &[(&str, &str)], name: &str) -> (String, String, String) {
     let mut command = Command::new(env!("CARGO_BIN_EXE_autumn"));
     command.args(["doctor", "--json"]).current_dir(dir);
     for (key, _) in std::env::vars().filter(|(key, _)| key.starts_with("AUTUMN_")) {
@@ -25,8 +31,8 @@ fn config_values(dir: &Path, env: &[(&str, &str)]) -> (String, String, String) {
         .as_array()
         .expect("checks")
         .iter()
-        .find(|check| check["name"] == "config_values")
-        .unwrap_or_else(|| panic!("no config_values row\n{stdout}"));
+        .find(|check| check["name"] == name)
+        .unwrap_or_else(|| panic!("no {name} row\n{stdout}"));
     let text = |key: &str| row[key].as_str().unwrap_or_default().to_owned();
     (
         text("status"),
@@ -263,4 +269,26 @@ fn the_examples_pass() {
         }
     }
     assert!(seen > 5, "only {seen} examples found");
+}
+
+/// Each source of `server.port` that boot reads also sets the port that
+/// `port_bindable` tests. The last source in the list wins at boot.
+#[test]
+fn port_bindable_tests_the_port_that_boot_binds() {
+    let base = "[server]\nport = 41711\n";
+    let section = format!("{base}[profile.dev.server]\nport = 41712\n");
+    let file = ("autumn-dev.toml", "[server]\nport = 41713\n");
+    let dotenv = (".env", "AUTUMN_SERVER__PORT=41714\n");
+    let env = [("AUTUMN_ENV", "dev"), ("AUTUMN_SERVER__PORT", "41715")];
+    for (files, env, port) in [
+        (&[("autumn.toml", base)][..], &env[..1], 41711),
+        (&[("autumn.toml", section.as_str())], &env[..1], 41712),
+        (&[("autumn.toml", section.as_str()), file], &env[..1], 41713),
+        (&[("autumn.toml", base), file, dotenv], &env[..1], 41714),
+        (&[("autumn.toml", base), file, dotenv], &env[..], 41715),
+    ] {
+        let dir = project(files);
+        let (_, detail, _) = doctor_row(dir.path(), env, "port_bindable");
+        assert!(detail.starts_with(&format!("port {port} ")), "{detail}");
+    }
 }
