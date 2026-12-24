@@ -532,22 +532,30 @@ fn swap_host() -> SwapHost {
     }
 }
 
-/// Gives the disk of the swap file back to the build. The build can go on
-/// with the file in place, so a failure is a warning.
+/// Removes the swap file as [`remove_swap_with`] does, and returns the lines
+/// to print: the swap use from the `/proc/vmstat` text, then the result. The
+/// build can go on with the file in place, so a failure is a warning.
+pub fn swap_removal_report(
+    host: SwapHost,
+    vmstat: &str,
+    run: impl FnMut(Vec<String>) -> Result<()>,
+) -> Vec<String> {
+    let removed = match remove_swap_with(host, run) {
+        Ok(None) => return Vec::new(),
+        Ok(Some(line)) => line,
+        Err(err) => format!("::warning::could not remove {SWAP_FILE}: {err:#}"),
+    };
+    // A page is 4 KiB on the x86-64 runners.
+    let used = pages_swapped_out(vmstat)
+        .map(|pages| format!("swap: {} MiB written to swap so far", pages / 256));
+    used.into_iter().chain([removed]).collect()
+}
+
+/// Gives the disk of the swap file back to the build.
 fn remove_swap() {
-    let host = swap_host();
-    if host.exists
-        && let Some(pages) = std::fs::read_to_string("/proc/vmstat")
-            .ok()
-            .and_then(|text| pages_swapped_out(&text))
-    {
-        // A page is 4 KiB on the x86-64 runners.
-        println!("swap: {} MiB written to swap so far", pages / 256);
-    }
-    match remove_swap_with(host, |cmd| sudo().args(cmd).run()) {
-        Ok(Some(line)) => println!("{line}"),
-        Ok(None) => {}
-        Err(err) => println!("::warning::could not remove {SWAP_FILE}: {err:#}"),
+    let vmstat = std::fs::read_to_string("/proc/vmstat").unwrap_or_default();
+    for line in swap_removal_report(swap_host(), &vmstat, |cmd| sudo().args(cmd).run()) {
+        println!("{line}");
     }
 }
 
@@ -831,6 +839,36 @@ mod tests {
         })
         .expect_err("reports the failure");
         assert_eq!(ran, 1, "a file in use is not deleted");
+    }
+
+    #[test]
+    fn swap_removal_reports_the_use_and_the_result() {
+        let vmstat = "pswpout 512\n";
+        let ok = |_: Vec<String>| -> Result<()> { Ok(()) };
+        assert_eq!(
+            swap_removal_report(fake_host(true, true, true), vmstat, ok),
+            [
+                "swap: 2 MiB written to swap so far".to_owned(),
+                format!("swap: removed {SWAP_FILE}"),
+            ]
+        );
+        assert!(swap_removal_report(fake_host(true, true, false), vmstat, ok).is_empty());
+    }
+
+    #[test]
+    fn swap_removal_failure_is_a_warning() {
+        let lines = swap_removal_report(fake_host(true, true, true), "", |_| bail!("busy"));
+        assert_eq!(
+            lines,
+            [format!("::warning::could not remove {SWAP_FILE}: busy")]
+        );
+    }
+
+    #[test]
+    fn swap_host_reads_this_host() {
+        let host = swap_host();
+        assert_eq!(host.linux, cfg!(target_os = "linux"));
+        assert_eq!(host.exists, Path::new(SWAP_FILE).exists());
     }
 
     #[test]
