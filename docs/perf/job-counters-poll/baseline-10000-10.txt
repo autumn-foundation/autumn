@@ -1,0 +1,221 @@
+=== fixture: finished per day=10000 ready=10
+  status   | count
+-----------+-------
+ completed | 68645
+ discarded |   667
+ enqueued  |  2010
+ failed    |   687
+ running   |    16
+(5 rows)
+
+ heap  | total
+-------+-------
+ 50 MB | 90 MB
+(1 row)
+
+=== EXPLAIN one poll
+--- SELECT COALESCE(SUM(CASE WHEN run_at IS NULL OR run_at <= NOW() THEN 1 ELSE 0 END), 0) AS enqueued_count, COALESCE(SUM(CASE WHEN run_at > NOW() THEN 1 ELSE 0 END), 0) AS scheduled_count FROM autumn_jobs WHERE status = enqueued
+                                                                                     QUERY PLAN
+-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ Aggregate  (cost=170.49..170.50 rows=1 width=16) (actual time=1.263..1.264 rows=1 loops=1)
+   Output: COALESCE(sum(CASE WHEN ((run_at IS NULL) OR (run_at <= now())) THEN 1 ELSE 0 END), '0'::bigint), COALESCE(sum(CASE WHEN (run_at > now()) THEN 1 ELSE 0 END), '0'::bigint)
+   Buffers: shared hit=687
+   ->  Index Only Scan using idx_autumn_jobs_ready on public.autumn_jobs  (cost=0.28..147.23 rows=1551 width=8) (actual time=0.085..1.112 rows=2010 loops=1)
+         Output: run_at
+         Heap Fetches: 669
+         Buffers: shared hit=687
+ Query Identifier: 570446906504091770
+ Planning:
+   Buffers: shared hit=237
+ Planning Time: 0.730 ms
+ Execution Time: 1.311 ms
+(12 rows)
+
+--- SELECT id, name, queue, payload::TEXT AS payload, status, attempt, max_attempts, initial_backoff_ms, enqueued_at, run_at, started_at, finished_at, claimed_by, claimed_at, last_error FROM autumn_jobs WHERE status = enqueued AND (run_at IS NULL OR run_at <= NOW()) ORDER BY enqueued_at DESC NULLS LAST LIMIT $1 OFFSET $2
+                                                                                         QUERY PLAN
+---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ Limit  (cost=330.59..330.65 rows=25 width=359) (actual time=2.199..2.203 rows=10 loops=1)
+   Output: id, name, queue, ((payload)::text), status, attempt, max_attempts, initial_backoff_ms, enqueued_at, run_at, started_at, finished_at, claimed_by, claimed_at, last_error
+   Buffers: shared hit=974 read=51
+   ->  Sort  (cost=330.59..334.37 rows=1514 width=359) (actual time=2.197..2.200 rows=10 loops=1)
+         Output: id, name, queue, ((payload)::text), status, attempt, max_attempts, initial_backoff_ms, enqueued_at, run_at, started_at, finished_at, claimed_by, claimed_at, last_error
+         Sort Key: autumn_jobs.enqueued_at DESC NULLS LAST
+         Sort Method: quicksort  Memory: 34kB
+         Buffers: shared hit=974 read=51
+         ->  Index Scan using idx_autumn_jobs_enqueued_dashboard on public.autumn_jobs  (cost=0.28..287.86 rows=1514 width=359) (actual time=0.018..2.179 rows=10 loops=1)
+               Output: id, name, queue, (payload)::text, status, attempt, max_attempts, initial_backoff_ms, enqueued_at, run_at, started_at, finished_at, claimed_by, claimed_at, last_error
+               Filter: ((autumn_jobs.run_at IS NULL) OR (autumn_jobs.run_at <= now()))
+               Rows Removed by Filter: 2000
+               Buffers: shared hit=971 read=51
+ Query Identifier: -1777421595993330035
+ Planning:
+   Buffers: shared hit=95
+ Planning Time: 0.390 ms
+ Execution Time: 2.222 ms
+(18 rows)
+
+--- SELECT id, name, queue, payload::TEXT AS payload, status, attempt, max_attempts, initial_backoff_ms, enqueued_at, run_at, started_at, finished_at, claimed_by, claimed_at, last_error FROM autumn_jobs WHERE status = enqueued AND run_at > NOW() ORDER BY run_at ASC LIMIT $1 OFFSET $2
+                                                                                      QUERY PLAN
+---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ Limit  (cost=0.28..8.72 rows=25 width=359) (actual time=0.022..0.074 rows=25 loops=1)
+   Output: id, name, queue, ((payload)::text), status, attempt, max_attempts, initial_backoff_ms, enqueued_at, run_at, started_at, finished_at, claimed_by, claimed_at, last_error
+   Buffers: shared hit=27
+   ->  Index Scan using idx_autumn_jobs_ready on public.autumn_jobs  (cost=0.28..12.77 rows=37 width=359) (actual time=0.021..0.071 rows=25 loops=1)
+         Output: id, name, queue, (payload)::text, status, attempt, max_attempts, initial_backoff_ms, enqueued_at, run_at, started_at, finished_at, claimed_by, claimed_at, last_error
+         Index Cond: (autumn_jobs.run_at > now())
+         Buffers: shared hit=27
+ Query Identifier: -1130580407511514109
+ Planning:
+   Buffers: shared hit=2
+ Planning Time: 0.122 ms
+ Execution Time: 0.087 ms
+(12 rows)
+
+--- SELECT COUNT(*) AS count FROM autumn_jobs WHERE status = $1
+                                                                           QUERY PLAN
+----------------------------------------------------------------------------------------------------------------------------------------------------------------
+ Aggregate  (cost=6.36..6.37 rows=1 width=8) (actual time=0.243..0.243 rows=1 loops=1)
+   Output: count(*)
+   Buffers: shared hit=145
+   ->  Index Only Scan using idx_autumn_jobs_status_finished on public.autumn_jobs  (cost=0.42..6.35 rows=1 width=0) (actual time=0.188..0.238 rows=16 loops=1)
+         Output: status, finished_at
+         Index Cond: (autumn_jobs.status = 'running'::text)
+         Heap Fetches: 301
+         Buffers: shared hit=145
+ Query Identifier: -799906343794409173
+ Planning:
+   Buffers: shared hit=5
+ Planning Time: 0.102 ms
+ Execution Time: 0.280 ms
+(13 rows)
+
+--- SELECT id, name, queue, payload::TEXT AS payload, status, attempt, max_attempts, initial_backoff_ms, enqueued_at, run_at, started_at, finished_at, claimed_by, claimed_at, last_error FROM autumn_jobs WHERE status = $1 ORDER BY started_at DESC NULLS LAST LIMIT $2 OFFSET $3
+                                                                                         QUERY PLAN
+---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ Limit  (cost=6.37..6.37 rows=1 width=359) (actual time=0.138..0.140 rows=16 loops=1)
+   Output: id, name, queue, ((payload)::text), status, attempt, max_attempts, initial_backoff_ms, enqueued_at, run_at, started_at, finished_at, claimed_by, claimed_at, last_error
+   Buffers: shared hit=146
+   ->  Sort  (cost=6.37..6.37 rows=1 width=359) (actual time=0.137..0.138 rows=16 loops=1)
+         Output: id, name, queue, ((payload)::text), status, attempt, max_attempts, initial_backoff_ms, enqueued_at, run_at, started_at, finished_at, claimed_by, claimed_at, last_error
+         Sort Key: autumn_jobs.started_at DESC NULLS LAST
+         Sort Method: quicksort  Memory: 39kB
+         Buffers: shared hit=146
+         ->  Index Scan using idx_autumn_jobs_status_finished on public.autumn_jobs  (cost=0.42..6.36 rows=1 width=359) (actual time=0.071..0.122 rows=16 loops=1)
+               Output: id, name, queue, (payload)::text, status, attempt, max_attempts, initial_backoff_ms, enqueued_at, run_at, started_at, finished_at, claimed_by, claimed_at, last_error
+               Index Cond: (autumn_jobs.status = 'running'::text)
+               Buffers: shared hit=146
+ Query Identifier: -1904177869954490051
+ Planning:
+   Buffers: shared hit=2
+ Planning Time: 0.095 ms
+ Execution Time: 0.168 ms
+(17 rows)
+
+--- SELECT COUNT(*) AS count FROM autumn_jobs WHERE status = $1 AND finished_at >= $2
+                                                                               QUERY PLAN
+------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ Aggregate  (cost=2324.71..2324.72 rows=1 width=8) (actual time=4.331..4.332 rows=1 loops=1)
+   Output: count(*)
+   Buffers: shared hit=1593
+   ->  Index Only Scan using idx_autumn_jobs_status_finished on public.autumn_jobs  (cost=0.42..2308.21 rows=6601 width=0) (actual time=0.031..3.762 rows=9826 loops=1)
+         Output: status, finished_at
+         Index Cond: ((autumn_jobs.status = 'completed'::text) AND (autumn_jobs.finished_at >= '2026-12-23 17:46:53.588981+00'::timestamp with time zone))
+         Heap Fetches: 3445
+         Buffers: shared hit=1593
+ Query Identifier: 1543908552276489177
+ Planning:
+   Buffers: shared hit=5
+ Planning Time: 0.094 ms
+ Execution Time: 4.368 ms
+(13 rows)
+
+--- SELECT id, name, queue, payload::TEXT AS payload, status, attempt, max_attempts, initial_backoff_ms, enqueued_at, run_at, started_at, finished_at, claimed_by, claimed_at, last_error FROM autumn_jobs WHERE status = $1 AND finished_at >= $2 ORDER BY finished_at DESC LIMIT $3 OFFSET $4
+                                                                                      QUERY PLAN
+---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ Limit  (cost=0.42..34.66 rows=25 width=359) (actual time=0.029..0.202 rows=25 loops=1)
+   Output: id, name, queue, ((payload)::text), status, attempt, max_attempts, initial_backoff_ms, enqueued_at, run_at, started_at, finished_at, claimed_by, claimed_at, last_error
+   Buffers: shared hit=42
+   ->  Index Scan using idx_autumn_jobs_status_finished on public.autumn_jobs  (cost=0.42..9040.73 rows=6601 width=359) (actual time=0.028..0.199 rows=25 loops=1)
+         Output: id, name, queue, (payload)::text, status, attempt, max_attempts, initial_backoff_ms, enqueued_at, run_at, started_at, finished_at, claimed_by, claimed_at, last_error
+         Index Cond: ((autumn_jobs.status = 'completed'::text) AND (autumn_jobs.finished_at >= '2026-12-23 17:46:53.588981+00'::timestamp with time zone))
+         Buffers: shared hit=42
+ Query Identifier: 5622525353758079446
+ Planning:
+   Buffers: shared hit=2
+ Planning Time: 0.106 ms
+ Execution Time: 0.226 ms
+(12 rows)
+
+--- SELECT COUNT(*) AS count FROM autumn_jobs WHERE status = $1 AND finished_at >= $2
+                                                                             QUERY PLAN
+---------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ Aggregate  (cost=324.52..324.53 rows=1 width=8) (actual time=0.276..0.277 rows=1 loops=1)
+   Output: count(*)
+   Buffers: shared hit=96
+   ->  Index Only Scan using idx_autumn_jobs_status_finished on public.autumn_jobs  (cost=0.42..322.84 rows=672 width=0) (actual time=0.024..0.230 rows=686 loops=1)
+         Output: status, finished_at
+         Index Cond: ((autumn_jobs.status = 'failed'::text) AND (autumn_jobs.finished_at >= '2026-12-17 17:46:53.588981+00'::timestamp with time zone))
+         Heap Fetches: 88
+         Buffers: shared hit=96
+ Query Identifier: 1543908552276489177
+ Planning:
+   Buffers: shared hit=2
+ Planning Time: 0.073 ms
+ Execution Time: 0.291 ms
+(13 rows)
+
+--- SELECT id, name, queue, payload::TEXT AS payload, status, attempt, max_attempts, initial_backoff_ms, enqueued_at, run_at, started_at, finished_at, claimed_by, claimed_at, last_error FROM autumn_jobs WHERE status = $1 AND finished_at >= $2 ORDER BY finished_at DESC LIMIT $3 OFFSET $4
+                                                                                      QUERY PLAN
+---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ Limit  (cost=0.42..48.74 rows=25 width=359) (actual time=0.048..0.158 rows=25 loops=1)
+   Output: id, name, queue, ((payload)::text), status, attempt, max_attempts, initial_backoff_ms, enqueued_at, run_at, started_at, finished_at, claimed_by, claimed_at, last_error
+   Buffers: shared hit=36
+   ->  Index Scan using idx_autumn_jobs_status_finished on public.autumn_jobs  (cost=0.42..1299.36 rows=672 width=359) (actual time=0.047..0.155 rows=25 loops=1)
+         Output: id, name, queue, (payload)::text, status, attempt, max_attempts, initial_backoff_ms, enqueued_at, run_at, started_at, finished_at, claimed_by, claimed_at, last_error
+         Index Cond: ((autumn_jobs.status = 'failed'::text) AND (autumn_jobs.finished_at >= '2026-12-17 17:46:53.588981+00'::timestamp with time zone))
+         Buffers: shared hit=36
+ Query Identifier: 5622525353758079446
+ Planning:
+   Buffers: shared hit=2
+ Planning Time: 0.097 ms
+ Execution Time: 0.172 ms
+(12 rows)
+
+=== workload: 60 s, 30 polls, 6 jobs
+--- pg_stat_statements, by buffers
+ calls | buffers | buf % | calls % |  hit  | read | rows | temp | wal_bytes |                              query
+-------+---------+-------+---------+-------+------+------+------+-----------+------------------------------------------------------------------
+    60 |   50720 |  43.5 |    19.2 | 50720 |    0 |   60 |    0 |         0 | SELECT COUNT(*) AS count FROM autumn_jobs WHERE status = $1 AND
+    30 |   30713 |  26.3 |     9.6 | 30713 |    0 |  300 |    0 |         0 | SELECT id, name, queue, payload::TEXT AS payload, status, attemp
+    30 |   20655 |  17.7 |     9.6 | 20655 |    0 |   30 |    0 |         0 | SELECT COALESCE(SUM(CASE WHEN run_at IS NULL OR run_at <= NOW()
+    30 |    4400 |   3.8 |     9.6 |  4400 |    0 |  480 |    0 |         0 | SELECT id, name, queue, payload::TEXT AS payload, status, attemp
+    30 |    4372 |   3.7 |     9.6 |  4372 |    0 |   30 |    0 |         0 | SELECT COUNT(*) AS count FROM autumn_jobs WHERE status = $1
+    12 |    1760 |   1.5 |     3.8 |  1760 |    0 |    0 |    0 |         0 | UPDATE autumn_jobs SET status = CASE WHEN attempt < max_attempts
+    60 |    1693 |   1.5 |    19.2 |  1693 |    0 | 1500 |    0 |         0 | SELECT id, name, queue, payload::TEXT AS payload, status, attemp
+     6 |     949 |   0.8 |     1.9 |   949 |    0 |    6 |    0 |      8831 | UPDATE autumn_jobs SET status = $3, finished_at = NOW(), claimed
+    30 |     810 |   0.7 |     9.6 |   810 |    0 |  750 |    0 |         0 | SELECT id, name, queue, payload::TEXT AS payload, status, attemp
+    12 |     258 |   0.2 |     3.8 |   258 |    0 |   68 |    0 |         0 | SELECT queue, name, COUNT(*) AS count, CAST(EXTRACT($1 FROM (NOW
+     6 |     228 |   0.2 |     1.9 |   228 |    0 |    6 |    0 |     74747 | UPDATE autumn_jobs SET status = $4, started_at = NOW(), claimed_
+     6 |     146 |   0.1 |     1.9 |   145 |    1 |    6 |    0 |     89286 | INSERT INTO autumn_jobs (id, name, queue, payload, status, attem
+     1 |       0 |   0.0 |     0.3 |     0 |    0 |    1 |    0 |         0 | SELECT now() - interval $1 AS day, now() - interval $2 AS week
+(13 rows)
+
+ calls | total_buffers | wal_bytes
+-------+---------------+-----------
+   313 |        116704 |    172864
+(1 row)
+
+--- pg_stat_user_tables / pg_stat_user_indexes
+   relname   | seq_scan | seq_tup_read | idx_scan | idx_tup_fetch
+-------------+----------+--------------+----------+---------------
+ autumn_jobs |        0 |            0 |      336 |        190071
+(1 row)
+
+            indexrelname            | idx_scan | idx_tup_read | idx_tup_fetch
+------------------------------------+----------+--------------+---------------
+ autumn_jobs_pkey                   |       30 |           30 |             6
+ idx_autumn_jobs_enqueued_dashboard |       30 |        60305 |         60300
+ idx_autumn_jobs_ready              |       78 |        61181 |         20946
+ idx_autumn_jobs_status_finished    |      198 |       340538 |        108819
+(4 rows)
+
