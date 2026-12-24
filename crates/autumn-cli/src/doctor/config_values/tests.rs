@@ -8,6 +8,8 @@ fn load(profile: &str, active: bool, error: Option<(LoadErrorKind, &str)>) -> Pr
             kind,
             message: message.to_owned(),
         }),
+        refused: Vec::new(),
+        doubtful: Vec::new(),
         ignored: Vec::new(),
     }
 }
@@ -88,6 +90,34 @@ fn a_refusal_and_a_dropped_value_are_both_named_and_fail() {
         detail.contains("refused") && detail.contains("AUTUMN_A"),
         "{detail}"
     );
+}
+
+#[test]
+fn a_value_that_loads_and_stops_the_boot_fails_for_the_active_profile() {
+    let mut refused = load("dev", true, None);
+    refused.refused = vec!["bad path".to_owned(), "bad key".to_owned()];
+    refused.doubtful = vec!["bad store".to_owned()];
+    let result = grade_config_values(&[refused]);
+    assert_eq!(result.status, CheckStatus::Fail);
+    assert_eq!(
+        result.detail.as_deref(),
+        Some("profile dev: bad path; profile dev: bad key; bad store")
+    );
+
+    let mut other = load("prod", false, None);
+    other.refused = vec!["bad path".to_owned()];
+    other.doubtful = vec!["bad store".to_owned()];
+    let result = grade_config_values(&[load("dev", true, None), other]);
+    assert_eq!(result.status, CheckStatus::Pass);
+}
+
+#[test]
+fn a_value_boot_does_not_use_as_written_warns() {
+    let mut doubtful = load("dev", true, None);
+    doubtful.doubtful = vec!["bad store".to_owned()];
+    let result = grade_config_values(&[doubtful]);
+    assert_eq!(result.status, CheckStatus::Warn);
+    assert_eq!(result.detail.as_deref(), Some("bad store"));
 }
 
 #[test]

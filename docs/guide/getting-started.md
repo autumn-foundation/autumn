@@ -258,7 +258,16 @@ them, with the loader the app boots with:
   fails in every profile the project declares, so a broken `[profile.prod]`
   shows up on your machine. A rule about the values, such as a secret that must
   be set, is checked only for the profile in `AUTUMN_ENV`.
-  An `AUTUMN_*` value that boot cannot read also fails when it sets a security
+- It then runs the checks that the app makes on a config after the load, for
+  the profile in `AUTUMN_ENV`. It fails on `health.path = "health"` (no `/`), on
+  `tenancy.source = "header"` with no `tenancy.header_trust`, and on an
+  in-memory idempotency store in production.
+- It **warns** when boot stops only if the app does not replace the part in
+  code. `session.backend = "redis"` with no URL is one: `with_session_store`
+  replaces it. It also warns on a `jobs.backend` name that does not exist, such
+  as `"postgresql"`. Boot then uses the in-memory `local` queue, which loses
+  queued jobs at a restart.
+- An `AUTUMN_*` value that boot cannot read also fails when it sets a security
   control, for example `AUTUMN_SERVER__TLS__KEY_EXCHANGE=post-quantum-only`
   (hyphens, not underscores). These are the TLS, `security`, `auth`, `session`,
   `cors`, `bot_protection`, `tenancy`, `cluster` and `iroh` sections,
