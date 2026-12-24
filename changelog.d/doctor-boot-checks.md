@@ -6,6 +6,5 @@
   or actuator prefix that cannot mount, a weak previous signing secret, and an
   idempotency or submit-token store that boot refuses. It warns on a session,
   storage or idempotency backend that stops the boot unless the app's code
-  replaces it, and on a `jobs.backend` name that does not exist, which runs
-  jobs on the in-memory queue. Until now it said "boot accepts the values" for
-  all of these. (#4198, #4199)
+  replaces it. Until now it said "boot accepts the values" for all of these.
+  (#4198)
