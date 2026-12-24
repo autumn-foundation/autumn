@@ -268,6 +268,21 @@ pub fn clear_other_one_shot_envs(command: &mut Command, own: &str) {
     }
 }
 
+/// Run `command`, the app `binary`, to its end and keep its output.
+///
+/// # Errors
+///
+/// [`AppBinaryError::Spawn`] when the binary does not start.
+pub fn output_of(
+    command: &mut Command,
+    binary: &Path,
+) -> Result<std::process::Output, AppBinaryError> {
+    command.output().map_err(|source| AppBinaryError::Spawn {
+        binary: binary.to_path_buf(),
+        source,
+    })
+}
+
 /// Spawn `binary` in the one-shot dump mode `dump_env`, clearing every other
 /// [`ALL_DUMP_MODE_ENVS`] entry first, and return its stdout (UTF-8, lossy).
 ///
@@ -2052,6 +2067,18 @@ mod tests {
         let error = run_dump_mode(Path::new("false"), DUMP_ENV, "the graph").expect_err("exit 1");
         assert!(
             matches!(&error, AppBinaryError::DumpFailed { status, what } if status.code() == Some(1) && what == "the graph"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn output_of_names_a_binary_that_does_not_start() {
+        let binary = Path::new("/nonexistent/autumn-output-of-binary");
+        let error = output_of(&mut Command::new(binary), binary).expect_err("no binary");
+        assert!(
+            error
+                .to_string()
+                .starts_with("Failed to run /nonexistent/autumn-output-of-binary: "),
             "{error}"
         );
     }

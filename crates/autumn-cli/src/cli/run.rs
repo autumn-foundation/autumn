@@ -416,7 +416,7 @@ pub fn run_command(command: Commands) -> Result<(), exit::Exit> {
             upsert_by.as_deref(),
             cookie.as_deref(),
         )?,
-        Commands::Data(DataCommands::Capsule(command)) => run_data_capsule(command),
+        Commands::Data(DataCommands::Capsule(command)) => run_data_capsule(command)?,
         Commands::New {
             name,
             starter,
@@ -674,7 +674,7 @@ pub fn run_command(command: Commands) -> Result<(), exit::Exit> {
             profile: &profile,
             dry_run,
             model: model.as_deref(),
-        }),
+        })?,
         Commands::Setup { force } => setup::run(force)?,
         Commands::Sbom {
             manifest_path,
@@ -823,7 +823,7 @@ pub fn run_command(command: Commands) -> Result<(), exit::Exit> {
                 check: args.check.as_deref(),
                 features,
                 release: args.release,
-            });
+            })?;
         }
         Commands::Calibrate {
             package,
