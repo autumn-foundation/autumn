@@ -232,9 +232,7 @@ pub fn run(
     yes: bool,
     flags: Flags,
 ) -> Result<(), crate::exit::Exit> {
-    let cwd = std::env::current_dir().map_err(|e| {
-        crate::exit::Exit::failure(format!("Error: cannot determine current directory: {e}"))
-    })?;
+    let cwd = crate::cli::resolve_cwd()?;
     run_inner(name, starter, starter_ref, yes, flags, &cwd)
         .map_err(|e| crate::exit::Exit::failure(format!("Error: {e}")))
 }

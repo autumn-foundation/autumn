@@ -303,9 +303,7 @@ impl Workers {
 pub fn run(action: ReleaseAction) -> Result<(), crate::exit::Exit> {
     eprintln!("🍂 autumn release\n");
 
-    let cwd = std::env::current_dir().map_err(|e| {
-        crate::exit::Exit::failure(format!("Error: cannot determine current directory: {e}"))
-    })?;
+    let cwd = crate::cli::resolve_cwd()?;
 
     match action {
         ReleaseAction::Init {

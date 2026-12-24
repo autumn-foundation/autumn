@@ -112,9 +112,7 @@ pub enum NewError {
 
 /// Entry point called from `main.rs` and delegates to [`generate_with`].
 pub fn run(name: &str, opts: GenerateOptions) -> Result<(), crate::exit::Exit> {
-    let cwd = std::env::current_dir().map_err(|e| {
-        crate::exit::Exit::failure(format!("Error: cannot determine current directory: {e}"))
-    })?;
+    let cwd = crate::cli::resolve_cwd()?;
     let result = if opts == GenerateOptions::default() {
         generate(name, &cwd)
     } else {
