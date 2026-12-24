@@ -22,6 +22,7 @@ mod webhook_flag_args;
 
 pub use self::commands::Cli;
 pub use self::run::run_command;
+pub use self::run_helpers::resolve_cwd;
 
 // The root `tests` module reads these.
 #[cfg(test)]

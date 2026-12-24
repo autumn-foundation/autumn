@@ -1,0 +1,68 @@
+=== 1000 actions, fixture CARDS=50000 ===
+TOTAL calls=10591 buffers=292745 dirtied=2190 temp=0 wal_records=76498 wal_bytes=21511191
+buffers=113906 (38.9%) disk=1 calls=581 (5.5%) rows=8859 wal_records=39639 wal_bytes=5933687 (27.6%) | UPDATE "pm_cards" SET "rank" = CASE WHEN (("pm_cards"."id" = $1)) THEN ($2) WHEN (("pm_cards"."rank" = $3)) THEN ("pm_cards"."rank") ELSE (("pm_cards"."rank" + $4)) END WHERE ((("pm_cards"."board_id" = $5) AND ("pm_cards"."rank" >= $6)) AND ("pm_cards"."rank" <= $7))
+buffers=57320 (19.6%) disk=0 calls=2000 (18.9%) rows=54282 wal_records=5724 wal_bytes=331372 (1.5%) | SELECT "pm_cards"."id", "pm_cards"."title", "pm_cards"."description", "pm_cards"."board_id", "pm_cards"."rank" FROM "pm_cards" WHERE ("pm_cards"."board_id" = $1) ORDER BY "pm_cards"."rank" ASC LIMIT $2
+buffers=55264 (18.9%) disk=0 calls=616 (5.8%) rows=842 wal_records=2544 wal_bytes=148504 (0.7%) | SELECT "pm_cards"."id", "pm_cards"."rank", (SELECT COUNT(*) FROM "pm_cards" AS "autumn_position_list" WHERE ("autumn_position_list"."board_id" = $1) LIMIT $2) FROM "pm_cards" WHERE (("pm_cards"."board_id" = $3) AND ("pm_cards"."id" = ANY($4)))
+buffers=44018 (15.0%) disk=0 calls=54 (0.5%) rows=54 wal_records=18656 wal_bytes=5906729 (27.5%) | DELETE FROM "pm_cards" WHERE ("pm_cards"."id" = $1)
+buffers=16380 (5.6%) disk=0 calls=581 (5.5%) rows=8859 wal_records=8859 wal_bytes=8578503 (39.9%) | SELECT "pm_cards"."id" FROM "pm_cards" WHERE ((("pm_cards"."board_id" = $1) AND ("pm_cards"."rank" >= $2)) AND ("pm_cards"."rank" <= $3)) ORDER BY "pm_cards"."id" ASC FOR UPDATE
+buffers=2520 (0.9%) disk=4 calls=125 (1.2%) rows=125 wal_records=648 wal_bytes=361944 (1.7%) | INSERT INTO "pm_cards" ("title", "description", "board_id") VALUES ($1, DEFAULT, $2) RETURNING "pm_cards"."id", "pm_cards"."title", "pm_cards"."description", "pm_cards"."board_id", "pm_cards"."rank"
+buffers=1874 (0.6%) disk=0 calls=616 (5.8%) rows=616 wal_records=0 wal_bytes=0 (0.0%) | SELECT "pm_cards"."board_id" FROM "pm_cards" WHERE ("pm_cards"."id" = $1) LIMIT $2
+buffers=1463 (0.5%) disk=0 calls=193 (1.8%) rows=193 wal_records=428 wal_bytes=250452 (1.2%) | UPDATE "pm_cards" SET "title" = $1 WHERE ("pm_cards"."id" = $2) RETURNING "pm_cards"."id", "pm_cards"."title", "pm_cards"."description", "pm_cards"."board_id", "pm_cards"."rank"
+buffers=0 (0.0%) disk=0 calls=2987 (28.2%) rows=2987 wal_records=0 wal_bytes=0 (0.0%) | SELECT $1
+buffers=0 (0.0%) disk=0 calls=616 (5.8%) rows=0 wal_records=0 wal_bytes=0 (0.0%) | BEGIN
+buffers=0 (0.0%) disk=0 calls=616 (5.8%) rows=0 wal_records=0 wal_bytes=0 (0.0%) | COMMIT
+buffers=0 (0.0%) disk=0 calls=616 (5.8%) rows=616 wal_records=0 wal_bytes=0 (0.0%) | SELECT pg_advisory_xact_lock(hashtext($1), hashtext($2))
+buffers=0 (0.0%) disk=0 calls=988 (9.3%) rows=0 wal_records=0 wal_bytes=0 (0.0%) | SET statement_timeout = 0
+pm_cards seq_scan=0 seq_tup_read=0 idx_scan=4307 idx_tup_fetch=124643 n_tup_upd=11269 n_tup_hot_upd=142
+pm_cards_pkey idx_scan=1287 idx_tup_read=1355
+idx_pm_cards_board_id idx_scan=4 idx_tup_read=5367
+idx_pm_cards_board_id_rank idx_scan=3016 idx_tup_read=141932
+cards=42818 end state md5=d0e645b43c810c7d67026f395c82cd51 boards with a gap or a duplicate=0
+scaling board=20 move_down: TOTAL calls=9 buffers=51 dirtied=0 temp=0 wal_records=13 wal_bytes=1287
+scaling board=20 drag 10 places: TOTAL calls=9 buffers=212 dirtied=0 temp=0 wal_records=70 wal_bytes=6528
+scaling board=200 move_down: TOTAL calls=9 buffers=53 dirtied=0 temp=0 wal_records=12 wal_bytes=998
+scaling board=200 drag 10 places: TOTAL calls=9 buffers=225 dirtied=0 temp=0 wal_records=67 wal_bytes=5809
+scaling board=2000 move_down: TOTAL calls=9 buffers=65 dirtied=0 temp=0 wal_records=12 wal_bytes=764
+scaling board=2000 drag 10 places: TOTAL calls=9 buffers=224 dirtied=0 temp=0 wal_records=66 wal_bytes=5670
+scaling board=20000 move_down: TOTAL calls=9 buffers=88 dirtied=0 temp=0 wal_records=13 wal_bytes=1287
+scaling board=20000 drag 10 places: TOTAL calls=9 buffers=288 dirtied=0 temp=0 wal_records=73 wal_bytes=6755
+=== 1000 actions, fixture CARDS=200000 ===
+TOTAL calls=10579 buffers=332010 dirtied=6154 temp=0 wal_records=74265 wal_bytes=52479772
+buffers=119555 (36.0%) disk=0 calls=579 (5.5%) rows=8188 wal_records=34662 wal_bytes=8938477 (17.0%) | UPDATE "pm_cards" SET "rank" = CASE WHEN (("pm_cards"."id" = $1)) THEN ($2) WHEN (("pm_cards"."rank" = $3)) THEN ("pm_cards"."rank") ELSE (("pm_cards"."rank" + $4)) END WHERE ((("pm_cards"."board_id" = $5) AND ("pm_cards"."rank" >= $6)) AND ("pm_cards"."rank" <= $7))
+buffers=71436 (21.5%) disk=1 calls=615 (5.8%) rows=840 wal_records=4016 wal_bytes=230456 (0.4%) | SELECT "pm_cards"."id", "pm_cards"."rank", (SELECT COUNT(*) FROM "pm_cards" AS "autumn_position_list" WHERE ("autumn_position_list"."board_id" = $1) LIMIT $2) FROM "pm_cards" WHERE (("pm_cards"."board_id" = $3) AND ("pm_cards"."id" = ANY($4)))
+buffers=61974 (18.7%) disk=0 calls=2000 (18.9%) rows=54252 wal_records=6440 wal_bytes=368798 (0.7%) | SELECT "pm_cards"."id", "pm_cards"."title", "pm_cards"."description", "pm_cards"."board_id", "pm_cards"."rank" FROM "pm_cards" WHERE ("pm_cards"."board_id" = $1) ORDER BY "pm_cards"."rank" ASC LIMIT $2
+buffers=54702 (16.5%) disk=0 calls=54 (0.5%) rows=54 wal_records=19878 wal_bytes=15242895 (29.0%) | DELETE FROM "pm_cards" WHERE ("pm_cards"."id" = $1)
+buffers=17493 (5.3%) disk=0 calls=579 (5.5%) rows=8188 wal_records=8188 wal_bytes=26049973 (49.6%) | SELECT "pm_cards"."id" FROM "pm_cards" WHERE ((("pm_cards"."board_id" = $1) AND ("pm_cards"."rank" >= $2)) AND ("pm_cards"."rank" <= $3)) ORDER BY "pm_cards"."id" ASC FOR UPDATE
+buffers=2651 (0.8%) disk=0 calls=125 (1.2%) rows=125 wal_records=644 wal_bytes=1028024 (2.0%) | INSERT INTO "pm_cards" ("title", "description", "board_id") VALUES ($1, DEFAULT, $2) RETURNING "pm_cards"."id", "pm_cards"."title", "pm_cards"."description", "pm_cards"."board_id", "pm_cards"."rank"
+buffers=2484 (0.7%) disk=0 calls=615 (5.8%) rows=615 wal_records=0 wal_bytes=0 (0.0%) | SELECT "pm_cards"."board_id" FROM "pm_cards" WHERE ("pm_cards"."id" = $1) LIMIT $2
+buffers=1715 (0.5%) disk=0 calls=193 (1.8%) rows=193 wal_records=437 wal_bytes=621149 (1.2%) | UPDATE "pm_cards" SET "title" = $1 WHERE ("pm_cards"."id" = $2) RETURNING "pm_cards"."id", "pm_cards"."title", "pm_cards"."description", "pm_cards"."board_id", "pm_cards"."rank"
+buffers=0 (0.0%) disk=0 calls=2987 (28.2%) rows=2987 wal_records=0 wal_bytes=0 (0.0%) | SELECT $1
+buffers=0 (0.0%) disk=0 calls=615 (5.8%) rows=0 wal_records=0 wal_bytes=0 (0.0%) | BEGIN
+buffers=0 (0.0%) disk=0 calls=615 (5.8%) rows=0 wal_records=0 wal_bytes=0 (0.0%) | COMMIT
+buffers=0 (0.0%) disk=0 calls=615 (5.8%) rows=615 wal_records=0 wal_bytes=0 (0.0%) | SELECT pg_advisory_xact_lock(hashtext($1), hashtext($2))
+buffers=0 (0.0%) disk=0 calls=987 (9.3%) rows=0 wal_records=0 wal_bytes=0 (0.0%) | SET statement_timeout = 0
+pm_cards seq_scan=0 seq_tup_read=0 idx_scan=3814 idx_tup_fetch=113847 n_tup_upd=9677 n_tup_hot_upd=121
+pm_cards_pkey idx_scan=1146 idx_tup_read=1193
+idx_pm_cards_board_id idx_scan=410 idx_tup_read=64856
+idx_pm_cards_board_id_rank idx_scan=2258 idx_tup_read=59028
+cards=170743 end state md5=a8426b9b6e612c07b0c86f00eea1fee5 boards with a gap or a duplicate=0
+=== 1000 actions, fixture CARDS=800000 ===
+TOTAL calls=10579 buffers=356620 dirtied=14194 temp=0 wal_records=73487 wal_bytes=97770554
+buffers=129816 (36.4%) disk=1903 calls=579 (5.5%) rows=8343 wal_records=34888 wal_bytes=20338352 (20.8%) | UPDATE "pm_cards" SET "rank" = CASE WHEN (("pm_cards"."id" = $1)) THEN ($2) WHEN (("pm_cards"."rank" = $3)) THEN ("pm_cards"."rank") ELSE (("pm_cards"."rank" + $4)) END WHERE ((("pm_cards"."board_id" = $5) AND ("pm_cards"."rank" >= $6)) AND ("pm_cards"."rank" <= $7))
+buffers=80519 (22.6%) disk=23538 calls=615 (5.8%) rows=840 wal_records=3397 wal_bytes=194151 (0.2%) | SELECT "pm_cards"."id", "pm_cards"."rank", (SELECT COUNT(*) FROM "pm_cards" AS "autumn_position_list" WHERE ("autumn_position_list"."board_id" = $1) LIMIT $2) FROM "pm_cards" WHERE (("pm_cards"."board_id" = $3) AND ("pm_cards"."id" = ANY($4)))
+buffers=63653 (17.8%) disk=8952 calls=2000 (18.9%) rows=54244 wal_records=6500 wal_bytes=371274 (0.4%) | SELECT "pm_cards"."id", "pm_cards"."title", "pm_cards"."description", "pm_cards"."board_id", "pm_cards"."rank" FROM "pm_cards" WHERE ("pm_cards"."board_id" = $1) ORDER BY "pm_cards"."rank" ASC LIMIT $2
+buffers=57109 (16.0%) disk=2300 calls=54 (0.5%) rows=54 wal_records=19290 wal_bytes=27546979 (28.2%) | DELETE FROM "pm_cards" WHERE ("pm_cards"."id" = $1)
+buffers=18555 (5.2%) disk=214 calls=579 (5.5%) rows=8343 wal_records=8343 wal_bytes=46077714 (47.1%) | SELECT "pm_cards"."id" FROM "pm_cards" WHERE ((("pm_cards"."board_id" = $1) AND ("pm_cards"."rank" >= $2)) AND ("pm_cards"."rank" <= $3)) ORDER BY "pm_cards"."id" ASC FOR UPDATE
+buffers=2782 (0.8%) disk=285 calls=125 (1.2%) rows=125 wal_records=638 wal_bytes=2085164 (2.1%) | INSERT INTO "pm_cards" ("title", "description", "board_id") VALUES ($1, DEFAULT, $2) RETURNING "pm_cards"."id", "pm_cards"."title", "pm_cards"."description", "pm_cards"."board_id", "pm_cards"."rank"
+buffers=2487 (0.7%) disk=171 calls=615 (5.8%) rows=615 wal_records=0 wal_bytes=0 (0.0%) | SELECT "pm_cards"."board_id" FROM "pm_cards" WHERE ("pm_cards"."id" = $1) LIMIT $2
+buffers=1699 (0.5%) disk=40 calls=193 (1.8%) rows=193 wal_records=431 wal_bytes=1156920 (1.2%) | UPDATE "pm_cards" SET "title" = $1 WHERE ("pm_cards"."id" = $2) RETURNING "pm_cards"."id", "pm_cards"."title", "pm_cards"."description", "pm_cards"."board_id", "pm_cards"."rank"
+buffers=0 (0.0%) disk=0 calls=2987 (28.2%) rows=2987 wal_records=0 wal_bytes=0 (0.0%) | SELECT $1
+buffers=0 (0.0%) disk=0 calls=615 (5.8%) rows=0 wal_records=0 wal_bytes=0 (0.0%) | BEGIN
+buffers=0 (0.0%) disk=0 calls=615 (5.8%) rows=0 wal_records=0 wal_bytes=0 (0.0%) | COMMIT
+buffers=0 (0.0%) disk=0 calls=615 (5.8%) rows=615 wal_records=0 wal_bytes=0 (0.0%) | SELECT pg_advisory_xact_lock(hashtext($1), hashtext($2))
+buffers=0 (0.0%) disk=0 calls=987 (9.3%) rows=0 wal_records=0 wal_bytes=0 (0.0%) | SET statement_timeout = 0
+pm_cards seq_scan=0 seq_tup_read=0 idx_scan=4189 idx_tup_fetch=118778 n_tup_upd=10742 n_tup_hot_upd=138
+pm_cards_pkey idx_scan=1254 idx_tup_read=1291
+idx_pm_cards_board_id idx_scan=449 idx_tup_read=64870
+idx_pm_cards_board_id_rank idx_scan=2486 idx_tup_read=64101
+cards=682360 end state md5=35ffc9fd87e4651acc0916e7e667ed24 boards with a gap or a duplicate=0

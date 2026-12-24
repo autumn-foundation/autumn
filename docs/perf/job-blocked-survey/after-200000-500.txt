@@ -1,0 +1,116 @@
+=== fixture: finished=1000000 blocked=200000 keys=500
+  status   | count  
+-----------+--------
+ completed | 970131
+ enqueued  | 240000
+ failed    |  29869
+ running   |    230
+(4 rows)
+
+  heap  
+--------
+ 311 MB
+(1 row)
+
+=== EXPLAIN survey
+                                                                                                                       QUERY PLAN                                                                                                                        
+---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ Finalize GroupAggregate  (cost=46648.51..46690.73 rows=11 width=20) (actual time=103.106..106.007 rows=1 loops=1)
+   Output: blocked.name, count(*)
+   Group Key: blocked.name
+   Buffers: shared hit=2411 read=3039 written=409
+   InitPlan 1 (returns $0)
+     ->  Aggregate  (cost=16.75..16.76 rows=1 width=32) (actual time=0.196..0.198 rows=1 loops=1)
+           Output: jsonb_object_agg(((jsonb_build_array(running.name, running.concurrency_key))::text), (count(*)))
+           Buffers: shared hit=2
+           ->  GroupAggregate  (cost=0.14..14.71 rows=163 width=62) (actual time=0.029..0.126 rows=101 loops=1)
+                 Output: (jsonb_build_array(running.name, running.concurrency_key))::text, count(*), running.name, running.concurrency_key
+                 Group Key: running.name, running.concurrency_key
+                 Buffers: shared hit=2
+                 ->  Index Only Scan using idx_autumn_jobs_concurrency_running on public.autumn_jobs running  (cost=0.14..10.62 rows=165 width=22) (actual time=0.015..0.027 rows=230 loops=1)
+                       Output: running.name, running.concurrency_key
+                       Heap Fetches: 0
+                       Buffers: shared hit=2
+   ->  Gather Merge  (cost=46631.75..46673.75 rows=22 width=20) (actual time=103.098..105.996 rows=3 loops=1)
+         Output: blocked.name, (PARTIAL count(*))
+         Workers Planned: 2
+         Params Evaluated: $0
+         Workers Launched: 2
+         Buffers: shared hit=2411 read=3039 written=409
+         ->  Partial GroupAggregate  (cost=45631.73..45671.19 rows=11 width=20) (actual time=100.669..100.671 rows=1 loops=3)
+               Output: blocked.name, PARTIAL count(*)
+               Group Key: blocked.name
+               Buffers: shared hit=2409 read=3039 written=409
+               Worker 0:  actual time=99.767..99.769 rows=1 loops=1
+                 Buffers: shared hit=813 read=1057 written=151
+               Worker 1:  actual time=99.834..99.835 rows=1 loops=1
+                 Buffers: shared hit=630 read=905 written=112
+               ->  Sort  (cost=45631.73..45644.85 rows=5246 width=12) (actual time=95.575..97.532 rows=38787 loops=3)
+                     Output: blocked.name
+                     Sort Key: blocked.name
+                     Sort Method: quicksort  Memory: 2500kB
+                     Buffers: shared hit=2409 read=3039 written=409
+                     Worker 0:  actual time=94.707..96.662 rows=41073 loops=1
+                       Sort Method: quicksort  Memory: 2499kB
+                       Buffers: shared hit=813 read=1057 written=151
+                     Worker 1:  actual time=94.670..96.630 rows=34173 loops=1
+                       Sort Method: quicksort  Memory: 2337kB
+                       Buffers: shared hit=630 read=905 written=112
+                     ->  Parallel Bitmap Heap Scan on public.autumn_jobs blocked  (cost=1973.95..45307.61 rows=5246 width=12) (actual time=2.977..91.062 rows=38787 loops=3)
+                           Output: blocked.name
+                           Recheck Cond: (blocked.status = 'enqueued'::text)
+                           Filter: ((blocked.concurrency_limit IS NOT NULL) AND (blocked.run_at <= now()) AND (COALESCE((($0 ->> (jsonb_build_array(blocked.name, blocked.concurrency_key))::text))::bigint, '0'::bigint) >= blocked.concurrency_limit))
+                           Rows Removed by Filter: 41213
+                           Heap Blocks: exact=1851
+                           Buffers: shared hit=2335 read=3039 written=409
+                           Worker 0:  actual time=2.116..90.369 rows=41073 loops=1
+                             Buffers: shared hit=776 read=1057 written=151
+                           Worker 1:  actual time=2.150..89.551 rows=34173 loops=1
+                             Buffers: shared hit=593 read=905 written=112
+                           ->  Bitmap Index Scan on idx_autumn_jobs_enqueued_dashboard  (cost=0.00..1970.81 rows=239702 width=0) (actual time=4.027..4.027 rows=240000 loops=1)
+                                 Buffers: shared hit=192
+ Query Identifier: 5241151191150596944
+ Planning:
+   Buffers: shared hit=313
+ Planning Time: 0.706 ms
+ Execution Time: 106.159 ms
+(59 rows)
+
+=== workload: 3 ticks, 50 jobs each
+survey rows, per tick:
+mail.deliver|116360
+mail.deliver|116377
+mail.deliver|116391
+--- pg_stat_statements, by buffers
+ calls | buffers | buf % | calls % |  hit  | read | rows | temp | wal_bytes |                              query                               
+-------+---------+-------+---------+-------+------+------+------+-----------+------------------------------------------------------------------
+     3 |   16508 |  38.4 |     0.5 | 16508 |    0 |    3 |    0 |       114 | SELECT blocked.name AS name, COUNT(*) AS count FROM autumn_jobs 
+   150 |   14984 |  34.8 |    24.6 | 14833 |  151 |  150 |    0 |   3110107 | UPDATE autumn_jobs SET status = $4, started_at = NOW(), claimed_
+     3 |    5158 |  12.0 |     0.5 |  5158 |    0 |   33 |    0 |         0 | SELECT queue, name, COUNT(*) AS count, CAST(EXTRACT($1 FROM (NOW
+   150 |    3383 |   7.9 |    24.6 |  3232 |  151 |  150 |    0 |   1413105 | INSERT INTO autumn_jobs (id, name, queue, payload, status, attem
+   150 |    3004 |   7.0 |    24.6 |  2851 |  153 |  150 |    0 |   1300387 | UPDATE autumn_jobs SET status = $3, finished_at = NOW(), claimed
+     3 |       3 |   0.0 |     0.5 |     3 |    0 |    0 |    0 |         0 | UPDATE autumn_jobs SET status = CASE WHEN attempt < max_attempts
+   150 |       0 |   0.0 |    24.6 |     0 |    0 |  150 |    0 |         0 | SELECT pg_advisory_xact_lock($1)
+(7 rows)
+
+ calls | total_buffers | wal_bytes 
+-------+---------------+-----------
+   609 |         43040 |   5823713
+(1 row)
+
+--- pg_stat_user_tables / pg_stat_user_indexes
+   relname   | seq_scan | seq_tup_read | idx_scan | idx_tup_fetch 
+-------------+----------+--------------+----------+---------------
+ autumn_jobs |        0 |            0 |      624 |        735602
+(1 row)
+
+            indexrelname             | idx_scan | idx_tup_read | idx_tup_fetch 
+-------------------------------------+----------+--------------+---------------
+ autumn_jobs_pkey                    |      306 |          456 |           302
+ idx_autumn_jobs_concurrency_running |      153 |        35339 |             0
+ idx_autumn_jobs_enqueued_dashboard  |        3 |       720150 |             0
+ idx_autumn_jobs_queue_name_ready    |        9 |       660100 |           150
+ idx_autumn_jobs_queue_ready         |      150 |        15299 |         15150
+ idx_autumn_jobs_stale_recovery      |        3 |            0 |             0
+(6 rows)
+

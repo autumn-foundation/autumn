@@ -78,11 +78,11 @@ pub const RUNS: &[Run] = &[
     // The Postgres claim tests are `--lib` too: they drive the crate-private
     // `pg_claim_next_job_except`. Cost deferral is #1720; the multi-queue
     // claim is #3182. Each test is named by full path. The run checks for
-    // exactly 4 passes. `pg_claim_ci_coverage` checks the names.
+    // exactly 5 passes. `pg_claim_ci_coverage` checks the names.
     ran_exactly(
-        r#"cargo test -p autumn-web --features "test-support,offline-sync,ws,mail,redis,i18n" --lib -- --ignored --test-threads=1 job::tests::pg::pg_deferred_claim_skips_parked_names_and_keeps_run_at_order job::tests::pg::pg_claim_drains_higher_priority_queue_first job::tests::pg::pg_multi_queue_claim_does_not_lock_lower_queue_heads job::tests::pg::pg_multi_queue_claim_cost_stays_flat_as_the_backlog_grows"#,
+        r#"cargo test -p autumn-web --features "test-support,offline-sync,ws,mail,redis,i18n" --lib -- --ignored --test-threads=1 job::tests::pg::pg_deferred_claim_skips_parked_names_and_keeps_run_at_order job::tests::pg::pg_claim_drains_higher_priority_queue_first job::tests::pg::pg_multi_queue_claim_does_not_lock_lower_queue_heads job::tests::pg::pg_multi_queue_claim_cost_stays_flat_as_the_backlog_grows job::tests::pg::pg_blocked_survey_counts_full_groups_and_reads_running_jobs_once"#,
         "pg claim",
-        4,
+        5,
     ),
     // Issue #2576: the Postgres admin-retry unique-key tests are `--lib` (they
     // drive the crate-private `PgJobAdminBackend`). Named by full path, with a
