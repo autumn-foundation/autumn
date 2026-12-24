@@ -66,6 +66,12 @@ mod chaos_rate_limit_fuzz;
 mod chaos_rate_limit_loom;
 mod chaos_session_loom;
 mod chaos_state_loom;
+#[cfg(all(
+    feature = "test-support",
+    feature = "postgres",
+    not(feature = "sqlite")
+))]
+mod checkout_session_timeout;
 mod circuit_breaker_integration;
 mod clock_integration;
 #[cfg(feature = "cluster")]
@@ -303,6 +309,8 @@ mod model_counter_cache;
 mod model_derivation;
 #[cfg(feature = "db")]
 mod model_field_attrs;
+#[cfg(all(feature = "postgres", not(feature = "sqlite")))]
+mod model_insert_prepared;
 #[cfg(feature = "db")]
 mod model_votable;
 #[cfg(feature = "db")]

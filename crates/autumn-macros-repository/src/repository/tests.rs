@@ -6997,8 +6997,8 @@ fn sharded_for_shard_helper_honors_read_route_and_timeout() {
 }
 
 /// The connection-acquire helper forks `statement_timeout` per backend
-/// (issue #1996, item 4). The Postgres arm keeps `SET statement_timeout`
-/// exactly; the `SQLite` arm is a deliberate no-op — `SQLite` cannot enforce
+/// (issue #1996, item 4). The Postgres arm sets the session
+/// `statement_timeout`; the `SQLite` arm is a deliberate no-op — `SQLite` cannot enforce
 /// a per-statement timeout through the async connection wrapper, so autumn-web
 /// fail-closes at boot (`db::reject_sqlite_statement_timeout`) whenever a
 /// non-zero timeout is configured under the sqlite backend, which guarantees
@@ -7018,29 +7018,14 @@ fn statement_timeout_forks_per_backend_with_sqlite_noop() {
         "must read the threaded statement timeout: {generated}"
     );
 
-    // Postgres arm: the `SET statement_timeout` session statement is emitted
-    // verbatim (Postgres behavior must be 100% unchanged).
+    // Postgres arm: the shared helper sends the session `SET` ahead of the
+    // method's first statement, without a round trip.
     assert!(
-        generated.contains("SET statement_timeout = {timeout_ms}"),
-        "pg arm must still emit `SET statement_timeout`: {generated}"
-    );
-
-    // The `SET` goes over the simple query protocol (one round trip), not
-    // `sql_query(..).execute`, which prepares first and takes two.
-    let pg_arm = &generated[generated
-        .find("backend_select ! { pg => { {")
-        .expect("backend_select! pg arm")..];
-    let set_at = pg_arm
-        .find("SET statement_timeout = {timeout_ms}")
-        .expect("pg arm SET");
-    let before_set = &pg_arm[..set_at];
-    assert!(
-        before_set.contains("SimpleAsyncConnection :: batch_execute"),
-        "the checkout SET must use batch_execute: {generated}"
-    );
-    assert!(
-        !before_set.contains("sql_query"),
-        "the checkout SET must not go through sql_query: {generated}"
+        generated.contains(
+            "pg => { { :: autumn_web :: __private :: set_session_timeout \
+             (& mut * conn , timeout_ms)"
+        ),
+        "pg arm must set the session timeout: {generated}"
     );
 
     // SQLite arm: an explicit `let _ = timeout_ms ;` no-op — NOT a

@@ -1033,6 +1033,8 @@ pub mod __private {
     pub use crate::db::scoped_immediate_transaction;
     #[cfg(feature = "db")]
     pub use crate::db::scoped_transaction;
+    #[cfg(all(feature = "db", not(feature = "sqlite")))]
+    pub use crate::db::set_session_timeout;
     #[cfg(feature = "db")]
     pub use crate::ledger::LedgeredTableDescriptor;
     #[cfg(feature = "db")]

@@ -1194,6 +1194,10 @@ Notes:
   different role, because the migrator does not change `statement_timeout`.
   A route's `StatementTimeout` applies to the transactions of that request.
   SQLite builds do not get these defaults, and refuse a nonzero value.
+- **Dead connections.** The pool pings a Postgres connection that was idle for
+  a second before it gives it out, and replaces one that does not answer. A
+  connection that dies within that second fails at the handler's first
+  statement, like a connection that dies during a request.
 - **Migrations.** In each transactional migration, a DDL statement that waits
   more than `5s` for a table lock fails. The migrator retries it after a
   jittered delay. A `run_in_transaction = false` migration (for example

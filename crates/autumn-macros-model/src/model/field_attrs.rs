@@ -292,3 +292,17 @@ pub(super) fn field_already_skips_serialization(field: &Field) -> bool {
     }
     skips
 }
+
+/// True for a type that diesel's `Insertable` derive reads as `Option<_>`.
+///
+/// A type that a `macro_rules!` macro passed in comes wrapped in an invisible
+/// group. diesel looks through it, so this does too.
+pub(super) fn is_diesel_option(mut ty: &syn::Type) -> bool {
+    loop {
+        match ty {
+            syn::Type::Group(group) => ty = &group.elem,
+            syn::Type::Paren(paren) => ty = &paren.elem,
+            _ => return autumn_macros_support::schema::is_option_type(ty),
+        }
+    }
+}
