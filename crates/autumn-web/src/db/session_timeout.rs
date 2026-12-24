@@ -24,6 +24,8 @@ use diesel::connection::{InstrumentationEvent, StrQueryHelper};
 use diesel_async::pooled_connection::AsyncDieselConnectionManager;
 use diesel_async::{AsyncConnection, AsyncPgConnection, SimpleAsyncConnection as _};
 
+use super::PG_TIMEOUT_MAX_MS;
+
 /// A connection that was not checked out for this long is checked with a
 /// round trip before the pool gives it out. Under load, connections come back
 /// in milliseconds, so no checkout pays for it.
@@ -35,7 +37,7 @@ const IDLE_CHECK_AFTER: Duration = Duration::from_secs(1);
 const IDLE_CHECK_SQL: &str = "SET CLIENT_ENCODING TO 'UTF8'";
 
 /// Send `SET statement_timeout = {timeout_ms}` ahead of the borrower's first
-/// statement. Does not wait for the reply.
+/// statement, capped at [`PG_TIMEOUT_MAX_MS`]. Does not wait for the reply.
 ///
 /// The `SET` cannot fail on a live connection: the value is an integer in
 /// range. On a dead connection the borrower's first statement fails.
@@ -48,6 +50,7 @@ const IDLE_CHECK_SQL: &str = "SET CLIENT_ENCODING TO 'UTF8'";
 /// Returns the database error when the connection is already closed.
 #[doc(hidden)]
 pub async fn set_session_timeout(conn: &mut AsyncPgConnection, timeout_ms: u64) -> QueryResult<()> {
+    let timeout_ms = timeout_ms.min(PG_TIMEOUT_MAX_MS);
     send_without_reply(conn, &format!("SET statement_timeout = {timeout_ms}")).await
 }
 

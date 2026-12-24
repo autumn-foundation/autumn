@@ -39,9 +39,10 @@ alive, so the pool could use `RecyclingMethod::Fast` (#2485).
 - A connection that dies less than a second after its last checkout fails at
   the handler's first statement, with the status that the handler gives to a
   database error. Before, it failed at the checkout with a `503`.
-- An error from the `SET` itself is not reported. The value is an integer in
-  range, so Postgres has no reason to refuse it. In a transaction, a refused
-  `SET LOCAL` aborts the transaction, so its next statement fails.
+- An error from the `SET` itself is not reported. The value is an integer that
+  is capped to the range Postgres accepts, so Postgres has no reason to refuse
+  it. In a transaction, a refused `SET LOCAL` aborts the transaction, so its
+  next statement fails.
 
 ## Alternatives
 

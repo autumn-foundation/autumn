@@ -199,6 +199,13 @@ async fn a_checkout_replaces_the_last_borrowers_statement_timeout() {
         .await
         .expect("set");
     assert_eq!(statement_timeout(&mut conn).await, "4321ms");
+
+    // Postgres refuses a value over `i32::MAX`, and nothing reads its reply, so
+    // the helper caps it. Uncapped, the last value would stay in force.
+    autumn_web::__private::set_session_timeout(&mut conn, u64::MAX)
+        .await
+        .expect("set");
+    assert_eq!(statement_timeout(&mut conn).await, "2147483647ms");
 }
 
 #[tokio::test]

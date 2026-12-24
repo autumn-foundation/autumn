@@ -389,9 +389,11 @@ pub(crate) fn note_statement_timeout(timeout: StatementTimeout) {
     });
 }
 
-/// A Postgres timeout setting in milliseconds, capped at `i32::MAX`.
+/// The largest timeout setting that Postgres accepts, in milliseconds.
+const PG_TIMEOUT_MAX_MS: u64 = i32::MAX as u64;
+
+/// A Postgres timeout setting in milliseconds, capped at [`PG_TIMEOUT_MAX_MS`].
 fn pg_timeout_ms(timeout: Option<std::time::Duration>) -> u64 {
-    const PG_TIMEOUT_MAX_MS: u64 = i32::MAX as u64;
     timeout.map_or(0, |d| {
         u64::try_from(d.as_millis())
             .unwrap_or(PG_TIMEOUT_MAX_MS)
