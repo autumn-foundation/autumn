@@ -93,6 +93,14 @@ quarantine, per the rule above.
   the kache GC line logged just before (`cache or disk pressure`) means the
   runner ran out of disk; if so it is a resource limit of this job, not
   GitHub. Diagnose-by 2026-12-14.
+- **Review 2026-12-24**: it is not the kache store. 43 green `Build tests
+  (ubuntu-latest)` jobs from 2026-12-22 to 2026-12-24 logged a store of 15 to
+  53 GB. Of the two killed jobs, 159361112511 logged 15.7 GB, 10 minutes
+  before the kill, and 159245598034 logged no GC line. Both died about 10
+  minutes into the compile of `integration_tests`, which runs first, on a disk
+  with 116 GB free at the start. That compile peaks near the runner's 16 GB of
+  memory. The job now adds swap for that compile, as the `Coverage` lanes do.
+  Read `swap: N MiB written to swap` in the archive step to see the use.
 - **Linked issue/PR**: none.
 - **Skip mechanism**: none; the test still runs.
 
