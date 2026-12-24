@@ -27,6 +27,9 @@ const NAME: &str = "host_config";
 /// there.
 const SET_BY_UNIT: [&str; 2] = ["AUTUMN_SERVER__HOST", "AUTUMN_SERVER__PORT"];
 
+/// Other names for the URL that the env file carries as `AUTUMN_DATABASE__URL`.
+const DATABASE_URL_NAMES: [&str; 2] = ["AUTUMN_DATABASE__PRIMARY_URL", "DATABASE_URL"];
+
 /// Grade the config the host gets: `manifests`, the env file and the role file.
 pub(super) fn check_host_config(
     resolved: &ResolvedDeployConfig,
@@ -145,8 +148,8 @@ impl Env for OnlyDotenvSwitch {
 
 /// The names in `local` that the host does not get (pure). Never a value.
 ///
-/// A value the env file carries under another name, such as
-/// `AUTUMN_DATABASE__PRIMARY_URL`, does reach the host.
+/// The database URL reaches the host under one name, so its other names are
+/// not listed. Any other setting with an equal value is: the host does not get it.
 fn settings_not_sent(
     local: &BTreeMap<String, String>,
     sent: &BTreeMap<String, String>,
@@ -157,9 +160,10 @@ fn settings_not_sent(
         .filter(|(key, value)| {
             let (key, value) = (key.as_str(), value.trim());
             let arrives = sent.contains_key(key)
-                || sent
-                    .iter()
-                    .any(|(name, sent)| name != "AUTUMN_ENV" && sent == value)
+                || (DATABASE_URL_NAMES.contains(&key)
+                    && sent
+                        .get("AUTUMN_DATABASE__URL")
+                        .is_some_and(|url| url == value))
                 || SET_BY_UNIT.contains(&key)
                 || (has_group_roles && key == "AUTUMN_ROLE");
             // Read by this CLI, not by the app.

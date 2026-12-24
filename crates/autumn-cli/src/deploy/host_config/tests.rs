@@ -24,6 +24,7 @@ fn a_setting_that_reaches_the_host_is_not_listed() {
         ("AUTUMN_SECURITY__SIGNING_SECRET", "s3cret"),
         // Sent under the name `AUTUMN_DATABASE__URL`.
         ("AUTUMN_DATABASE__PRIMARY_URL", DB),
+        ("DATABASE_URL", DB),
         // The unit sets both.
         ("AUTUMN_SERVER__HOST", "0.0.0.0"),
         ("AUTUMN_SERVER__PORT", "8080"),
@@ -38,22 +39,30 @@ fn a_setting_that_reaches_the_host_is_not_listed() {
 
 #[test]
 fn a_setting_that_stays_here_is_listed_by_name() {
-    let sent = vars(&[("AUTUMN_ENV", "prod"), ("AUTUMN_DATABASE__URL", DB)]);
+    let sent = vars(&[
+        ("AUTUMN_ENV", "prod"),
+        ("AUTUMN_SECURITY__SIGNING_SECRET", "s3cret"),
+        ("AUTUMN_DATABASE__URL", DB),
+    ]);
     let local = vars(&[
-        // The same text as the profile name, and not the profile.
-        ("AUTUMN_TELEMETRY__ENVIRONMENT", "prod"),
         (
             "AUTUMN_DATABASE__REPLICA_URL",
             "postgres://app@replica/shop",
         ),
         ("STRIPE_KEY", "sk_live_1"),
+        // Another setting with the text of one that is sent.
+        ("AUTUMN_TELEMETRY__ENVIRONMENT", "prod"),
+        ("AUTUMN_TENANCY__JWT_SECRET", "s3cret"),
+        ("AUTUMN_JOBS__URL", DB),
     ]);
     assert_eq!(
         settings_not_sent(&local, &sent, false),
         names(&[
             "AUTUMN_DATABASE__REPLICA_URL",
+            "AUTUMN_JOBS__URL",
             "AUTUMN_TELEMETRY__ENVIRONMENT",
-            "STRIPE_KEY"
+            "AUTUMN_TENANCY__JWT_SECRET",
+            "STRIPE_KEY",
         ])
     );
 }
