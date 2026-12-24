@@ -5,7 +5,8 @@
 //! profile loads in a child `autumn` process ([`run_config_load`]), and the
 //! parent grades the error it returned and the lines it wrote to stderr. A
 //! child keeps those lines out of doctor's own output, and a new rule in the
-//! loader needs no change here.
+//! loader needs no change here. A config that loads then goes through the
+//! checks boot makes after the load ([`boot_checks`]).
 
 use std::collections::BTreeSet;
 use std::process::Command;
@@ -14,8 +15,11 @@ use autumn_web::config::{AutumnConfig, ConfigError};
 use autumn_web::reexports::tracing;
 use serde::{Deserialize, Serialize};
 
+use self::boot_checks::{BootFindings, boot_findings};
 use super::types::{CheckResult, CheckStatus};
 use crate::deploy::canonicalize_deploy_profile;
+
+mod boot_checks;
 
 const NAME: &str = "config_values";
 
@@ -61,6 +65,8 @@ impl From<&ConfigError> for LoadError {
 #[derive(Debug, Serialize, Deserialize)]
 struct LoadReport {
     error: Option<LoadError>,
+    refused: Vec<String>,
+    doubtful: Vec<String>,
 }
 
 /// One profile's load.
@@ -70,6 +76,11 @@ pub(super) struct ProfileLoad {
     /// Whether this is the profile the current environment selects.
     pub active: bool,
     pub error: Option<LoadError>,
+    /// Values that load and then stop the boot.
+    pub refused: Vec<String>,
+    /// Values that boot replaces, or that stop it unless the app's code
+    /// replaces the part they configure.
+    pub doubtful: Vec<String>,
     /// `AUTUMN_*` values the loader dropped, in its own words.
     pub ignored: Vec<String>,
 }
@@ -145,11 +156,14 @@ pub(super) fn grade_config_values(loads: &[ProfileLoad]) -> CheckResult {
             LoadErrorKind::Validation | LoadErrorKind::Credentials => {}
         }
     }
-    let ignored: Vec<String> = loads
-        .iter()
-        .filter(|load| load.active)
-        .flat_map(|load| load.ignored.iter().cloned())
-        .collect();
+    let active = || loads.iter().filter(|load| load.active);
+    refused.extend(active().flat_map(|load| {
+        load.refused
+            .iter()
+            .map(|finding| format!("profile {}: {finding}", load.profile))
+    }));
+    let doubtful: Vec<String> = active().flat_map(|load| load.doubtful.clone()).collect();
+    let ignored: Vec<String> = active().flat_map(|load| load.ignored.clone()).collect();
 
     let (status, hint) = if !refused.is_empty() {
         (
@@ -161,6 +175,11 @@ pub(super) fn grade_config_values(loads: &[ProfileLoad]) -> CheckResult {
             CheckStatus::Warn,
             "Fix or unset the value: boot drops an environment value it cannot read and keeps \
              the one from autumn.toml or the default",
+        )
+    } else if !doubtful.is_empty() {
+        (
+            CheckStatus::Warn,
+            "Fix the value: boot does not run with it as written",
         )
     } else if !locked.is_empty() {
         (
@@ -176,7 +195,7 @@ pub(super) fn grade_config_values(loads: &[ProfileLoad]) -> CheckResult {
             hint: None,
         };
     };
-    let findings = [refused, ignored, locked].concat();
+    let findings = [refused, ignored, doubtful, locked].concat();
     CheckResult {
         name: NAME,
         status,
@@ -228,20 +247,28 @@ fn load_in_child(profile: String, active: bool) -> std::io::Result<ProfileLoad> 
         profile,
         active,
         error: report.error,
+        refused: report.refused,
+        doubtful: report.doubtful,
         ignored: ignored_values(&stderr),
     })
 }
 
-/// Run `autumn config-load`: load the config as the app does and print the
-/// outcome as JSON.
+/// Run `autumn config-load`: load the config and check it as the app does, and
+/// print the outcome as JSON.
 pub fn run_config_load() {
     // The loader reports some dropped values through `tracing` only. A
     // subscriber can be set once per process, and this process sets no other.
     let _ = tracing::subscriber::set_global_default(WarnToStderr);
-    let error = AutumnConfig::load_lenient_unknown_roots()
-        .err()
-        .map(|error| LoadError::from(&error));
-    println!("{}", serde_json::json!(LoadReport { error }));
+    let (error, findings) = match AutumnConfig::load_lenient_unknown_roots() {
+        Ok(config) => (None, boot_findings(&config)),
+        Err(error) => (Some(LoadError::from(&error)), BootFindings::default()),
+    };
+    let report = LoadReport {
+        error,
+        refused: findings.refused,
+        doubtful: findings.doubtful,
+    };
+    println!("{}", serde_json::json!(report));
 }
 
 /// Writes the message of each `WARN` event to stderr.

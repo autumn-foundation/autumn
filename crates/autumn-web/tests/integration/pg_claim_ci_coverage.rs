@@ -9,11 +9,12 @@
 use super::pg_relative_delay_ci_coverage::{SWEEP, pg_tests_module, workspace_root};
 
 /// Full test paths that the Docker sweep and the coverage lanes give as libtest filters.
-const CI_FILTERS: [&str; 4] = [
+const CI_FILTERS: [&str; 5] = [
     "job::tests::pg::pg_deferred_claim_skips_parked_names_and_keeps_run_at_order",
     "job::tests::pg::pg_claim_drains_higher_priority_queue_first",
     "job::tests::pg::pg_multi_queue_claim_does_not_lock_lower_queue_heads",
     "job::tests::pg::pg_multi_queue_claim_cost_stays_flat_as_the_backlog_grows",
+    "job::tests::pg::pg_blocked_survey_counts_full_groups_and_reads_running_jobs_once",
 ];
 
 /// The coverage lanes of ci.yml, which name the same tests.
@@ -48,8 +49,8 @@ fn pg_claim_tests_are_named_in_ci() {
     let coverage = read(COVERAGE);
     let pg_mod = pg_tests_module(&source);
 
-    // The Docker sweep and the `db-ignored` coverage lane each name all four
-    // in one run that needs exactly four passes.
+    // The Docker sweep and the `db-ignored` coverage lane each name all five
+    // in one run that needs exactly five passes.
     let runs = [
         (SWEEP, exact_run(&sweep, SWEEP)),
         (COVERAGE, exact_run(&coverage, COVERAGE)),

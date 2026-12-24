@@ -1,0 +1,30 @@
+# Bolt profile: autumn-web/oauth_login
+# unit: per iteration (N-iteration run minus zero-iteration run, divided by N)
+# tool: valgrind --tool=dhat, by first workspace frame
+
+bytes allocated: 82,591
+blocks allocated: 319
+peak live bytes (whole run): 239,564
+
+         bytes      blocks  site
+
+        27,935           3  <hyper::proto::h1::io::Buffered>::poll_read_from_io
+        22,432         149  autumn_web::auth::oauth2_finish_login::{closure#0}
+        17,019          73  autumn_web::auth::run_http_chain::{closure#0}
+         2,279           4  <tower::util::map_future::MapFuture as tower_service::Service>::call
+         2,279           4  <tower::util::map_future::MapFuture as tower::util::boxed_clone_sync::CloneService>::clone_box
+         2,269          15  <tokio::runtime::scheduler::current_thread::Context>::enter
+         2,231           2  <oauth_login::json::{closure#0} as axum::handler::Handler>::call::{closure#0}
+         1,312           4  <http::header::map::HeaderMap>::try_reserve_one
+           863           3  autumn_web::auth::parse_oauth2_token_response
+           672           2  autumn_web::auth::run_http_chain
+           616          10  <http::extensions::Extensions>::insert
+           576           2  <hyper_util::client::legacy::pool::PoolInner>::put
+           528           3  hyper::body::chan::channel
+           282           6  <serde_json::error::Error as serde_core::de::Error>::custom
+           224           1  <autumn_web::session::Session>::for_request
+           128           2  <oauth_login::json::{closure#0} as axum::handler::Handler>::call
+           120           3  serde_json::error::make_error
+           108           3  <autumn_web::auth::HttpClient>::post
+           108           3  <autumn_web::auth::HttpClient>::get
+            96           2  <http::header::map::HeaderMap>::drain
