@@ -139,7 +139,7 @@ Field types are mapped to admin widgets automatically:
 | `bool`             | Checkbox               | Filterable                       |
 | `f32` / `f64`      | Number input           |                                  |
 | `Uuid`             | Text input             | Read-only                        |
-| `CivilDateTime` / `Timestamp` (or `NaiveDateTime` / `DateTime`) | Date-time picker | Read-only, optional |
+| `CivilDateTime` / `Timestamp` (or `NaiveDateTime` / `DateTime`) | Date-time picker | Read-only, optional. A required one with no default is set on create, then read-only |
 | `Date`             | Date picker            |                                  |
 | `Bytea`            | Hidden                 | Excluded from update             |
 
@@ -151,15 +151,13 @@ Pass flags after the field tokens to override individual field behaviour
 **without editing generated internals**:
 
 ```bash
-autumn generate admin User \
+autumn generate admin Member \
   email:String \
-  password_hash:String \
+  door_code:String \
   role:String \
-  created_at:DateTime \
-  --password password_hash \
-  --exclude password_hash \
-  --select role=admin,editor,viewer \
-  --readonly created_at
+  joined_at:DateTime \
+  --password door_code \
+  --select role=admin,editor,viewer
 ```
 
 | Flag | Effect |
@@ -173,11 +171,37 @@ autumn generate admin User \
 Multiple flags of the same kind are repeatable:
 
 ```bash
-autumn generate admin Post title:String slug:String body:Text published:bool \
-  --readonly slug \
+autumn generate admin Post \
+  title:String 'summary:Option<Text>' published:bool views:i64 \
   --readonly published \
-  --exclude body
+  --readonly views \
+  --exclude summary
 ```
+
+### Required columns
+
+An edit writes only the fields on the form. A read-only, hidden, excluded or
+unlisted column keeps its stored value.
+
+A create must supply every column that the model requires. `--readonly`,
+`--hidden` and `--exclude` take a column off the create form too, so the
+generator refuses them for a required column with no default. In the example
+above, that means `views` needs `#[default]` on the model and a default in the
+database. You can:
+
+- Give the column a database default and mark the model field `#[default]`.
+- Make the model field an `Option`.
+- Keep the field on the create form only: leave the flag off, and add
+  `.create_only()` to the field in the generated adapter.
+
+An `Option` column and a `bool` column need no default. They become `NULL` and
+`false`.
+
+A required column that is not in the field list is not refused, but the create
+form then answers with `missing field`. The command prints the names of these
+columns. For example, `autumn generate admin User email:String` over the
+`User` of `autumn generate auth` can edit accounts but not create them, because
+the sign-up page sets the password.
 
 ## Search, filter, and sort
 
@@ -332,7 +356,6 @@ autumn generate admin Post \
   published:bool \
   created_at:DateTime \
   updated_at:DateTime \
-  --readonly slug \
   --readonly created_at \
   --readonly updated_at
 ```

@@ -85,70 +85,14 @@ pub struct AdminOptions {
     /// `.encrypted_visible()` so the admin shows plaintext in read views but still
     /// never pre-fills the edit form. Auto-detected from the model source.
     pub encrypted_visible: Vec<String>,
-    /// The subset of the encrypted columns above declared
-    /// `#[encrypted(deterministic)]`. Auto-detected from the model source.
-    ///
-    /// Needed only by the `lock_version` update path, which writes a raw
-    /// `col.eq(value)` tuple rather than the `Update{Model}` changeset — so it
-    /// has to name the encrypting diesel wrapper itself, and the wrapper differs
-    /// per mode. Every other path routes through `serialize_as` and never needs
-    /// to know (issue #1340).
-    pub encrypted_deterministic: Vec<String>,
     /// The plan is for `autumn destroy admin`, not `generate`. The
     /// model-AST `#[translatable]` refusal (#2291) guards what a generated
     /// admin would do at runtime, so it must not stop the removal of an admin
     /// generated before the field became `#[translatable]`.
     pub for_destroy: bool,
-}
-
-/// The generated statement that back-fills absent encrypted keys before the
-/// submitted form map is deserialized into `New{Model}` (issue #1340), or an
-/// empty string when the model has no encrypted column.
-///
-/// The admin edit form renders an encrypted column as a disabled control with
-/// no `name` attribute — it is managed outside the admin — so the submitted map
-/// simply has no key for it. `New{Model}` nevertheless requires one (the
-/// encrypted field is a non-null `String`), so `serde_json::from_value` failed
-/// with a "missing field" error and EVERY edit 422'd, even one touching only a
-/// plaintext column.
-///
-/// The placeholder exists purely to satisfy that deserialization. It can never
-/// reach the database: [`is_update_writable`] excludes encrypted columns, so no
-/// update path ever reads the field back off `new_row`.
-fn encrypted_placeholder_stmt(options: &AdminOptions) -> String {
-    use std::fmt::Write as _;
-    let mut encrypted: Vec<&str> = options
-        .encrypted
-        .iter()
-        .chain(options.encrypted_visible.iter())
-        .map(String::as_str)
-        .collect();
-    encrypted.sort_unstable();
-    encrypted.dedup();
-    if encrypted.is_empty() {
-        return String::new();
-    }
-    let mut keys = String::new();
-    for (i, col) in encrypted.iter().enumerate() {
-        if i > 0 {
-            keys.push_str(", ");
-        }
-        let _ = write!(keys, "\"{col}\"");
-    }
-    format!(
-        "            // The edit form renders at-rest encrypted columns as a disabled\n\
-         \t\t\t// control with NO `name` (they are managed outside the admin), so the\n\
-         \t\t\t// submitted map has no key for them — but `New{{Model}}` requires one.\n\
-         \t\t\t// These placeholders only satisfy deserialization: encrypted columns are\n\
-         \t\t\t// excluded from the update below, so the value never reaches the database.\n\
-         \t\t\tlet mut data = data;\n\
-         \t\t\tif let Some(obj) = data.as_object_mut() {{\n\
-         \t\t\t\tfor col in [{keys}] {{\n\
-         \t\t\t\t\tobj.entry(col.to_string())\n\
-         \t\t\t\t\t\t.or_insert_with(|| serde_json::Value::String(String::new()));\n\
-         \t\t\t\t}}\n\
-         \t\t\t}}\n"
-    )
+    /// Columns that `New{Model}` cannot be decoded without. Detected from the
+    /// model source.
+    pub required: Vec<String>,
 }
 
 /// Compute the file actions for `autumn generate admin` with default options.
@@ -210,12 +154,13 @@ pub fn plan_admin_with_options(
     let lock_version_field = detect_lock_version_field(&model_source, &pascal_name);
 
     // Merge the encrypted columns detected on the model, so the admin redacts exactly those (#805).
-    let (det_encrypted, det_visible, det_deterministic) =
-        detect_encrypted_fields(&model_source, &pascal_name);
+    let (det_encrypted, det_visible) = detect_encrypted_fields(&model_source, &pascal_name);
     let mut options = options.clone();
     options.encrypted.extend(det_encrypted);
     options.encrypted_visible.extend(det_visible);
-    options.encrypted_deterministic.extend(det_deterministic);
+    options
+        .required
+        .extend(detect_required_columns(&model_source, &pascal_name));
 
     let fields = parse_fields(field_tokens)?;
     // The model decides whether a column is per-locale: `#[translatable]` makes `Translated` refuse
@@ -228,6 +173,9 @@ pub fn plan_admin_with_options(
     };
     reject_translatable_fields(&fields, &model_translatable)?;
     reject_unencrypted_fields(&fields, &options, &snake_name, &pascal_name)?;
+    if !options.for_destroy {
+        reject_hidden_required_columns(&options, &snake_name, &pascal_name)?;
+    }
     let options = &options;
     let plural = pluralize(&snake_name);
     let plural_pascal = pascal(&plural);
@@ -246,13 +194,14 @@ pub fn plan_admin_with_options(
     );
     let admin_path = admin_dir.join(format!("{snake_name}.rs"));
     if !model_inputs_have_submit_level(project_root, &pascal_name, &admin_path) {
-        admin_file.push_str(&render_admin_submit_levels(
-            &pascal_name,
-            &snake_name,
-            lock_version_field.is_none(),
-        ));
+        admin_file.push_str(&render_admin_submit_levels(&pascal_name, &snake_name));
     }
     plan.create(admin_path, admin_file);
+    if !options.for_destroy
+        && let Some(warning) = required_columns_not_on_form(&fields, options, &pascal_name)
+    {
+        plan.warn(warning);
+    }
 
     let admin_mod_path = admin_dir.join("mod.rs");
     plan.modify(
@@ -497,19 +446,12 @@ fn detect_lock_version_field(model_source: &str, pascal_name: &str) -> Option<St
 /// the encrypted columns (#805) — a per-field flag, not a global name lookup, so
 /// an unrelated same-named plaintext column on another model stays editable.
 ///
-/// Returns `(encrypted_redacted, encrypted_visible, deterministic)` field-name
-/// lists. The third is the subset of the first two declared
-/// `#[encrypted(deterministic)]`, which the `lock_version` update path needs to
-/// pick the right encrypting wrapper (issue #1340).
-fn detect_encrypted_fields(
-    model_source: &str,
-    pascal_name: &str,
-) -> (Vec<String>, Vec<String>, Vec<String>) {
+/// Returns `(encrypted_redacted, encrypted_visible)` field-name lists.
+fn detect_encrypted_fields(model_source: &str, pascal_name: &str) -> (Vec<String>, Vec<String>) {
     let mut redacted = Vec::new();
     let mut visible = Vec::new();
-    let mut deterministic = Vec::new();
     let Ok(parsed) = syn::parse_file(model_source) else {
-        return (redacted, visible, deterministic);
+        return (redacted, visible);
     };
     for item in parsed.items {
         let syn::Item::Struct(item_struct) = item else {
@@ -533,16 +475,13 @@ fn detect_encrypted_fields(
             let Some(name) = field.ident.as_ref().map(ToString::to_string) else {
                 continue;
             };
-            // `admin_visible` / `deterministic` opt-ins appear in the
-            // attribute's token list, e.g. `#[encrypted(deterministic, admin_visible)]`.
+            // The `admin_visible` opt-in appears in the attribute's token list,
+            // e.g. `#[encrypted(deterministic, admin_visible)]`.
             let opts = match &attr.meta {
                 syn::Meta::List(list) => list.tokens.to_string(),
                 // A bare `#[encrypted]` is randomized and redacted.
                 _ => String::new(),
             };
-            if opts.contains("deterministic") {
-                deterministic.push(name.clone());
-            }
             if opts.contains("admin_visible") {
                 visible.push(name);
             } else {
@@ -550,7 +489,7 @@ fn detect_encrypted_fields(
             }
         }
     }
-    (redacted, visible, deterministic)
+    (redacted, visible)
 }
 
 /// Detect `#[translatable]` fields from the model AST (issue #2291).
@@ -588,6 +527,61 @@ fn detect_translatable_fields(model_source: &str, pascal_name: &str) -> Vec<Stri
         }
     }
     out
+}
+
+/// The columns that the `New{Model}` of a `#[model]` cannot be decoded without:
+/// every field but the key, a column that the framework or the database fills
+/// in, an `Option` (absent is `NULL`), and a `bool` (absent is `false`).
+///
+/// Empty for a struct that is not a `#[model]`, because its `New{Model}` is
+/// written by hand.
+fn detect_required_columns(model_source: &str, pascal_name: &str) -> Vec<String> {
+    fn has_attr(attrs: &[syn::Attribute], names: &[&str]) -> bool {
+        attrs.iter().any(|attr| {
+            attr.path()
+                .segments
+                .last()
+                .is_some_and(|segment| names.iter().any(|name| segment.ident == name))
+        })
+    }
+    fn type_name(field: &syn::Field) -> Option<String> {
+        let syn::Type::Path(path) = &field.ty else {
+            return None;
+        };
+        Some(path.path.segments.last()?.ident.to_string())
+    }
+
+    let Ok(parsed) = syn::parse_file(model_source) else {
+        return Vec::new();
+    };
+    let fields = parsed.items.into_iter().find_map(|item| match item {
+        syn::Item::Struct(syn::ItemStruct {
+            ident,
+            attrs,
+            fields: syn::Fields::Named(fields),
+            ..
+        }) if ident == pascal_name && has_attr(&attrs, &["model"]) => Some(fields.named),
+        _ => None,
+    });
+    let fields: Vec<syn::Field> = fields.into_iter().flatten().collect();
+    // Without an `#[id]`, `#[model]` takes the first integer column as the key.
+    let implicit_key = if fields.iter().any(|f| has_attr(&f.attrs, &["id"])) {
+        None
+    } else {
+        fields
+            .iter()
+            .position(|f| matches!(type_name(f).as_deref(), Some("i32" | "i64")))
+    };
+    fields
+        .iter()
+        .enumerate()
+        .filter(|(index, field)| {
+            Some(*index) != implicit_key
+                && !has_attr(&field.attrs, &["id", "default", "lock_version", "position"])
+                && !matches!(type_name(field).as_deref(), Some("Option" | "bool"))
+        })
+        .filter_map(|(_, field)| field.ident.as_ref().map(ToString::to_string))
+        .collect()
 }
 
 // ── Field metadata derivation ────────────────────────────────────────────────
@@ -649,6 +643,12 @@ const fn is_default_readonly(field: &Field) -> bool {
     matches!(field.kind, FieldKind::NaiveDateTime | FieldKind::DateTime)
 }
 
+/// A date-time that the create form must have: it is read-only by default, but
+/// the model requires it and has no default for it.
+fn is_create_only(field: &Field, options: &AdminOptions) -> bool {
+    is_default_readonly(field) && options.required.contains(&field.name)
+}
+
 const fn is_default_optional(field: &Field) -> bool {
     field.nullable || matches!(field.kind, FieldKind::NaiveDateTime | FieldKind::DateTime)
 }
@@ -681,11 +681,31 @@ fn is_update_writable(
         && !field.kind.is_commentable()
         && !matches!(field.kind, FieldKind::Bytea)
         // An encrypted column (#1340) renders a disabled control with no `name`, so an update would
-        // write a placeholder. Create still takes a value and encrypts it through `serialize_as`.
+        // write an empty value. Create still takes a value and encrypts it through `serialize_as`.
         && !admin_field_is_encrypted(options, &field.name)
 }
 
 // ── Template rendering ───────────────────────────────────────────────────────
+
+/// The generated helper that reads one column of an edit.
+///
+/// It decodes field by field because the form does not carry every column of
+/// `New{Model}`. It does not decode `Update{Model}` as a whole because a `null`
+/// there is `Patch::Clear`, which panics on a column that is not nullable.
+const SUBMITTED_FN: &str = r#"
+    /// The value of one column in an edit. A column that the form does not
+    /// carry keeps its stored value.
+    fn submitted<T>(data: &Value, column: &str) -> Result<Patch<T>, AdminError>
+    where
+        T: autumn_web::reexports::serde::de::DeserializeOwned,
+    {
+        data.get(column).map_or(Ok(Patch::Unchanged), |value| {
+            serde_json::from_value(value.clone())
+                .map(Patch::Set)
+                .map_err(|e| Self::validation_error(format!("{column}: {e}")))
+        })
+    }
+"#;
 
 #[allow(
     clippy::too_many_lines,
@@ -711,15 +731,18 @@ fn render_admin_file(
         options,
         lock_version_field,
     );
-    let patch_import = if lock_version_field.is_some() {
-        ""
+    // Unused, and so a warning in the app, when no field is editable.
+    let has_writable = fields
+        .iter()
+        .any(|f| is_update_writable(f, options, lock_version_field));
+    let (patch_import, submitted_fn, update_import) = if has_writable {
+        (
+            "use autumn_web::Patch;\n",
+            SUBMITTED_FN,
+            format!(", Update{pascal_name}"),
+        )
     } else {
-        "use autumn_web::Patch;\n"
-    };
-    let model_imports = if lock_version_field.is_some() {
-        format!("{{{pascal_name}, New{pascal_name}}}")
-    } else {
-        format!("{{{pascal_name}, New{pascal_name}, Update{pascal_name}}}")
+        ("", "", String::new())
     };
 
     format!(
@@ -736,7 +759,7 @@ use diesel_async::RunQueryDsl;
 use diesel_async::pooled_connection::deadpool::Pool;
 use serde_json::Value;
 
-use crate::models::{snake_name}::{model_imports};
+use crate::models::{snake_name}::{{{pascal_name}, New{pascal_name}{update_import}}};
 use crate::schema::{plural};
 
 #[derive(Clone, Copy, Default)]
@@ -755,7 +778,7 @@ impl {pascal_name}Admin {{
     fn serialize_{snake_name}(row: {pascal_name}) -> Result<Value, AdminError> {{
         serde_json::to_value(row).map_err(Self::other_error)
     }}
-
+{submitted_fn}
 {apply_filters}
 
 {apply_sort}
@@ -970,6 +993,63 @@ fn reject_unencrypted_fields(
     Ok(())
 }
 
+/// Refuse a flag that takes a required column off the create form (#4217).
+///
+/// `New{Model}` cannot be decoded without the column, so every create would
+/// answer with a validation error.
+fn reject_hidden_required_columns(
+    options: &AdminOptions,
+    snake_name: &str,
+    pascal_name: &str,
+) -> Result<(), GenerateError> {
+    let flags = [
+        ("--readonly", &options.readonly),
+        ("--hidden", &options.hidden),
+        ("--exclude", &options.exclude),
+    ];
+    for (flag, columns) in flags {
+        if let Some(column) = columns.iter().find(|c| options.required.contains(c)) {
+            return Err(GenerateError::Config(format!(
+                "`{flag} {column}` takes `{column}` off the create form, but `{pascal_name}` in \
+                 src/models/{snake_name}.rs requires it and has no default for it, so the admin \
+                 could not create a record. Drop the flag, or give the column a database default \
+                 and mark the model field `#[default]`, or make the field an `Option`. To keep \
+                 the column editable on create only, drop the flag and add `.create_only()` to \
+                 the field in the generated adapter."
+            )));
+        }
+    }
+    Ok(())
+}
+
+/// The warning for the columns that the model requires on create and that the
+/// form cannot fill in: unlisted ones, and the types that the panel does not
+/// edit. Not a refusal, because edits work without them.
+fn required_columns_not_on_form(
+    fields: &[Field],
+    options: &AdminOptions,
+    pascal_name: &str,
+) -> Option<String> {
+    let missing: Vec<&str> = options
+        .required
+        .iter()
+        .filter(|column| {
+            !fields.iter().any(|f| {
+                f.name == **column && !matches!(f.kind, FieldKind::Bytea | FieldKind::Attachment)
+            })
+        })
+        .map(String::as_str)
+        .collect();
+    (!missing.is_empty()).then(|| {
+        format!(
+            "the admin create form has no control for `{}`, which `{pascal_name}` requires, so \
+             the panel can edit records but not create them. To create them there, add the field \
+             to the command, or give the column a default and mark the model field `#[default]`.",
+            missing.join("`, `")
+        )
+    })
+}
+
 /// Whether the app already declares a submit level for `New{pascal}` or
 /// `Update{pascal}` in `src/`. A second impl would not compile. `replaced` is
 /// the adapter that this run writes, so its old declarations do not count.
@@ -1007,9 +1087,8 @@ fn model_inputs_have_submit_level(project_root: &Path, pascal: &str, replaced: &
 
 /// The submit levels of the write types that the adapter decodes: the admin
 /// plugin requires the `admin` role, so only an admin submits them through the
-/// panel. A lock-versioned adapter decodes `New{pascal}` for updates too, so
-/// it declares `Update{pascal}` only when `with_update` is set.
-fn render_admin_submit_levels(pascal_name: &str, snake_name: &str, with_update: bool) -> String {
+/// panel.
+fn render_admin_submit_levels(pascal_name: &str, snake_name: &str) -> String {
     let declare = |ty: &str| {
         format!(
             "\nimpl autumn_web::input::SubmitAuthority for crate::models::{snake_name}::{ty} {{\n    \
@@ -1022,9 +1101,7 @@ fn render_admin_submit_levels(pascal_name: &str, snake_name: &str, with_update: 
          // (`AdminPlugin::require_role`). Change the role here when you change it there.",
     );
     out.push_str(&declare(&format!("New{pascal_name}")));
-    if with_update {
-        out.push_str(&declare(&format!("Update{pascal_name}")));
-    }
+    out.push_str(&declare(&format!("Update{pascal_name}")));
     out
 }
 
@@ -1083,7 +1160,10 @@ fn render_fields_vec(
             "            AdminField::new(\"{name}\", {kind_str})",
             name = f.name
         );
-        if options.readonly.contains(&f.name) || is_default_readonly(f) {
+        let create_only = is_create_only(f, options);
+        if create_only {
+            let _ = write!(out, "\n                .create_only()");
+        } else if options.readonly.contains(&f.name) || is_default_readonly(f) {
             let _ = write!(out, "\n                .readonly()");
         }
         // Select and hidden fields are not text-searchable, nor is an encrypted column: ILIKE over
@@ -1098,7 +1178,7 @@ fn render_fields_vec(
         if is_default_filterable(f) && !is_select_or_hidden {
             let _ = write!(out, "\n                .filterable()");
         }
-        if is_default_optional(f) {
+        if is_default_optional(f) && !create_only {
             let _ = write!(out, "\n                .optional()");
         }
         if is_default_hide_from_list(f) {
@@ -1278,105 +1358,78 @@ fn render_update_body(
 ) -> String {
     use std::fmt::Write;
 
-    if let Some(lock_version_field) = lock_version_field {
-        return render_lock_version_update_body(
-            pascal_name,
-            snake_name,
-            plural,
-            fields,
-            options,
-            lock_version_field,
-        );
-    }
-
-    let writable: Vec<&Field> = fields
+    let mut changes_fields = String::new();
+    let mut columns = Vec::new();
+    for f in fields
         .iter()
         .filter(|f| is_update_writable(f, options, lock_version_field))
-        .collect();
-
-    let mut changes_fields = String::new();
-    for f in &writable {
+    {
         let _ = writeln!(
             changes_fields,
-            "                {name}: Patch::Set(new_row.{name}),",
+            "                {name}: Self::submitted(&data, \"{name}\")?,",
             name = f.name
         );
+        columns.push(format!("\"{}\"", f.name));
     }
-    let encrypted_placeholders = encrypted_placeholder_stmt(options);
-    format!(
-        "{encrypted_placeholders}\
-         \t\t\tlet new_row: New{pascal_name} =\n\
-         \t\t\t\tserde_json::from_value(data).map_err(Self::validation_error)?;\n\
+    if changes_fields.is_empty() {
+        // Without this the parameter is unused.
+        return "            // No field of this resource is editable.\n\
+             \t\t\tlet _ = data;\n\
+             \t\t\tself.get(&pool, id).await?.ok_or(AdminError::NotFound)"
+            .to_owned();
+    }
+    let columns = columns.join(", ");
+    let changes = format!(
+        "            // Diesel cannot run an `UPDATE` that sets no column, for example after a\n\
+         \t\t\t// form with only a password left blank.\n\
+         \t\t\tif [{columns}].iter().all(|column| data.get(*column).is_none()) {{\n\
+         \t\t\t\treturn self.get(&pool, id).await?.ok_or(AdminError::NotFound);\n\
+         \t\t\t}}\n\
          \t\t\tlet changes = Update{pascal_name} {{\n\
          {changes_fields}\
          \t\t\t\t..Default::default()\n\
-         \t\t\t}};\n\
-         \t\t\tlet diesel_changeset = changes.__to_changeset();\n\
-         \t\t\tlet mut conn = pool.get().await.map_err(Self::pool_error)?;\n\
-         \t\t\tlet updated = diesel::update({plural}::table.find(id))\n\
-         \t\t\t\t.set(diesel_changeset)\n\
-         \t\t\t\t.returning({pascal_name}::as_returning())\n\
-         \t\t\t\t.get_result::<{pascal_name}>(&mut conn)\n\
-         \t\t\t\t.await\n\
-         \t\t\t\t.optional()\n\
-         \t\t\t\t.map_err(Self::pool_error)?;\n\
-         \t\t\tupdated\n\
-         \t\t\t\t.ok_or(AdminError::NotFound)\n\
-         \t\t\t\t.and_then(Self::serialize_{snake_name})"
-    )
-}
-
-fn render_lock_version_update_body(
-    pascal_name: &str,
-    snake_name: &str,
-    plural: &str,
-    fields: &[Field],
-    options: &AdminOptions,
-    lock_version_field: &str,
-) -> String {
-    use std::fmt::Write;
-    let writable: Vec<&Field> = fields
-        .iter()
-        .filter(|f| is_update_writable(f, options, Some(lock_version_field)))
-        .collect();
-
-    let mut set_fields = String::new();
-    for f in &writable {
-        // This raw `col.eq(value)` tuple bypasses the `serialize_as` wrapper and would write
-        // plaintext into an encrypted column (#1340). `is_update_writable` keeps those columns out.
-        debug_assert!(
-            !admin_field_is_encrypted(options, &f.name),
-            "an encrypted column must never reach the raw lock-version set tuple"
-        );
-        let _ = writeln!(
-            set_fields,
-            "                    {plural}::{name}.eq(new_row.{name}),",
-            name = f.name
-        );
-    }
-    let _ = writeln!(
-        set_fields,
-        "                    {plural}::{lock_version_field}.eq({plural}::{lock_version_field} + 1),"
+         \t\t\t}};\n"
     );
-
-    let encrypted_placeholders = encrypted_placeholder_stmt(options);
-    format!(
-        "{encrypted_placeholders}\
-         \t\t\tlet new_row: New{pascal_name} =\n\
-         \t\t\t\tserde_json::from_value(data).map_err(Self::validation_error)?;\n\
-         \t\t\tlet mut conn = pool.get().await.map_err(Self::pool_error)?;\n\
-         \t\t\tlet updated = diesel::update({plural}::table.find(id))\n\
-         \t\t\t\t.set((\n\
-         {set_fields}\
-         \t\t\t\t))\n\
-         \t\t\t\t.returning({pascal_name}::as_returning())\n\
-         \t\t\t\t.get_result::<{pascal_name}>(&mut conn)\n\
-         \t\t\t\t.await\n\
-         \t\t\t\t.optional()\n\
+    let finish = format!(
+        "\t\t\t\t.optional()\n\
          \t\t\t\t.map_err(Self::pool_error)?;\n\
          \t\t\tupdated\n\
          \t\t\t\t.ok_or(AdminError::NotFound)\n\
          \t\t\t\t.and_then(Self::serialize_{snake_name})"
+    );
+    lock_version_field.map_or_else(
+        || {
+            format!(
+                "{changes}\
+                 \t\t\tlet diesel_changeset = changes.__to_changeset();\n\
+                 \t\t\tlet mut conn = pool.get().await.map_err(Self::pool_error)?;\n\
+                 \t\t\tlet updated = diesel::update({plural}::table.find(id))\n\
+                 \t\t\t\t.set(diesel_changeset)\n\
+                 \t\t\t\t.returning({pascal_name}::as_returning())\n\
+                 \t\t\t\t.get_result::<{pascal_name}>(&mut conn)\n\
+                 \t\t\t\t.await\n\
+                 {finish}"
+            )
+        },
+        |lock| {
+            format!(
+                "{changes}\
+                 \t\t\t// The form does not carry `{lock}`, so the update counts up from the\n\
+                 \t\t\t// stored value.\n\
+                 \t\t\tlet mut diesel_changeset = changes.__to_changeset();\n\
+                 \t\t\tdiesel_changeset.{lock} = None;\n\
+                 \t\t\tlet mut conn = pool.get().await.map_err(Self::pool_error)?;\n\
+                 \t\t\tlet updated = diesel::update({plural}::table.find(id))\n\
+                 \t\t\t\t.set((\n\
+                 \t\t\t\t\tdiesel_changeset,\n\
+                 \t\t\t\t\t{plural}::{lock}.eq({plural}::{lock} + 1),\n\
+                 \t\t\t\t))\n\
+                 \t\t\t\t.returning({pascal_name}::as_returning())\n\
+                 \t\t\t\t.get_result::<{pascal_name}>(&mut conn)\n\
+                 \t\t\t\t.await\n\
+                 {finish}"
+            )
+        },
     )
 }
 
@@ -2157,8 +2210,8 @@ mod tests {
         let admin = fs::read_to_string(tmp.path().join("src/admin/post.rs")).unwrap();
         assert!(admin.contains("let new_row: NewPost ="));
         assert!(admin.contains("let changes = UpdatePost {"));
-        assert!(admin.contains("title: Patch::Set(new_row.title)"));
-        assert!(admin.contains("published: Patch::Set(new_row.published)"));
+        assert!(admin.contains("title: Self::submitted(&data, \"title\")?,"));
+        assert!(admin.contains("published: Self::submitted(&data, \"published\")?,"));
         assert!(admin.contains("..Default::default()"));
         assert!(admin.contains("let diesel_changeset = changes.__to_changeset()"));
         assert!(admin.contains(".set(diesel_changeset)"));
@@ -2179,12 +2232,12 @@ mod tests {
 
         let admin = fs::read_to_string(tmp.path().join("src/admin/task.rs")).unwrap();
         assert!(
-            !admin.contains("new_row.rank") && !admin.contains("rank: Patch::Set"),
+            !admin.contains("rank: Self::submitted"),
             "a position field must never be referenced in the New/Update struct \
              construction, both of which exclude it:\n{admin}"
         );
         assert!(
-            admin.contains("title: Patch::Set(new_row.title)"),
+            admin.contains("title: Self::submitted(&data, \"title\")?,"),
             "the ordinary field must still be writable:\n{admin}"
         );
     }
@@ -2192,7 +2245,7 @@ mod tests {
     #[test]
     fn commentable_counter_excluded_from_admin_update_body() {
         // The commentable counter (#1367) is `#[default]` and absent from `New{Model}` and
-        // `Update{Model}`, so `Patch::Set(new_row.comment_count)` would not compile.
+        // `Update{Model}`, so writing it would not compile.
         let tmp = project_with_model("post");
         let plan = plan_admin(
             tmp.path(),
@@ -2204,19 +2257,18 @@ mod tests {
 
         let admin = fs::read_to_string(tmp.path().join("src/admin/post.rs")).unwrap();
         assert!(
-            !admin.contains("new_row.comment_count")
-                && !admin.contains("comment_count: Patch::Set"),
+            !admin.contains("comment_count: Self::submitted"),
             "the commentable counter must never be referenced in the New/Update \
              struct construction:\n{admin}"
         );
         assert!(
-            admin.contains("title: Patch::Set(new_row.title)"),
+            admin.contains("title: Self::submitted(&data, \"title\")?,"),
             "the ordinary field must still be writable:\n{admin}"
         );
     }
 
     #[test]
-    fn lock_version_admin_update_bumps_current_column_without_update_default() {
+    fn lock_version_admin_update_bumps_the_stored_version() {
         let tmp = project_with_model_source(
             "post",
             r"
@@ -2234,9 +2286,8 @@ pub struct Post {
         plan.execute(Flags::default()).unwrap();
 
         let admin = fs::read_to_string(tmp.path().join("src/admin/post.rs")).unwrap();
-        assert!(admin.contains("let new_row: NewPost ="));
         assert!(
-            admin.contains("posts::title.eq(new_row.title)"),
+            admin.contains("title: Self::submitted(&data, \"title\")?,"),
             "admin update should still write editable fields"
         );
         assert!(
@@ -2244,24 +2295,12 @@ pub struct Post {
             "admin update must bump the current stored lock_version"
         );
         assert!(
-            !admin.contains("let changes = UpdatePost"),
-            "lock-versioned admin update must not build UpdatePost with Default"
-        );
-        assert!(
-            !admin.contains("__to_changeset"),
-            "lock-versioned admin update must not call UpdatePost::__to_changeset()"
-        );
-        assert!(
-            !admin.contains("UpdatePost"),
-            "lock-versioned admin adapter should not import the unused UpdatePost type"
+            admin.contains("diesel_changeset.lock_version = None;"),
+            "the changeset must not set the version from a value that the form did not send"
         );
         assert!(
             admin.contains("SubmitAuthority for crate::models::post::NewPost"),
-            "the adapter still declares the type it decodes"
-        );
-        assert!(
-            !admin.contains("use autumn_web::Patch;"),
-            "lock-versioned direct updates should not import unused Patch"
+            "the adapter declares the type it decodes"
         );
     }
 
@@ -2588,15 +2627,15 @@ pub struct Account {
 
         let admin = fs::read_to_string(tmp.path().join("src/admin/post.rs")).unwrap();
         assert!(
-            !admin.contains("created_at: Patch::Set(new_row.created_at)"),
+            !admin.contains("created_at: Self::submitted(&data, \"created_at\")?,"),
             "created_at should not appear in UpdatePost (readonly by default)"
         );
         assert!(
-            !admin.contains("updated_at: Patch::Set(new_row.updated_at)"),
+            !admin.contains("updated_at: Self::submitted(&data, \"updated_at\")?,"),
             "updated_at should not appear in UpdatePost (readonly by default)"
         );
         assert!(
-            admin.contains("title: Patch::Set(new_row.title)"),
+            admin.contains("title: Self::submitted(&data, \"title\")?,"),
             "title should appear in UpdatePost"
         );
     }
@@ -2613,7 +2652,7 @@ pub struct Account {
             "required user-provided UUID fields should be editable by default:\n{admin}"
         );
         assert!(
-            admin.contains("token: Patch::Set(new_row.token)"),
+            admin.contains("token: Self::submitted(&data, \"token\")?,"),
             "required user-provided UUID fields must be included in admin updates:\n{admin}"
         );
     }
@@ -2917,10 +2956,8 @@ pub struct Account {
         plan.actions
             .iter()
             .find(|a| {
-                a.path()
-                    .to_string_lossy()
-                    .replace('\\', "/")
-                    .ends_with("src/admin/account.rs")
+                let path = a.path().to_string_lossy().replace('\\', "/");
+                path.contains("/src/admin/") && !path.ends_with("/mod.rs")
             })
             .map(|a| match a {
                 crate::generate::emit::Action::Create { contents, .. }
@@ -3056,16 +3093,10 @@ pub struct Account {
     /// follow, and both are asserted here:
     ///
     /// 1. The column must be absent from the update — otherwise the handler
-    ///    would write whatever stood in for the key it never received. On the
-    ///    `lock_version` path that matters twice over: it emits a RAW
-    ///    `col.eq(value)` tuple that never builds an `Update{Model}` changeset,
-    ///    so it would bypass `serialize_as` and store PLAINTEXT in the
-    ///    encrypted column — the same defect this PR fixed in the scaffolded
-    ///    HTML update handler.
-    /// 2. `New{Model}` still requires the field, so the handler must back-fill
-    ///    a placeholder or `serde_json::from_value` fails with
-    ///    "missing field" and EVERY edit 422s, even one touching only a
-    ///    plaintext column.
+    ///    would write whatever stood in for the key it never received.
+    /// 2. The edit must not decode `New{Model}`, which requires the column:
+    ///    every edit would answer 422, even one touching only a plaintext
+    ///    column.
     #[test]
     fn admin_never_updates_encrypted_columns_on_either_path() {
         let encrypted_model = "#[autumn_web::model]\n\
@@ -3083,7 +3114,7 @@ pub struct Account {
             "email:String{encrypted:deterministic}".to_owned(),
         ];
 
-        // Both the ordinary changeset path and the `lock_version` raw-tuple path.
+        // Both the ordinary changeset path and the `lock_version` path.
         for (suffix, extra_token) in [
             ("}\n", None),
             (
@@ -3098,55 +3129,23 @@ pub struct Account {
                 admin_adapter_contents(&plan_admin(tmp.path(), "Account", &tokens).unwrap());
 
             // (1) No update path may reference an encrypted column's value.
-            for leaked in [
-                "api_token: Patch::Set",
-                "email: Patch::Set",
-                "accounts::api_token.eq(",
-                "accounts::email.eq(",
-            ] {
+            for leaked in ["api_token: Self::submitted", "email: Self::submitted"] {
                 assert!(
                     !admin.contains(leaked),
                     "encrypted column must not be updated: `{leaked}`\n{admin}"
                 );
             }
             assert!(
-                admin.contains("username: Patch::Set(new_row.username)")
-                    || admin.contains("accounts::username.eq(new_row.username)"),
+                admin.contains("username: Self::submitted(&data, \"username\")?,"),
                 "the plaintext column must still update:\n{admin}"
             );
-            // (2) The placeholder back-fill keeps `New{Model}` deserializable.
-            assert!(
-                admin.contains("obj.entry(col.to_string())"),
-                "the handler must back-fill absent encrypted keys:\n{admin}"
+            // (2) The edit does not decode the encrypted columns that it never gets.
+            assert_eq!(
+                admin.matches("let new_row: NewAccount =").count(),
+                1,
+                "{admin}"
             );
-            for col in ["\"api_token\"", "\"email\""] {
-                assert!(
-                    admin.contains(col),
-                    "the back-fill must name {col}:\n{admin}"
-                );
-            }
         }
-    }
-
-    /// A plaintext model emits no back-fill at all — the whole block is absent,
-    /// so those admins stay byte-for-byte as before.
-    #[test]
-    fn admin_over_a_plaintext_model_emits_no_encrypted_placeholder() {
-        let model_source = "#[autumn_web::model]\n\
-            pub struct Account {\n\
-            \x20   #[id]\n\
-            \x20   pub id: i64,\n\
-            \x20   pub username: String,\n\
-            }\n";
-        let tmp = project_with_model_source("account", model_source);
-        let admin = admin_adapter_contents(
-            &plan_admin(tmp.path(), "Account", &["username:String".to_owned()]).unwrap(),
-        );
-        assert!(!admin.contains("let mut data = data;"), "admin: {admin}");
-        assert!(
-            admin.contains("username: Patch::Set(new_row.username)"),
-            "admin: {admin}"
-        );
     }
 
     /// Review finding: the generated admin emitted `ORDER BY` arms for
@@ -3209,5 +3208,169 @@ pub struct Account {
             !admin.contains(".encrypted()"),
             "the column must not be marked both ways:\n{admin}"
         );
+    }
+
+    /// A model with one column of each kind that decides if a form can create a
+    /// record without it.
+    const REQUIRED_COLUMNS_MODEL: &str = "#[autumn_web::model]\n\
+        pub struct Post {\n\
+        \x20   #[id]\n\
+        \x20   pub id: i64,\n\
+        \x20   pub title: String,\n\
+        \x20   pub slug: String,\n\
+        \x20   pub note: Option<String>,\n\
+        \x20   pub published: bool,\n\
+        \x20   pub starts_at: autumn_web::time::Timestamp,\n\
+        \x20   pub ends_at: Option<autumn_web::time::Timestamp>,\n\
+        \x20   #[default]\n\
+        \x20   pub created_at: autumn_web::time::Timestamp,\n";
+
+    /// #4217: the edit form has no control for a read-only or an unlisted
+    /// column, so an edit that asks for one always fails.
+    #[test]
+    fn admin_edit_reads_only_the_fields_on_the_form() {
+        for (suffix, locked) in [
+            ("}\n", false),
+            (
+                "\x20   #[lock_version]\n\x20   pub lock_version: i32,\n}\n",
+                true,
+            ),
+        ] {
+            let tmp =
+                project_with_model_source("post", &format!("{REQUIRED_COLUMNS_MODEL}{suffix}"));
+            let options = AdminOptions {
+                readonly: vec!["note".into()],
+                ..Default::default()
+            };
+            let tokens = ["title:String".to_owned(), "note:Option<String>".to_owned()];
+            let admin = admin_adapter_contents(
+                &plan_admin_with_options(tmp.path(), "Post", &tokens, &options).unwrap(),
+            );
+            assert!(
+                admin.contains("title: Self::submitted(&data, \"title\")?,"),
+                "locked={locked}:\n{admin}"
+            );
+            assert!(!admin.contains("note: Self::submitted"), "{admin}");
+            // Diesel panics on an update that sets no column.
+            assert!(
+                admin.contains(r#"if ["title"].iter().all(|column| data.get(*column).is_none())"#),
+                "{admin}"
+            );
+            assert_eq!(
+                admin.matches("let new_row: NewPost =").count(),
+                1,
+                "only create decodes the whole record, locked={locked}:\n{admin}"
+            );
+        }
+    }
+
+    /// With no writable field the adapter must not carry an unused import or
+    /// helper.
+    #[test]
+    fn admin_without_an_editable_field_has_no_unused_helper() {
+        let tmp = project_with_model("post");
+        let admin = admin_adapter_contents(&plan_admin(tmp.path(), "Post", &[]).unwrap());
+        assert!(!admin.contains("Self::submitted"), "{admin}");
+        assert!(!admin.contains("fn submitted"), "{admin}");
+        assert!(!admin.contains("use autumn_web::Patch;"), "{admin}");
+        assert!(
+            admin.contains("use crate::models::post::{Post, NewPost};"),
+            "{admin}"
+        );
+    }
+
+    /// #4217: these flags take a column off the create form. If the model needs
+    /// the column and has no default for it, no record can be created.
+    #[test]
+    fn flags_that_hide_a_required_column_are_refused() {
+        type Flag = fn(String) -> AdminOptions;
+        let flags: [(&str, Flag); 3] = [
+            ("--readonly", |f| AdminOptions {
+                readonly: vec![f],
+                ..Default::default()
+            }),
+            ("--hidden", |f| AdminOptions {
+                hidden: vec![f],
+                ..Default::default()
+            }),
+            ("--exclude", |f| AdminOptions {
+                exclude: vec![f],
+                ..Default::default()
+            }),
+        ];
+        let tmp = project_with_model_source("post", &format!("{REQUIRED_COLUMNS_MODEL}}}\n"));
+        let tokens = [
+            "title:String".to_owned(),
+            "slug:String".to_owned(),
+            "note:Option<String>".to_owned(),
+            "published:bool".to_owned(),
+            "starts_at:DateTime".to_owned(),
+            "created_at:DateTime".to_owned(),
+        ];
+        for (flag, options) in flags {
+            let plan = |column: &str, for_destroy| {
+                let options = AdminOptions {
+                    for_destroy,
+                    ..options(column.to_owned())
+                };
+                plan_admin_with_options(tmp.path(), "Post", &tokens, &options)
+            };
+            for column in ["slug", "starts_at"] {
+                let err = plan(column, false).unwrap_err().to_string();
+                assert!(err.contains(&format!("{flag} {column}")), "{err}");
+                assert!(err.contains("#[default]"), "must name a way out: {err}");
+                assert!(plan(column, true).is_ok(), "destroy must still work");
+            }
+            // The create form can leave these out.
+            for column in ["note", "published", "created_at"] {
+                assert!(plan(column, false).is_ok(), "{flag} {column}");
+            }
+        }
+    }
+
+    /// An unlisted required column is not refused, because editing works. The
+    /// command says that creating does not.
+    #[test]
+    fn admin_warns_of_the_required_columns_that_the_form_lacks() {
+        let tmp = project_with_model_source("post", &format!("{REQUIRED_COLUMNS_MODEL}}}\n"));
+        let mut tokens = vec!["title:String".to_owned(), "starts_at:DateTime".to_owned()];
+        let plan = plan_admin(tmp.path(), "Post", &tokens).unwrap();
+        assert_eq!(plan.warnings.len(), 1, "{:?}", plan.warnings);
+        assert!(
+            plan.warnings[0].contains("`slug`, which `Post`"),
+            "{:?}",
+            plan.warnings
+        );
+        tokens.push("slug:String".to_owned());
+        let plan = plan_admin(tmp.path(), "Post", &tokens).unwrap();
+        assert!(plan.warnings.is_empty(), "{:?}", plan.warnings);
+    }
+
+    /// A date-time is read-only by default, but a required one with no default
+    /// must be on the create form or no record can be created.
+    #[test]
+    fn a_required_date_time_is_filled_in_on_create() {
+        let tmp = project_with_model_source("post", &format!("{REQUIRED_COLUMNS_MODEL}}}\n"));
+        let tokens = [
+            "starts_at:DateTime".to_owned(),
+            "ends_at:Option<DateTime>".to_owned(),
+            "created_at:DateTime".to_owned(),
+        ];
+        let admin = admin_adapter_contents(&plan_admin(tmp.path(), "Post", &tokens).unwrap());
+        assert!(
+            admin.contains(
+                "AdminField::new(\"starts_at\", AdminFieldKind::DateTime)\n                .create_only(),"
+            ),
+            "{admin}"
+        );
+        for column in ["ends_at", "created_at"] {
+            assert!(
+                admin.contains(&format!(
+                    "AdminField::new(\"{column}\", AdminFieldKind::DateTime)\n                .readonly()"
+                )),
+                "{column}: {admin}"
+            );
+        }
+        assert!(!admin.contains("starts_at: Self::submitted"), "{admin}");
     }
 }

@@ -4188,6 +4188,13 @@ autumn plugin list
 autumn plugin add autumn-admin-plugin
 ```
 
+For `autumn generate admin`, list every column that the model requires.
+`--readonly`, `--hidden` and
+`--exclude` are refused on a required column with no default, because the
+create form could not make a record. Give the column a `#[default]`, make it an
+`Option`, or add `.create_only()` to the field in the generated adapter. An
+edit writes only the fields on the form.
+
 **(0.6.0)** CLI additions — absent from a 0.5.x `autumn-cli`, but present in
 every published release since 0.6.0, so they are safe to suggest unless the
 user pins 0.5.x:
