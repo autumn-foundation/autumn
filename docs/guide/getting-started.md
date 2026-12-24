@@ -254,7 +254,8 @@ have configured, so treat the counts above as illustrative.
 them, with the loader the app boots with:
 
 - It **fails** on a value that stops the boot, for example
-  `key_exchange = "classical"` under `[server.tls]`. A value of the wrong type
+  `key_exchange = "classical"` under `[server.tls]`, or `backend = "postgresql"`
+  under `[jobs]` (the name is `postgres`). A value of the wrong type
   fails in every profile the project declares, so a broken `[profile.prod]`
   shows up on your machine. A rule about the values, such as a secret that must
   be set, is checked only for the profile in `AUTUMN_ENV`.
@@ -264,9 +265,7 @@ them, with the loader the app boots with:
   in-memory idempotency store in production.
 - It **warns** when boot stops only if the app does not replace the part in
   code. `session.backend = "redis"` with no URL is one: `with_session_store`
-  replaces it. It also warns on a `jobs.backend` name that does not exist, such
-  as `"postgresql"`. Boot then uses the in-memory `local` queue, which loses
-  queued jobs at a restart.
+  replaces it.
 - An `AUTUMN_*` value that boot cannot read also fails when it sets a security
   control, for example `AUTUMN_SERVER__TLS__KEY_EXCHANGE=post-quantum-only`
   (hyphens, not underscores). These are the TLS, `security`, `auth`, `session`,

@@ -22,10 +22,6 @@
 //!   `http`, because the user gives that URL.
 //! - The CLI prints the source of each download.
 
-// This module still calls `process::exit`. Return errors to `main` instead,
-// then remove this line.
-#![allow(clippy::exit)]
-
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::Write as _;
@@ -646,13 +642,11 @@ fn asset_for_read(static_dir: &Path, file: &AssetPath) -> Result<Option<PathBuf>
 
 /// Verify all vendored files in the manifest against their recorded integrity.
 ///
-/// Exits non-zero on the first mismatch; reports all mismatches before
-/// exiting so the user can see every broken file at once.
-pub fn run_verify(manifest_path: &Path, static_dir: &Path) {
-    if let Err(e) = verify_all(manifest_path, static_dir) {
-        eprintln!("Error: {e}");
-        std::process::exit(1);
-    }
+/// Fails with exit 1 when any file does not match, and names every broken
+/// file at once.
+pub fn run_verify(manifest_path: &Path, static_dir: &Path) -> Result<(), crate::exit::Exit> {
+    verify_all(manifest_path, static_dir)
+        .map_err(|e| crate::exit::Exit::failure(format!("Error: {e}")))
 }
 
 pub fn verify_all(manifest_path: &Path, static_dir: &Path) -> Result<(), AssetsError> {
@@ -707,11 +701,8 @@ pub fn verify_all(manifest_path: &Path, static_dir: &Path) -> Result<(), AssetsE
 // Public command runners
 // ---------------------------------------------------------------------------
 
-pub fn run_add(spec: &str, url_override: Option<&str>) {
-    if let Err(e) = execute_add(spec, url_override) {
-        eprintln!("Error: {e}");
-        std::process::exit(1);
-    }
+pub fn run_add(spec: &str, url_override: Option<&str>) -> Result<(), crate::exit::Exit> {
+    execute_add(spec, url_override).map_err(|e| crate::exit::Exit::failure(format!("Error: {e}")))
 }
 
 fn execute_add(spec: &str, url_override: Option<&str>) -> Result<(), AssetsError> {
@@ -765,31 +756,24 @@ fn execute_add_with(
     Ok(())
 }
 
-pub fn run_list() {
+pub fn run_list() -> Result<(), crate::exit::Exit> {
     let manifest_path = PathBuf::from(VENDOR_MANIFEST_PATH);
-    let manifest = match load_manifest(&manifest_path) {
-        Ok(m) => m,
-        Err(e) => {
-            eprintln!("Error loading manifest: {e}");
-            std::process::exit(1);
-        }
-    };
+    let manifest = load_manifest(&manifest_path)
+        .map_err(|e| crate::exit::Exit::failure(format!("Error loading manifest: {e}")))?;
     if manifest.assets.is_empty() {
         println!("No vendored assets. Run `autumn assets add <name>@<version>` to add one.");
-        return;
+        return Ok(());
     }
     println!("{:<20} {:<12} INTEGRITY", "NAME", "VERSION");
     println!("{}", "-".repeat(80));
     for (name, asset) in &manifest.assets {
         println!("{:<20} {:<12} {}", name, asset.version, asset.integrity);
     }
+    Ok(())
 }
 
-pub fn run_update(name: Option<&str>) {
-    if let Err(e) = execute_update(name) {
-        eprintln!("Error: {e}");
-        std::process::exit(1);
-    }
+pub fn run_update(name: Option<&str>) -> Result<(), crate::exit::Exit> {
+    execute_update(name).map_err(|e| crate::exit::Exit::failure(format!("Error: {e}")))
 }
 
 fn execute_update(name_spec: Option<&str>) -> Result<(), AssetsError> {
