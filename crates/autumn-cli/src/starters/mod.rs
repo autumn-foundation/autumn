@@ -12,10 +12,6 @@
 //! (`autumn-starter.toml`) and one render path — the same `{{…}}` substitution
 //! [`crate::new`] uses for the base project (issue #993).
 
-// This module still calls `process::exit`. Return errors to `main` instead,
-// then remove this line.
-#![allow(clippy::exit)]
-
 pub mod builtin;
 pub mod git;
 pub mod manifest;
@@ -227,17 +223,18 @@ pub fn print_list() {
 
 /// Entry point for `autumn new <name> --starter <value>`.
 ///
-/// Exits the process non-zero with a diagnostic on any error, mirroring
+/// Returns a failure with a diagnostic on any error, mirroring
 /// [`crate::new::run`].
-pub fn run(name: &str, starter: &str, starter_ref: Option<&str>, yes: bool, flags: Flags) {
-    let cwd = std::env::current_dir().unwrap_or_else(|e| {
-        eprintln!("Error: cannot determine current directory: {e}");
-        std::process::exit(1);
-    });
-    if let Err(e) = run_inner(name, starter, starter_ref, yes, flags, &cwd) {
-        eprintln!("Error: {e}");
-        std::process::exit(1);
-    }
+pub fn run(
+    name: &str,
+    starter: &str,
+    starter_ref: Option<&str>,
+    yes: bool,
+    flags: Flags,
+) -> Result<(), crate::exit::Exit> {
+    let cwd = crate::cli::resolve_cwd()?;
+    run_inner(name, starter, starter_ref, yes, flags, &cwd)
+        .map_err(|e| crate::exit::Exit::failure(format!("Error: {e}")))
 }
 
 fn run_inner(
