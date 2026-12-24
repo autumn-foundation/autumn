@@ -2098,6 +2098,20 @@ mod tests {
             })
         }
 
+        /// Not the totals of `snapshot`, which is empty: a test can tell
+        /// which of the two a route read.
+        fn counts(&self) -> autumn_web::job::JobAdminFuture<'_, JobAdminCounts> {
+            Box::pin(async {
+                Ok(JobAdminCounts {
+                    enqueued: 11,
+                    scheduled: 22,
+                    running: 33,
+                    completed: 44,
+                    failed: 55,
+                })
+            })
+        }
+
         fn retry(&self, id: &autumn_web::job::JobId) -> autumn_web::job::JobAdminFuture<'_, ()> {
             self.record("retry", id);
             Box::pin(async { Ok(()) })
@@ -2181,46 +2195,10 @@ mod tests {
         );
     }
 
-    /// Counts only: a snapshot is an error.
-    struct CountsOnlyJobBackend;
-
-    impl autumn_web::job::JobAdminBackend for CountsOnlyJobBackend {
-        fn snapshot(
-            &self,
-            _query: JobAdminQuery,
-        ) -> autumn_web::job::JobAdminFuture<'_, JobAdminSnapshot> {
-            Box::pin(async { Err(AutumnError::internal_server_error_msg("read the job lists")) })
-        }
-
-        fn counts(&self) -> autumn_web::job::JobAdminFuture<'_, JobAdminCounts> {
-            Box::pin(async {
-                Ok(JobAdminCounts {
-                    enqueued: 11,
-                    scheduled: 22,
-                    running: 33,
-                    completed: 44,
-                    failed: 55,
-                })
-            })
-        }
-
-        fn retry(&self, _id: &autumn_web::job::JobId) -> autumn_web::job::JobAdminFuture<'_, ()> {
-            Box::pin(async { Ok(()) })
-        }
-
-        fn discard(&self, _id: &autumn_web::job::JobId) -> autumn_web::job::JobAdminFuture<'_, ()> {
-            Box::pin(async { Ok(()) })
-        }
-
-        fn cancel(&self, _id: &autumn_web::job::JobId) -> autumn_web::job::JobAdminFuture<'_, ()> {
-            Box::pin(async { Ok(()) })
-        }
-    }
-
     #[tokio::test]
     async fn jobs_counters_poll_reads_the_totals_and_not_the_job_lists() {
         let state = AppState::for_test().with_extension(JobAdminBackendEntry(std::sync::Arc::new(
-            CountsOnlyJobBackend,
+            RecordingJobBackend::default(),
         )));
         let response = jobs_counters(
             State(state),
