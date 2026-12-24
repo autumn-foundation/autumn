@@ -1,0 +1,167 @@
+=== board of 60 cards
+BEGIN
+Index Scan using pm_cards_pkey on public.pm_cards  (cost=5.66..13.68 rows=1 width=24) (actual time=0.093..0.094 rows=1 loops=1)
+  Output: pm_cards.id, pm_cards.rank, $0
+  Index Cond: (pm_cards.id = ANY ('{122043}'::bigint[]))
+  Filter: (pm_cards.board_id = 1612)
+  Buffers: shared hit=8 read=4
+  InitPlan 1 (returns $0)
+    ->  Limit  (cost=5.22..5.23 rows=1 width=8) (actual time=0.054..0.055 rows=1 loops=1)
+          Output: (count(*))
+          Buffers: shared hit=7 read=1
+          ->  Aggregate  (cost=5.22..5.23 rows=1 width=8) (actual time=0.053..0.053 rows=1 loops=1)
+                Output: count(*)
+                Buffers: shared hit=7 read=1
+                ->  Index Only Scan using idx_pm_cards_board_id_rank on public.pm_cards autumn_position_list  (cost=0.42..5.12 rows=40 width=0) (actual time=0.031..0.046 rows=60 loops=1)
+                      Output: autumn_position_list.board_id, autumn_position_list.rank
+                      Index Cond: (autumn_position_list.board_id = 1612)
+                      Heap Fetches: 0
+                      Buffers: shared hit=7 read=1
+Query Identifier: -373023024390498726
+Planning:
+  Buffers: shared hit=148 dirtied=4
+Planning Time: 0.570 ms
+Execution Time: 0.138 ms
+LockRows  (cost=12.48..12.50 rows=2 width=14) (actual time=0.040..0.045 rows=2 loops=1)
+  Output: id, ctid
+  Buffers: shared hit=11 read=1 dirtied=2
+  WAL: records=2 fpi=2 bytes=15730
+  ->  Sort  (cost=12.48..12.48 rows=2 width=14) (actual time=0.026..0.026 rows=2 loops=1)
+        Output: id, ctid
+        Sort Key: pm_cards.id
+        Sort Method: quicksort  Memory: 25kB
+        Buffers: shared hit=7 read=1
+        ->  Index Scan using idx_pm_cards_board_id_rank on public.pm_cards  (cost=0.42..12.47 rows=2 width=14) (actual time=0.005..0.013 rows=2 loops=1)
+              Output: id, ctid
+              Index Cond: ((pm_cards.board_id = 1612) AND (pm_cards.rank >= 10) AND (pm_cards.rank <= 11))
+              Buffers: shared hit=4 read=1
+Query Identifier: -1598266045787413982
+Planning:
+  Buffers: shared hit=14
+Planning Time: 0.064 ms
+Execution Time: 0.054 ms
+Update on public.pm_cards  (cost=0.42..12.48 rows=0 width=0) (actual time=0.210..0.211 rows=0 loops=1)
+  Buffers: shared hit=34 read=6 dirtied=5
+  WAL: records=8 fpi=4 bytes=30452
+  ->  Index Scan using idx_pm_cards_board_id_rank on public.pm_cards  (cost=0.42..12.48 rows=2 width=14) (actual time=0.005..0.007 rows=2 loops=1)
+        Output: CASE WHEN (id = 122043) THEN '11'::bigint WHEN (rank = 10) THEN rank ELSE (rank - 1) END, ctid
+        Index Cond: ((pm_cards.board_id = 1612) AND (pm_cards.rank >= 10) AND (pm_cards.rank <= 11))
+        Buffers: shared hit=5
+Query Identifier: -3908194574755874077
+Planning Time: 0.033 ms
+Execution Time: 0.366 ms
+ROLLBACK
+=== board of 502 cards
+BEGIN
+Index Scan using pm_cards_pkey on public.pm_cards  (cost=9.66..17.68 rows=1 width=24) (actual time=0.143..0.144 rows=1 loops=1)
+  Output: pm_cards.id, pm_cards.rank, $0
+  Index Cond: (pm_cards.id = ANY ('{7022}'::bigint[]))
+  Filter: (pm_cards.board_id = 114)
+  Buffers: shared hit=9 read=4
+  InitPlan 1 (returns $0)
+    ->  Limit  (cost=9.23..9.24 rows=1 width=8) (actual time=0.105..0.106 rows=1 loops=1)
+          Output: (count(*))
+          Buffers: shared hit=7 read=2
+          ->  Aggregate  (cost=9.23..9.24 rows=1 width=8) (actual time=0.104..0.105 rows=1 loops=1)
+                Output: count(*)
+                Buffers: shared hit=7 read=2
+                ->  Index Only Scan using idx_pm_cards_board_id_rank on public.pm_cards autumn_position_list  (cost=0.42..9.13 rows=40 width=0) (actual time=0.030..0.080 rows=502 loops=1)
+                      Output: autumn_position_list.board_id, autumn_position_list.rank
+                      Index Cond: (autumn_position_list.board_id = 114)
+                      Heap Fetches: 0
+                      Buffers: shared hit=7 read=2
+Query Identifier: -373023024390498726
+Planning:
+  Buffers: shared hit=146 dirtied=3
+Planning Time: 0.488 ms
+Execution Time: 0.181 ms
+LockRows  (cost=12.48..12.50 rows=2 width=14) (actual time=0.035..0.040 rows=2 loops=1)
+  Output: id, ctid
+  Buffers: shared hit=12 dirtied=2
+  WAL: records=2 fpi=2 bytes=15822
+  ->  Sort  (cost=12.48..12.48 rows=2 width=14) (actual time=0.022..0.022 rows=2 loops=1)
+        Output: id, ctid
+        Sort Key: pm_cards.id
+        Sort Method: quicksort  Memory: 25kB
+        Buffers: shared hit=8
+        ->  Index Scan using idx_pm_cards_board_id_rank on public.pm_cards  (cost=0.42..12.47 rows=2 width=14) (actual time=0.004..0.009 rows=2 loops=1)
+              Output: id, ctid
+              Index Cond: ((pm_cards.board_id = 114) AND (pm_cards.rank >= 10) AND (pm_cards.rank <= 11))
+              Buffers: shared hit=5
+Query Identifier: -1598266045787413982
+Planning:
+  Buffers: shared hit=14
+Planning Time: 0.057 ms
+Execution Time: 0.049 ms
+Update on public.pm_cards  (cost=0.42..12.48 rows=0 width=0) (actual time=0.107..0.107 rows=0 loops=1)
+  Buffers: shared hit=39 read=1 dirtied=5
+  WAL: records=8 fpi=4 bytes=30524
+  ->  Index Scan using idx_pm_cards_board_id_rank on public.pm_cards  (cost=0.42..12.48 rows=2 width=14) (actual time=0.004..0.005 rows=2 loops=1)
+        Output: CASE WHEN (id = 7022) THEN '11'::bigint WHEN (rank = 10) THEN rank ELSE (rank - 1) END, ctid
+        Index Cond: ((pm_cards.board_id = 114) AND (pm_cards.rank >= 10) AND (pm_cards.rank <= 11))
+        Buffers: shared hit=5
+Query Identifier: -3908194574755874077
+Planning Time: 0.031 ms
+Execution Time: 0.166 ms
+ROLLBACK
+=== board of 5000 cards
+BEGIN
+Index Scan using pm_cards_pkey on public.pm_cards  (cost=129.84..137.86 rows=1 width=24) (actual time=0.555..0.556 rows=1 loops=1)
+  Output: pm_cards.id, pm_cards.rank, $0
+  Index Cond: (pm_cards.id = ANY ('{1526}'::bigint[]))
+  Filter: (pm_cards.board_id = 1)
+  Buffers: shared hit=14 read=1
+  InitPlan 1 (returns $0)
+    ->  Limit  (cost=129.41..129.41 rows=1 width=8) (actual time=0.521..0.522 rows=1 loops=1)
+          Output: (count(*))
+          Buffers: shared hit=11
+          ->  Aggregate  (cost=129.41..129.41 rows=1 width=8) (actual time=0.520..0.520 rows=1 loops=1)
+                Output: count(*)
+                Buffers: shared hit=11
+                ->  Index Only Scan using idx_pm_cards_board_id on public.pm_cards autumn_position_list  (cost=0.42..116.78 rows=5049 width=0) (actual time=0.037..0.289 rows=5000 loops=1)
+                      Output: autumn_position_list.board_id
+                      Index Cond: (autumn_position_list.board_id = 1)
+                      Heap Fetches: 0
+                      Buffers: shared hit=11
+Query Identifier: -373023024390498726
+Planning:
+  Buffers: shared hit=146 dirtied=3
+Planning Time: 0.453 ms
+Execution Time: 0.594 ms
+LockRows  (cost=806.68..809.32 rows=211 width=14) (actual time=0.063..0.068 rows=2 loops=1)
+  Output: id, ctid
+  Buffers: shared hit=11 read=1 dirtied=2
+  WAL: records=2 fpi=2 bytes=15738
+  ->  Sort  (cost=806.68..807.21 rows=211 width=14) (actual time=0.047..0.047 rows=2 loops=1)
+        Output: id, ctid
+        Sort Key: pm_cards.id
+        Sort Method: quicksort  Memory: 25kB
+        Buffers: shared hit=7 read=1
+        ->  Bitmap Heap Scan on public.pm_cards  (cost=7.12..798.54 rows=211 width=14) (actual time=0.020..0.035 rows=2 loops=1)
+              Output: id, ctid
+              Recheck Cond: ((pm_cards.board_id = 1) AND (pm_cards.rank >= 10) AND (pm_cards.rank <= 11))
+              Heap Blocks: exact=2
+              Buffers: shared hit=4 read=1
+              ->  Bitmap Index Scan on idx_pm_cards_board_id_rank  (cost=0.00..7.06 rows=211 width=0) (actual time=0.016..0.016 rows=2 loops=1)
+                    Index Cond: ((pm_cards.board_id = 1) AND (pm_cards.rank >= 10) AND (pm_cards.rank <= 11))
+                    Buffers: shared hit=3
+Query Identifier: -1598266045787413982
+Planning:
+  Buffers: shared hit=14
+Planning Time: 0.062 ms
+Execution Time: 0.079 ms
+Update on public.pm_cards  (cost=7.12..800.12 rows=0 width=0) (actual time=0.176..0.176 rows=0 loops=1)
+  Buffers: shared hit=39 read=1 dirtied=5
+  WAL: records=8 fpi=4 bytes=29756
+  ->  Bitmap Heap Scan on public.pm_cards  (cost=7.12..800.12 rows=211 width=14) (actual time=0.005..0.007 rows=2 loops=1)
+        Output: CASE WHEN (id = 1526) THEN '11'::bigint WHEN (rank = 10) THEN rank ELSE (rank - 1) END, ctid
+        Recheck Cond: ((pm_cards.board_id = 1) AND (pm_cards.rank >= 10) AND (pm_cards.rank <= 11))
+        Heap Blocks: exact=2
+        Buffers: shared hit=5
+        ->  Bitmap Index Scan on idx_pm_cards_board_id_rank  (cost=0.00..7.06 rows=211 width=0) (actual time=0.003..0.003 rows=2 loops=1)
+              Index Cond: ((pm_cards.board_id = 1) AND (pm_cards.rank >= 10) AND (pm_cards.rank <= 11))
+              Buffers: shared hit=3
+Query Identifier: -3908194574755874077
+Planning Time: 0.035 ms
+Execution Time: 0.211 ms
+ROLLBACK
