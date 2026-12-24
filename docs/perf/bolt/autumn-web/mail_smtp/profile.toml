@@ -3,7 +3,7 @@ package = "autumn-web"
 bench = "mail_smtp"
 mode = "marginal"
 date = "2026-12-24"
-commit = "bf4460488e54"
+commit = "560927afca5f"
 rustc = "rustc 1.97.0 (2d8144b78 2026-07-07)"
 valgrind = "valgrind-3.22.0"
 source_sha256 = "83e33414a4e6d55fdecf00e5fb8516af40553c42661e55ff414d19f91a957658"
@@ -13,15 +13,15 @@ dhat = "valgrind --tool=dhat --dhat-out-file=dhat-run.json \"$BIN\" --messages 2
 
 [totals]
 unit = "per iteration (N-iteration run minus zero-iteration run, divided by N)"
-instructions = 317269
-alloc_bytes = 48359
-alloc_blocks = 225
-peak_live_bytes = 82846
+instructions = 233577
+alloc_bytes = 24088
+alloc_blocks = 159
+peak_live_bytes = 86472
 callgrind_n = 500
 dhat_n = 200
-instructions_base = 7170498
-instructions_run = 165805112
-alloc_bytes_base = 1016523
-alloc_bytes_run = 10688247
-top_function = "<lettre::transport::smtp::async_transport::AsyncSmtpTransport as lettre::transport::AsyncTransport>::send_raw::{closure#0}"
-top_function_share = 13.4
+instructions_base = 5602228
+instructions_run = 122390805
+alloc_bytes_base = 557186
+alloc_bytes_run = 5374710
+top_function = "<lettre::transport::smtp::client::ClientCodec>::encode"
+top_function_share = 15.3

@@ -2,23 +2,19 @@
 # unit: per iteration (N-iteration run minus zero-iteration run, divided by N)
 # tool: valgrind --tool=dhat, by first workspace frame
 
-bytes allocated: 48,359
-blocks allocated: 225
-peak live bytes (whole run): 82,846
+bytes allocated: 24,088
+blocks allocated: 159
+peak live bytes (whole run): 86,472
 
          bytes      blocks  site
 
-        35,346         190  <autumn_web::mail::SmtpTransport as autumn_web::mail::MailTransport>::send::{closure#0}
-         8,216           7  mail_smtp::session::{closure#0}
+        14,118         133  <autumn_web::mail::SmtpTransport as autumn_web::mail::MailTransport>::send::{closure#0}
+         6,744           1  <autumn_web::mail::SmtpTransport as autumn_web::mail::MailTransport>::send
          2,149           7  mail_smtp::password_reset
            922           6  <autumn_web::mail::Mail as core::clone::Clone>::clone
-           640           2  __rustc::__rdl_alloc
-           499           2  <tokio::io::util::read_until::ReadUntil as core::future::future::Future>::poll
-           368           1  <autumn_web::mail::SmtpTransport as autumn_web::mail::MailTransport>::send
             56           3  <lettre::address::types::Address>::new
-            48           1  <tokio::net::tcp::stream::TcpStream>::into_split
-            32           1  <tokio::runtime::io::driver::Handle>::deregister_source
             30           1  <autumn_web::mail::Mail>::with_defaults
             22           2  <autumn_web::circuit_breaker::CircuitBreakerRegistry>::get_or_create
             19           1  <autumn_web::mail::MailBuilder>::subject
+            16           4  mail_smtp::session::{closure#0}
             11           1  <autumn_web::circuit_breaker::CircuitBreaker>::admit
