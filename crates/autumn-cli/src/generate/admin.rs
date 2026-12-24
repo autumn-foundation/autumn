@@ -1373,11 +1373,10 @@ fn render_update_body(
     }
     if changes_fields.is_empty() {
         // Without this the parameter is unused.
-        return format!(
-            "            // No field of this resource is editable.\n\
+        return "            // No field of this resource is editable.\n\
              \t\t\tlet _ = data;\n\
              \t\t\tself.get(&pool, id).await?.ok_or(AdminError::NotFound)"
-        );
+            .to_owned();
     }
     let columns = columns.join(", ");
     let changes = format!(
