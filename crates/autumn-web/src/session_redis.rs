@@ -167,6 +167,11 @@ impl SessionStore for RedisStore {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::{Arc, Mutex};
+
+    use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncWriteExt, BufReader, Lines};
+    use tokio::net::TcpListener;
+
     use super::*;
 
     use crate::session::SessionRedisConfig;
@@ -193,6 +198,94 @@ mod tests {
             .await
             .unwrap_err();
         assert!(error.to_string().contains("fault injection"), "{error}");
+    }
+
+    /// One RESP command: `*<n>`, then `$<len>` and a value for each part.
+    /// `None` at the end of the stream.
+    async fn read_command<R: AsyncBufRead + Unpin>(lines: &mut Lines<R>) -> Option<Vec<String>> {
+        let header = lines.next_line().await.ok()??;
+        let parts = header.strip_prefix('*')?.parse::<usize>().ok()?;
+        let mut command = Vec::with_capacity(parts);
+        for _ in 0..parts {
+            lines.next_line().await.ok()??;
+            command.push(lines.next_line().await.ok()??);
+        }
+        Some(command)
+    }
+
+    /// A Redis stand-in on a real socket, for one client. It keeps `SET`
+    /// values, obeys `XX`, and refuses a key that ends in `:refused`. The real
+    /// server is in `security::session_logout_race` (Docker).
+    async fn redis_stand_in() -> (RedisStore, Arc<Mutex<Vec<Vec<String>>>>) {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let sets = Arc::new(Mutex::new(Vec::new()));
+        let seen = Arc::clone(&sets);
+        tokio::spawn(async move {
+            let (socket, _) = listener.accept().await.unwrap();
+            let (read, mut write) = socket.into_split();
+            let mut lines = BufReader::new(read).lines();
+            let mut data: HashMap<String, String> = HashMap::new();
+            while let Some(command) = read_command(&mut lines).await {
+                let reply = match command[0].as_str() {
+                    "SET" if command[1].ends_with(":refused") => "-ERR refused\r\n".to_owned(),
+                    "SET" => {
+                        seen.lock().unwrap().push(command.clone());
+                        let only_existing = command.iter().any(|part| part == "XX");
+                        if only_existing && !data.contains_key(&command[1]) {
+                            "$-1\r\n".to_owned()
+                        } else {
+                            data.insert(command[1].clone(), command[2].clone());
+                            "+OK\r\n".to_owned()
+                        }
+                    }
+                    "DEL" => format!(":{}\r\n", u8::from(data.remove(&command[1]).is_some())),
+                    _ => "+OK\r\n".to_owned(),
+                };
+                write.write_all(reply.as_bytes()).await.unwrap();
+            }
+        });
+        let config = SessionConfig {
+            max_age_secs: 60,
+            redis: SessionRedisConfig {
+                url: Some(format!("redis://127.0.0.1:{port}")),
+                key_prefix: "test".to_owned(),
+            },
+            ..Default::default()
+        };
+        (RedisStore::from_config(&config).unwrap(), sets)
+    }
+
+    /// `update` is one `SET … XX EX`, so a destroyed session stays destroyed.
+    #[tokio::test]
+    async fn update_writes_only_a_session_that_redis_still_holds() {
+        let (store, sets) = redis_stand_in().await;
+        let id = SessionId::from("sess");
+
+        assert_eq!(store.update(&id, HashMap::new()).await, Ok(false));
+        assert_eq!(store.save(&id, HashMap::new()).await, Ok(()));
+        assert_eq!(store.update(&id, HashMap::new()).await, Ok(true));
+        assert_eq!(store.destroy(&id).await, Ok(()));
+        assert_eq!(store.update(&id, HashMap::new()).await, Ok(false));
+
+        let update = ["SET", "test:sess", "{}", "XX", "EX", "60"];
+        let save = ["SET", "test:sess", "{}", "EX", "60"];
+        let sent = sets.lock().unwrap().clone();
+        assert_eq!(sent, [&update[..], &save, &update, &update]);
+    }
+
+    #[tokio::test]
+    async fn a_refused_write_is_an_error_without_the_session_id() {
+        let (store, _) = redis_stand_in().await;
+        let id = SessionId::from("secret:refused");
+        for error in [
+            store.save(&id, HashMap::new()).await.unwrap_err(),
+            store.update(&id, HashMap::new()).await.unwrap_err(),
+        ] {
+            let error = error.to_string();
+            assert!(error.contains("save session failed"), "{error}");
+            assert!(!error.contains("secret"), "{error}");
+        }
     }
 
     #[tokio::test]

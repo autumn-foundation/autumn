@@ -1869,45 +1869,6 @@ mod tests {
         assert_eq!(store.load(&id).await, Ok(None));
     }
 
-    /// The erased store calls the store's own atomic `update`. The default
-    /// would load and save instead, which opens the race again.
-    #[tokio::test]
-    async fn the_erased_store_forwards_update_to_the_override() {
-        struct OnlyUpdates;
-
-        impl SessionStore for OnlyUpdates {
-            async fn load(
-                &self,
-                _id: &SessionId,
-            ) -> Result<Option<HashMap<String, String>>, SessionStoreError> {
-                Err(SessionStoreError::backend("load", "not expected"))
-            }
-
-            async fn save(
-                &self,
-                _id: &SessionId,
-                _data: HashMap<String, String>,
-            ) -> Result<(), SessionStoreError> {
-                Err(SessionStoreError::backend("save", "not expected"))
-            }
-
-            async fn update(
-                &self,
-                _id: &SessionId,
-                _data: HashMap<String, String>,
-            ) -> Result<bool, SessionStoreError> {
-                Ok(true)
-            }
-
-            async fn destroy(&self, _id: &SessionId) -> Result<(), SessionStoreError> {
-                Err(SessionStoreError::backend("destroy", "not expected"))
-            }
-        }
-
-        let erased = ArcSessionStore(Arc::new(OnlyUpdates));
-        assert_eq!(erased.update(&"id".into(), HashMap::new()).await, Ok(true));
-    }
-
     /// Sentinel store for verifying that the type-erased `BoxedSessionStore`
     /// bridge actually delegates back to the user's `SessionStore` impl
     /// instead of silently picking up the default memory store.
@@ -1936,6 +1897,15 @@ mod tests {
             Ok(())
         }
 
+        /// The default `update` would load, save and return `true`.
+        async fn update(
+            &self,
+            _id: &SessionId,
+            _data: HashMap<String, String>,
+        ) -> Result<bool, SessionStoreError> {
+            Ok(false)
+        }
+
         async fn destroy(&self, _id: &SessionId) -> Result<(), SessionStoreError> {
             Ok(())
         }
@@ -1962,6 +1932,17 @@ mod tests {
             Some("sentinel"),
             "wrapper must return data from the wrapped impl, not a default"
         );
+    }
+
+    /// The erased store calls the store's own atomic `update`. The default
+    /// would load and save instead, which opens the logout race again.
+    #[tokio::test]
+    async fn arc_session_store_wrapper_forwards_update_to_the_override() {
+        let store = SentinelStore::default();
+        let loads = store.load_calls.clone();
+        let erased = ArcSessionStore(Arc::new(store));
+        assert_eq!(erased.update(&"id".into(), HashMap::new()).await, Ok(false));
+        assert_eq!(*loads.read().await, 0);
     }
 
     #[tokio::test]
