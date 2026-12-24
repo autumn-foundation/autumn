@@ -7,6 +7,8 @@ use super::db_target::resolve_writable_db_url;
 use super::graders::{
     grade_database_url, grade_migrate_check_for, grade_signing_secret, grade_ssh_reachability,
 };
+use super::host_config::check_host_config;
+use super::output::build_env_file;
 use super::release_files::{grade_group_roles, locate_manifest_uploads, manifest_preflight_notice};
 use super::resolved::{ResolvedDeployConfig, canonicalize_deploy_profile};
 use super::resolved_fleet::{PreflightCheck, ResolvedFleet, is_single_host_deploy};
@@ -253,18 +255,30 @@ pub(super) fn run_check(
     eprintln!("\u{1F342} autumn deploy check\n");
 
     let fleet = ResolvedFleet::from_targets(resolved, hosts);
-    let checks = collect_rollout_preflight(config, &fleet, configured_host_count);
+    let mut checks = collect_rollout_preflight(config, &fleet, configured_host_count);
+    let manifests = locate_manifest_uploads(resolved);
+    checks.push(check_host_config(
+        resolved,
+        &fleet,
+        &build_env_file(config, resolved),
+        &manifests,
+    ));
     let failed = report_preflight(&checks);
 
     // Print the manifest notice `up` prints (#1952), so `check` catches a missing
     // autumn.toml before `up` runs. Informational: it does not affect `failed`.
-    eprintln!(
-        "{}",
-        manifest_preflight_notice(&locate_manifest_uploads(resolved))
-    );
+    eprintln!("{}", manifest_preflight_notice(&manifests));
 
     if failed == 0 {
-        eprintln!("\u{2705} All {} preflight check(s) passed.", checks.len());
+        let warnings = checks.iter().filter(|check| check.deferred).count();
+        if warnings == 0 {
+            eprintln!("\u{2705} All {} preflight check(s) passed.", checks.len());
+        } else {
+            eprintln!(
+                "\u{2705} No preflight check failed; {warnings} of {} gave a warning.",
+                checks.len()
+            );
+        }
         Ok(())
     } else {
         eprintln!(

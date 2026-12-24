@@ -6,6 +6,7 @@ use std::path::Path;
 
 use super::db_target::with_sqlite_data_contract;
 use super::fleet_refusals::writable_db_is_sqlite;
+use super::host_config::check_host_config;
 use super::output::build_env_file;
 use super::preflight_run::{collect_rollout_preflight, refuse_if_preflight_failed};
 use super::public_port::{
@@ -53,14 +54,15 @@ pub(super) fn run_up(
 
     // Grade every host before any remote call, so an unreachable host 3 is reported
     // before host 1 is touched.
-    let checks = collect_rollout_preflight(config, &fleet, configured_host_count);
-    refuse_if_preflight_failed(&checks)?;
-
-    let binary = resolve_release_binary(resolved)?;
+    let mut checks = collect_rollout_preflight(config, &fleet, configured_host_count);
     let env_file = build_env_file(config, resolved);
     // Ship the config manifest so the app does not boot on built-in defaults (#1952). The
     // same bytes go to every host.
     let manifests = locate_manifest_uploads(resolved);
+    checks.push(check_host_config(resolved, &fleet, &env_file, &manifests));
+    refuse_if_preflight_failed(&checks)?;
+
+    let binary = resolve_release_binary(resolved)?;
     eprintln!("{}", manifest_preflight_notice(&manifests));
     // One release id per fleet run, so every host's `current` names the same release and
     // a rollback has one target.

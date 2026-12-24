@@ -4241,7 +4241,7 @@ autumn upgrade                   # preview BOTH halves as per-file diffs, writin
 autumn upgrade --apply           # take them; --from/--to override the codemod range, --list-migrations shows what ships
 autumn upgrade --check           # scaffold files only, writes nothing, exit 3 on drift — the CI gate for scaffold freshness (#1593)
 autumn upgrade --accept <PATH>   # record a framework-owned file as the developer's own: never offered or written again, and not drift (#1593)
-autumn deploy check              # SSH/secret/DB/migrate-safety preflight per configured host; `doctor --online` runs the same graders
+autumn deploy check              # SSH/secret/DB/migrate-safety preflight per configured host; `doctor --online` runs the same graders. Its `host_config` row (deploy check/up only) loads the config from only what the deploy sends (the manifests, signing secret, DB URL, AUTUMN_ENV) and warns when boot would stop there, naming the `.env`/shell settings and credentials file that are not sent
 autumn deploy plan               # dry-run: representative unit + ordered steps (+ fleet rollout order when `[deploy] hosts` is set)
 autumn deploy up                 # real deploy over SSH; with `[deploy] hosts` a serial rolling deploy across the fleet (#1621)
 autumn deploy up --only web-2 --no-rollback   # narrow to a subset (repair lever, warns about a mixed fleet) / halt-and-freeze on failure

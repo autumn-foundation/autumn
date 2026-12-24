@@ -101,7 +101,7 @@ mod toml_sources;
 mod topology;
 mod types;
 
-pub use self::config_values::run_config_load;
+pub use self::config_values::{boot_problems_in, run_config_load};
 pub use self::edge::resolve_edge_capsule_bin;
 pub use self::local_checks::{
     AutumnWebDependency, autumn_web_declarations_at, validate_toml_content,

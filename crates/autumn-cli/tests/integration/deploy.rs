@@ -836,7 +836,12 @@ fn deploy_check_reports_ssh_reachability_per_fleet_host() {
         3,
         "one ssh_reachability row per host\nnames: {names:?}\nstdout:\n{stdout}\nstderr:\n{stderr}"
     );
-    for project_grader in ["signing_secret", "database_url", "migrate_check"] {
+    for project_grader in [
+        "signing_secret",
+        "database_url",
+        "migrate_check",
+        "host_config",
+    ] {
         assert_eq!(
             names.iter().filter(|name| *name == project_grader).count(),
             1,
@@ -849,11 +854,11 @@ fn deploy_check_reports_ssh_reachability_per_fleet_host() {
              scoped\nstdout:\n{stdout}\nstderr:\n{stderr}"
         );
     }
-    // Six checks in total (three hosts + three project graders) and the count
+    // Seven checks in total (three hosts, three project graders, `host_config`) and the count
     // includes every failing host, so the operator learns about host 3 before host 1
     // is touched.
     assert!(
-        combined.contains("of 6 preflight check(s) failed"),
+        combined.contains("of 7 preflight check(s) failed"),
         "the report must count every host's grader\nstdout:\n{stdout}\nstderr:\n{stderr}"
     );
     assert_eq!(
@@ -881,6 +886,9 @@ fn deploy_check_and_doctor_grade_the_same_fleet_graders() {
     let (check_out, check_err, _) = run_autumn(dir.path(), &["deploy", "check"], &[]);
     let mut from_check: Vec<String> = preflight_grader_names(&format!("{check_out}{check_err}"))
         .into_iter()
+        // `host_config` is `deploy`-only by design: it only warns, and `doctor --strict`
+        // fails on a warning.
+        .filter(|name| name != "host_config")
         .map(|name| format!("deploy_{name}"))
         .collect();
     from_check.sort_unstable();
@@ -1345,4 +1353,142 @@ fn deploy_commands_refuse_an_option_shaped_group_host() {
         ),
         "`[deploy] host`",
     );
+}
+
+// ── host_config: the config as the host gets it ──────────────────────────────
+
+const TRUSTED_HOSTS: &str = "[security.trusted_hosts]\nhosts = [\"shop.test\"]\n";
+
+/// Run `deploy check` on a project with a signing secret and the given files,
+/// and return the `host_config` line, stderr and the exit code.
+///
+/// A local listener stands in for the host's SSH port, so every other row
+/// passes.
+fn host_config_row(
+    autumn_toml: &str,
+    files: &[(&str, &[u8])],
+    env: &[(&str, &str)],
+) -> (String, String, Option<i32>) {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+    let port = listener.local_addr().expect("addr").port();
+    // The app does not boot in production without this section.
+    let hosts = if autumn_toml.contains("[security.trusted_hosts]") {
+        ""
+    } else {
+        TRUSTED_HOSTS
+    };
+    let dir = project(&format!(
+        "host = \"127.0.0.1\"\nssh_port = {port}\n\n{autumn_toml}\n{hosts}"
+    ));
+    for (name, content) in files {
+        let path = dir.path().join(name);
+        fs::create_dir_all(path.parent().expect("parent")).expect("mkdir");
+        fs::write(path, content).expect("write");
+    }
+    let secret = "3f9c1be07a5d42e8b6c0d1f2a3948576e7d8c9b0a1f2e3d4c5b6a79880716253";
+    let mut vars = vec![
+        ("AUTUMN_SECURITY__SIGNING_SECRET", secret),
+        ("AUTUMN_DEPLOY__USER", "deployer"),
+    ];
+    vars.extend_from_slice(env);
+    let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_autumn"));
+    command.args(["deploy", "check"]).current_dir(dir.path());
+    for (key, _) in std::env::vars().filter(|(key, _)| key.starts_with("AUTUMN_")) {
+        command.env_remove(key);
+    }
+    let output = command.envs(vars).output().expect("run deploy check");
+    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+    let row = stderr
+        .lines()
+        .find(|line| line.contains("host_config:"))
+        .unwrap_or_else(|| panic!("no host_config row\n{stderr}"))
+        .to_owned();
+    (row, stderr, output.status.code())
+}
+
+const REDIS_IDEMPOTENCY: &str = "[idempotency]\nenabled = true\nbackend = \"redis\"\n";
+
+#[test]
+fn deploy_check_passes_a_config_the_host_gets_whole() {
+    let toml = format!("{REDIS_IDEMPOTENCY}[idempotency.redis]\nurl = \"redis://cache:6379\"\n");
+    let (row, stderr, code) = host_config_row(&toml, &[], &[]);
+    assert_eq!(code, Some(0), "{stderr}");
+    assert!(row.contains("boot accepts"), "{row}");
+    assert!(stderr.contains("preflight check(s) passed"), "{stderr}");
+}
+
+/// The Redis URL is here, in `.env.prod`. The deploy sends three variables, and
+/// that is not one of them.
+#[test]
+fn deploy_check_names_a_boot_stop_that_only_the_host_has() {
+    let dotenv =
+        "AUTUMN_IDEMPOTENCY__REDIS__URL=redis://:hunter2@cache:6379\nSTRIPE_KEY=sk_live_1\n";
+    let (row, stderr, code) =
+        host_config_row(REDIS_IDEMPOTENCY, &[(".env.prod", dotenv.as_bytes())], &[]);
+    assert!(row.contains("the app stops at boot"), "{row}");
+    assert!(row.contains("idempotency.redis.url"), "{row}");
+    assert!(
+        row.contains("does not send AUTUMN_IDEMPOTENCY__REDIS__URL, STRIPE_KEY"),
+        "{row}"
+    );
+    // Names only.
+    assert!(!stderr.contains("hunter2"), "{stderr}");
+    assert!(!stderr.contains("sk_live_1"), "{stderr}");
+    // The operator can have set the value on the host.
+    assert_eq!(code, Some(0), "{stderr}");
+    assert!(stderr.contains("gave a warning"), "{stderr}");
+}
+
+#[test]
+fn deploy_check_reports_trusted_hosts_that_only_this_shell_has() {
+    let (row, stderr, _) = host_config_row(
+        "[security.trusted_hosts]\nhosts = []\n",
+        &[],
+        &[("AUTUMN_SECURITY__TRUSTED_HOSTS__HOSTS", "shop.test")],
+    );
+    assert!(
+        row.contains("security.trusted_hosts.hosts is empty"),
+        "{row}"
+    );
+    assert!(
+        row.ends_with("does not send AUTUMN_SECURITY__TRUSTED_HOSTS__HOSTS"),
+        "{row}\n{stderr}"
+    );
+}
+
+#[test]
+fn deploy_check_names_a_shell_setting_the_host_does_not_get() {
+    let (row, stderr, code) = host_config_row(
+        "",
+        &[],
+        &[("AUTUMN_CORS__ALLOWED_ORIGINS", "https://a.test")],
+    );
+    assert_eq!(code, Some(0), "{stderr}");
+    assert!(
+        row.ends_with("does not send AUTUMN_CORS__ALLOWED_ORIGINS"),
+        "{row}"
+    );
+}
+
+#[test]
+fn deploy_check_names_the_credentials_file_it_does_not_upload() {
+    use autumn_web::credentials::{MasterKey, encrypt};
+    let hex = "00112233445566778899aabbccddeeff".repeat(2);
+    let key = MasterKey::from_hex_pub(&hex).expect("key");
+    let file = encrypt(&key, b"token = \"t\"\n");
+    let (row, stderr, code) = host_config_row(
+        "",
+        &[("config/credentials/prod.toml.enc", &file)],
+        &[("AUTUMN_MASTER_KEY", &hex)],
+    );
+    assert_eq!(code, Some(0), "{stderr}");
+    let name = std::path::Path::new("config/credentials").join("prod.toml.enc");
+    assert!(
+        row.ends_with(&format!(
+            "does not send AUTUMN_MASTER_KEY, {}",
+            name.display()
+        )),
+        "{row}"
+    );
+    assert!(!stderr.contains(&hex), "{stderr}");
 }
