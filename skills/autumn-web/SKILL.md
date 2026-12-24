@@ -4188,7 +4188,8 @@ autumn plugin list
 autumn plugin add autumn-admin-plugin
 ```
 
-List every column that the model requires. `--readonly`, `--hidden` and
+For `autumn generate admin`, list every column that the model requires.
+`--readonly`, `--hidden` and
 `--exclude` are refused on a required column with no default, because the
 create form could not make a record. Give the column a `#[default]`, make it an
 `Option`, or add `.create_only()` to the field in the generated adapter. An
