@@ -11,11 +11,7 @@
 //! `SearchPlugin::…` builder call. The standalone CLI links `autumn-web` but
 //! never the user's models, so it cannot see any of them.
 
-// This module still calls `process::exit`. Return errors to `main` instead,
-// then remove this line.
-#![allow(clippy::exit)]
-
-use crate::exit::OrExit as _;
+use crate::exit::Exit;
 use std::io::{BufRead as _, BufReader, Write as _};
 use std::process::{Command, Stdio};
 use std::sync::mpsc;
@@ -148,7 +144,7 @@ fn apply_profile_env(command: &mut Command, profile: Option<&str>) {
 }
 
 /// Run `autumn search reindex`.
-pub fn run(opts: &ReindexOptions<'_>) {
+pub fn run(opts: &ReindexOptions<'_>) -> Result<(), Exit> {
     eprintln!("\u{1F342} autumn search reindex\n");
     match opts.profile {
         Some(profile) => eprintln!("  profile: {profile}\n"),
@@ -166,8 +162,8 @@ pub fn run(opts: &ReindexOptions<'_>) {
         );
     }
 
-    compile_binary(opts.package, opts.bin).or_exit();
-    let binary = find_binary(opts.package, opts.bin).or_exit();
+    compile_binary(opts.package, opts.bin)?;
+    let binary = find_binary(opts.package, opts.bin)?;
 
     let mut command = Command::new(&binary);
     clear_competing_one_shot_env(&mut command);
@@ -181,10 +177,7 @@ pub fn run(opts: &ReindexOptions<'_>) {
         .stdout(Stdio::piped())
         .stderr(Stdio::inherit())
         .spawn()
-        .unwrap_or_else(|e| {
-            eprintln!("\u{2717} Failed to run {}: {e}", binary.display());
-            std::process::exit(1);
-        });
+        .map_err(|e| Exit::failure(format!("\u{2717} Failed to run {}: {e}", binary.display())))?;
 
     let stdout = child.stdout.take().expect("stdout was piped");
     let (tx, rx) = mpsc::channel::<()>();
@@ -207,7 +200,7 @@ pub fn run(opts: &ReindexOptions<'_>) {
         let _ = child.kill();
         let _ = child.wait();
         drop(forwarder);
-        eprintln!(
+        return Err(Exit::failure(format!(
             "\n\u{2717} The application did not start a search backfill within {}s.\n\
              \n\
              The most likely cause is that it does not install `SearchPlugin`, so nothing\n\
@@ -218,25 +211,26 @@ pub fn run(opts: &ReindexOptions<'_>) {
              \n\
              If the app is simply slow to boot (migrations, a cold pool), re-run once it is warm.",
             STARTUP_GRACE.as_secs()
-        );
-        std::process::exit(1);
+        )));
     }
 
     // The backfill is genuinely under way: wait as long as it takes.
-    let status = child.wait().unwrap_or_else(|e| {
-        eprintln!("\u{2717} Failed to wait for {}: {e}", binary.display());
-        std::process::exit(1);
-    });
+    let status = child.wait().map_err(|e| {
+        Exit::failure(format!(
+            "\u{2717} Failed to wait for {}: {e}",
+            binary.display()
+        ))
+    })?;
     let _ = forwarder.join();
 
     if !status.success() {
-        eprintln!(
+        return Err(Exit::child(status).with_message(format!(
             "\u{2717} Reindex failed (exit status {status}). \
              Is the database reachable?"
-        );
-        std::process::exit(status.code().unwrap_or(1));
+        )));
     }
     eprintln!("\n\u{2714} Reindex complete");
+    Ok(())
 }
 
 #[cfg(test)]

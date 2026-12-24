@@ -16,7 +16,7 @@ pub fn run_replay_command(
     build: Option<bool>,
     features: Option<&str>,
     no_default_features: bool,
-) {
+) -> Result<(), exit::Exit> {
     replay::run(&replay::ReplayOptions {
         capsule,
         package,
@@ -25,7 +25,7 @@ pub fn run_replay_command(
         build,
         features,
         no_default_features,
-    });
+    })
 }
 
 /// Map the `--dry-run` / `--purge` flags onto a [`db::retention::RetentionMode`]

@@ -4,12 +4,10 @@
 //! The admin plugin must be mounted at `/admin` (or the URL base you
 //! specify) and the model must have CSV export/import enabled.
 
-// This module still calls `process::exit`. Return errors to `main` instead,
-// then remove this line.
-#![allow(clippy::exit)]
-
 use std::fs;
 use std::time::Duration;
+
+use crate::exit::Exit;
 
 use reqwest::blocking::{Client, multipart};
 
@@ -32,11 +30,9 @@ pub fn run_export(
     out: Option<&str>,
     filter: Option<&str>,
     cookie: Option<&str>,
-) {
-    if let Err(e) = run_export_inner(model, base_url, out, filter, cookie) {
-        eprintln!("autumn data export: {e}");
-        std::process::exit(1);
-    }
+) -> Result<(), Exit> {
+    run_export_inner(model, base_url, out, filter, cookie)
+        .map_err(|e| Exit::failure(format!("autumn data export: {e}")))
 }
 
 fn run_export_inner(
@@ -100,18 +96,16 @@ pub fn run_import(
     dry_run: bool,
     upsert_by: Option<&str>,
     cookie: Option<&str>,
-) {
+) -> Result<(), Exit> {
     if upsert_by.is_some() {
-        eprintln!(
+        return Err(Exit::failure(
             "autumn data import: --upsert-by is not yet supported via the admin HTTP API; \
-             omit the flag to use insert mode, or implement upsert in a custom migration script"
-        );
-        std::process::exit(1);
+             omit the flag to use insert mode, or implement upsert in a custom migration script",
+        ));
     }
-    if let Err(e) = run_import_inner(model, base_url, input, dry_run, cookie) {
-        eprintln!("autumn data import: {e}");
-        std::process::exit(1);
-    }
+    let body = run_import_inner(model, base_url, input, dry_run, cookie)
+        .map_err(|e| Exit::failure(format!("autumn data import: {e}")))?;
+    print_import_summary(&body, dry_run)
 }
 
 fn run_import_inner(
@@ -120,7 +114,7 @@ fn run_import_inner(
     input: &str,
     dry_run: bool,
     cookie: Option<&str>,
-) -> Result<(), String> {
+) -> Result<String, String> {
     let client = make_client()?;
     let base = base_url.trim_end_matches('/');
     let url = format!("{base}/{model}/import");
@@ -201,14 +195,13 @@ fn run_import_inner(
         return Err(format!("Server returned HTTP {status}:\n{body}"));
     }
 
-    print_import_summary(&body, dry_run);
-    Ok(())
+    Ok(body)
 }
 
 /// Extract inserted/updated/skipped/error counts from the HTML result page
 /// and print a concise summary.  Falls back gracefully if the page structure
-/// changes.
-fn print_import_summary(html: &str, dry_run: bool) {
+/// changes. A failure when the page counts any row errors.
+fn print_import_summary(html: &str, dry_run: bool) -> Result<(), Exit> {
     // Heuristic: the summary grid's count cells are styled `font-size: 1.5rem`.
     let counts: Vec<u64> = html
         .split("font-size: 1.5rem")
@@ -233,16 +226,16 @@ fn print_import_summary(html: &str, dry_run: bool) {
             counts[0], counts[1], counts[2], counts[3]
         );
         if counts[3] > 0 {
-            eprintln!(
+            return Err(Exit::failure(format!(
                 "Import completed with {} errors. Check the admin UI for details.",
                 counts[3]
-            );
-            std::process::exit(1);
+            )));
         }
         println!("Import completed successfully.");
     } else {
         println!("Import request accepted. Check the admin UI for details.");
     }
+    Ok(())
 }
 
 /// Extract the CSRF token from `<meta name="csrf-token" content="...">`.
@@ -324,7 +317,7 @@ mod tests {
 
     #[test]
     fn print_import_summary_handles_incomplete_html_gracefully() {
-        print_import_summary("<html>Something went wrong</html>", false);
+        assert!(print_import_summary("<html>Something went wrong</html>", false).is_ok());
     }
 
     #[test]

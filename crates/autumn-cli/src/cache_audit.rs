@@ -14,11 +14,7 @@
 //!
 //! See `docs/guide/cache-coherence.md`.
 
-// This module still calls `process::exit`. Return errors to `main` instead,
-// then remove this line.
-#![allow(clippy::exit)]
-
-use crate::exit::OrExit as _;
+use crate::exit::Exit;
 use std::fmt::Write as _;
 
 use autumn_web::cache::coherence::{
@@ -185,7 +181,7 @@ pub fn write_manifest(manifest: &CoherenceManifest, path: &std::path::Path) -> s
 }
 
 /// Run `autumn cache audit`.
-pub fn run(opts: &CacheAuditOptions<'_>) {
+pub fn run(opts: &CacheAuditOptions<'_>) -> Result<(), Exit> {
     eprintln!("\u{1F342} autumn cache audit\n");
     // Say which build is being audited whenever it is not the default one, so
     // a manifest is never mistaken for a claim about a feature set or profile
@@ -195,28 +191,25 @@ pub fn run(opts: &CacheAuditOptions<'_>) {
         build_flags.extend(opts.profile.to_args());
         eprintln!("Building with {}\n", build_flags.join(" "));
     }
-    routes::compile_binary_with(opts.package, opts.bin, &opts.features, &opts.profile).or_exit();
-    let binary = routes::find_binary_in_profile(opts.package, opts.bin, &opts.profile).or_exit();
+    routes::compile_binary_with(opts.package, opts.bin, &opts.features, &opts.profile)?;
+    let binary = routes::find_binary_in_profile(opts.package, opts.bin, &opts.profile)?;
 
-    let stdout = routes::run_dump_mode(&binary, DUMP_ENV, "the cache-coherence manifest").or_exit();
+    let stdout = routes::run_dump_mode(&binary, DUMP_ENV, "the cache-coherence manifest")?;
     let Some(manifest) = parse_manifest_dump(&stdout) else {
-        eprintln!(
+        return Err(Exit::failure(format!(
             "\u{2717} The app produced no cache-coherence manifest. Either it was built against \
              an autumn-web without `autumn cache audit` support, or it took a different startup \
              path first \u{2014} `AUTUMN_BUILD_STATIC` and `AUTUMN_DUMP_ROUTES` are both handled \
              before the manifest dump and are cleared for this run, so an app that exits earlier \
-             for its own reasons will land here too."
-        );
-        eprintln!("Raw output: {stdout}");
-        std::process::exit(1);
+             for its own reasons will land here too.\nRaw output: {stdout}"
+        )));
     };
 
     let json = manifest.to_json();
     if let Some(path) = opts.manifest {
-        if let Err(e) = write_manifest(&manifest, std::path::Path::new(path)) {
-            eprintln!("\u{2717} Failed to write manifest to {path}: {e}");
-            std::process::exit(1);
-        }
+        write_manifest(&manifest, std::path::Path::new(path)).map_err(|e| {
+            Exit::failure(format!("\u{2717} Failed to write manifest to {path}: {e}"))
+        })?;
         eprintln!("\u{2713} Wrote cache-coherence manifest \u{2192} {path}");
     }
 
@@ -232,7 +225,7 @@ pub fn run(opts: &CacheAuditOptions<'_>) {
 
     // The rule lives in `audit_exit_code`, not in a second copy here: the CLI
     // and the framework must never be able to disagree about what fails.
-    std::process::exit(audit_exit_code(&manifest, opts.strict));
+    Exit::check(audit_exit_code(&manifest, opts.strict))
 }
 
 #[cfg(test)]

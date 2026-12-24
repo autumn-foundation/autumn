@@ -1,10 +1,6 @@
 //! `autumn replay` -- replay a failure capsule against the application.
 
-// This module still calls `process::exit`. Return errors to `main` instead,
-// then remove this line.
-#![allow(clippy::exit)]
-
-use crate::exit::OrExit as _;
+use crate::exit::Exit;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus, Stdio};
 
@@ -61,26 +57,24 @@ pub struct ReplayOptions<'a> {
 ///
 /// Unlike `autumn task`, no managed-Postgres environment is applied: a replay
 /// serves its database from the capsule and must not attach to a live cluster.
-pub fn run(opts: &ReplayOptions<'_>) {
+pub fn run(opts: &ReplayOptions<'_>) -> Result<(), Exit> {
     // Resolved before anything is compiled, so a typo'd path costs a second
     // rather than a build.
-    let capsule = resolve_capsule_path(Path::new(opts.capsule)).unwrap_or_else(|error| {
-        eprintln!("autumn replay: {error}");
-        std::process::exit(EXIT_REFUSED);
-    });
+    let capsule = resolve_capsule_path(Path::new(opts.capsule)).map_err(|error| {
+        Exit::failure(format!("autumn replay: {error}")).with_code(EXIT_REFUSED)
+    })?;
 
     let recorded_profile = recorded_profile(&capsule);
     let profile = effective_profile(opts.profile, recorded_profile.as_deref());
     let release = effective_release(opts.build, recorded_debug_assertions(&capsule));
 
     eprintln!("autumn replay {}\n", capsule.display());
-    compile_binary(opts, release);
+    compile_binary(opts, release)?;
     let binary = crate::routes::find_binary_in_profile(
         opts.package,
         opts.bin,
         &crate::routes::CargoProfile::from_release(release),
-    )
-    .or_exit();
+    )?;
 
     let mut command = Command::new(&binary);
     clear_competing_one_shot_env(&mut command);
@@ -91,12 +85,11 @@ pub fn run(opts: &ReplayOptions<'_>) {
         .stdin(Stdio::null())
         .stdout(Stdio::inherit())
         .stderr(Stdio::inherit());
-    let status = command.status().unwrap_or_else(|error| {
-        eprintln!("Failed to run {}: {error}", binary.display());
-        std::process::exit(1);
-    });
+    let status = command
+        .status()
+        .map_err(|error| Exit::failure(format!("Failed to run {}: {error}", binary.display())))?;
 
-    std::process::exit(exit_code(status));
+    Exit::check(exit_code(status))
 }
 
 /// The profile the capsule recorded (`app.profile`), when it recorded one.
@@ -183,7 +176,7 @@ const fn build_kind(release: bool) -> &'static str {
 /// matter how the failing binary was built, and `cfg(debug_assertions)`- or
 /// feature-gated code would then diverge from the recording before the
 /// request is even replayed.
-fn compile_binary(opts: &ReplayOptions<'_>, release: bool) {
+fn compile_binary(opts: &ReplayOptions<'_>, release: bool) -> Result<(), Exit> {
     let mut cargo = Command::new("cargo");
     cargo.arg("build");
     if release {
@@ -202,11 +195,12 @@ fn compile_binary(opts: &ReplayOptions<'_>, release: bool) {
         cargo.args(["--bin", bin]);
     }
 
-    let status = crate::built_artifact::run_build(&mut cargo).expect("failed to run cargo build");
+    let status = crate::built_artifact::run_build(&mut cargo)
+        .map_err(|e| Exit::failure(format!("\u{2717} Failed to run cargo build: {e}")))?;
     if !status.success() {
-        eprintln!("\u{2717} Compilation failed");
-        std::process::exit(1);
+        return Err(Exit::failure("\u{2717} Compilation failed"));
     }
+    Ok(())
 }
 
 /// Resolve the capsule argument to an absolute path.

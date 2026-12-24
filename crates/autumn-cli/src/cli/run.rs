@@ -400,7 +400,7 @@ pub fn run_command(command: Commands) -> Result<(), exit::Exit> {
             out.as_deref(),
             search.as_deref(),
             cookie.as_deref(),
-        ),
+        )?,
         Commands::Data(DataCommands::Import {
             model,
             url,
@@ -415,7 +415,7 @@ pub fn run_command(command: Commands) -> Result<(), exit::Exit> {
             dry_run,
             upsert_by.as_deref(),
             cookie.as_deref(),
-        ),
+        )?,
         Commands::Data(DataCommands::Capsule(command)) => run_data_capsule(command),
         Commands::New {
             name,
@@ -646,7 +646,7 @@ pub fn run_command(command: Commands) -> Result<(), exit::Exit> {
             },
             features.as_deref(),
             no_default_features,
-        ),
+        )?,
         Commands::Task {
             package,
             bin,
@@ -761,7 +761,7 @@ pub fn run_command(command: Commands) -> Result<(), exit::Exit> {
                     release: args.release,
                     profile: args.profile,
                 },
-            });
+            })?;
         }
         Commands::Openapi(OpenApiSubcommands::Export(args)) => {
             let features = routes::CargoFeatures {
@@ -959,10 +959,10 @@ pub fn run_command(command: Commands) -> Result<(), exit::Exit> {
                 name,
                 scope,
                 expires_at,
-            } => token::run_issue(&principal_id, &name, &scope, expires_at.as_deref()),
-            TokenCommands::List { principal_id } => token::run_list(&principal_id),
-            TokenCommands::Rotate { raw_token } => token::run_rotate(&raw_token),
-            TokenCommands::Revoke { raw_token } => token::run_revoke(&raw_token),
+            } => token::run_issue(&principal_id, &name, &scope, expires_at.as_deref())?,
+            TokenCommands::List { principal_id } => token::run_list(&principal_id)?,
+            TokenCommands::Rotate { raw_token } => token::run_rotate(&raw_token)?,
+            TokenCommands::Revoke { raw_token } => token::run_revoke(&raw_token)?,
         },
         Commands::Check {
             a11y,
@@ -1139,7 +1139,7 @@ pub fn run_command(command: Commands) -> Result<(), exit::Exit> {
                     package: package.as_deref(),
                     bin: bin.as_deref(),
                     output: &path,
-                });
+                })?;
             }
         },
         Commands::Search { action } => match action {
@@ -1156,7 +1156,7 @@ pub fn run_command(command: Commands) -> Result<(), exit::Exit> {
                     index: index.as_deref(),
                     profile: profile.as_deref(),
                     purge,
-                });
+                })?;
             }
         },
         Commands::Plugin { action } => {
