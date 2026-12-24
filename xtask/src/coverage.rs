@@ -820,6 +820,12 @@ const DB_IGNORED: &[Run] = &[
         "cargo llvm-cov --no-report -p autumn-cli --test cli_tests -- doctor_config_values::",
         "cli doctor config load",
     ),
+    // Same gap for the `host_config` row of `autumn deploy check`: it loads
+    // the config in a child of the real binary. Check the count.
+    ran(
+        "cargo llvm-cov --no-report -p autumn-cli --test cli_tests -- integration::deploy::deploy_check",
+        "cli deploy check",
+    ),
     // Same gap for `autumn check patch` (`patch_check::`, plus its clap
     // parse tests). Check the count.
     ran(
