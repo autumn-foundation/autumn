@@ -1,0 +1,38 @@
+# Bolt profile: autumn-web/oauth_login
+# unit: per iteration (N-iteration run minus zero-iteration run, divided by N)
+# tool: valgrind --tool=callgrind, self cost by function
+
+              Ir   share  function
+
+         429,400   33.3%  <crypto_bigint::modular::boxed_monty_form::mul::BoxedMontyMultiplier>::mul_amm_assign
+         269,328   20.9%  <crypto_bigint::modular::boxed_monty_form::mul::BoxedMontyMultiplier>::square_inner
+         126,272    9.8%  <crypto_bigint::uint::boxed::BoxedUint>::rem
+          24,090    1.9%  sha2::sha256::soft::unroll::compress
+          23,260    1.8%  crypto_bigint::modular::boxed_monty_form::mul::montgomery_mul
+          22,519    1.7%  <crypto_bigint::modular::boxed_monty_form::BoxedMontyForm>::pow_bounded_exp
+          22,468    1.7%  __memcpy_avx_unaligned_erms
+          17,791    1.4%  _int_free
+          17,466    1.4%  _int_malloc
+          15,429    1.2%  <crypto_bigint::modular::boxed_monty_form::BoxedMontyForm>::retrieve
+          12,539    1.0%  malloc
+          12,448    1.0%  <crypto_bigint::modular::boxed_monty_form::mul::BoxedMontyMultiplier>::square_amm_assign
+          11,188    0.9%  <serde_json::read::SliceRead>::skip_to_escape
+           8,913    0.7%  free
+           8,586    0.7%  <base64::engine::general_purpose::GeneralPurpose as base64::engine::Engine>::internal_decode
+           6,751    0.5%  <core::str::lossy::Utf8Chunks as core::iter::traits::iterator::Iterator>::next
+           6,746    0.5%  core::ptr::drop_glue
+           6,650    0.5%  autumn_web::auth::oauth2_finish_login::{closure#0}
+           6,303    0.5%  core::str::converts::from_utf8
+           5,206    0.4%  jsonwebtoken::decoding::decode
+           4,560    0.4%  form_urlencoded::append_encoded
+           4,524    0.4%  <url::parser::Parser>::after_double_slash
+           4,388    0.3%  <std::hash::random::DefaultHasher as core::hash::Hasher>::write
+           4,236    0.3%  <idna::uts46::Uts46>::process_innermost
+           4,187    0.3%  <serde_json::read::SliceRead as serde_json::read::Read>::parse_str
+           3,815    0.3%  <std::hash::random::RandomState as core::hash::BuildHasher>::hash_one
+           3,802    0.3%  __memcmp_avx2_movbe
+           3,296    0.3%  crypto_bigint::uint::mul::karatsuba::widening_square_fixed
+           3,115    0.2%  _int_free_merge_chunk
+           3,077    0.2%  malloc_consolidate
+
+       1,289,888  100.0%  TOTAL
