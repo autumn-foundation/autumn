@@ -129,6 +129,12 @@ pub(super) struct PgNameCount {
 
 /// Survey enqueued jobs whose concurrency group is saturated and publish the
 /// per-name counts as `blocked_on_concurrency` gauges.
+///
+/// The running counts come from one uncorrelated subquery, keyed by
+/// `[name, concurrency_key]`, as in `pg_claim_sql_single_queue`. Postgres runs it
+/// once per survey. A correlated `COUNT(*)` would run once per waiting row, and
+/// each run would read every running row of that job name, because
+/// `IS NOT DISTINCT FROM` cannot use the index. See `docs/perf/job-blocked-survey`.
 #[cfg(feature = "postgres")]
 pub(super) async fn pg_update_concurrency_blocked_gauges(pool: &PgPool, state: &AppState) {
     use diesel_async::RunQueryDsl as _;
@@ -142,12 +148,16 @@ pub(super) async fn pg_update_concurrency_blocked_gauges(pool: &PgPool, state: &
          WHERE blocked.status = 'enqueued' \
            AND blocked.run_at <= NOW() \
            AND blocked.concurrency_limit IS NOT NULL \
-           AND ( \
-             SELECT COUNT(*) FROM autumn_jobs running \
-             WHERE running.status = 'running' \
-               AND running.name = blocked.name \
-               AND running.concurrency_key IS NOT DISTINCT FROM blocked.concurrency_key \
-           ) >= blocked.concurrency_limit \
+           AND COALESCE(( ( \
+             SELECT jsonb_object_agg(busy.k, busy.n) FROM ( \
+               SELECT jsonb_build_array(running.name, running.concurrency_key)::text AS k, \
+                      COUNT(*) AS n \
+               FROM autumn_jobs running \
+               WHERE running.status = 'running' \
+               GROUP BY running.name, running.concurrency_key \
+             ) busy \
+           ) ->> jsonb_build_array(blocked.name, blocked.concurrency_key)::text \
+           )::bigint, 0) >= blocked.concurrency_limit \
          GROUP BY blocked.name",
     )
     .load::<PgNameCount>(&mut *conn)
