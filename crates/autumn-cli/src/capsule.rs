@@ -11,12 +11,10 @@
 //! (`capsule_support.rs`) is scaffolded once and then left alone, because only
 //! the developer knows which routes the capsule's request needs.
 
-// This module still calls `process::exit`. Return errors to `main` instead,
-// then remove this line.
-#![allow(clippy::exit)]
-
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
+
+use crate::exit::Exit;
 
 /// Exit code for a capsule that could not be converted; matches `autumn
 /// replay`'s "refused" code so a script can treat them the same way.
@@ -43,18 +41,23 @@ pub struct GenerateOptions<'a> {
 }
 
 /// Run `autumn capsule test`.
-pub fn generate(opts: &GenerateOptions<'_>) {
-    match generate_inner(opts) {
-        Ok(report) => println!("{report}"),
-        Err(error) => {
-            eprintln!("autumn capsule test: {error}");
-            std::process::exit(EXIT_REFUSED);
-        }
-    }
+///
+/// # Errors
+///
+/// An [`Exit`] with code 2 when the capsule cannot be converted.
+pub fn generate(opts: &GenerateOptions<'_>) -> Result<(), Exit> {
+    let report = generate_inner(opts).map_err(|error| refused("test", &error))?;
+    println!("{report}");
+    Ok(())
+}
+
+/// Exit 2 with `autumn capsule <command>: <error>`.
+fn refused(command: &str, error: &str) -> Exit {
+    Exit::failure(format!("autumn capsule {command}: {error}")).with_code(EXIT_REFUSED)
 }
 
 /// The fallible half of [`generate`], so every failure is one `Err` with a
-/// message rather than a scattering of `process::exit` calls.
+/// message rather than a scattering of early returns.
 #[allow(
     clippy::too_many_lines,
     reason = "one linear conversion: validate, slug, write the fixture, write \
@@ -408,32 +411,29 @@ pub struct VerifyOptions<'a> {
 /// point: the generated tests are ordinary tests driving the same
 /// `capsule::execute` engine `autumn replay` does, so there is exactly one
 /// replay engine and no way for two of them to disagree.
-pub fn verify(opts: &VerifyOptions<'_>) {
-    let report = match verify_inner(Path::new(opts.dir)) {
-        Ok(report) => report,
-        Err(error) => {
-            eprintln!("autumn capsule verify: {error}");
-            std::process::exit(EXIT_REFUSED);
-        }
-    };
+///
+/// # Errors
+///
+/// An [`Exit`] with code 2 when the corpus cannot be read or `cargo test`
+/// does not start, 1 when a capsule is unusable, or the `cargo test` code.
+pub fn verify(opts: &VerifyOptions<'_>) -> Result<(), Exit> {
+    let report = verify_inner(Path::new(opts.dir)).map_err(|error| refused("verify", &error))?;
     println!("{}", report.text);
     if report.unusable > 0 {
-        std::process::exit(1);
+        return Err(Exit::silent(1));
     }
     if opts.check_only {
-        return;
+        return Ok(());
     }
     let status = std::process::Command::new("cargo")
         .args(["test", TEST_NAME_PREFIX])
-        .status();
-    match status {
-        Ok(status) if status.success() => println!("\nthe corpus replays clean"),
-        Ok(status) => std::process::exit(status.code().unwrap_or(1)),
-        Err(error) => {
-            eprintln!("autumn capsule verify: could not run `cargo test`: {error}");
-            std::process::exit(EXIT_REFUSED);
-        }
+        .status()
+        .map_err(|error| refused("verify", &format!("could not run `cargo test`: {error}")))?;
+    if !status.success() {
+        return Err(Exit::child(status));
     }
+    println!("\nthe corpus replays clean");
+    Ok(())
 }
 
 /// Why one committed capsule would not be executed by the filtered `cargo
