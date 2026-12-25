@@ -1,0 +1,39 @@
+$ cargo test -p autumn-cli --test generate generated_two_factor_changes_end_remembered_logins -- --ignored --exact
+
+running 1 test
+test generated_two_factor_changes_end_remembered_logins has been running for over 60 seconds
+
+thread 'generated_two_factor_changes_end_remembered_logins' (12051) panicked at crates/autumn-cli/tests/generate.rs:2156:5:
+assertion `left == right` failed: the status of /account for an old remember-me cookie after each change
+  left: [("two-factor on", 200), ("password reset", 200), ("two-factor off", 200)]
+ right: [("two-factor on", 401), ("password reset", 401), ("two-factor off", 401)]
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+test generated_two_factor_changes_end_remembered_logins ... FAILED
+
+failures:
+
+failures:
+    generated_two_factor_changes_end_remembered_logins
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 274 filtered out; finished in 234.26s
+
+
+$ cargo test -p autumn-cli --bin autumn every_credential_change_revokes_remember_chains
+running 1 test
+test generate::auth::tests::every_credential_change_revokes_remember_chains ... FAILED
+
+failures:
+
+---- generate::auth::tests::every_credential_change_revokes_remember_chains stdout ----
+
+thread 'generate::auth::tests::every_credential_change_revokes_remember_chains' (20903) panicked at crates/autumn-cli/src/generate/auth/tests.rs:7745:5:
+these handlers keep the old remember-me logins: ["two_factor_confirm", "two_factor_disable", "login_verify", "passkey_register_finish", "passkey_revoke"]
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    generate::auth::tests::every_credential_change_revokes_remember_chains
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 10426 filtered out; finished in 0.00s
+
+error: test failed, to rerun pass `-p autumn-cli --bin autumn`
