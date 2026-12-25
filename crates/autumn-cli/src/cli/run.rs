@@ -903,6 +903,28 @@ pub fn run_command(command: Commands) -> Result<(), exit::Exit> {
                     },
                 })?;
             }
+            Some(RoutesSubcommands::Usage(args)) => {
+                let package = args.package.or(package);
+                let bin = args.bin.or(bin);
+                let code = routes::usage::run(&routes::usage::UsageOptions {
+                    package: package.as_deref(),
+                    bin: bin.as_deref(),
+                    features: routes::CargoFeatures {
+                        features: args.features,
+                        all: args.all_features,
+                        no_default: args.no_default_features,
+                    },
+                    profile: routes::CargoProfile {
+                        release: args.release,
+                        profile: args.profile,
+                    },
+                    log: &args.log,
+                    routes: args.routes.as_deref(),
+                    old_routes: args.old_routes.as_deref(),
+                    ignore: &args.ignore,
+                })?;
+                return exit::Exit::check(code);
+            }
             Some(RoutesSubcommands::Posture(command)) => {
                 let code = match &command {
                     PostureSubcommands::Diff {

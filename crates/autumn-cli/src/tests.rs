@@ -2935,6 +2935,53 @@ fn parse_routes_audit_subcommand() {
     }
 }
 
+#[test]
+fn parse_routes_usage_subcommand() {
+    let cli = Cli::try_parse_from([
+        "autumn",
+        "routes",
+        "usage",
+        "--log",
+        "-",
+        "--routes",
+        "routes.json",
+        "--ignore",
+        "/a",
+        "--ignore",
+        "/b",
+    ])
+    .unwrap();
+    let Commands::Routes {
+        command: Some(RoutesSubcommands::Usage(args)),
+        ..
+    } = cli.command
+    else {
+        panic!("expected Routes usage subcommand");
+    };
+    assert_eq!(args.log, std::path::Path::new("-"));
+    assert_eq!(
+        args.routes.as_deref(),
+        Some(std::path::Path::new("routes.json"))
+    );
+    assert_eq!(args.ignore, ["/a", "/b"]);
+
+    // A listing is already built, so a build flag with it would do nothing.
+    assert!(
+        Cli::try_parse_from([
+            "autumn",
+            "routes",
+            "usage",
+            "--log",
+            "-",
+            "--routes",
+            "r",
+            "--release"
+        ])
+        .is_err()
+    );
+    assert!(Cli::try_parse_from(["autumn", "routes", "usage"]).is_err());
+}
+
 /// The gate must audit the build that ships (#2472): a route behind
 /// `#[cfg(not(debug_assertions))]` or a non-default feature is not in a
 /// default dev build.

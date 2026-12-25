@@ -153,6 +153,88 @@ diff routes-snapshot.json routes-current.json
 Because rows are stable-sorted by path then method, `git diff` and `diff`
 output is minimal and easy to review.
 
+## Which routes are used?
+
+The route table says what the app serves. The access log says what was asked
+for. `autumn routes usage` joins the two:
+
+```bash
+autumn routes usage --log app.log
+kubectl logs deploy/shop | autumn routes usage --log -
+```
+
+```
+🍂 Route usage: app.log (21 request(s), 2026-12-25T10:10:55Z to 2026-12-25T10:10:57Z)
+
+   Routes with requests (2):
+    requests  method  path         handler  last
+          18  GET     /todos       list     2026-12-25T10:10:57Z
+           1  GET     /todos/{id}  detail   2026-12-25T10:10:57Z
+
+   No request in this log (1):
+    method  path           handler
+    POST    /todos/export  start_export
+
+   ❌ Requested, but not in this build (1):
+    requests  method  path         last
+           2  GET     /todos.json  2026-12-25T10:10:56Z
+```
+
+- **No request in this log** names app and plugin routes to look at before you
+  delete them. It is only as good as the log: use one that covers all replicas
+  and a full business cycle. `kubectl logs deploy/shop` reads one pod.
+- **Requested, but not in this build** is the pre-deploy check. Run it on the
+  new code with the log of the running release. Each row is a route whose
+  callers get an error after the deploy, and the command exits 2.
+
+A route is not missing when another route takes its requests. A renamed
+parameter (`/posts/{id}` to `/posts/{slug}`) is the same route, and the requests
+of a removed `/posts/new` land on `/posts/{id}`. `HEAD` counts for the `GET`
+route, a WebSocket handshake for the `WS` route, and `/en/posts` for `/posts`
+when `[i18n] locale_prefix_enabled` is on.
+
+| Flag | Description |
+|------|-------------|
+| `--log <FILE>` | The access log, JSON or text. `-` reads standard input |
+| `--routes <FILE>` | Read the routes from an `autumn routes --format json` file, without a build |
+| `--old-routes <FILE>` | The same listing from the release that wrote the log |
+| `--ignore <PREFIX>` | Do not report missing routes under this path (repeatable) |
+| `-p`, `--bin`, `--features`, `--all-features`, `--no-default-features`, `--release`, `--profile` | Select the build, as for `autumn routes audit` |
+
+Some endpoints are in no listing: an MCP endpoint, the local blob store, and
+every raw router from the [known limitations](#known-limitations). Their
+requests look like requests for a missing route. Pass the
+[snapshot](#ci-snapshot-recipe) of the release that wrote the log as
+`--old-routes`. An endpoint that listing does not have either is then counted in
+a note, not reported:
+
+```bash
+autumn routes usage --log app.log --old-routes routes-snapshot.json
+```
+
+The check compares route patterns, because the access log has no raw paths. It
+does not see two rare changes:
+
+- A new `POST /posts/new` next to `GET /posts/{id}` takes the path
+  `/posts/new` from the `GET` route.
+- A route moved into `.scoped(...)`, or made a `#[static_get]` page, loses its
+  `/en/...` paths. The listing does not say which routes have them.
+
+Use a listing without filters: a `--user-only` listing has no framework routes.
+
+Exit codes:
+
+| Code | Meaning |
+|------|---------|
+| `0` | Every requested route is in the build |
+| `2` | At least one requested route is not in the build |
+| `1` | The log or the routes could not be read, or the log has no access-log record |
+
+The access log leaves out the paths in `log.access_log_exclude`. Your own routes
+under them are listed as not known, not as unused. A page served from a
+static build (`autumn build`) is logged without its route, so it is
+counted as unmatched, and its route can show no request.
+
 ## How it works
 
 `autumn routes` compiles your application in debug mode, then runs the
