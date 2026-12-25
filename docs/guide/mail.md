@@ -394,7 +394,9 @@ For the transaction shape see [`Db::tx`](transactions.md).
 - `log`: writes headers and full bodies to tracing at INFO. Default for `dev`.
 - `file`: writes `.eml` files under `target/mail` by default. This is ideal for
   integration tests and local inspection.
-- `smtp`: sends through Lettre with rustls and Tokio.
+- `smtp`: sends through Lettre with rustls and Tokio. It keeps up to 4 unused
+  connections to the mail server open for 30 seconds, so several mails in a row
+  share one TLS handshake and one login.
 - `disabled`: accepts sends and drops them.
 
 For provider APIs like SES, Postmark, or SendGrid, implement `MailTransport` and

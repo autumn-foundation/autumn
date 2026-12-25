@@ -31,16 +31,20 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use axum::extract::FromRequestParts;
 use axum::response::{Html, IntoResponse, Response};
+use lettre::Message;
 use lettre::message::header::{ContentTransferEncoding, ContentType};
 use lettre::message::{
     Attachment as LettreAttachment, Body as LettreBody, Mailbox, MultiPart, SinglePart,
 };
 use lettre::transport::smtp::authentication::Credentials;
-use lettre::{AsyncSmtpTransport, AsyncTransport, Message, Tokio1Executor};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 use crate::{AppState, AutumnError, AutumnResult};
+
+mod smtp_connections;
+
+use smtp_connections::{SmtpConnections, SmtpServer};
 
 /// Mail transport selected by `[mail].transport`.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
@@ -2600,7 +2604,7 @@ impl MailTransport for FileTransport {
 }
 
 struct SmtpTransport {
-    inner: AsyncSmtpTransport<Tokio1Executor>,
+    connections: SmtpConnections,
     resilience_config: Option<Arc<crate::config::ResilienceConfig>>,
 }
 
@@ -2619,26 +2623,23 @@ impl SmtpTransport {
             // post-quantum key exchange.
             crate::tls_provider::install_process_default();
         }
-        let mut builder = match config.tls {
-            TlsMode::Disabled => AsyncSmtpTransport::<Tokio1Executor>::builder_dangerous(&host),
-            TlsMode::StartTls => AsyncSmtpTransport::<Tokio1Executor>::starttls_relay(&host)?,
-            TlsMode::Tls => AsyncSmtpTransport::<Tokio1Executor>::relay(&host)?,
+        let credentials = match config.username {
+            Some(username) => {
+                let password_env = config.password_env.ok_or_else(|| {
+                    MailError::InvalidMessage(
+                        "mail.smtp.password_env is required when mail.smtp.username is set"
+                            .to_owned(),
+                    )
+                })?;
+                let password = std::env::var(&password_env)
+                    .map_err(|error| smtp_password_env_error(&password_env, &error))?;
+                Some(Credentials::new(username, password))
+            }
+            None => None,
         };
-        if let Some(port) = config.port {
-            builder = builder.port(port);
-        }
-        if let Some(username) = config.username {
-            let password_env = config.password_env.ok_or_else(|| {
-                MailError::InvalidMessage(
-                    "mail.smtp.password_env is required when mail.smtp.username is set".to_owned(),
-                )
-            })?;
-            let password = std::env::var(&password_env)
-                .map_err(|error| smtp_password_env_error(&password_env, &error))?;
-            builder = builder.credentials(Credentials::new(username, password));
-        }
+        let server = SmtpServer::new(host, config.port, config.tls, credentials)?;
         Ok(Self {
-            inner: builder.build(),
+            connections: SmtpConnections::new(server),
             resilience_config,
         })
     }
@@ -2690,14 +2691,14 @@ impl MailTransport for SmtpTransport {
             };
 
             let message = lettre_message(&mail)?;
-            let res = self.inner.send(message).await;
+            let res = self.connections.send(&message).await;
             if res.is_ok() {
                 guard.success();
             } else {
                 guard.failure();
             }
 
-            res.map(|_| ()).map_err(Into::into)
+            res.map_err(Into::into)
         })
     }
 }

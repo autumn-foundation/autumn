@@ -1,0 +1,38 @@
+# Bolt profile: autumn-web/mail_smtp
+# unit: per iteration (N-iteration run minus zero-iteration run, divided by N)
+# tool: valgrind --tool=callgrind, self cost by function
+
+              Ir   share  function
+
+          35,799   15.3%  <lettre::transport::smtp::client::ClientCodec>::encode
+          27,010   11.6%  quoted_printable::_encode
+           8,484    3.6%  _int_free
+           7,012    3.0%  __memcpy_avx_unaligned_erms
+           6,957    3.0%  <email_encoding::body::Encoding>::choose_impl
+           5,825    2.5%  _int_malloc
+           5,794    2.5%  <lettre::message::mailbox::parsers::rfc2822::atext as core::ops::function::FnMut>::call_mut
+           5,626    2.4%  malloc
+           5,151    2.2%  <&str as nom::traits::FindToken>::find_token
+           4,406    1.9%  <nom::character::complete::satisfy::{closure#0} as nom::internal::Parser>::process
+           3,937    1.7%  free
+           3,298    1.4%  <tokio::io::util::read_until::ReadUntil as core::future::future::Future>::poll
+           3,099    1.3%  mime::parse::params_from_str
+           2,928    1.3%  <alloc::raw_vec::RawVecInner>::finish_grow
+           2,885    1.2%  <alloc::string::String as core::fmt::Write>::write_str
+           2,530    1.1%  <nom::multi::Many1 as nom::internal::Parser>::process
+           2,477    1.1%  <lettre::message::header::HeaderValue>::new
+           2,184    0.9%  realloc
+           2,183    0.9%  <std::sys::pal::unix::time::Timespec>::sub_timespec
+           2,101    0.9%  <tokio::runtime::io::registration::Registration>::poll_ready
+           2,061    0.9%  <alloc::string::String as core::fmt::Write>::write_char
+           2,015    0.9%  <alloc::raw_vec::RawVecInner>::reserve::do_reserve_and_handle
+           1,990    0.9%  <nom::multi::Many0 as nom::internal::Parser>::process
+           1,924    0.8%  email_address::is_atom
+           1,872    0.8%  maud::escape::escape_to_string
+           1,804    0.8%  quoted_printable::append
+           1,697    0.7%  core::fmt::write
+           1,633    0.7%  <core::str::iter::SplitInternal>::next
+           1,578    0.7%  _int_realloc
+           1,540    0.7%  malloc_consolidate
+
+         233,577  100.0%  TOTAL
