@@ -867,6 +867,13 @@ required-features = ["postgres"]
 name = "webhook_send"
 harness = false
 
+# Web Push workload for profilers: `WebPush::send` to users with two devices
+# each, against an in-process push service. See the file header.
+[[bench]]
+name = "web_push_send"
+harness = false
+required-features = ["push", "http-client"]
+
 # Social sign-in workload for profilers: finishes OAuth2/OIDC logins against an
 # in-process identity provider. See the file header.
 [[bench]]

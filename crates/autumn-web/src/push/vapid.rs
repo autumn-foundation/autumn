@@ -8,6 +8,7 @@
 //! proving the sender is the same application server the user subscribed to.
 
 use std::fmt;
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
@@ -21,6 +22,18 @@ use super::PushError;
 /// RFC 8292 §2 caps `exp` at 24 hours from issue; 12 hours leaves generous
 /// room for clock skew on both ends while staying well inside that ceiling.
 pub(crate) const VAPID_TOKEN_TTL_SECS: u64 = 12 * 60 * 60;
+
+/// How long [`VapidTokens`] sends the same token before it signs a new one.
+///
+/// At least 11 of the 12 hours stay on every token that goes out, so clock
+/// skew has the same room as with a fresh token.
+const TOKEN_REUSE_SECS: u64 = 60 * 60;
+
+/// How many origins [`VapidTokens`] remembers.
+///
+/// Browsers use a handful of push services. Subscribers choose the endpoint,
+/// so without a cap they could grow the list.
+const MAX_CACHED_ORIGINS: usize = 32;
 
 /// Length of an uncompressed SEC1 P-256 public key: `0x04 || X(32) || Y(32)`.
 pub(crate) const P256_UNCOMPRESSED_LEN: usize = 65;
@@ -134,8 +147,14 @@ impl VapidKey {
         subject: &str,
         issued_at_unix: u64,
     ) -> Result<String, PushError> {
-        let jwt = self.sign_jwt(&audience_for(endpoint)?, subject, issued_at_unix);
-        Ok(format!("vapid t={jwt}, k={}", self.public_key_base64url()))
+        Ok(self.header_for_audience(&audience_for(endpoint)?, subject, issued_at_unix))
+    }
+
+    /// [`authorization_header`](Self::authorization_header) for an origin that
+    /// is already known.
+    fn header_for_audience(&self, audience: &str, subject: &str, issued_at_unix: u64) -> String {
+        let jwt = self.sign_jwt(audience, subject, issued_at_unix);
+        format!("vapid t={jwt}, k={}", self.public_key_base64url())
     }
 
     /// Sign a VAPID JWT (ES256) for `audience`.
@@ -168,6 +187,81 @@ impl fmt::Debug for VapidKey {
             .field("public_key", &self.public_key_base64url())
             .field("private_key", &"<redacted>")
             .finish()
+    }
+}
+
+/// The `Authorization` headers one push service instance has signed, by origin.
+///
+/// A VAPID token names the push service's origin, not the message or the
+/// subscriber, so one token is good for every message to that origin. RFC 8292
+/// §5 encourages the reuse: the push service can then cache its own check too.
+///
+/// One value serves one key and one subject. The origin is part of every
+/// lookup, so a push service never receives a token made for another.
+#[derive(Default)]
+pub(crate) struct VapidTokens {
+    signed: Mutex<Vec<SignedHeader>>,
+}
+
+struct SignedHeader {
+    audience: String,
+    issued_at_unix: u64,
+    header: String,
+}
+
+impl VapidTokens {
+    /// The header for a message to `endpoint` at `now_unix`: the one signed
+    /// for its origin in the last hour, or a new one.
+    ///
+    /// # Errors
+    ///
+    /// As [`VapidKey::authorization_header`].
+    pub(crate) fn authorization_header(
+        &self,
+        key: &VapidKey,
+        endpoint: &str,
+        subject: &str,
+        now_unix: u64,
+    ) -> Result<String, PushError> {
+        let audience = audience_for(endpoint)?;
+        if let Some(entry) = self
+            .lock()
+            .iter()
+            .find(|entry| entry.audience == audience && entry.is_reusable_at(now_unix))
+        {
+            return Ok(entry.header.clone());
+        }
+
+        // Signed without the lock. Two sends that race here both sign, and both
+        // tokens are valid.
+        let header = key.header_for_audience(&audience, subject, now_unix);
+        let mut signed = self.lock();
+        signed.retain(|entry| entry.audience != audience);
+        if signed.len() >= MAX_CACHED_ORIGINS {
+            // The list is in signing order, so the first entry is the oldest.
+            signed.remove(0);
+        }
+        signed.push(SignedHeader {
+            audience,
+            issued_at_unix: now_unix,
+            header: header.clone(),
+        });
+        drop(signed);
+        Ok(header)
+    }
+
+    fn lock(&self) -> MutexGuard<'_, Vec<SignedHeader>> {
+        self.signed.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+impl SignedHeader {
+    /// False when the clock went back past the signing time: `exp` could then
+    /// be more than the 24 hours ahead that RFC 8292 §2 allows.
+    fn is_reusable_at(&self, now_unix: u64) -> bool {
+        now_unix
+            .checked_sub(self.issued_at_unix)
+            .is_some_and(|age| age < TOKEN_REUSE_SECS)
     }
 }
 
@@ -476,5 +570,104 @@ mod tests {
             "Debug must redact the private key: {rendered}"
         );
         assert!(rendered.contains("<redacted>"), "{rendered}");
+    }
+
+    // ── Token reuse ─────────────────────────────────────────────────────────
+
+    const NOW: u64 = 1_800_000_000;
+    const FCM: &str = "https://fcm.googleapis.com/fcm/send";
+
+    fn claims(header: &str) -> serde_json::Value {
+        let (_, claims, _) = jwt_parts(&jwt_from_header(header));
+        serde_json::from_slice(&claims).expect("claims are JSON")
+    }
+
+    /// Mint through the cache with a fixed subject.
+    fn mint(tokens: &VapidTokens, key: &VapidKey, endpoint: &str, now: u64) -> String {
+        tokens
+            .authorization_header(key, endpoint, "mailto:ops@example.com", now)
+            .expect("mint")
+    }
+
+    #[test]
+    fn devices_at_one_push_service_share_a_token_for_an_hour() {
+        let (tokens, key) = (VapidTokens::default(), VapidKey::generate());
+        let first = mint(&tokens, &key, &format!("{FCM}/a"), NOW);
+        assert_eq!(
+            first,
+            key.authorization_header(FCM, "mailto:ops@example.com", NOW)
+                .expect("mint"),
+            "the first token is the one the key signs"
+        );
+
+        let last_reuse = NOW + TOKEN_REUSE_SECS - 1;
+        assert_eq!(mint(&tokens, &key, &format!("{FCM}/b"), last_reuse), first);
+
+        let expired = NOW + TOKEN_REUSE_SECS;
+        let renewed = mint(&tokens, &key, &format!("{FCM}/a"), expired);
+        assert_eq!(claims(&renewed)["exp"], expired + VAPID_TOKEN_TTL_SECS);
+        assert_eq!(
+            mint(&tokens, &key, &format!("{FCM}/b"), expired + 1),
+            renewed,
+            "the renewed token replaces the old one"
+        );
+    }
+
+    #[test]
+    fn each_origin_gets_its_own_token() {
+        let (tokens, key) = (VapidTokens::default(), VapidKey::generate());
+        for (endpoint, audience) in [
+            ("https://push.example.com/a", "https://push.example.com"),
+            (
+                "https://push.example.com:8443/a",
+                "https://push.example.com:8443",
+            ),
+            ("https://web.push.apple.com/a", "https://web.push.apple.com"),
+            ("https://push.example.com/b", "https://push.example.com"),
+        ] {
+            let header = mint(&tokens, &key, endpoint, NOW);
+            assert_eq!(claims(&header)["aud"], audience, "for {endpoint}");
+        }
+        assert_eq!(tokens.lock().len(), 3);
+    }
+
+    #[test]
+    fn a_clock_that_goes_back_gets_a_new_token() {
+        let (tokens, key) = (VapidTokens::default(), VapidKey::generate());
+        mint(&tokens, &key, FCM, NOW);
+        let earlier = NOW - 13 * 60 * 60;
+        assert_eq!(
+            claims(&mint(&tokens, &key, FCM, earlier))["exp"],
+            earlier + VAPID_TOKEN_TTL_SECS,
+            "the first token would be 25 hours ahead of this clock"
+        );
+    }
+
+    #[test]
+    fn the_oldest_origin_goes_when_the_list_is_full() {
+        let (tokens, key) = (VapidTokens::default(), VapidKey::generate());
+        for i in 0..=MAX_CACHED_ORIGINS {
+            mint(
+                &tokens,
+                &key,
+                &format!("https://push{i}.example.com/a"),
+                NOW,
+            );
+        }
+        let signed = tokens.lock();
+        assert_eq!(signed.len(), MAX_CACHED_ORIGINS);
+        assert_eq!(signed[0].audience, "https://push1.example.com");
+        drop(signed);
+    }
+
+    #[test]
+    fn an_endpoint_without_an_origin_is_an_error() {
+        let result = VapidTokens::default().authorization_header(
+            &VapidKey::generate(),
+            "not a url",
+            "mailto:ops@example.com",
+            NOW,
+        );
+        assert!(matches!(result, Err(PushError::InvalidEndpoint(_))));
     }
 }
