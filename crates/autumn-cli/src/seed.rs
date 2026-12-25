@@ -12,13 +12,10 @@
 //! environment variable, matching how the rest of the framework resolves
 //! configuration profiles.
 
-// This module still calls `process::exit`. Return errors to `main` instead,
-// then remove this line.
-#![allow(clippy::exit)]
-
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use crate::exit::Exit;
 use crate::migrate::is_production_profile_name;
 
 /// Errors surfaced by the seed runner.
@@ -286,27 +283,23 @@ fn check_pending_migrations(database_url: &str, migrations_dir: &str) -> Result<
 /// migrate`'s production guard — generating hundreds of faked rows in
 /// production by accident (e.g. a copy-pasted `--profile prod`) should require
 /// explicit confirmation, not a typo-away default.
+///
+/// # Errors
+///
+/// An [`Exit`] with code 1 for bad flags, a refused production request, a
+/// missing seed binary, pending migrations, or a seed run that fails.
 pub fn run(
     profile: &str,
     package: Option<&str>,
     count: Option<usize>,
     model: Option<&str>,
     yes_i_mean_prod: bool,
-) {
+) -> Result<(), Exit> {
     eprintln!("\u{1F342} autumn seed\n");
     eprintln!("  Profile: {profile}");
 
-    let fake_request = match resolve_fake_request(count, model) {
-        Ok(req) => req,
-        Err(e) => {
-            eprintln!("\u{2717} {e}");
-            std::process::exit(1);
-        }
-    };
-    if let Err(e) = check_production_guard(profile, fake_request.as_ref(), yes_i_mean_prod) {
-        eprintln!("\u{2717} {e}");
-        std::process::exit(1);
-    }
+    let fake_request = resolve_fake_request(count, model).map_err(failure)?;
+    check_production_guard(profile, fake_request.as_ref(), yes_i_mean_prod).map_err(failure)?;
     if let Some((count, model)) = &fake_request {
         // Do not claim the rows were created: only a seed binary that calls
         // `autumn_web::seed::maybe_fake_seed` performs the request and reports the count.
@@ -323,8 +316,7 @@ pub fn run(
 
     let seed_path = project_dir.join("src/bin/seed.rs");
     if !seed_binary_exists_at(&seed_path) {
-        eprintln!("\u{2717} {}", SeedError::MissingSeedBinary);
-        std::process::exit(1);
+        return Err(failure(SeedError::MissingSeedBinary));
     }
 
     // Best-effort pending migration check when diesel CLI and migrations dir are available.
@@ -333,8 +325,7 @@ pub fn run(
         && migrations_dir.is_dir()
         && let Err(e) = check_pending_migrations(&db_url, &migrations_dir.to_string_lossy())
     {
-        eprintln!("\u{2717} {e}");
-        std::process::exit(1);
+        return Err(failure(e));
     }
 
     eprintln!("  Running seed binary...\n");
@@ -363,20 +354,21 @@ pub fn run(
     // so run it from the package root, not the workspace root.
     cmd.current_dir(&project_dir);
 
-    let status = cmd.status();
-    match status {
-        Ok(s) if s.success() => {
-            eprintln!("\n\u{2713} Seed completed successfully.");
-        }
-        Ok(_) => {
-            eprintln!("\n\u{2717} Seed binary exited with a non-zero status.");
-            std::process::exit(1);
-        }
-        Err(e) => {
-            eprintln!("\u{2717} Failed to run cargo: {e}");
-            std::process::exit(1);
-        }
+    let status = cmd
+        .status()
+        .map_err(|e| failure(format!("Failed to run cargo: {e}")))?;
+    if !status.success() {
+        return Err(Exit::failure(
+            "\n\u{2717} Seed binary exited with a non-zero status.",
+        ));
     }
+    eprintln!("\n\u{2713} Seed completed successfully.");
+    Ok(())
+}
+
+/// Exit 1 with `\u{2717} <error>`.
+fn failure(error: impl std::fmt::Display) -> Exit {
+    Exit::failure(format!("\u{2717} {error}"))
 }
 
 #[cfg(test)]
