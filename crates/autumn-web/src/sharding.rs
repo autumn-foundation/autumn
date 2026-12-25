@@ -555,15 +555,18 @@ impl DirectoryShardRouter {
         // Bound the lookup so a stuck control query does not hang routing. Set it even
         // for 0 (disabled): a pooled connection can still carry a shorter route-specific
         // timeout from a prior `Db`/repository checkout.
-        {
+        #[cfg(not(feature = "sqlite"))]
+        let set = crate::db::set_session_timeout(&mut conn, self.statement_timeout_ms).await;
+        #[cfg(feature = "sqlite")]
+        let set = {
             use diesel_async::SimpleAsyncConnection as _;
             conn.batch_execute(&format!(
                 "SET statement_timeout = {}",
                 self.statement_timeout_ms
             ))
             .await
-        }
-        .map_err(|e| {
+        };
+        set.map_err(|e| {
             AutumnError::service_unavailable_msg(format!(
                 "DirectoryShardRouter could not set statement_timeout: {e}"
             ))

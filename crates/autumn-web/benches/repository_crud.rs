@@ -48,11 +48,9 @@
 //! `Verified` recycling (a `SELECT 1` round trip on every checkout) to `Fast`
 //! (no round trip) — this bench builds its pool directly, not through
 //! `autumn::db::create_pool`, so it needs its own flag to compare the two.
-//! `autumn::db::create_pool` itself now sets `Fast` by default (issue #2485):
-//! `#[repository]`'s generated `__autumn_acquire_from` already issues its own
-//! round trip (`SET statement_timeout`) on every checkout, so the pool's own
-//! `Verified` ping was a second, redundant one. Compare with/without to
-//! reproduce the before/after this fix:
+//! `autumn::db::create_pool` itself sets `Fast` (issue #2485) and pings only a
+//! connection that was idle for a second, so a busy pool pays no round trip
+//! per checkout. Compare with/without to see what the ping costs:
 //!
 //! ```sh
 //! valgrind --tool=callgrind --callgrind-out-file=verified.out "$BIN" --iterations 5000

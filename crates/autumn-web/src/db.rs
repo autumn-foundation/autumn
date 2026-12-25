@@ -133,6 +133,11 @@ pub mod fleet_tombstones;
 pub mod pooler;
 
 pub(crate) mod cached_sql;
+#[cfg(not(feature = "sqlite"))]
+mod session_timeout;
+#[cfg(not(feature = "sqlite"))]
+#[doc(hidden)]
+pub use session_timeout::set_session_timeout;
 
 /// Diesel's prelude for async code. Use it in place of `diesel::prelude::*`.
 ///
@@ -384,9 +389,11 @@ pub(crate) fn note_statement_timeout(timeout: StatementTimeout) {
     });
 }
 
-/// A Postgres timeout setting in milliseconds, capped at `i32::MAX`.
+/// The largest timeout setting that Postgres accepts, in milliseconds.
+const PG_TIMEOUT_MAX_MS: u64 = i32::MAX as u64;
+
+/// A Postgres timeout setting in milliseconds, capped at [`PG_TIMEOUT_MAX_MS`].
 fn pg_timeout_ms(timeout: Option<std::time::Duration>) -> u64 {
-    const PG_TIMEOUT_MAX_MS: u64 = i32::MAX as u64;
     timeout.map_or(0, |d| {
         u64::try_from(d.as_millis())
             .unwrap_or(PG_TIMEOUT_MAX_MS)
@@ -409,9 +416,12 @@ tokio::task_local! {
 /// Issue the in-scope [`TxTimeouts`] as `SET LOCAL`, at transaction depth 1
 /// only. A savepoint keeps the outer transaction's values.
 ///
+/// Does not wait for the reply. If Postgres refuses the batch, the transaction
+/// is aborted, so its next statement fails.
+///
 /// # Errors
 ///
-/// Returns the database error from the `SET LOCAL` batch.
+/// Returns the database error when the connection is already closed.
 #[cfg(not(feature = "sqlite"))]
 async fn apply_tx_timeouts<C>(conn: &mut C) -> Result<(), diesel::result::Error>
 where
@@ -425,7 +435,7 @@ where
         .transaction_depth()?
         .map(std::num::NonZeroU32::get);
     if depth == Some(1) {
-        conn.batch_execute(&sql).await?;
+        session_timeout::send_without_reply(conn, &sql).await?;
     }
     Ok(())
 }
@@ -1938,14 +1948,10 @@ pub(crate) fn sqlite_replication_active() -> bool {
 
 /// Build the manager config for a Postgres pool.
 ///
-/// Uses [`RecyclingMethod::Fast`]. Every checkout already runs `SET
-/// statement_timeout`: see [`Db::checkout`] and the `#[repository]`-generated
-/// acquire path. That statement is a round trip to Postgres. It already
-/// proves the connection is alive. Deadpool's default `Verified` method
-/// sends a second, redundant `SELECT 1` to prove the same thing. `Fast`
-/// removes that extra round trip. A dead connection still fails fast — at
-/// the `SET statement_timeout` call, not at the pool's own ping. (issue
-/// #2485)
+/// Uses [`RecyclingMethod::Fast`]. Deadpool's default `Verified` method sends
+/// a `SELECT 1` on every checkout to prove the connection is alive.
+/// [`session_timeout::idle_check_hook`] proves it only for a connection that
+/// was idle, so a busy pool pays no round trip per checkout (issue #2485).
 ///
 /// Also plugs in a TLS setup callback when the URL asks for TLS: diesel-async's
 /// default establish path hardcodes `NoTls`, which cannot satisfy
@@ -2004,6 +2010,7 @@ fn build_pool(
             .max_size(pool_size.max(1))
             .wait_timeout(Some(timeout))
             .create_timeout(Some(timeout))
+            .post_recycle(session_timeout::idle_check_hook(timeout))
             .runtime(deadpool::Runtime::Tokio1)
             .build()?)
     }
@@ -4139,8 +4146,7 @@ impl Db {
                             registry.clone(),
                             builder.run::<T, E, _>(async move |conn| {
                                 if let Some(sql) = set_local {
-                                    use diesel_async::SimpleAsyncConnection as _;
-                                    conn.batch_execute(&sql).await?;
+                                    session_timeout::send_without_reply(conn, &sql).await?;
                                 }
                                 f_ref(conn).await
                             }),
@@ -4315,17 +4321,6 @@ pub(crate) struct DbCheckoutParams<'a> {
 /// built with recording pools (TLS, a custom provider), the scope is noted
 /// and truncated instead — there is no recorder on the wire for a marker to
 /// reach.
-/// The statement `Db::checkout` sends on every Postgres checkout: the session
-/// `SET statement_timeout`, with the capsule marker (when one is armed) in the
-/// same simple-query batch so it costs no extra round trip.
-#[cfg(not(feature = "sqlite"))]
-fn checkout_set_sql(timeout_ms: u64, marker: Option<&str>) -> String {
-    marker.map_or_else(
-        || format!("SET statement_timeout = {timeout_ms}"),
-        |marker| format!("SET statement_timeout = {timeout_ms}; {marker}"),
-    )
-}
-
 #[cfg(not(feature = "sqlite"))]
 fn capsule_checkout_marker(capture_gap: Option<&str>) -> Option<String> {
     #[cfg(feature = "reporting")]
@@ -4472,10 +4467,10 @@ impl Db {
             }
         }
 
-        // The `SET` goes over the simple query protocol: one round trip, where
-        // `sql_query(..).execute` would prepare an unnamed statement first and take two.
-        // With capsule capture armed (#1598), the attribution marker rides in the same
-        // round trip as the `SET`, so it adds no checkout latency.
+        // The `SET` is on the wire ahead of the handler's first statement; nothing waits for
+        // its reply. With capsule capture armed (#1598), the attribution marker rides in the
+        // same message, and the reply is awaited so that the recorder has filed it before the
+        // handler's own statements.
         #[cfg(not(feature = "sqlite"))]
         {
             use diesel_async::SimpleAsyncConnection as _;
@@ -4483,8 +4478,14 @@ impl Db {
             let capture_gap = params.capture_gap.as_deref();
             #[cfg(not(feature = "reporting"))]
             let capture_gap = None;
-            let sql = checkout_set_sql(timeout_ms, capsule_checkout_marker(capture_gap).as_deref());
-            conn.batch_execute(&sql).await.map_err(|e| {
+            let set = match capsule_checkout_marker(capture_gap) {
+                Some(marker) => {
+                    conn.batch_execute(&format!("SET statement_timeout = {timeout_ms}; {marker}"))
+                        .await
+                }
+                None => set_session_timeout(&mut conn, timeout_ms).await,
+            };
+            set.map_err(|e| {
                 tracing::error!("Failed to set database statement_timeout to {timeout_ms}ms: {e}");
                 AutumnError::service_unavailable_msg(format!("Database initialization error: {e}"))
             })?;
@@ -6785,19 +6786,8 @@ mod tests {
 
     // ── Pool creation tests ──────────────────────────────────────
 
-    // `Db::checkout` and `#[repository]` code run `SET statement_timeout` on every
-    // acquire, which already proves the connection is alive, so the pool skips the
-    // extra round trip of deadpool's default `Verified` recycling (#2485).
-    #[cfg(not(feature = "sqlite"))]
-    #[test]
-    fn checkout_set_sql_carries_the_marker_in_the_same_batch() {
-        assert_eq!(checkout_set_sql(5000, None), "SET statement_timeout = 5000");
-        assert_eq!(
-            checkout_set_sql(0, Some("SET autumn.capsule_request = 'abc'")),
-            "SET statement_timeout = 0; SET autumn.capsule_request = 'abc'"
-        );
-    }
-
+    // The pool checks an idle connection itself (`idle_check_hook`), so it skips the
+    // round trip that deadpool's default `Verified` recycling adds to each checkout (#2485).
     #[cfg(not(feature = "sqlite"))]
     #[test]
     fn pg_manager_config_uses_fast_recycling_without_tls() {

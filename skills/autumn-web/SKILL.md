@@ -739,6 +739,13 @@ The `api`, `retention` and `position` keys need autumn-web's
 Each is on by default. With `default-features = false`, add the feature of
 each key the app uses, or the key is a compile error.
 
+**A hand-written `New…` struct:** add
+`#[diesel(treat_none_as_default_value = false)]` next to its
+`#[derive(Insertable)]`. Without it Diesel prepares the `INSERT` again on each
+run, which is one more round trip. A `None` field then inserts `NULL`, not the
+column's default. `#[model]` does this for its `NewX`, and keeps the default
+for a `None` in a plain `Option` column.
+
 ### Associations and preloading (0.6.0)
 
 Declare `#[belongs_to]` / `#[has_many]` / `#[has_one]` on a `#[model]` for

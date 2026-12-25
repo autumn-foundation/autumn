@@ -1,0 +1,121 @@
+//! Postgres timeout settings that go on the wire ahead of a statement.
+//!
+//! A pooled connection keeps the session values of its last borrower, so each
+//! checkout sends `SET statement_timeout` before the borrower's first
+//! statement ([`set_session_timeout`]). A framework transaction does the same
+//! with `SET LOCAL` after `BEGIN`. [`send_without_reply`] sends these and does
+//! not wait for the reply. Postgres runs the messages of a connection in
+//! order, so the value is in force for the next statement, and it costs no
+//! round trip.
+//!
+//! The reply was also the proof that the connection is alive. An idle
+//! connection can die without a sign (a firewall drops it, a server goes
+//! away), so [`idle_check_hook`] waits for a reply in the pool, for a
+//! connection that was not checked out for [`IDLE_CHECK_AFTER`]. The pool
+//! replaces a connection that fails it.
+
+use std::future::Future as _;
+use std::task::Poll;
+use std::time::Duration;
+
+use deadpool::managed::{Hook, HookError};
+use diesel::QueryResult;
+use diesel::connection::{InstrumentationEvent, StrQueryHelper};
+use diesel_async::pooled_connection::AsyncDieselConnectionManager;
+use diesel_async::{AsyncConnection, AsyncPgConnection, SimpleAsyncConnection as _};
+
+use super::PG_TIMEOUT_MAX_MS;
+
+/// A connection that was not checked out for this long is checked with a
+/// round trip before the pool gives it out. Under load, connections come back
+/// in milliseconds, so no checkout pays for it.
+const IDLE_CHECK_AFTER: Duration = Duration::from_secs(1);
+
+/// The statement of the idle check. Each connection already has this value
+/// from its setup, so the check changes nothing. Query counters and capsule
+/// replay skip it as housekeeping.
+const IDLE_CHECK_SQL: &str = "SET CLIENT_ENCODING TO 'UTF8'";
+
+/// Send `SET statement_timeout = {timeout_ms}` ahead of the borrower's first
+/// statement, capped at [`PG_TIMEOUT_MAX_MS`]. Does not wait for the reply.
+///
+/// The `SET` cannot fail on a live connection: the value is an integer in
+/// range. On a dead connection the borrower's first statement fails.
+///
+/// Generated repositories call it through `__private`. It is semver-exempt;
+/// do not call it directly.
+///
+/// # Errors
+///
+/// Returns the database error when the connection is already closed.
+#[doc(hidden)]
+pub async fn set_session_timeout(conn: &mut AsyncPgConnection, timeout_ms: u64) -> QueryResult<()> {
+    let timeout_ms = timeout_ms.min(PG_TIMEOUT_MAX_MS);
+    send_without_reply(conn, &format!("SET statement_timeout = {timeout_ms}")).await
+}
+
+/// Put `sql` on the wire and return.
+///
+/// `batch_execute` queues its message on the first poll and only then waits.
+/// tokio-postgres reads and drops the reply of a request whose future is
+/// gone, so the reply never reaches a later statement.
+///
+/// Use it only for a statement that cannot fail on a live connection: its
+/// error is lost, unless it aborts the transaction that it is in.
+///
+/// # Errors
+///
+/// Returns the database error when the connection is already closed.
+pub(super) async fn send_without_reply<C>(conn: &mut C, sql: &str) -> QueryResult<()>
+where
+    C: AsyncConnection + Send,
+{
+    let answered = {
+        let mut sent = std::pin::pin!(conn.batch_execute(sql));
+        std::future::poll_fn(|cx| match sent.as_mut().poll(cx) {
+            Poll::Ready(result) => Poll::Ready(Some(result)),
+            Poll::Pending => Poll::Ready(None),
+        })
+        .await
+    };
+    if let Some(result) = answered {
+        return result;
+    }
+    // The dropped future reported the start of the query and will not report
+    // its end. An app's own instrumentation pairs the two.
+    conn.instrumentation()
+        .on_connection_event(InstrumentationEvent::finish_query(
+            &StrQueryHelper::new(sql),
+            None,
+        ));
+    Ok(())
+}
+
+/// The `post_recycle` hook that checks a connection which was idle for
+/// [`IDLE_CHECK_AFTER`].
+///
+/// The pool runs it after its own check, which drops a closed connection or
+/// one with an open transaction. The hook waits up to `limit` for the reply:
+/// a peer that vanished never sends one.
+pub(super) fn idle_check_hook(
+    limit: Duration,
+) -> Hook<AsyncDieselConnectionManager<AsyncPgConnection>> {
+    Hook::async_fn(move |conn: &mut AsyncPgConnection, metrics| {
+        let idle = metrics.last_used();
+        Box::pin(async move {
+            if idle < IDLE_CHECK_AFTER {
+                return Ok(());
+            }
+            let failure =
+                match tokio::time::timeout(limit, conn.batch_execute(IDLE_CHECK_SQL)).await {
+                    Ok(Ok(())) => return Ok(()),
+                    Ok(Err(error)) => error.to_string(),
+                    Err(_) => format!("no reply in {limit:?}"),
+                };
+            tracing::debug!(%failure, "an idle database connection is dead; the pool replaces it");
+            Err(HookError::message(format!(
+                "idle connection check failed: {failure}"
+            )))
+        })
+    })
+}
