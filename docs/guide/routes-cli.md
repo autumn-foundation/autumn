@@ -212,6 +212,14 @@ a note, not reported:
 autumn routes usage --log app.log --old-routes routes-snapshot.json
 ```
 
+The check compares route patterns, because the access log has no raw paths. It
+does not see two rare changes:
+
+- A new `POST /posts/new` next to `GET /posts/{id}` takes the path
+  `/posts/new` from the `GET` route.
+- A route moved into `.scoped(...)`, or made a `#[static_get]` page, loses its
+  `/en/...` paths. The listing does not say which routes have them.
+
 Use a listing without filters: a `--user-only` listing has no framework routes.
 
 Exit codes:

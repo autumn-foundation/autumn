@@ -264,8 +264,12 @@ pub fn join(mut routes: Vec<RouteInfo>, log: &AccessLog, opts: &JoinOptions<'_>)
                     traffic.add(seen);
                 }
             }
-        } else if method == "OPTIONS" {
-            // The CORS layer answers a preflight. No route takes it.
+        } else if method == "OPTIONS"
+            && !opts
+                .old_routes
+                .is_some_and(|old| listed_in_old(old, method, pattern, opts.locales))
+        {
+            // The CORS layer answers a preflight. No listed route took it.
         } else if opts.ignore.iter().any(|prefix| is_under(pattern, prefix)) {
             ignored = ignored.saturating_add(seen.requests);
         } else if opts

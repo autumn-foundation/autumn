@@ -199,6 +199,24 @@ fn a_changed_method_is_gone_and_a_refused_one_is_not() {
 }
 
 #[test]
+fn a_removed_options_route_is_gone_when_the_old_listing_has_it() {
+    let log = read(&[
+        record(1, "OPTIONS", "/hook", 200),
+        record(1, "OPTIONS", "/posts", 200),
+    ]);
+    let old = [route("OPTIONS", "/hook"), route("GET", "/posts")];
+    let usage = join(
+        vec![route("GET", "/posts")],
+        &log,
+        &JoinOptions {
+            old_routes: Some(&old),
+            ..JoinOptions::default()
+        },
+    );
+    assert_eq!(gone(&usage), [("OPTIONS", "/hook", 1)]);
+}
+
+#[test]
 fn an_unmatched_request_names_no_route() {
     let log = read(&[record(1, "GET", "_unmatched", 404)]);
     assert_eq!((log.requests, log.unmatched), (1, 1));
