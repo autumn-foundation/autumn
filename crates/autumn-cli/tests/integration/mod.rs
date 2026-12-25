@@ -26,6 +26,7 @@ mod dump_mode_spawn_exit_status;
 mod duration_grammar_drift;
 mod edge;
 mod exit_contract_app_dump;
+mod exit_contract_app_modes;
 mod exit_contract_build;
 mod exit_contract_data;
 mod exit_contract_db;
