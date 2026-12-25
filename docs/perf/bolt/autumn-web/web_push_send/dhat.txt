@@ -1,0 +1,30 @@
+# Bolt profile: autumn-web/web_push_send
+# unit: per iteration (N-iteration run minus zero-iteration run, divided by N)
+# tool: valgrind --tool=dhat, by first workspace frame
+
+bytes allocated: 90,385
+blocks allocated: 315
+peak live bytes (whole run): 302,332
+
+         bytes      blocks  site
+
+        32,686           4  <hyper::proto::h1::io::Buffered>::poll_read_from_io
+        22,601          72  <autumn_web::http_client::request::RequestBuilder>::send_inner::{closure#0}
+        13,312           2  <web_push_send::LoopbackTransport as autumn_web::push::transport::PushTransport>::deliver
+         4,343          34  <autumn_web::push::vapid::VapidKey>::authorization_header
+         2,624           4  <http::header::map::HeaderMap>::try_reserve
+         2,073          14  <autumn_web::http_client::request::RequestBuilder>::header
+         1,552          14  autumn_web::http_client::send::with_caller_headers
+         1,312           4  <http::header::map::HeaderMap>::try_reserve_one
+         1,061           8  autumn_web::push::encryption::encrypt
+         1,056           4  <tower::util::map_future::MapFuture as tower_service::Service>::call
+           917           9  <autumn_web::push::store::MemoryPushSubscriptionStore as autumn_web::push::store::BoxedPushSubscriptionStore>::boxed_list_for::{closure#0}
+           912          12  <http::extensions::Extensions>::insert
+           910          18  <autumn_web::push::service::WebPush>::build_request
+           536          20  autumn_web::http_client::budget::url_host
+           464           2  <futures_util::stream::futures_unordered::FuturesUnordered>::push
+           440          16  autumn_web::push::encryption::hkdf_sha256
+           383           2  <web_push_send::LoopbackTransport as autumn_web::push::transport::PushTransport>::deliver::{closure#0}
+           352           2  hyper::body::chan::channel
+           296           2  <futures_util::stream::futures_unordered::FuturesUnordered>::new
+           288           1  <hyper_util::client::legacy::pool::PoolInner>::put

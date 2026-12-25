@@ -1,0 +1,38 @@
+# Bolt profile: autumn-web/web_push_send
+# unit: per iteration (N-iteration run minus zero-iteration run, divided by N)
+# tool: valgrind --tool=callgrind, self cost by function
+
+              Ir   share  function
+
+       1,981,320   23.8%  <p256::arithmetic::field::FieldElement>::multiply
+       1,944,320   23.3%  crypto_bigint::uint::mul::karatsuba::widening_mul_fixed
+       1,270,200   15.2%  p256::arithmetic::field::field_impl::add
+         576,104    6.9%  p256::arithmetic::field::field_impl::sub
+         486,680    5.8%  <crypto_bigint::limb::Limb as ctutils::traits::ct_assign::CtAssignSlice>::ct_assign_slice
+         423,000    5.1%  crypto_bigint::modular::safegcd::invert_odd_mod_precomp
+         409,064    4.9%  sha2::sha256::soft::unroll::compress
+         211,240    2.5%  <p256::arithmetic::field::FieldElement as subtle::ConditionallySelectable>::conditional_select
+         163,620    2.0%  <primeorder::point_arithmetic::EquationAIsMinusThree as primeorder::point_arithmetic::sealed::PointArithmetic>::add_assign
+         144,144    1.7%  <primeorder::point_arithmetic::EquationAIsMinusThree as primeorder::point_arithmetic::sealed::PointArithmetic>::double_in_place
+         141,570    1.7%  <primeorder::tables::lookup::LookupTable>::select
+          88,000    1.1%  <crypto_bigint::modular::safegcd::SignedInt>::lincomb_int
+          53,440    0.6%  <crypto_bigint::modular::safegcd::SignedInt>::lincomb_int_reduce_shift_mod
+          28,502    0.3%  __memcpy_avx_unaligned_erms
+          17,904    0.2%  _int_free
+          16,660    0.2%  _int_malloc
+          12,736    0.2%  <p256::arithmetic::field::FieldElement>::double
+          12,089    0.1%  malloc
+          10,686    0.1%  subtle::black_box
+          10,568    0.1%  <p256::arithmetic::field::FieldElement>::add
+          10,080    0.1%  <crypto_bigint::modular::safegcd::SignedInt>::lincomb_int_reduce_shift
+          10,064    0.1%  <url::parser::Parser>::after_double_slash
+           9,510    0.1%  <url::parser::Parser>::parse_path
+           8,880    0.1%  <idna::uts46::Uts46>::process_innermost
+           8,587    0.1%  free
+           8,512    0.1%  primeorder::projective::lincomb
+           6,015    0.1%  <idna::uts46::Uts46>::to_ascii_from_cow
+           5,872    0.1%  <p256::arithmetic::field::FieldElement>::sub
+           5,406    0.1%  <primeorder::affine::AffinePoint as elliptic_curve::sec1::ToSec1Point>::to_sec1_point
+           5,117    0.1%  <url::parser::Parser>::parse_host
+
+       8,338,539  100.0%  TOTAL
