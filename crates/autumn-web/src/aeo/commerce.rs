@@ -620,8 +620,8 @@ impl AcpDiscovery {
 /// 1. A request without `PAYMENT-SIGNATURE` gets `402` and `PAYMENT-REQUIRED`.
 /// 2. The facilitator verifies a request that has it (`POST /verify`).
 /// 3. `GET` and `HEAD`: the handler runs, then the facilitator settles a
-///    `2xx` answer. Other methods: the facilitator settles first, then the
-///    handler runs.
+///    `2xx` answer, or a `101` before the WebSocket opens. Other methods: the
+///    facilitator settles first, then the handler runs.
 /// 4. The response carries `PAYMENT-RESPONSE` and `Cache-Control: private,
 ///    no-store`. If settlement fails, Autumn sends `402` and no handler body.
 ///
@@ -1508,8 +1508,8 @@ where
                 return Ok(payment_required(&state, &route, &resource, &reason));
             }
 
-            // A safe method settles after a successful answer. Any other
-            // method settles first, so its side effects are always paid.
+            // A safe method settles after a paid answer. Any other method
+            // settles first, so its side effects are always paid.
             let safe = matches!(
                 *req.method(),
                 axum::http::Method::GET | axum::http::Method::HEAD
@@ -1532,7 +1532,7 @@ where
             let mut res = inner.call(req).await?;
             let receipt = match early {
                 Some(receipt) => receipt,
-                None if res.status().is_success() => {
+                None if is_paid_answer(res.status()) => {
                     claim.disarm();
                     match settle(&state, &route, &resource, &body).await {
                         Ok(receipt) => receipt,
@@ -1559,6 +1559,14 @@ where
             Ok(res)
         }))
     }
+}
+
+/// `true` for an answer that delivers what the client paid for: a `2xx`, or
+/// the `101` that opens a WebSocket. The socket opens only once the `101` is
+/// sent, so settling here still comes before anything on it.
+#[cfg(feature = "http-client")]
+fn is_paid_answer(status: axum::http::StatusCode) -> bool {
+    status.is_success() || status == axum::http::StatusCode::SWITCHING_PROTOCOLS
 }
 
 /// A claimed payment, freed when dropped unless [`Self::disarm`] ran first:
