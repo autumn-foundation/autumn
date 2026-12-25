@@ -1474,7 +1474,12 @@ async fn migrate_build_and_boot_with_env(
         .expect("failed to spawn generated server");
 
     let base = format!("http://127.0.0.1:{port}");
-    let server = wait_for_server_ready_async(child, client, &base).await;
+    let mut server = wait_for_server_ready_async(child, client, &base).await;
+    // A full pipe blocks the server on its next log line.
+    if let (Some(mut out), Some(mut err)) = (server.0.stdout.take(), server.0.stderr.take()) {
+        std::thread::spawn(move || std::io::copy(&mut out, &mut std::io::sink()));
+        std::thread::spawn(move || std::io::copy(&mut err, &mut std::io::sink()));
+    }
     (server, base)
 }
 
@@ -2162,6 +2167,213 @@ async fn generated_two_factor_changes_end_remembered_logins() {
         ],
         "the status of /account for an old remember-me cookie after each change"
     );
+}
+
+/// Slow live-HTTP check of `generate auth User --totp`: wrong second-factor
+/// codes count toward `[auth.lockout]` at every place that checks one.
+///
+/// A code has six digits, so an attacker who knows the password can find it by
+/// trial if nothing counts the misses. The correct password must not reset the
+/// count, because that attacker has it.
+///
+/// Ignored by default; requires Docker and `diesel` CLI on PATH. Run with:
+/// `cargo test -p autumn-cli --test generate generated_two_factor_codes_cannot_be_guessed -- --ignored --exact`
+#[tokio::test]
+#[ignore = "slow: starts Postgres, runs diesel migrations, builds and boots a generated app"]
+async fn generated_two_factor_codes_cannot_be_guessed() {
+    use diesel::{Connection as _, connection::SimpleConnection as _};
+
+    const EMAIL: &str = "victim@example.com";
+    // Two rounds of six pass the default threshold of 10. Each round starts
+    // with the correct password where the page asks for it.
+    const ROUNDS: usize = 2;
+    const GUESSES: usize = 6;
+    // 32 zero bytes in base64: a key for this test alone.
+    let totp_key = format!("{}=", "A".repeat(43));
+
+    let (_tmp, project) = fresh_project("auth-totp-guess");
+    patch_generated_cargo_toml(&project);
+    run_autumn(&project, &["generate", "auth", "User", "--totp"]);
+    let autumn_toml = project.join("autumn.toml");
+    let config = fs::read_to_string(&autumn_toml).unwrap();
+    fs::write(
+        &autumn_toml,
+        format!("{config}\n[mail]\ntransport = \"file\"\n"),
+    )
+    .unwrap();
+
+    let (_postgres, database_url) = start_postgres().await;
+    let client = reqwest::Client::builder()
+        .cookie_store(true)
+        .build()
+        .unwrap();
+    let (_server, base) = migrate_build_and_boot_with_env(
+        &project,
+        &database_url,
+        &client,
+        &[("TOTP_ENC_KEY", &totp_key)],
+    )
+    .await;
+    let victim = AdminGuideBrowser {
+        client,
+        base: base.clone(),
+        mail_dir: project.join("target/mail"),
+    };
+    let mut db = diesel::PgConnection::establish(&database_url).expect("connect");
+    db.batch_execute("CREATE EXTENSION pgcrypto").unwrap();
+    // A new account state for the next page: no misses, no used code.
+    let unlock = "UPDATE users SET failed_attempts = 0, locked_at = NULL, \
+                  totp_last_used_step = NULL";
+
+    victim.sign_up_and_confirm(EMAIL).await;
+    let enroll = victim
+        .post("/account/2fa/enable", &[("password", GUIDE_PASSWORD)])
+        .await;
+    let secret = code_after(&enroll, "enter this key manually");
+
+    let mut accepted = Vec::new();
+
+    // The enrollment page, with a secret that waits for its first code.
+    for _ in 0..ROUNDS * GUESSES {
+        try_code(&victim.client, &base, "/account/2fa/confirm", "code", "x").await;
+    }
+    let code = authenticator_code(&mut db, secret);
+    if try_code(&victim.client, &base, "/account/2fa/confirm", "code", &code).await {
+        accepted.push("/account/2fa/confirm");
+    } else {
+        db.batch_execute(unlock).unwrap();
+        victim
+            .post("/account/2fa/confirm", &[("code", &code)])
+            .await;
+    }
+    // Each miss compares the code with every recovery digest, and a debug
+    // build takes seconds for that. The recovery codes are not under test.
+    db.batch_execute("DELETE FROM recovery_codes").unwrap();
+
+    // The sign-in page. The attacker knows the password.
+    db.batch_execute(unlock).unwrap();
+    let attacker = signed_out_client();
+    let password = [("email", EMAIL), ("password", GUIDE_PASSWORD)];
+    for _ in 0..ROUNDS {
+        post_status(&attacker, &base, "/login", &password).await;
+        for _ in 0..GUESSES {
+            try_code(&attacker, &base, "/login/verify", "code", "x").await;
+        }
+    }
+    let code = authenticator_code(&mut db, secret);
+    if try_code(&attacker, &base, "/login/verify", "code", &code).await {
+        accepted.push("/login/verify");
+    }
+
+    // The two pages of a signed-in session.
+    db.batch_execute(unlock).unwrap();
+    let session = signed_out_client();
+    post_status(&session, &base, "/login", &password).await;
+    let code = authenticator_code(&mut db, secret);
+    assert!(
+        try_code(&session, &base, "/login/verify", "code", &code).await,
+        "a correct code signs in"
+    );
+    for (path, field) in [("/reauth", "totp_code"), ("/account/2fa/disable", "code")] {
+        db.batch_execute(unlock).unwrap();
+        for _ in 0..ROUNDS * GUESSES {
+            // `/reauth` takes the correct password with each guess.
+            let password = if path == "/reauth" {
+                GUIDE_PASSWORD
+            } else {
+                ""
+            };
+            let form = [("password", password), (field, "x"), ("return_to", "")];
+            post_status(&session, &base, path, &form).await;
+        }
+        let code = authenticator_code(&mut db, secret);
+        if try_code(&session, &base, path, field, &code).await {
+            accepted.push(path);
+        }
+    }
+    assert_eq!(
+        accepted,
+        [""; 0],
+        "pages that accept the correct code after {} wrong ones",
+        ROUNDS * GUESSES
+    );
+
+    // Requests in parallel get no more guesses than requests in a row.
+    db.batch_execute(unlock).unwrap();
+    post_status(&attacker, &base, "/login", &password).await;
+    let mut guesses = tokio::task::JoinSet::new();
+    for _ in 0..40 {
+        let (attacker, base) = (attacker.clone(), base.clone());
+        guesses
+            .spawn(async move { try_code(&attacker, &base, "/login/verify", "code", "x").await });
+    }
+    assert!(!guesses.join_all().await.contains(&true));
+    assert_eq!(failed_attempts(&mut db), 10, "guesses that were checked");
+
+    // The cool-off ends: the owner signs in, and the count starts again.
+    db.batch_execute("UPDATE users SET locked_at = locked_at - interval '1 hour'")
+        .unwrap();
+    let owner = signed_out_client();
+    post_status(&owner, &base, "/login", &password).await;
+    let code = authenticator_code(&mut db, secret);
+    assert!(
+        try_code(&owner, &base, "/login/verify", "code", &code).await,
+        "the owner signs in after the cool-off"
+    );
+    assert_eq!(failed_attempts(&mut db), 0);
+}
+
+fn signed_out_client() -> reqwest::Client {
+    reqwest::Client::builder()
+        .cookie_store(true)
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .unwrap()
+}
+
+async fn post_status(
+    client: &reqwest::Client,
+    base: &str,
+    path: &str,
+    form: &[(&str, &str)],
+) -> (u16, String) {
+    let response = client
+        .post(format!("{base}{path}"))
+        .form(form)
+        .send()
+        .await
+        .expect("POST");
+    let status = response.status().as_u16();
+    (status, response.text().await.unwrap_or_default())
+}
+
+/// Post a second-factor code. True when the app accepts it.
+async fn try_code(
+    client: &reqwest::Client,
+    base: &str,
+    path: &str,
+    field: &str,
+    code: &str,
+) -> bool {
+    let (status, body) = post_status(client, base, path, &[(field, code), ("return_to", "")]).await;
+    assert!(status < 500, "POST {path}: {status}\n{body}");
+    // The enrollment page answers 200 with the recovery codes. The other
+    // pages redirect. `/reauth` answers a wrong code with its form and 200.
+    status == 303 || body.contains("Save these recovery codes now")
+}
+
+fn failed_attempts(conn: &mut diesel::PgConnection) -> i32 {
+    use diesel::RunQueryDsl as _;
+
+    #[derive(diesel::QueryableByName)]
+    struct Row {
+        #[diesel(sql_type = diesel::sql_types::Integer)]
+        failed_attempts: i32,
+    }
+    diesel::sql_query("SELECT failed_attempts FROM users")
+        .get_result::<Row>(conn)
+        .expect("the account")
+        .failed_attempts
 }
 
 /// Give a freshly generated app a test-only session sign-in route.
