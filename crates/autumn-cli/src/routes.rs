@@ -13,6 +13,8 @@ use serde::{Deserialize, Serialize};
 use crate::exit::Exit;
 use crate::text_width::display_width;
 
+pub mod usage;
+
 /// Why the app binary could not be built, found or run in a dump mode.
 #[derive(Debug, thiserror::Error)]
 pub enum AppBinaryError {

@@ -3840,6 +3840,13 @@ The stable log is read once, so it can come from a command
 (`--baseline <(kubectl logs deploy/shop-stable)`, or `--baseline -` when the
 canary is a file); only one side can be `-`.
 
+**Dropped routes** — `autumn routes usage --log prod.log` on the new code
+joins its route table with the running release's access log (JSON or text,
+`-` for stdin). It lists the routes with requests, the routes with none, and
+exits 2 when a requested route is not in the build. `--old-routes` (the
+running release's `autumn routes --format json`) leaves out endpoints no
+listing has (MCP, raw routers); `--ignore <PREFIX>` accepts a removal.
+
 **New errors** — `autumn logs triage --log canary.log --baseline stable.log`
 groups WARN/ERROR events into families (digit-holding words masked, templates
 of one level and target merged at `--similarity`, default 0.7) and exits 2

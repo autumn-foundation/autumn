@@ -833,6 +833,16 @@ const DB_IGNORED: &[Run] = &[
         "cargo llvm-cov --no-report -p autumn-cli --bin autumn -- patch_check:: parse_check_patch",
         "cli check patch",
     ),
+    // Same gap for `autumn routes usage` (`routes::usage::`, plus its clap
+    // parse test, and its run through the real binary). Check both counts.
+    ran(
+        "cargo llvm-cov --no-report -p autumn-cli --bin autumn -- routes::usage:: parse_routes_usage",
+        "cli routes usage",
+    ),
+    ran(
+        "cargo llvm-cov --no-report -p autumn-cli --test cli_tests -- routes_usage::",
+        "cli routes usage run",
+    ),
     exit("cargo llvm-cov report --lcov --output-path lcov.info"),
 ];
 
