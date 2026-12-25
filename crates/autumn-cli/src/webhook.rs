@@ -1,7 +1,4 @@
-// This module still calls `process::exit`. Return errors to `main` instead,
-// then remove this line.
-#![allow(clippy::exit)]
-
+use crate::exit::Exit;
 use hmac::{Hmac, KeyInit, Mac};
 use reqwest::blocking::Client;
 use sha2::Sha256;
@@ -53,6 +50,9 @@ const fn body_delivery_id_field(provider: WebhookProvider) -> Option<&'static st
     }
 }
 
+/// A payload and, when it was rewritten, its delivery-ID field and new value.
+type FreshPayload = (String, Option<(&'static str, String)>);
+
 /// Rewrite a simulated payload's body-carried delivery ID so a second
 /// `autumn webhook sim` is a new delivery rather than a replay.
 ///
@@ -70,32 +70,36 @@ const fn body_delivery_id_field(provider: WebhookProvider) -> Option<&'static st
 fn with_fresh_body_delivery_id(
     provider: WebhookProvider,
     payload: &str,
-) -> (String, Option<(&'static str, String)>) {
+) -> Result<FreshPayload, Exit> {
     let Some(field) = body_delivery_id_field(provider) else {
-        return (payload.to_owned(), None);
+        return Ok((payload.to_owned(), None));
     };
     let Ok(mut body) = serde_json::from_str::<serde_json::Value>(payload) else {
-        return (payload.to_owned(), None);
+        return Ok((payload.to_owned(), None));
     };
     let Some(object) = body.as_object_mut() else {
-        return (payload.to_owned(), None);
+        return Ok((payload.to_owned(), None));
     };
-    let fresh = fresh_sim_delivery_id(provider);
+    let fresh = fresh_sim_delivery_id(provider)?;
     object.insert(field.to_owned(), serde_json::Value::String(fresh.clone()));
-    serde_json::to_string(&body).map_or_else(
+    Ok(serde_json::to_string(&body).map_or_else(
         |_| (payload.to_owned(), None),
         |rewritten| (rewritten, Some((field, fresh))),
-    )
+    ))
 }
 
-fn fresh_sim_delivery_id(provider: WebhookProvider) -> String {
+fn fresh_sim_delivery_id(provider: WebhookProvider) -> Result<String, Exit> {
     let mut random = [0_u8; 16];
-    if let Err(error) = getrandom::fill(&mut random) {
-        eprintln!("Error: failed to generate webhook delivery ID: {error}");
-        std::process::exit(1);
-    }
-
-    format!("sim-{}-{}", provider.as_slug(), hex::encode(random))
+    getrandom::fill(&mut random).map_err(|error| {
+        Exit::failure(format!(
+            "Error: failed to generate webhook delivery ID: {error}"
+        ))
+    })?;
+    Ok(format!(
+        "sim-{}-{}",
+        provider.as_slug(),
+        hex::encode(random)
+    ))
 }
 
 /// The event type a simulated delivery announces when the caller does not pass
@@ -103,20 +107,21 @@ fn fresh_sim_delivery_id(provider: WebhookProvider) -> String {
 /// invocation behaves exactly as before.
 const DEFAULT_SIM_EVENT_TYPE: &str = "sim.event";
 
+/// Send one signed delivery to `url`, as `provider` would.
+///
+/// # Errors
+///
+/// An [`Exit`] for an unknown provider, a delivery that is not sent, or an
+/// endpoint that does not answer with a success status.
 pub fn run_sim(
     provider_str: &str,
     url: &str,
     secret: &str,
     payload: &str,
     event_type: Option<&str>,
-) {
-    let provider = match WebhookProvider::from_str(provider_str) {
-        Ok(p) => p,
-        Err(e) => {
-            eprintln!("Error: {e}");
-            std::process::exit(1);
-        }
-    };
+) -> Result<(), Exit> {
+    let provider = WebhookProvider::from_str(provider_str)
+        .map_err(|e| Exit::failure(format!("Error: {e}")))?;
 
     println!("🌟 Simulating webhook for provider: {provider:?}");
     println!("📡 Sending to URL: {url}");
@@ -142,7 +147,7 @@ pub fn run_sim(
 
     // Refresh the body-carried delivery ID before signing: the signature covers
     // the exact bytes sent, and a reused ID would come back 409 Conflict.
-    let (payload, fresh_body_id) = with_fresh_body_delivery_id(provider, payload);
+    let (payload, fresh_body_id) = with_fresh_body_delivery_id(provider, payload)?;
     if let Some((field, id)) = &fresh_body_id {
         println!("🔁 Fresh delivery ID: {field} = {id}");
     }
@@ -163,7 +168,7 @@ pub fn run_sim(
             let signature_hex = hex::encode(result.into_bytes());
 
             req = req.header("X-Webhook-Signature", format!("sha256={signature_hex}"));
-            req = req.header("X-Webhook-Delivery", fresh_sim_delivery_id(provider));
+            req = req.header("X-Webhook-Delivery", fresh_sim_delivery_id(provider)?);
             req = req.header(
                 "X-Webhook-Event",
                 event_type.unwrap_or(DEFAULT_SIM_EVENT_TYPE),
@@ -177,7 +182,7 @@ pub fn run_sim(
             let signature_hex = hex::encode(result.into_bytes());
 
             req = req.header("X-Hub-Signature-256", format!("sha256={signature_hex}"));
-            req = req.header("X-GitHub-Delivery", fresh_sim_delivery_id(provider));
+            req = req.header("X-GitHub-Delivery", fresh_sim_delivery_id(provider)?);
             req = req.header(
                 "X-GitHub-Event",
                 event_type.unwrap_or(DEFAULT_SIM_EVENT_TYPE),
@@ -217,7 +222,7 @@ pub fn run_sim(
         }
     }
 
-    handle_sim_response(req.send(), provider);
+    handle_sim_response(req.send(), provider)
 }
 
 /// Cap on the response body echoed back on failure.
@@ -266,39 +271,27 @@ const fn replay_conflict_hint(provider: WebhookProvider) -> &'static str {
 fn handle_sim_response(
     result: Result<reqwest::blocking::Response, reqwest::Error>,
     provider: WebhookProvider,
-) {
-    match result {
-        Ok(response) => {
-            let status = response.status();
-            match response.text() {
-                Ok(text) => {
-                    if status.is_success() {
-                        println!("✅ Response Status: {status}");
-                        if !text.is_empty() {
-                            println!("📝 Response Body: {}", summarize_body(&text));
-                        }
-                    } else {
-                        eprintln!("❌ Webhook endpoint returned status: {status}");
-                        if status == reqwest::StatusCode::CONFLICT {
-                            eprintln!("{}", replay_conflict_hint(provider));
-                        }
-                        if !text.is_empty() {
-                            eprintln!("Response Body: {}", summarize_body(&text));
-                        }
-                        std::process::exit(1);
-                    }
-                }
-                Err(e) => {
-                    eprintln!("❌ Failed to read webhook response body: {e}");
-                    std::process::exit(1);
-                }
-            }
+) -> Result<(), Exit> {
+    let response = result.map_err(|e| Exit::failure(format!("❌ Failed to send webhook: {e}")))?;
+    let status = response.status();
+    let text = response
+        .text()
+        .map_err(|e| Exit::failure(format!("❌ Failed to read webhook response body: {e}")))?;
+    if status.is_success() {
+        println!("✅ Response Status: {status}");
+        if !text.is_empty() {
+            println!("📝 Response Body: {}", summarize_body(&text));
         }
-        Err(e) => {
-            eprintln!("❌ Failed to send webhook: {e}");
-            std::process::exit(1);
-        }
+        return Ok(());
     }
+    eprintln!("❌ Webhook endpoint returned status: {status}");
+    if status == reqwest::StatusCode::CONFLICT {
+        eprintln!("{}", replay_conflict_hint(provider));
+    }
+    if !text.is_empty() {
+        eprintln!("Response Body: {}", summarize_body(&text));
+    }
+    Err(Exit::silent(1))
 }
 
 #[cfg(test)]
@@ -372,7 +365,7 @@ mod tests {
         });
 
         let url = format!("http://{addr}/webhook");
-        run_sim(provider, &url, "secret", r#"{"ok":true}"#, None);
+        run_sim(provider, &url, "secret", r#"{"ok":true}"#, None).expect("the sim is accepted");
 
         handle.join().expect("capture server should finish")
     }
@@ -431,7 +424,7 @@ mod tests {
         });
 
         let url = format!("http://{addr}/webhook");
-        run_sim(provider, &url, "secret", payload, event_type);
+        run_sim(provider, &url, "secret", payload, event_type).expect("the sim is accepted");
 
         handle.join().expect("capture server should finish")
     }
@@ -566,11 +559,13 @@ mod tests {
 
     #[test]
     fn a_non_object_payload_is_left_exactly_as_written() {
-        let (payload, rewritten) = with_fresh_body_delivery_id(WebhookProvider::Stripe, "[1,2]");
+        let (payload, rewritten) =
+            with_fresh_body_delivery_id(WebhookProvider::Stripe, "[1,2]").expect("a random id");
         assert_eq!(payload, "[1,2]");
         assert!(rewritten.is_none());
 
-        let (payload, rewritten) = with_fresh_body_delivery_id(WebhookProvider::Stripe, "not json");
+        let (payload, rewritten) =
+            with_fresh_body_delivery_id(WebhookProvider::Stripe, "not json").expect("a random id");
         assert_eq!(payload, "not json");
         assert!(rewritten.is_none());
     }
@@ -578,7 +573,8 @@ mod tests {
     #[test]
     fn header_based_providers_keep_their_body_untouched() {
         for provider in [WebhookProvider::Github, WebhookProvider::Generic] {
-            let (payload, rewritten) = with_fresh_body_delivery_id(provider, r#"{"id":"keep"}"#);
+            let (payload, rewritten) =
+                with_fresh_body_delivery_id(provider, r#"{"id":"keep"}"#).expect("a random id");
             assert_eq!(payload, r#"{"id":"keep"}"#);
             assert!(
                 rewritten.is_none(),
