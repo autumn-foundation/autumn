@@ -155,7 +155,7 @@ impl Rng {
 
     /// The pages one reader loads: each one leads to the next 70% of the
     /// time, and one reader in ten scrolls 50 pages.
-    fn pages(&mut self) -> u64 {
+    const fn pages(&mut self) -> u64 {
         if self.below(10) == 0 {
             return 50;
         }
@@ -192,7 +192,9 @@ macro_rules! scroll {
                 .expect("page");
             read += 1;
             ids = page.content.iter().map(|post| post.id).collect();
-            ids.iter().for_each(|&id| $hash.add(id));
+            for &id in &ids {
+                $hash.add(id);
+            }
             $hash.add(i64::from(page.has_next));
             cursor = page.next_cursor;
             if cursor.is_none() {
