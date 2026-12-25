@@ -18,6 +18,8 @@ pub struct Http3DoctorData {
     pub enabled: bool,
     /// `[server.tls]` (or a `AUTUMN_SERVER__TLS__*` env var) is set.
     pub tls_configured: bool,
+    /// The TCP port the app listens on, with or without HTTP/3.
+    pub tcp_port: u16,
     /// The UDP port h3 binds.
     pub udp_port: u16,
     /// `net.core.rmem_max`. `None` when it cannot be read (not Linux).
@@ -117,6 +119,7 @@ pub(super) fn http3_doctor_data_from(
     Http3DoctorData {
         enabled,
         tls_configured,
+        tcp_port,
         udp_port,
         rmem_max,
     }
