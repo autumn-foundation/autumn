@@ -99,6 +99,12 @@ fn a_route_is_gone_only_when_no_route_takes_its_requests() {
         ("/{*rest}", "/", false),
         ("/img/{id}.png", "/img/{id}", false),
         ("/img/{id}", "/img/{id}.png", true),
+        ("/file.{ext}", "/file.{kind}", true),
+        ("/file.{ext}", "/file.json", true),
+        ("/file.{ext}", "/file.", false),
+        ("/file.{ext}", "/other.{ext}", false),
+        ("/file.json", "/file.{ext}", false),
+        ("/{{a}}", "/{{b}}", false),
     ] {
         assert_eq!(covers(build, logged), served, "{build} for {logged}");
     }
@@ -298,6 +304,59 @@ fn a_page_under_a_locale_prefix_is_the_listed_page() {
 }
 
 #[test]
+fn a_page_kept_out_of_the_locales_is_gone_under_them() {
+    let log = read(&[
+        record(1, "GET", "/en/posts", 200),
+        record(1, "GET", "/en/posts/{id}", 200),
+        record(1, "GET", "/en/health", 200),
+        record(1, "GET", "/en/postscript", 200),
+    ]);
+    for exclude in ["/posts", "/posts/", "/posts/*"] {
+        let usage = join(
+            vec![
+                route("GET", "/posts"),
+                route("GET", "/posts/{id}"),
+                route("GET", "/postscript"),
+                listed("GET", "/health", "framework"),
+            ],
+            &log,
+            &JoinOptions {
+                locales: &["en".to_owned()],
+                locale_exclude: &[exclude.to_owned()],
+                ..JoinOptions::default()
+            },
+        );
+        assert_eq!(requests(&usage), [("GET", "/postscript", 1)], "{exclude}");
+        assert_eq!(usage.gone.len(), 3, "{exclude}");
+    }
+}
+
+#[test]
+fn a_dropped_locale_is_gone_and_not_unlisted() {
+    let log = read(&[
+        record(1, "GET", "/es/posts", 200),
+        record(1, "GET", "/pt-BR/posts", 200),
+        record(1, "GET", "/raw/posts", 200),
+        record(1, "GET", "/mcp", 200),
+    ]);
+    let listing = || vec![route("GET", "/"), route("GET", "/posts")];
+    let usage = join(
+        listing(),
+        &log,
+        &JoinOptions {
+            old_routes: Some(&listing()),
+            locales: &["en".to_owned()],
+            ..JoinOptions::default()
+        },
+    );
+    assert_eq!(
+        gone(&usage),
+        [("GET", "/es/posts", 1), ("GET", "/pt-BR/posts", 1)]
+    );
+    assert_eq!(usage.unlisted, 2);
+}
+
+#[test]
 fn each_api_version_of_one_path_gets_its_requests() {
     let log = read(&[record(1, "GET", "/users", 200)]);
     let mut old = route("GET", "/users");
@@ -358,7 +417,7 @@ fn the_report_shows_each_group_and_what_it_leaves_out() {
             old_routes: Some(&[route("GET", "/old")]),
             exclude: &["/internal".to_owned()],
             ignore: &["/raw".to_owned()],
-            locales: &[],
+            ..JoinOptions::default()
         },
     );
     let expected = "\u{1F342} Route usage: app.log (6 request(s), 2026-12-25T10:01:00Z to 2026-12-25T10:05:00Z)

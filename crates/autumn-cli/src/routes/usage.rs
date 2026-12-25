@@ -223,9 +223,22 @@ pub struct JoinOptions<'a> {
     pub exclude: &'a [String],
     /// Path prefixes whose missing routes are only counted.
     pub ignore: &'a [String],
-    /// The locales every page is also mounted under (`/en/posts`). The route
-    /// table lists `/posts` only.
+    /// The locales each page of this build is also mounted under
+    /// (`/en/posts`). The route table lists `/posts` only.
     pub locales: &'a [String],
+    /// `i18n.locale_prefix_exclude`: the paths no locale is put before.
+    pub locale_exclude: &'a [String],
+}
+
+impl JoinOptions<'_> {
+    /// Whether this build also mounts `route` under each locale.
+    fn has_locale_mounts(&self, route: &RouteInfo) -> bool {
+        route.source != "framework"
+            && !self.locale_exclude.iter().any(|prefix| {
+                let prefix = prefix.strip_suffix("/*").unwrap_or(prefix);
+                route.path == prefix || is_under(&route.path, prefix)
+            })
+    }
 }
 
 /// Joins `routes` with `log`.
@@ -237,7 +250,13 @@ pub fn join(mut routes: Vec<RouteInfo>, log: &AccessLog, opts: &JoinOptions<'_>)
     let mut ignored = 0u64;
     let mut unlisted = 0u64;
     for ((method, pattern), &seen) in &log.routes {
-        if let Some(serving) = serving(&routes, method, pattern, opts.locales) {
+        if let Some(serving) = serving(
+            &routes,
+            method,
+            pattern,
+            |locale, _| opts.locales.iter().any(|known| known == locale),
+            |route| opts.has_locale_mounts(route),
+        ) {
             // One path can be listed once per API version. The log does not
             // say which version was asked for, so each row gets the requests.
             for (route, traffic) in routes.iter().zip(&mut traffic) {
@@ -251,7 +270,7 @@ pub fn join(mut routes: Vec<RouteInfo>, log: &AccessLog, opts: &JoinOptions<'_>)
             ignored = ignored.saturating_add(seen.requests);
         } else if opts
             .old_routes
-            .is_some_and(|old| serving(old, method, pattern, opts.locales).is_none())
+            .is_some_and(|old| !listed_in_old(old, method, pattern, opts.locales))
         {
             unlisted = unlisted.saturating_add(seen.requests);
         } else {
@@ -308,39 +327,55 @@ fn serving<'r>(
     routes: &'r [RouteInfo],
     method: &str,
     pattern: &str,
-    locales: &[String],
+    is_locale: impl Fn(&str, &str) -> bool,
+    has_locale_mounts: impl Fn(&RouteInfo) -> bool,
 ) -> Option<&'r RouteInfo> {
     // `/en/about` is the `/about` page, though a route such as
     // `/{user}/about` covers it too.
-    let unprefixed = without_locale(pattern, locales).map(|page| picked(routes, &page));
-    unprefixed
-        .filter(|picked| !picked.is_empty())
-        .unwrap_or_else(|| picked(routes, pattern))
-        .into_iter()
-        .filter(|route| takes_method(&route.method, method))
-        .min_by_key(|route| !route.method.eq_ignore_ascii_case(method))
+    let page = pattern.strip_prefix('/').and_then(|path| {
+        let (locale, page) = path.split_once('/').unwrap_or((path, ""));
+        is_locale(locale, page).then(|| format!("/{page}"))
+    });
+    page.map(|page| {
+        picked(
+            routes.iter().filter(|route| has_locale_mounts(route)),
+            &page,
+        )
+    })
+    .filter(|picked| !picked.is_empty())
+    .unwrap_or_else(|| picked(routes.iter(), pattern))
+    .into_iter()
+    .filter(|route| takes_method(&route.method, method))
+    .min_by_key(|route| !route.method.eq_ignore_ascii_case(method))
+}
+
+/// Whether the release that wrote the log lists the route. Its locales are
+/// not known and can differ from this build's, so a first segment that looks
+/// like a two-letter language tag (`es`, `pt-BR`) counts as one: a dropped locale is
+/// reported, not taken for an endpoint no listing has.
+fn listed_in_old(old: &[RouteInfo], method: &str, pattern: &str, locales: &[String]) -> bool {
+    let is_locale = |locale: &str, page: &str| {
+        let language = locale.split(['-', '_']).next().unwrap_or(locale);
+        locales.iter().any(|known| known == locale)
+            || (!page.is_empty()
+                && language.len() == 2
+                && language.bytes().all(|byte| byte.is_ascii_lowercase()))
+    };
+    serving(old, method, pattern, is_locale, |route| {
+        route.source != "framework"
+    })
+    .is_some()
 }
 
 /// Every route on the path the router picks for `pattern`.
-fn picked<'r>(routes: &'r [RouteInfo], pattern: &str) -> Vec<&'r RouteInfo> {
+fn picked<'r>(routes: impl Iterator<Item = &'r RouteInfo>, pattern: &str) -> Vec<&'r RouteInfo> {
     let mut covering: Vec<_> = routes
-        .iter()
         .filter(|route| covers(&route.path, pattern))
         .map(|route| (rank(&route.path), route))
         .collect();
     let first = covering.iter().map(|(rank, _)| rank).min().cloned();
     covering.retain(|(rank, _)| Some(rank) == first.as_ref());
     covering.into_iter().map(|(_, route)| route).collect()
-}
-
-/// `pattern` without its first segment, when that is one of `locales`.
-fn without_locale(pattern: &str, locales: &[String]) -> Option<String> {
-    let path = pattern.strip_prefix('/')?;
-    let (locale, rest) = path.split_once('/').unwrap_or((path, ""));
-    locales
-        .iter()
-        .any(|known| known == locale)
-        .then(|| format!("/{rest}"))
 }
 
 /// Whether a route listed with `listed` answers a request logged with
@@ -358,8 +393,10 @@ fn takes_method(listed: &str, logged: &str) -> bool {
 /// One `/`-separated piece of a route pattern.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Segment<'a> {
-    /// Fixed text, or text around a parameter (`{id}.png`).
+    /// Fixed text.
     Fixed(&'a str),
+    /// A parameter with text before or after it (`{id}.png`): that text.
+    Mixed(&'a str, &'a str),
     /// `{name}`: any one segment.
     Param,
     /// `{*name}`: the rest of the path.
@@ -368,13 +405,18 @@ enum Segment<'a> {
 
 fn segments(pattern: &str) -> impl Iterator<Item = Segment<'_>> {
     pattern.split('/').map(|segment| {
-        let name = segment
-            .strip_prefix('{')
-            .and_then(|rest| rest.strip_suffix('}'))
-            .filter(|name| !name.contains(['{', '}']));
-        match name {
-            Some(name) if name.starts_with('*') => Segment::Rest,
-            Some(_) => Segment::Param,
+        // `{{` and `}}` are literal braces.
+        let capture = (!segment.contains("{{") && !segment.contains("}}"))
+            .then(|| segment.split_once('{'))
+            .flatten()
+            .and_then(|(before, rest)| {
+                let (name, after) = rest.split_once('}')?;
+                Some((before, name, after))
+            });
+        match capture {
+            Some(("", name, "")) if name.starts_with('*') => Segment::Rest,
+            Some(("", _, "")) => Segment::Param,
+            Some((before, _, after)) => Segment::Mixed(before, after),
             None => Segment::Fixed(segment),
         }
     })
@@ -392,6 +434,16 @@ fn covers(route: &str, logged: &str) -> bool {
             Segment::Rest => return asked != Segment::Fixed(""),
             Segment::Param => !matches!(asked, Segment::Rest | Segment::Fixed("")),
             Segment::Fixed(_) => own == asked,
+            Segment::Mixed(before, after) => match asked {
+                Segment::Fixed(text) => text
+                    .strip_prefix(before)
+                    .and_then(|rest| rest.strip_suffix(after))
+                    .is_some_and(|value| !value.is_empty()),
+                Segment::Mixed(asked_before, asked_after) => {
+                    asked_before.starts_with(before) && asked_after.ends_with(after)
+                }
+                Segment::Param | Segment::Rest => false,
+            },
         };
         if !matches {
             return false;
@@ -406,8 +458,9 @@ fn rank(pattern: &str) -> Vec<u8> {
     segments(pattern)
         .map(|segment| match segment {
             Segment::Fixed(_) => 0,
-            Segment::Param => 1,
-            Segment::Rest => 2,
+            Segment::Mixed(..) => 1,
+            Segment::Param => 2,
+            Segment::Rest => 3,
         })
         .collect()
 }
@@ -641,6 +694,7 @@ pub fn run(opts: &UsageOptions<'_>) -> Result<i32, UsageError> {
             exclude: &config.log.access_log_exclude,
             ignore: opts.ignore,
             locales: &locales,
+            locale_exclude: &config.i18n.locale_prefix_exclude,
         },
     );
     print!("{}", render(&usage, &log, &origin));
