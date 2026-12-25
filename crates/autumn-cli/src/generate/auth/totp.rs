@@ -67,6 +67,19 @@ pub(super) fn totp_login_branch_src(snake_name: &str) -> String {
     TPL.replace("__SNAKE__", snake_name)
 }
 
+/// The `failed_attempts` value that a correct password or magic link writes.
+///
+/// It resets the count, except for an account with two-factor on: whoever
+/// guesses the code already has the first factor. An expired lock still starts
+/// a new count.
+pub(super) fn totp_attempts_after_first_factor_src(table: &str) -> String {
+    format!(
+        "diesel::dsl::case_when(\n                \
+         {table}::totp_enabled.and({table}::locked_at.is_null()),\n                \
+         {table}::failed_attempts,\n            )\n            .otherwise(0)"
+    )
+}
+
 /// Lines injected into every *direct* full-authentication path (password login,
 /// password reset, and signup for non-2FA accounts) right after
 /// `session.rotate_id()`. They clear any leftover pending-2FA / parked-reset
@@ -212,8 +225,11 @@ pub(super) fn totp_reauth_check_src(snake_name: &str, table: &str) -> String {
                 }}
             }}).into_response());
         }
+        // Count this attempt before the check, so parallel guesses cannot pass the
+        // threshold. A locked account gets the same answer as a wrong code.
+        let may_check = take_second_factor_attempt(&mut db, &state, __SNAKE__.id).await?;
         let mut totp_verified = false;
-        if let Some(stored) = __SNAKE__.totp_secret_encrypted.as_deref() {
+        if let Some(stored) = __SNAKE__.totp_secret_encrypted.as_deref().filter(|_| may_check) {
             if let Some(step) = decrypt_secret(stored)
                 .ok()
                 .and_then(|secret| build_totp(secret, &__SNAKE__.email).ok())
@@ -234,7 +250,7 @@ pub(super) fn totp_reauth_check_src(snake_name: &str, table: &str) -> String {
                 }
             }
         }
-        if !totp_verified {
+        if may_check && !totp_verified {
             let unused: Vec<RecoveryCode> = recovery_codes::table
                 .filter(recovery_codes::user_id.eq(__SNAKE__.id))
                 .filter(recovery_codes::used_at.is_null())
@@ -278,6 +294,7 @@ pub(super) fn totp_reauth_check_src(snake_name: &str, table: &str) -> String {
                 }}
             }}).into_response());
         }
+        clear_second_factor_attempts(&mut db, __SNAKE__.id).await?;
     }
 "#;
     TPL.replace("__SNAKE__", snake_name)
@@ -302,8 +319,8 @@ pub(super) fn totp_routes_section_src(
 //   was already consumed (`totp_last_used_step`).
 // - Recovery codes are single-use; only their bcrypt digest is stored and each is
 //   marked `used_at` when consumed.
-// - NOTE: rate-limiting / lockout on repeated failed second-factor attempts is a
-//   follow-up (see docs) — add it before exposing this to untrusted traffic.
+// - Every check of a code counts toward `[auth.lockout]`, so a code cannot be
+//   found by trial (`take_second_factor_attempt`).
 
 /// Number of single-use recovery codes generated on enrollment.
 const RECOVERY_CODE_COUNT: usize = 10;
@@ -458,6 +475,70 @@ fn verify_totp_code(totp: &TOTP, code: &str) -> Option<i64> {
         }
     }
     None
+}
+
+/// Count one check of a second factor toward the account lockout.
+///
+/// Call it before the check: requests in parallel then cannot get more guesses
+/// than the threshold. A correct code gives the attempts back
+/// ([`clear_second_factor_attempts`]). A correct password does not, because
+/// whoever guesses the code already has the password.
+///
+/// Returns `false` when the account is locked. The answer must then be the same
+/// as for a wrong code.
+async fn take_second_factor_attempt(db: &mut Db, state: &AppState, id: i64) -> AutumnResult<bool> {
+    let config = state.config_arc();
+    let lockout_cfg = &config.auth.lockout;
+    if !lockout_cfg.enabled || lockout_cfg.threshold <= 0 {
+        return Ok(true);
+    }
+    let write_err = |e: diesel::result::Error| {
+        AutumnError::internal_server_error_msg(&format!("Failed to count a second-factor attempt: {e}"))
+    };
+    let cooloff = autumn_web::time::SignedDuration::from_secs(lockout_cfg.cooloff_secs as i64);
+    let lock_expired_before = autumn_web::time::ambient_civil_utc() - cooloff;
+    // After the cool-off, this is the first attempt of a new count.
+    let mut taken = diesel::update(
+        __TABLE__::table
+            .find(id)
+            .filter(__TABLE__::locked_at.le(autumn_web::db::SqlDateTime::from(lock_expired_before))),
+    )
+    .set((
+        __TABLE__::failed_attempts.eq(1),
+        __TABLE__::locked_at.eq(None::<autumn_web::db::SqlDateTime>),
+    ))
+    .execute(&mut **db)
+    .await
+    .map_err(write_err)?;
+    if taken == 0 {
+        taken = diesel::update(
+            __TABLE__::table
+                .find(id)
+                .filter(__TABLE__::locked_at.is_null())
+                .filter(__TABLE__::failed_attempts.lt(lockout_cfg.threshold)),
+        )
+        .set(__TABLE__::failed_attempts.eq(__TABLE__::failed_attempts + 1))
+        .execute(&mut **db)
+        .await
+        .map_err(write_err)?;
+    }
+    // The last attempt locks the account now. If its code is correct, the
+    // caller clears the lock.
+    stamp_lockout(db, id, lockout_cfg.threshold).await?;
+    Ok(taken > 0)
+}
+
+/// Reset the lockout after a correct second factor.
+async fn clear_second_factor_attempts(db: &mut Db, id: i64) -> AutumnResult<()> {
+    diesel::update(__TABLE__::table.find(id))
+        .set((
+            __TABLE__::failed_attempts.eq(0),
+            __TABLE__::locked_at.eq(None::<autumn_web::db::SqlDateTime>),
+        ))
+        .execute(&mut **db)
+        .await
+        .map_err(|e| AutumnError::internal_server_error_msg(&format!("Failed to reset lockout: {e}")))?;
+    Ok(())
 }
 
 /// Generate one human-friendly single-use recovery code (10 hex chars, grouped).
@@ -635,9 +716,14 @@ pub async fn two_factor_confirm(
         .ok_or_else(|| AutumnError::unprocessable_msg("Start enrollment first."))?;
     let secret = decrypt_secret(&pending)?;
     let totp = build_totp(secret, &__SNAKE__.email)?;
+    // Count this attempt before the check, so parallel guesses cannot pass the threshold.
+    if !take_second_factor_attempt(&mut db, &state, __SNAKE__.id).await? {
+        return Err(AutumnError::unprocessable_msg("Invalid code. Try again."));
+    }
     let Some(step) = verify_totp_code(&totp, &form.code) else {
         return Err(AutumnError::unprocessable_msg("Invalid code. Try again."));
     };
+    clear_second_factor_attempts(&mut db, __SNAKE__.id).await?;
 
     // Persist the new secret and a fresh single-use recovery-code set BEFORE
     // flipping `totp_enabled`, so a failure mid-way leaves the account in its
@@ -759,6 +845,10 @@ pub async fn two_factor_disable(
     // A TOTP code used here is consumed with the same atomic replay guard as
     // `/login/verify`, so a code already spent on login cannot be replayed to
     // disable the factor.
+    // Count this attempt before the check, so parallel guesses cannot pass the threshold.
+    if !take_second_factor_attempt(&mut db, &state, __SNAKE__.id).await? {
+        return Err(AutumnError::unprocessable_msg("Re-authentication failed. Provide a valid code or your password."));
+    }
     let mut ok = false;
     if let Some(code) = form.code.as_deref().filter(|c| !c.trim().is_empty()) {
         if let Some(stored) = __SNAKE__.totp_secret_encrypted.as_deref() {
@@ -795,6 +885,7 @@ pub async fn two_factor_disable(
             "Re-authentication failed. Provide a valid code or your password.",
         ));
     }
+    clear_second_factor_attempts(&mut db, __SNAKE__.id).await?;
 
     // Disable the factor, delete the recovery codes, and revoke every
     // *other* session in one transaction so a mid-operation failure can't
@@ -882,6 +973,10 @@ pub async fn login_verify(
         .await
         .map_err(|_| AutumnError::unauthorized_msg("No pending login."))?;
 
+    // Count this attempt before the check, so parallel guesses cannot pass the threshold.
+    if !take_second_factor_attempt(&mut db, &state, __SNAKE__.id).await? {
+        return Err(AutumnError::unprocessable_msg("Invalid code."));
+    }
     let submitted = form.code.trim().to_owned();
     let mut verified = false;
 
@@ -950,6 +1045,7 @@ pub async fn login_verify(
     if !verified {
         return Err(AutumnError::unprocessable_msg("Invalid code."));
     }
+    clear_second_factor_attempts(&mut db, __SNAKE__.id).await?;
 
     // If this verification is finishing a password reset (the reset handler
     // parked the new digest for a 2FA-enabled account), commit it now — only

@@ -1,0 +1,26 @@
+$ cargo test -p autumn-cli --test generate generated_two_factor_codes_cannot_be_guessed -- --ignored --exact
+
+running 1 test
+test generated_two_factor_codes_cannot_be_guessed has been running for over 60 seconds
+test generated_two_factor_codes_cannot_be_guessed ... FAILED
+
+failures:
+
+---- generated_two_factor_codes_cannot_be_guessed stdout ----
+
+thread 'generated_two_factor_codes_cannot_be_guessed' (14856) panicked at crates/autumn-cli/tests/generate.rs:2289:5:
+assertion `left == right` failed: pages that accept the correct code after 12 wrong ones
+  left: ["/account/2fa/confirm", "/login/verify", "/reauth", "/account/2fa/disable"]
+ right: []
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    generated_two_factor_codes_cannot_be_guessed
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 275 filtered out; finished in 177.08s
+
+$ cargo test -p autumn-cli --bin autumn -- every_second_factor the_first_factor
+these handlers reset the count before the second factor: ["login", "reauth", "magic_link_verify"]
+these handlers do not bound the guesses: ["two_factor_confirm", "two_factor_disable", "login_verify", "reauth"]
+test result: FAILED. 0 passed; 2 failed; 0 ignored; 0 measured; 10425 filtered out

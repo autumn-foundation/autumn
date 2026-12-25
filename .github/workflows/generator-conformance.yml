@@ -620,6 +620,7 @@ jobs:
   #   getting_started_guide_reaches_the_first_query (generate.rs)
   #   admin_guide_reaches_the_admin_page (generate.rs, #4162)
   #   generated_two_factor_changes_end_remembered_logins (generate.rs)
+  #   generated_two_factor_codes_cannot_be_guessed (generate.rs)
   #   generated_constrained_scaffold_enforces_validation_end_to_end (generate.rs, #1388)
   #
   # Scaffolds a Post resource, runs Diesel migrations against a Postgres
@@ -701,6 +702,12 @@ jobs:
       # two-factor on, a password reset, and two-factor off.
       - name: generated_two_factor_changes_end_remembered_logins
         run: cargo xtask conformance run --test generate generated_two_factor_changes_end_remembered_logins -- --ignored --exact
+      # ── `generate auth --totp`: a code cannot be found by trial ─────────
+      #
+      # Boots the generated app, sends wrong codes to each page that checks
+      # one, and proves that the lockout then refuses the correct code.
+      - name: generated_two_factor_codes_cannot_be_guessed
+        run: cargo xtask conformance run --test generate generated_two_factor_codes_cannot_be_guessed -- --ignored --exact
       # ── DSL `{…}` validation constraints (#1388) ────────────────────────
       #
       # The ONLY runtime proof of that feature's headline acceptance

@@ -5,8 +5,9 @@ use super::models::{
     magic_link_credential_clear_txn_src, remember_table_name, sessions_table_name,
 };
 use super::totp::{
-    totp_clear_pending_src, totp_confirm_branch_src, totp_imports_src, totp_login_branch_src,
-    totp_reauth_check_src, totp_reauth_field_src, totp_reset_branch_src, totp_routes_section_src,
+    totp_attempts_after_first_factor_src, totp_clear_pending_src, totp_confirm_branch_src,
+    totp_imports_src, totp_login_branch_src, totp_reauth_check_src, totp_reauth_field_src,
+    totp_reset_branch_src, totp_routes_section_src,
 };
 
 #[allow(
@@ -89,6 +90,7 @@ pub(super) fn render_routes_file(
         totp_section,
         totp_reauth_field,
         totp_reauth_check,
+        attempts_after_first_factor,
     ) = if totp {
         (
             totp_imports_src().to_owned(),
@@ -99,6 +101,7 @@ pub(super) fn render_routes_file(
             totp_routes_section_src(pascal_name, snake_name, table, magic_link),
             totp_reauth_field_src(),
             totp_reauth_check_src(snake_name, table),
+            totp_attempts_after_first_factor_src(table),
         )
     } else {
         (
@@ -110,6 +113,7 @@ pub(super) fn render_routes_file(
             String::new(),
             String::new(),
             String::new(),
+            "0".to_owned(),
         )
     };
 
@@ -1508,7 +1512,7 @@ pub async fn login(
                 ),
         )
         .set((
-            {table}::failed_attempts.eq(0),
+            {table}::failed_attempts.eq({attempts_after_first_factor}),
             {table}::locked_at.eq(None::<autumn_web::db::SqlDateTime>),
         ))
         .execute(&mut *db)
@@ -2494,7 +2498,7 @@ pub async fn reauth(
                     ),
             )
             .set((
-                {table}::failed_attempts.eq(0i32),
+                {table}::failed_attempts.eq({attempts_after_first_factor}),
                 {table}::locked_at.eq(None::<autumn_web::db::SqlDateTime>),
             ))
             .execute(&mut *db)

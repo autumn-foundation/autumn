@@ -1,6 +1,8 @@
 //! Passwordless magic-link login template fragments and files.
 
-use super::totp::{totp_clear_pending_src, totp_confirm_branch_src};
+use super::totp::{
+    totp_attempts_after_first_factor_src, totp_clear_pending_src, totp_confirm_branch_src,
+};
 
 /// Magic-link cleanup for the deferred (2FA-gated) password-reset commit in
 /// `login_verify` (issue #1328 hardening, review #11). Mirrors
@@ -371,7 +373,7 @@ pub async fn magic_link_verify(
                 ),
         )
         .set((
-            __TABLE__::failed_attempts.eq(0),
+            __TABLE__::failed_attempts.eq(__ATTEMPTS_AFTER_FIRST_FACTOR__),
             __TABLE__::locked_at.eq(None::<autumn_web::db::SqlDateTime>),
         ))
         .execute(&mut *db)
@@ -474,7 +476,13 @@ async fn send_magic_link_email(
     // resume it under the new session. Only under `--totp`: a magic-link-only app has no TOTP
     // session keys.
     let clear_pending = if totp { totp_clear_pending_src() } else { "" };
+    let attempts = if totp {
+        totp_attempts_after_first_factor_src(table)
+    } else {
+        "0".to_owned()
+    };
     TPL.replace("__MAGIC_LINK_TOTP_BRANCH__", &totp_branch)
+        .replace("__ATTEMPTS_AFTER_FIRST_FACTOR__", &attempts)
         .replace("__MAGIC_LINK_CLEAR_PENDING__", clear_pending)
         .replace("__PASCAL__", pascal_name)
         .replace("__SNAKE__", snake_name)
@@ -527,11 +535,13 @@ the key invalidates existing enrollments.
   factor is proven, so a reset link alone cannot change the password.
 - Disabling 2FA requires re-authentication (current code or password) and clears
   the secret plus all recovery codes.
+- Every check of a code counts toward the [account lockout](#account-lockout-policy),
+  so a six-digit code cannot be found by trial. Only a correct code resets the
+  count: a correct password or an emailed link does not. `[auth.lockout]`
+  `enabled = false` or `threshold = 0` removes this limit too.
 
 ### Out of scope (follow-ups)
 
-- **Rate-limiting / lockout** on repeated failed second-factor attempts is not
-  included — add it before exposing 2FA to untrusted traffic.
 - WebAuthn / passkeys and SMS/email OTP are separate tracks.
 
 "#;

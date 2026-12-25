@@ -100,6 +100,10 @@ empty-secret fail-closed, documented CSRF-exemption requirement.)
 
 ### M3. The TOTP second-factor endpoint is brute-forceable (no throttle, no attempt limit)
 
+**Update, 2026-12-25:** all four endpoints now count each check toward
+`[auth.lockout]`, and only a correct code resets the count
+([write-up](../security/2026-12-25-two-factor-code-guessing/README.md)).
+
 Generated `POST /login/verify` has neither a `#[throttle]` attribute nor any
 failed-attempt counter, and a failed guess returns "Invalid code." while
 leaving `totp_pending_id` in the session — so the pending login survives
