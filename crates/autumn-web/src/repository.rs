@@ -27,8 +27,11 @@
 use sha2::{Digest, Sha256};
 use thiserror::Error;
 
+mod keyset;
 mod scoped_query;
 
+#[doc(hidden)]
+pub use keyset::{KeysetBefore, keyset_before};
 pub use scoped_query::{NamedScope, ScopedQuery};
 #[doc(hidden)]
 pub use scoped_query::{

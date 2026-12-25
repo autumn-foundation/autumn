@@ -94,7 +94,8 @@ returns HTTP 400 on its own.
 
 ### When to use it
 
-Cursor (keyset) pagination is O(1) regardless of page depth and produces
+Cursor (keyset) pagination is O(1) regardless of page depth, given
+[the right index](#index-the-cursor), and produces
 **zero duplicate or skipped rows** under concurrent inserts — making it the
 correct choice for:
 
@@ -128,13 +129,31 @@ pub trait PostRepository {}
 With `cursor_key_type` the cursor encodes both `(civil::DateTime, i64)` and the
 WHERE clause becomes the full two-part predicate:
 ```sql
-WHERE (created_at < $after_k) OR (created_at = $after_k AND id < $after_id)
+WHERE (created_at, id) < ($after_k, $after_id)
 ```
 
 > **Constraint:** `cursor_key` must be declared on a **non-nullable** column.
 > In SQL, comparisons involving `NULL` (`<`, `=`) evaluate to `UNKNOWN`, so
 > a nullable sort key silently drops rows from all keyset pagination queries.
 > Make the column `NOT NULL` or implement `cursor_page` manually.
+
+### Index the cursor
+
+A page is one short index range when an index has the cursor's columns in this
+order:
+
+```sql
+CREATE INDEX idx_posts_created_at_id ON posts (created_at DESC, id DESC);
+```
+
+For a `tenant_scoped` repository, put the tenant first:
+`(tenant_id, created_at DESC, id DESC)`. Without an index, each page reads and
+sorts the whole table.
+
+The index gives O(1) pages only with `cursor_key_type`. The `id`-only cursor
+does not know the `created_at` it stopped at, so each page reads the index from
+the newest entry down to the cursor. Set `cursor_key_type` when clients read
+deep pages.
 
 ### Calling `cursor_page`
 

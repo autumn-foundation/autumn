@@ -5360,20 +5360,20 @@ fn repository_macro_generates_two_part_filter_when_cursor_key_type_set() {
         generated.contains("fn cursor_page"),
         "cursor_key + cursor_key_type must generate cursor_page(): {generated}"
     );
-    // The two-part keyset filter (lt + or + eq + and) must be emitted.
+    // The two-part keyset filter is one row comparison, which an index on
+    // `(cursor_key, id)` serves from the cursor.
+    let filter = "query . filter (:: autumn_web :: repository :: keyset_before (\
+                  posts :: created_at , posts :: id , \
+                  :: autumn_web :: db :: SqlTimestamp :: from (after_k) , after_id ,))";
     assert!(
-        generated.contains("lt") && generated.contains("eq") && generated.contains("and"),
-        "cursor_key_type must cause a two-part keyset filter: {generated}"
+        generated.contains(filter),
+        "cursor_key_type must cause a two-part keyset filter, with a `jiff` key \
+         bound through its Diesel wrapper: {generated}"
     );
     // Concrete type ΓÇö no inference placeholder.
     assert!(
         generated.contains("decode :: < (autumn_web :: time :: Timestamp , i64) >"),
         "cursor_key_type must appear in the decode call: {generated}"
-    );
-    // A `jiff` key is compared through its Diesel wrapper.
-    assert!(
-        generated.contains("lt (:: autumn_web :: db :: SqlTimestamp :: from (after_k . clone ()))"),
-        "a Timestamp cursor key must bind through SqlTimestamp: {generated}"
     );
 }
 

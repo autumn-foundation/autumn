@@ -1,0 +1,85 @@
+=== created_at, 100 rows down
+Limit  (cost=0.42..6.09 rows=21 width=705) (actual rows=21 loops=1)
+  Output: id, author_id, title, body, like_count, created_at, deleted_at
+  Buffers: shared hit=8
+  ->  Index Scan using idx_cp_posts_created_at_id on public.cp_posts  (cost=0.42..205214.07 rows=760254 width=705) (actual rows=21 loops=1)
+        Output: id, author_id, title, body, like_count, created_at, deleted_at
+        Index Cond: (ROW(cp_posts.created_at, cp_posts.id) < ROW('2026-10-05 18:37:00+00'::timestamp with time zone, '799994'::bigint))
+        Filter: (cp_posts.deleted_at IS NULL)
+        Buffers: shared hit=8
+Query Identifier: -6504677562631408426
+Planning:
+  Buffers: shared hit=182 read=12
+Planning Time: 1.032 ms
+Execution Time: 0.043 ms
+=== created_at, 10000 rows down
+Limit  (cost=0.42..6.11 rows=21 width=705) (actual rows=21 loops=1)
+  Output: id, author_id, title, body, like_count, created_at, deleted_at
+  Buffers: shared hit=9
+  ->  Index Scan using idx_cp_posts_created_at_id on public.cp_posts  (cost=0.42..204932.42 rows=756526 width=705) (actual rows=21 loops=1)
+        Output: id, author_id, title, body, like_count, created_at, deleted_at
+        Index Cond: (ROW(cp_posts.created_at, cp_posts.id) < ROW('2026-10-01 20:20:30+00'::timestamp with time zone, '788681'::bigint))
+        Filter: (cp_posts.deleted_at IS NULL)
+        Buffers: shared hit=9
+Query Identifier: -6504677562631408426
+Planning:
+  Buffers: shared hit=194
+Planning Time: 0.557 ms
+Execution Time: 0.054 ms
+=== created_at, 400000 rows down
+Limit  (cost=0.42..10.42 rows=21 width=705) (actual rows=21 loops=1)
+  Output: id, author_id, title, body, like_count, created_at, deleted_at
+  Buffers: shared hit=3 read=5
+  ->  Index Scan using idx_cp_posts_created_at_id on public.cp_posts  (cost=0.42..175647.90 rows=369007 width=705) (actual rows=21 loops=1)
+        Output: id, author_id, title, body, like_count, created_at, deleted_at
+        Index Cond: (ROW(cp_posts.created_at, cp_posts.id) < ROW('2026-05-11 04:16:00+00'::timestamp with time zone, '374912'::bigint))
+        Filter: (cp_posts.deleted_at IS NULL)
+        Buffers: shared hit=3 read=5
+Query Identifier: -6504677562631408426
+Planning:
+  Buffers: shared hit=160 read=29
+Planning Time: 0.986 ms
+Execution Time: 0.104 ms
+=== like_count, 100 rows down
+Limit  (cost=0.42..8.39 rows=21 width=705) (actual rows=21 loops=1)
+  Output: id, author_id, title, body, like_count, created_at, deleted_at
+  Buffers: shared hit=3 read=21
+  ->  Index Scan using idx_cp_posts_like_count_id on public.cp_posts  (cost=0.42..290257.22 rows=765434 width=705) (actual rows=21 loops=1)
+        Output: id, author_id, title, body, like_count, created_at, deleted_at
+        Index Cond: (ROW(cp_posts.like_count, cp_posts.id) < ROW(2000, '741203'::bigint))
+        Filter: (cp_posts.deleted_at IS NULL)
+        Buffers: shared hit=3 read=21
+Query Identifier: -7388392274645671904
+Planning:
+  Buffers: shared hit=192 read=1
+Planning Time: 0.701 ms
+Execution Time: 0.189 ms
+=== like_count, 10000 rows down
+Limit  (cost=0.42..8.47 rows=21 width=705) (actual rows=21 loops=1)
+  Output: id, author_id, title, body, like_count, created_at, deleted_at
+  Buffers: shared hit=9 read=15
+  ->  Index Scan using idx_cp_posts_like_count_id on public.cp_posts  (cost=0.42..289930.08 rows=757033 width=705) (actual rows=21 loops=1)
+        Output: id, author_id, title, body, like_count, created_at, deleted_at
+        Index Cond: (ROW(cp_posts.like_count, cp_posts.id) < ROW(227, '500267'::bigint))
+        Filter: (cp_posts.deleted_at IS NULL)
+        Buffers: shared hit=9 read=15
+Query Identifier: -7388392274645671904
+Planning:
+  Buffers: shared hit=188
+Planning Time: 0.545 ms
+Execution Time: 0.149 ms
+=== like_count, 400000 rows down
+Limit  (cost=0.42..8.24 rows=1 width=705) (actual rows=21 loops=1)
+  Output: id, author_id, title, body, like_count, created_at, deleted_at
+  Buffers: shared hit=6 read=3
+  ->  Index Scan using idx_cp_posts_like_count_id on public.cp_posts  (cost=0.42..8.24 rows=1 width=705) (actual rows=21 loops=1)
+        Output: id, author_id, title, body, like_count, created_at, deleted_at
+        Index Cond: (ROW(cp_posts.like_count, cp_posts.id) < ROW(0, '738078'::bigint))
+        Filter: (cp_posts.deleted_at IS NULL)
+        Rows Removed by Filter: 3
+        Buffers: shared hit=6 read=3
+Query Identifier: -7388392274645671904
+Planning:
+  Buffers: shared hit=156 read=37
+Planning Time: 0.706 ms
+Execution Time: 0.080 ms
