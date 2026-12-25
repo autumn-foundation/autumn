@@ -233,3 +233,17 @@ fn autumn_test_exits_1_and_names_the_step_that_failed() {
         describe(&output)
     );
 }
+
+#[test]
+fn autumn_test_without_reset_names_the_create_step() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let output = autumn_test(dir.path(), &[], Some("postgres://127.0.0.1:1/app_test"));
+    assert_exit(&output, 1, "  Test database: \"app_test\"\n");
+    let err = stderr(&output);
+    assert!(!err.contains("db drop"), "{}", describe(&output));
+    assert!(
+        err.ends_with("\u{2717} `autumn db create` failed (exit 1).\n"),
+        "{}",
+        describe(&output)
+    );
+}
