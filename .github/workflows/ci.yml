@@ -946,6 +946,14 @@ jobs:
       # the cache is restored.
       - name: Free disk space (Linux)
         run: cargo xtask runner free-disk
+      # The compile of `integration_tests` can pass the runner's 16 GB, also
+      # when it runs alone. The kernel then stops the runner agent: exit 143
+      # and "The runner has received a shutdown signal", about 10 minutes in,
+      # with no error from cargo. A kache "disk pressure" line in the same log
+      # is not the cause: green builds log it too. The archive step removes
+      # the swap file after `integration_tests`.
+      - name: Add swap
+        run: cargo xtask runner swap
       - uses: ./.github/actions/kache
         continue-on-error: true
         with:

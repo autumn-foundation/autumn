@@ -93,6 +93,10 @@ pub enum NextestStep {
     /// exit 143, "The runner has received a shutdown signal", with no error
     /// from cargo. `--workspace` keeps the feature set of the archive, which
     /// then reuses the binary.
+    ///
+    /// Alone it can still pass 16 GB, so a Linux job runs `runner swap`
+    /// first. This step removes that swap file after `integration_tests`:
+    /// the rest of the build and the archive need the disk.
     Archive {
         /// Also pack `integration_tests` alone for the `trybuild` shards.
         /// The build is the same, so this only packs.
@@ -492,15 +496,73 @@ pub fn add_swap_with(
     Ok(format!("swap: added {gib} GiB at {SWAP_FILE}"))
 }
 
-fn add_swap(gib: u32) -> Result<()> {
-    let host = SwapHost {
+/// Removes the swap file on `host` through `run`, and returns the line to
+/// print. It returns `None` when [`RunnerStep::Swap`] added no file.
+///
+/// # Errors
+///
+/// Returns the first error from `run`. A file that `swapoff` cannot release
+/// is not deleted.
+pub fn remove_swap_with(
+    host: SwapHost,
+    mut run: impl FnMut(Vec<String>) -> Result<()>,
+) -> Result<Option<String>> {
+    if !(host.linux && host.hosted && host.exists) {
+        return Ok(None);
+    }
+    for cmd in [["swapoff", SWAP_FILE].as_slice(), &["rm", "-f", SWAP_FILE]] {
+        run(cmd.iter().map(|&arg| arg.to_owned()).collect())?;
+    }
+    Ok(Some(format!("swap: removed {SWAP_FILE}")))
+}
+
+/// The pages written to swap since boot, from the text of `/proc/vmstat`.
+pub fn pages_swapped_out(vmstat: &str) -> Option<u64> {
+    vmstat
+        .lines()
+        .find_map(|line| line.strip_prefix("pswpout "))
+        .and_then(|pages| pages.trim().parse().ok())
+}
+
+fn swap_host() -> SwapHost {
+    SwapHost {
         linux: cfg!(target_os = "linux"),
         hosted: std::env::var("RUNNER_ENVIRONMENT").is_ok_and(|v| v == "github-hosted"),
         exists: Path::new(SWAP_FILE).exists(),
+    }
+}
+
+/// Removes the swap file as [`remove_swap_with`] does, and returns the lines
+/// to print: the swap use from the `/proc/vmstat` text, then the result. The
+/// build can go on with the file in place, so a failure is a warning.
+pub fn swap_removal_report(
+    host: SwapHost,
+    vmstat: &str,
+    run: impl FnMut(Vec<String>) -> Result<()>,
+) -> Vec<String> {
+    let removed = match remove_swap_with(host, run) {
+        Ok(None) => return Vec::new(),
+        Ok(Some(line)) => line,
+        Err(err) => format!("::warning::could not remove {SWAP_FILE}: {err:#}"),
     };
+    // A page is 4 KiB on the x86-64 runners.
+    let used = pages_swapped_out(vmstat)
+        .map(|pages| format!("swap: {} MiB written to swap so far", pages / 256));
+    used.into_iter().chain([removed]).collect()
+}
+
+/// Gives the disk of the swap file back to the build.
+fn remove_swap() {
+    let vmstat = std::fs::read_to_string("/proc/vmstat").unwrap_or_default();
+    for line in swap_removal_report(swap_host(), &vmstat, |cmd| sudo().args(cmd).run()) {
+        println!("{line}");
+    }
+}
+
+fn add_swap(gib: u32) -> Result<()> {
     println!(
         "{}",
-        add_swap_with(host, gib, |cmd| sudo().args(cmd).run())?
+        add_swap_with(swap_host(), gib, |cmd| sudo().args(cmd).run())?
     );
     let _ = sh::cmd("free").arg("-h").echo().run();
     Ok(())
@@ -621,6 +683,7 @@ fn archive(trybuild: bool) -> Result<()> {
     let root = repo_root();
     if !cfg!(windows) {
         sh::cargo().args(INTEGRATION_ALONE).dir(root).echo().run()?;
+        remove_swap();
     }
     let pack = |file: &str, only_integration: bool| -> Result<()> {
         let file = temp.join(file);
@@ -693,7 +756,7 @@ mod tests {
         assert!(!swap_applies(true, true, 0), "a zero size adds nothing");
     }
 
-    fn swap_host(linux: bool, hosted: bool, exists: bool) -> SwapHost {
+    fn fake_host(linux: bool, hosted: bool, exists: bool) -> SwapHost {
         SwapHost {
             linux,
             hosted,
@@ -704,7 +767,7 @@ mod tests {
     #[test]
     fn swap_runs_its_commands_on_a_hosted_linux_runner() {
         let mut ran = Vec::new();
-        let line = add_swap_with(swap_host(true, true, false), 8, |cmd| {
+        let line = add_swap_with(fake_host(true, true, false), 8, |cmd| {
             ran.push(cmd.join(" "));
             Ok(())
         })
@@ -722,22 +785,97 @@ mod tests {
     #[test]
     fn swap_runs_nothing_where_it_does_not_apply_or_exists() {
         let refuse = |_: Vec<String>| -> Result<()> { panic!("no command may run") };
-        let line = add_swap_with(swap_host(true, false, false), 16, refuse).expect("skips");
+        let line = add_swap_with(fake_host(true, false, false), 16, refuse).expect("skips");
         assert!(line.contains("nothing to do"), "{line}");
-        let line = add_swap_with(swap_host(true, true, true), 16, refuse).expect("skips");
+        let line = add_swap_with(fake_host(true, true, true), 16, refuse).expect("skips");
         assert!(line.contains("exists already"), "{line}");
     }
 
     #[test]
     fn swap_stops_at_the_first_failed_command() {
         let mut ran = 0;
-        let err = add_swap_with(swap_host(true, true, false), 16, |_| {
+        let err = add_swap_with(fake_host(true, true, false), 16, |_| {
             ran += 1;
             bail!("fallocate failed")
         })
         .expect_err("a failed command fails the step");
         assert_eq!(ran, 1);
         assert!(err.to_string().contains("fallocate failed"));
+    }
+
+    #[test]
+    fn swap_removal_turns_the_file_off_and_deletes_it() {
+        let mut ran = Vec::new();
+        let line = remove_swap_with(fake_host(true, true, true), |cmd| {
+            ran.push(cmd.join(" "));
+            Ok(())
+        })
+        .expect("removes swap");
+        assert_eq!(line, Some(format!("swap: removed {SWAP_FILE}")));
+        assert_eq!(
+            ran,
+            [format!("swapoff {SWAP_FILE}"), format!("rm -f {SWAP_FILE}")]
+        );
+    }
+
+    #[test]
+    fn swap_removal_runs_nothing_without_the_file_or_off_a_hosted_runner() {
+        let refuse = |_: Vec<String>| -> Result<()> { panic!("no command may run") };
+        for host in [
+            fake_host(true, true, false),
+            fake_host(true, false, true),
+            fake_host(false, true, true),
+        ] {
+            assert_eq!(remove_swap_with(host, refuse).expect("skips"), None);
+        }
+    }
+
+    #[test]
+    fn swap_removal_keeps_the_file_when_swapoff_fails() {
+        let mut ran = 0;
+        remove_swap_with(fake_host(true, true, true), |_| {
+            ran += 1;
+            bail!("swapoff failed")
+        })
+        .expect_err("reports the failure");
+        assert_eq!(ran, 1, "a file in use is not deleted");
+    }
+
+    #[test]
+    fn swap_removal_reports_the_use_and_the_result() {
+        let vmstat = "pswpout 512\n";
+        let ok = |_: Vec<String>| -> Result<()> { Ok(()) };
+        assert_eq!(
+            swap_removal_report(fake_host(true, true, true), vmstat, ok),
+            [
+                "swap: 2 MiB written to swap so far".to_owned(),
+                format!("swap: removed {SWAP_FILE}"),
+            ]
+        );
+        assert!(swap_removal_report(fake_host(true, true, false), vmstat, ok).is_empty());
+    }
+
+    #[test]
+    fn swap_removal_failure_is_a_warning() {
+        let lines = swap_removal_report(fake_host(true, true, true), "", |_| bail!("busy"));
+        assert_eq!(
+            lines,
+            [format!("::warning::could not remove {SWAP_FILE}: busy")]
+        );
+    }
+
+    #[test]
+    fn swap_host_reads_this_host() {
+        let host = swap_host();
+        assert_eq!(host.linux, cfg!(target_os = "linux"));
+        assert_eq!(host.exists, Path::new(SWAP_FILE).exists());
+    }
+
+    #[test]
+    fn swapped_out_pages_come_from_vmstat() {
+        let vmstat = "pswpin 7\npswpout 512\nzswpout 9\n";
+        assert_eq!(pages_swapped_out(vmstat), Some(512));
+        assert_eq!(pages_swapped_out("pswpin 7\n"), None);
     }
 
     #[test]

@@ -982,6 +982,42 @@ fn coverage_lanes_add_swap_before_they_build() {
     assert!(swap < build, "`coverage` must add swap before it builds");
 }
 
+/// The compile of `integration_tests` can pass a hosted runner's 16 GiB, also
+/// when it runs alone. `test-build` adds swap before that compile. A warm build
+/// ends with less free disk than the swap file, so the archive step removes
+/// the file before it builds and packs the rest.
+#[test]
+fn test_build_has_swap_only_while_integration_tests_compiles() {
+    let root = workspace_root();
+    // A Windows checkout can turn LF into CRLF.
+    let ci = std::fs::read_to_string(root.join(".github/workflows/ci.yml"))
+        .expect("read ci.yml")
+        .replace("\r\n", "\n");
+    let job = ci_job(&ci, "test-build");
+    let swap = job
+        .find("run: cargo xtask runner swap")
+        .expect("`test-build` must add swap with `cargo xtask runner swap`");
+    let build = job
+        .find("run: cargo xtask nextest archive")
+        .expect("`test-build` runs `cargo xtask nextest archive`");
+    assert!(swap < build, "`test-build` must add swap before it builds");
+
+    let host = xtask_host_source(&root);
+    let alone = host
+        .find(".args(INTEGRATION_ALONE)")
+        .expect("the archive step builds `integration_tests` alone");
+    let remove = host
+        .find("        remove_swap();")
+        .expect("the archive step must remove the swap file");
+    let pack = host
+        .find("pack(WORKSPACE_ARCHIVE, false)")
+        .expect("the archive step packs the workspace");
+    assert!(
+        alone < remove && remove < pack,
+        "the swap file must go after `integration_tests` and before the archive"
+    );
+}
+
 /// The `trybuild` shards run from one `cargo nextest archive --workspace`
 /// build instead of each compiling the workspace.
 ///
