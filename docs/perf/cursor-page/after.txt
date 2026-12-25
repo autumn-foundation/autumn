@@ -1,0 +1,93 @@
+=== POSTS=50000 ===
+460 readers, 3497 pages: TOTAL calls=12880 buffers=65651 temp=0 wal_bytes=4676895
+then the API client, 200 pages; both, hash of every page 5ba8df20f8c4f302:
+TOTAL calls=13480 buffers=77502 temp=0 wal_bytes=10550467
+buffers=42397 (54.7%) disk=0 calls=2425 (18.0%) rows=66845 | SELECT "id", "author_id", "title", "body", "like_count", "created_at", "deleted_at" FROM "cp_posts" WHERE (("created_at", "id") < ($1, $2) AND ("deleted_at" IS NULL)) ORDER BY "created_at" DESC, "id" DESC LIMIT $3
+buffers=25328 (32.7%) disk=0 calls=811 (6.0%) rows=17031 | SELECT "id", "author_id", "title", "body", "like_count", "created_at", "deleted_at" FROM "cp_posts" WHERE (("like_count", "id") < ($1, $2) AND ("deleted_at" IS NULL)) ORDER BY "like_count" DESC, "id" DESC LIMIT $3
+buffers=3819 (4.9%) disk=0 calls=115 (0.9%) rows=2415 | SELECT "id", "author_id", "title", "body", "like_count", "created_at", "deleted_at" FROM "cp_posts" WHERE ("deleted_at" IS NULL) ORDER BY "like_count" DESC, "id" DESC LIMIT $1
+buffers=2669 (3.4%) disk=0 calls=346 (2.6%) rows=7346 | SELECT "id", "author_id", "title", "body", "like_count", "created_at", "deleted_at" FROM "cp_posts" WHERE ("deleted_at" IS NULL) ORDER BY "created_at" DESC, "id" DESC LIMIT $1
+buffers=2284 (2.9%) disk=0 calls=702 (5.2%) rows=702 | SELECT "id", "author_id", "title", "body", "like_count", "created_at", "deleted_at" FROM "cp_posts" WHERE (("id" = $1) AND ("deleted_at" IS NULL)) LIMIT $2
+buffers=1005 (1.3%) disk=0 calls=94 (0.7%) rows=94 | INSERT INTO "cp_posts" ("author_id", "title", "body", "like_count", "created_at") VALUES ($1, $2, $3, $4, $5) RETURNING "id", "author_id", "title", "body", "like_count", "created_at", "deleted_at"
+buffers=0 (0.0%) disk=0 calls=1 (0.0%) rows=0 | SET CLIENT_ENCODING TO 'UTF8'
+buffers=0 (0.0%) disk=0 calls=1 (0.0%) rows=0 | SET TIME ZONE 'UTC'
+buffers=0 (0.0%) disk=0 calls=4492 (33.3%) rows=4492 | SELECT $1
+buffers=0 (0.0%) disk=0 calls=4493 (33.3%) rows=0 | SET statement_timeout = 0
+cp_posts seq_scan=4 seq_tup_read=195963 idx_scan=5847 idx_tup_fetch=72275
+cp_posts_pkey idx_scan=650 idx_tup_read=657
+idx_cp_posts_author_id idx_scan=0 idx_tup_read=0
+idx_cp_posts_created_at_id idx_scan=4120 idx_tup_read=52813
+idx_cp_posts_like_count_id idx_scan=1077 idx_tup_read=18893
+scaling posts=50000 depth=20 newest: TOTAL calls=3 buffers=7 temp=0 wal_bytes=0
+scaling posts=50000 depth=20 most liked: TOTAL calls=3 buffers=34 temp=0 wal_bytes=0
+scaling posts=50000 depth=20 newest, id-only cursor: TOTAL calls=3 buffers=7 temp=0 wal_bytes=0
+scaling posts=50000 depth=500 newest: TOTAL calls=3 buffers=18 temp=0 wal_bytes=0
+scaling posts=50000 depth=500 most liked: TOTAL calls=3 buffers=26 temp=0 wal_bytes=0
+scaling posts=50000 depth=500 newest, id-only cursor: TOTAL calls=3 buffers=20 temp=0 wal_bytes=0
+scaling posts=50000 depth=5000 newest: TOTAL calls=3 buffers=15 temp=0 wal_bytes=0
+scaling posts=50000 depth=5000 most liked: TOTAL calls=3 buffers=34 temp=0 wal_bytes=0
+scaling posts=50000 depth=5000 newest, id-only cursor: TOTAL calls=3 buffers=35 temp=0 wal_bytes=0
+scaling posts=50000 depth=25000 newest: TOTAL calls=3 buffers=9 temp=0 wal_bytes=0
+scaling posts=50000 depth=25000 most liked: TOTAL calls=3 buffers=7 temp=0 wal_bytes=0
+scaling posts=50000 depth=25000 newest, id-only cursor: TOTAL calls=3 buffers=109 temp=0 wal_bytes=0
+=== POSTS=200000 ===
+460 readers, 3497 pages: TOTAL calls=12880 buffers=71126 temp=0 wal_bytes=5290903
+then the API client, 200 pages; both, hash of every page 918957e66e235800:
+TOTAL calls=13480 buffers=83489 temp=0 wal_bytes=12591587
+buffers=46726 (56.0%) disk=0 calls=2425 (18.0%) rows=66845 | SELECT "id", "author_id", "title", "body", "like_count", "created_at", "deleted_at" FROM "cp_posts" WHERE (("created_at", "id") < ($1, $2) AND ("deleted_at" IS NULL)) ORDER BY "created_at" DESC, "id" DESC LIMIT $3
+buffers=25901 (31.0%) disk=471 calls=811 (6.0%) rows=17031 | SELECT "id", "author_id", "title", "body", "like_count", "created_at", "deleted_at" FROM "cp_posts" WHERE (("like_count", "id") < ($1, $2) AND ("deleted_at" IS NULL)) ORDER BY "like_count" DESC, "id" DESC LIMIT $3
+buffers=3934 (4.7%) disk=1 calls=115 (0.9%) rows=2415 | SELECT "id", "author_id", "title", "body", "like_count", "created_at", "deleted_at" FROM "cp_posts" WHERE ("deleted_at" IS NULL) ORDER BY "like_count" DESC, "id" DESC LIMIT $1
+buffers=2974 (3.6%) disk=0 calls=702 (5.2%) rows=702 | SELECT "id", "author_id", "title", "body", "like_count", "created_at", "deleted_at" FROM "cp_posts" WHERE (("id" = $1) AND ("deleted_at" IS NULL)) LIMIT $2
+buffers=2848 (3.4%) disk=1 calls=346 (2.6%) rows=7346 | SELECT "id", "author_id", "title", "body", "like_count", "created_at", "deleted_at" FROM "cp_posts" WHERE ("deleted_at" IS NULL) ORDER BY "created_at" DESC, "id" DESC LIMIT $1
+buffers=1106 (1.3%) disk=3 calls=94 (0.7%) rows=94 | INSERT INTO "cp_posts" ("author_id", "title", "body", "like_count", "created_at") VALUES ($1, $2, $3, $4, $5) RETURNING "id", "author_id", "title", "body", "like_count", "created_at", "deleted_at"
+buffers=0 (0.0%) disk=0 calls=1 (0.0%) rows=0 | SET CLIENT_ENCODING TO 'UTF8'
+buffers=0 (0.0%) disk=0 calls=1 (0.0%) rows=0 | SET TIME ZONE 'UTC'
+buffers=0 (0.0%) disk=0 calls=4492 (33.3%) rows=4492 | SELECT $1
+buffers=0 (0.0%) disk=0 calls=4493 (33.3%) rows=0 | SET statement_timeout = 0
+cp_posts seq_scan=0 seq_tup_read=0 idx_scan=5079 idx_tup_fetch=57925
+cp_posts_pkey idx_scan=520 idx_tup_read=527
+idx_cp_posts_author_id idx_scan=0 idx_tup_read=0
+idx_cp_posts_created_at_id idx_scan=3470 idx_tup_read=41849
+idx_cp_posts_like_count_id idx_scan=1089 idx_tup_read=15641
+scaling posts=200000 depth=20 newest: TOTAL calls=3 buffers=6 temp=0 wal_bytes=0
+scaling posts=200000 depth=20 most liked: TOTAL calls=3 buffers=34 temp=0 wal_bytes=0
+scaling posts=200000 depth=20 newest, id-only cursor: TOTAL calls=3 buffers=6 temp=0 wal_bytes=0
+scaling posts=200000 depth=2000 newest: TOTAL calls=3 buffers=16 temp=0 wal_bytes=0
+scaling posts=200000 depth=2000 most liked: TOTAL calls=3 buffers=28 temp=0 wal_bytes=0
+scaling posts=200000 depth=2000 newest, id-only cursor: TOTAL calls=3 buffers=24 temp=0 wal_bytes=0
+scaling posts=200000 depth=20000 newest: TOTAL calls=3 buffers=18 temp=0 wal_bytes=0
+scaling posts=200000 depth=20000 most liked: TOTAL calls=3 buffers=37 temp=0 wal_bytes=0
+scaling posts=200000 depth=20000 newest, id-only cursor: TOTAL calls=3 buffers=98 temp=0 wal_bytes=0
+scaling posts=200000 depth=100000 newest: TOTAL calls=3 buffers=13 temp=0 wal_bytes=0
+scaling posts=200000 depth=100000 most liked: TOTAL calls=3 buffers=22 temp=0 wal_bytes=0
+scaling posts=200000 depth=100000 newest, id-only cursor: TOTAL calls=3 buffers=413 temp=0 wal_bytes=0
+=== POSTS=800000 ===
+460 readers, 3497 pages: TOTAL calls=12880 buffers=74544 temp=0 wal_bytes=5371777
+then the API client, 200 pages; both, hash of every page 420e76c79310808c:
+TOTAL calls=13480 buffers=89172 temp=0 wal_bytes=13091573
+buffers=50912 (57.1%) disk=1575 calls=2425 (18.0%) rows=66845 | SELECT "id", "author_id", "title", "body", "like_count", "created_at", "deleted_at" FROM "cp_posts" WHERE (("created_at", "id") < ($1, $2) AND ("deleted_at" IS NULL)) ORDER BY "created_at" DESC, "id" DESC LIMIT $3
+buffers=27253 (30.6%) disk=1029 calls=811 (6.0%) rows=17031 | SELECT "id", "author_id", "title", "body", "like_count", "created_at", "deleted_at" FROM "cp_posts" WHERE (("like_count", "id") < ($1, $2) AND ("deleted_at" IS NULL)) ORDER BY "like_count" DESC, "id" DESC LIMIT $3
+buffers=3821 (4.3%) disk=16 calls=115 (0.9%) rows=2415 | SELECT "id", "author_id", "title", "body", "like_count", "created_at", "deleted_at" FROM "cp_posts" WHERE ("deleted_at" IS NULL) ORDER BY "like_count" DESC, "id" DESC LIMIT $1
+buffers=2993 (3.4%) disk=10 calls=702 (5.2%) rows=702 | SELECT "id", "author_id", "title", "body", "like_count", "created_at", "deleted_at" FROM "cp_posts" WHERE (("id" = $1) AND ("deleted_at" IS NULL)) LIMIT $2
+buffers=2989 (3.4%) disk=1 calls=346 (2.6%) rows=7346 | SELECT "id", "author_id", "title", "body", "like_count", "created_at", "deleted_at" FROM "cp_posts" WHERE ("deleted_at" IS NULL) ORDER BY "created_at" DESC, "id" DESC LIMIT $1
+buffers=1204 (1.4%) disk=24 calls=94 (0.7%) rows=94 | INSERT INTO "cp_posts" ("author_id", "title", "body", "like_count", "created_at") VALUES ($1, $2, $3, $4, $5) RETURNING "id", "author_id", "title", "body", "like_count", "created_at", "deleted_at"
+buffers=0 (0.0%) disk=0 calls=1 (0.0%) rows=0 | SET CLIENT_ENCODING TO 'UTF8'
+buffers=0 (0.0%) disk=0 calls=1 (0.0%) rows=0 | SET TIME ZONE 'UTC'
+buffers=0 (0.0%) disk=0 calls=4492 (33.3%) rows=4492 | SELECT $1
+buffers=0 (0.0%) disk=0 calls=4493 (33.3%) rows=0 | SET statement_timeout = 0
+cp_posts seq_scan=0 seq_tup_read=0 idx_scan=7391 idx_tup_fetch=87862
+cp_posts_pkey idx_scan=702 idx_tup_read=711
+idx_cp_posts_author_id idx_scan=0 idx_tup_read=0
+idx_cp_posts_created_at_id idx_scan=4952 idx_tup_read=66358
+idx_cp_posts_like_count_id idx_scan=1737 idx_tup_read=21198
+scaling posts=800000 depth=20 newest: TOTAL calls=3 buffers=8 temp=0 wal_bytes=0
+scaling posts=800000 depth=20 most liked: TOTAL calls=3 buffers=40 temp=0 wal_bytes=0
+scaling posts=800000 depth=20 newest, id-only cursor: TOTAL calls=3 buffers=8 temp=0 wal_bytes=0
+scaling posts=800000 depth=8000 newest: TOTAL calls=3 buffers=23 temp=0 wal_bytes=0
+scaling posts=800000 depth=8000 most liked: TOTAL calls=3 buffers=28 temp=0 wal_bytes=0
+scaling posts=800000 depth=8000 newest, id-only cursor: TOTAL calls=3 buffers=55 temp=0 wal_bytes=0
+scaling posts=800000 depth=80000 newest: TOTAL calls=3 buffers=14 temp=0 wal_bytes=0
+scaling posts=800000 depth=80000 most liked: TOTAL calls=3 buffers=37 temp=0 wal_bytes=0
+scaling posts=800000 depth=80000 newest, id-only cursor: TOTAL calls=3 buffers=333 temp=0 wal_bytes=0
+scaling posts=800000 depth=400000 newest: TOTAL calls=3 buffers=16 temp=0 wal_bytes=0
+scaling posts=800000 depth=400000 most liked: TOTAL calls=3 buffers=21 temp=0 wal_bytes=0
+scaling posts=800000 depth=400000 newest, id-only cursor: TOTAL calls=3 buffers=1613 temp=0 wal_bytes=0

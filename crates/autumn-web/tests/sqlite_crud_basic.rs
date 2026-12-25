@@ -42,9 +42,15 @@ mod schema {
             views -> Int8,
         }
     }
+    autumn_web::reexports::diesel::table! {
+        crud_events (id) {
+            id -> Int8,
+            seen_at -> Timestamp,
+        }
+    }
 }
 
-use schema::crud_notes;
+use schema::{crud_events, crud_notes};
 
 #[autumn_web::model]
 pub struct CrudNote {
@@ -57,12 +63,26 @@ pub struct CrudNote {
 #[autumn_web::repository(CrudNote)]
 pub trait CrudNoteRepository {}
 
-async fn boot_pool() -> SqlitePool {
+#[autumn_web::model]
+pub struct CrudEvent {
+    #[id]
+    pub id: i64,
+    pub seen_at: autumn_web::time::civil::DateTime,
+}
+
+#[autumn_web::repository(
+    CrudEvent,
+    cursor_key = seen_at,
+    cursor_key_type = autumn_web::time::civil::DateTime
+)]
+pub trait CrudEventRepository {}
+
+async fn boot_pool(database: &str, table: &str) -> SqlitePool {
     // A shared-cache in-memory database so every pooled checkout observes the
     // same schema (a bare `:memory:` target is private per connection). The
     // pool's per-connection setup already turns on `foreign_keys`/`busy_timeout`.
     let config = DatabaseConfig {
-        url: Some("sqlite://file:crud_basic?mode=memory&cache=shared".to_string()),
+        url: Some(format!("sqlite://file:{database}?mode=memory&cache=shared")),
         primary_pool_size: Some(1),
         ..Default::default()
     };
@@ -72,16 +92,10 @@ async fn boot_pool() -> SqlitePool {
 
     {
         let mut conn = pool.get().await.expect("checkout a sqlite connection");
-        diesel::sql_query(
-            "CREATE TABLE crud_notes (\
-                 id INTEGER PRIMARY KEY AUTOINCREMENT, \
-                 content TEXT NOT NULL, \
-                 views BIGINT NOT NULL DEFAULT 0\
-             )",
-        )
-        .execute(&mut *conn)
-        .await
-        .expect("create crud_notes table");
+        diesel::sql_query(table)
+            .execute(&mut *conn)
+            .await
+            .expect("create the table");
     }
 
     pool
@@ -89,7 +103,15 @@ async fn boot_pool() -> SqlitePool {
 
 #[tokio::test]
 async fn generated_crud_compiles_and_runs_on_sqlite() {
-    let pool = boot_pool().await;
+    let pool = boot_pool(
+        "crud_basic",
+        "CREATE TABLE crud_notes (\
+             id INTEGER PRIMARY KEY AUTOINCREMENT, \
+             content TEXT NOT NULL, \
+             views BIGINT NOT NULL DEFAULT 0\
+         )",
+    )
+    .await;
     let repo = PgCrudNoteRepository::with_pool_untracked(pool);
 
     // insert (single-row) + RETURNING
@@ -268,4 +290,39 @@ async fn sqlite_position_moves() {
     assert!(repo.move_before(1, 5).await.is_err(), "another list");
     assert!(repo.move_up(77).await.is_err(), "no such row");
     assert_eq!(order().await, vec![3, 2, 4, 1]);
+}
+
+/// Pages of two over timestamps that tie, so a page ends inside a tie.
+#[tokio::test]
+async fn cursor_page_walks_ties_on_sqlite() {
+    use autumn_web::pagination::CursorRequest;
+    use autumn_web::time::civil::date;
+
+    let pool = boot_pool(
+        "crud_cursor",
+        "CREATE TABLE crud_events (\
+             id INTEGER PRIMARY KEY AUTOINCREMENT, seen_at TIMESTAMP NOT NULL)",
+    )
+    .await;
+    let repo = PgCrudEventRepository::with_pool_untracked(pool);
+    // Ids 1 to 7. Ids 2, 3, 5 and 6 share the day in the middle.
+    for day in [1, 2, 2, 3, 2, 2, 1] {
+        let seen_at = date(2026, 1, day).at(9, 30, 0, 0);
+        repo.save(&NewCrudEvent { seen_at }).await.expect("save");
+    }
+
+    let mut pages = Vec::new();
+    let mut cursor = None;
+    loop {
+        let page = repo
+            .cursor_page(&CursorRequest::new(cursor, 2))
+            .await
+            .expect("cursor_page on sqlite");
+        pages.push(page.content.iter().map(|e| e.id).collect::<Vec<_>>());
+        cursor = page.next_cursor;
+        if cursor.is_none() {
+            break;
+        }
+    }
+    assert_eq!(pages, [vec![4, 6], vec![5, 3], vec![2, 7], vec![1]]);
 }

@@ -4,8 +4,8 @@
 # Usage: explain.sh <before|after>. Needs PG* env.
 set -euo pipefail
 case "$1" in
-  before) after='((%s < $1) OR ((%s = $1) AND (id < $2)))' ;;
-  after) after='(%s, id) < ($1, $2)' ;;
+  before) where='((%s < $1) OR ((%s = $1) AND (id < $2)))' ;;
+  after) where='(%s, id) < ($1, $2)' ;;
   *) echo "usage: explain.sh <before|after>" >&2; exit 2 ;;
 esac
 for key in created_at like_count; do
@@ -16,7 +16,7 @@ for key in created_at like_count; do
     echo "=== $key, $depth rows down"
     psql -X -At -v ON_ERROR_STOP=1 \
       -c "PREPARE page($type, bigint, bigint) AS SELECT * FROM cp_posts
-          WHERE ${after//%s/$key} AND deleted_at IS NULL
+          WHERE ${where//%s/$key} AND deleted_at IS NULL
           ORDER BY $key DESC, id DESC LIMIT \$3" \
       -c "EXPLAIN (ANALYZE, BUFFERS, VERBOSE, SETTINGS, TIMING OFF) EXECUTE page('$k', $id, 21)" |
       grep -v '^PREPARE'

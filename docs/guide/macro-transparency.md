@@ -968,8 +968,8 @@ rejected combinations — is in the
 Only generated when you declare `cursor_key = field`.
 
 - **With `cursor_key_type = Type`** — a fully-typed, two-part `(key, id)` keyset
-  cursor: `WHERE (cursor_key < after_k) OR (cursor_key = after_k AND id <
-  after_id)`, ordered `(cursor_key DESC, id DESC)`. Always correct.
+  cursor: `WHERE (cursor_key, id) < (after_k, after_id)`, ordered
+  `(cursor_key DESC, id DESC)`. Always correct.
 - **Without `cursor_key_type`** — an `id`-only cursor (`WHERE id < after_id`).
   Correct **only** when `cursor_key` values are monotonically correlated with
   `id` (e.g. `created_at` on an auto-increment table). For non-monotonic data

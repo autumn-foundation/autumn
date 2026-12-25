@@ -51,6 +51,7 @@ mod schema {
 macro_rules! feed {
     ($(#[$doc:meta])* $name:ident, $($cursor:tt)*) => {
         $(#[$doc])*
+        #[allow(dead_code, reason = "the profile uses a part of the generated model")]
         mod $name {
             use super::schema::cp_posts;
             use autumn_web::time::Timestamp;
