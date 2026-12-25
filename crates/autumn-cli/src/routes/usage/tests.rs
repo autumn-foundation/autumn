@@ -120,6 +120,37 @@ fn requests_go_to_the_route_the_router_would_pick() {
     assert_eq!(paths(&usage.idle), ["/posts/{id}", "/{*rest}"]);
 }
 
+/// The router picks the path first and the method second, so a request for a
+/// path that lost its method gets a 405, not the next pattern.
+#[test]
+fn a_more_general_path_does_not_take_over_a_dropped_method() {
+    let log = read(&[
+        record(1, "GET", "/posts/new", 200),
+        record(1, "HEAD", "/tags/new", 200),
+        record(1, "GET", "/en/about", 200),
+    ]);
+    let usage = join(
+        vec![
+            route("POST", "/posts/new"),
+            route("GET", "/posts/{id}"),
+            route("GET", "/tags/new"),
+            route("HEAD", "/tags/{id}"),
+            route("POST", "/about"),
+            route("GET", "/{user}/about"),
+        ],
+        &log,
+        &JoinOptions {
+            locales: &["en".to_owned()],
+            ..JoinOptions::default()
+        },
+    );
+    assert_eq!(
+        gone(&usage),
+        [("GET", "/en/about", 1), ("GET", "/posts/new", 1)]
+    );
+    assert_eq!(requests(&usage), [("GET", "/tags/new", 1)]);
+}
+
 #[test]
 fn head_and_websocket_requests_count_for_the_route_that_answers_them() {
     let log = read(&[

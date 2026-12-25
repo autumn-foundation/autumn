@@ -300,38 +300,47 @@ pub fn join(mut routes: Vec<RouteInfo>, log: &AccessLog, opts: &JoinOptions<'_>)
 }
 
 /// The route of `routes` that takes the requests logged as `method` and
-/// `pattern`: the one the router tries first. A leading locale
-/// is taken off first.
+/// `pattern`. As in the router, the path is picked first and the method
+/// second: when the picked path does not take the method, the request gets a
+/// `405`, though a more general path takes it. A leading locale is taken off
+/// first.
 fn serving<'r>(
     routes: &'r [RouteInfo],
     method: &str,
     pattern: &str,
     locales: &[String],
 ) -> Option<&'r RouteInfo> {
-    let find = |pattern: &str| {
-        routes
-            .iter()
-            .filter(|route| takes_method(&route.method, method) && covers(&route.path, pattern))
-            .min_by_key(|route| {
-                (
-                    !route.method.eq_ignore_ascii_case(method),
-                    rank(&route.path),
-                )
-            })
-    };
-    let unprefixed = || {
-        let (locale, rest) = pattern.strip_prefix('/')?.split_once('/').map_or_else(
-            || (pattern.trim_start_matches('/'), "/".to_owned()),
-            |(locale, rest)| (locale, format!("/{rest}")),
-        );
-        locales
-            .iter()
-            .any(|known| known == locale)
-            .then(|| find(&rest))?
-    };
-    // The locale first: `/en/about` is the `/about` page, though a route such
-    // as `/{user}/about` covers it too.
-    unprefixed().or_else(|| find(pattern))
+    // `/en/about` is the `/about` page, though a route such as
+    // `/{user}/about` covers it too.
+    let unprefixed = without_locale(pattern, locales).map(|page| picked(routes, &page));
+    unprefixed
+        .filter(|picked| !picked.is_empty())
+        .unwrap_or_else(|| picked(routes, pattern))
+        .into_iter()
+        .filter(|route| takes_method(&route.method, method))
+        .min_by_key(|route| !route.method.eq_ignore_ascii_case(method))
+}
+
+/// Every route on the path the router picks for `pattern`.
+fn picked<'r>(routes: &'r [RouteInfo], pattern: &str) -> Vec<&'r RouteInfo> {
+    let mut covering: Vec<_> = routes
+        .iter()
+        .filter(|route| covers(&route.path, pattern))
+        .map(|route| (rank(&route.path), route))
+        .collect();
+    let first = covering.iter().map(|(rank, _)| rank).min().cloned();
+    covering.retain(|(rank, _)| Some(rank) == first.as_ref());
+    covering.into_iter().map(|(_, route)| route).collect()
+}
+
+/// `pattern` without its first segment, when that is one of `locales`.
+fn without_locale(pattern: &str, locales: &[String]) -> Option<String> {
+    let path = pattern.strip_prefix('/')?;
+    let (locale, rest) = path.split_once('/').unwrap_or((path, ""));
+    locales
+        .iter()
+        .any(|known| known == locale)
+        .then(|| format!("/{rest}"))
 }
 
 /// Whether a route listed with `listed` answers a request logged with
