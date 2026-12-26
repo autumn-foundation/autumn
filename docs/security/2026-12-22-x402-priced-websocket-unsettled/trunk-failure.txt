@@ -1,0 +1,24 @@
+running 2 tests
+test priced_websocket::a_socket_whose_settlement_fails_never_opens ... FAILED
+test priced_websocket::a_paid_socket_is_settled_and_its_payment_works_once ... FAILED
+
+failures:
+
+---- priced_websocket::a_socket_whose_settlement_fails_never_opens stdout ----
+
+thread 'priced_websocket::a_socket_whose_settlement_fails_never_opens' (10012) panicked at crates/autumn-web/tests/integration/security/priced_websocket.rs:164:5:
+a payment that did not settle opened the socket: Ok(({"connection": "upgrade", "upgrade": "websocket", "sec-websocket-accept": "gaL/hSQLhBqUIw+xjjOI1s6g85M=", "x-request-id": "17abb0dc-1682-4afb-a075-708a6b8efda7", "x-frame-options": "DENY", "x-content-type-options": "nosniff", "x-xss-protection": "1; mode=block", "content-security-policy": "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'self'", "referrer-policy": "strict-origin-when-cross-origin", "date": "Tue, 22 Dec 2026 11:09:46 GMT"}, "paid-sentinel-ws-x402"))
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- priced_websocket::a_paid_socket_is_settled_and_its_payment_works_once stdout ----
+
+thread 'priced_websocket::a_paid_socket_is_settled_and_its_payment_works_once' (10011) panicked at crates/autumn-web/tests/integration/security/priced_websocket.rs:137:5:
+one payment opened a second socket: Ok(({"connection": "upgrade", "upgrade": "websocket", "sec-websocket-accept": "TZHAF4TB/sH542Rzw51bXJUGNnI=", "x-request-id": "4a08d718-d508-4d93-9572-a4674d182bd6", "x-frame-options": "DENY", "x-content-type-options": "nosniff", "x-xss-protection": "1; mode=block", "content-security-policy": "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'self'", "referrer-policy": "strict-origin-when-cross-origin", "date": "Tue, 22 Dec 2026 11:09:46 GMT"}, "paid-sentinel-ws-x402"))
+
+
+failures:
+    priced_websocket::a_paid_socket_is_settled_and_its_payment_works_once
+    priced_websocket::a_socket_whose_settlement_fails_never_opens
+
+test result: FAILED. 0 passed; 2 failed; 0 ignored; 0 measured; 56 filtered out; finished in 0.02s
+
