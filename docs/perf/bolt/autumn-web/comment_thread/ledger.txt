@@ -1,0 +1,19 @@
+# Ledger profile: autumn-web/comment_thread
+# unit: per iteration (N-iteration run minus zero-iteration run, divided by N)
+# tool: pg_stat_statements, reset before each run; buffers = shared hit + read
+# command: "$BIN" --rounds 80  # and again with {n}=0, subtracted
+
+statements per iteration: 15.50
+rows per iteration: 93.95
+shared buffers per iteration: 203.50
+temp blocks written per iteration: 0.00
+
+   calls     rows   buffers  statement
+
+    4.00    82.45    159.14  WITH RECURSIVE __autumn_cmt_page AS (SELECT c."id" AS id, c."parent_id" AS parent_id, c."author_id" AS author_id, c."body" AS body, c."created_at" AS created_at FROM "bolt_thread_comments" AS c WHERE 
+    2.00     2.00     24.06  INSERT INTO "bolt_thread_comments" ("commentable_type", "commentable_id", "parent_id", "author_id", "body") VALUES ($1, $2, $3, $4, $5) RETURNING "id" AS id, "parent_id" AS parent_id, "author_id" AS a
+    2.00     2.00      6.00  UPDATE "bolt_thread_posts" SET "comment_count" = "comment_count" + $1 WHERE "bolt_thread_posts"."id" = $2
+    4.00     4.00      4.00  SELECT "id" AS id FROM "bolt_thread_posts" WHERE "bolt_thread_posts"."id" = $1
+    2.00     2.00      4.00  SELECT "id" AS id FROM "bolt_thread_posts" WHERE "bolt_thread_posts"."id" = $1 FOR NO KEY UPDATE
+    0.50     0.50      3.30  SELECT c."id" AS id FROM "bolt_thread_comments" AS c WHERE c."commentable_type" = $1 AND c."commentable_id" = $2 AND c."deleted_at" IS NULL AND c."parent_id" IS NULL AND (c."created_at", c."id") > (SE
+    1.00     1.00      3.00  WITH RECURSIVE __autumn_cmt_anc(id, parent_id, depth) AS (SELECT c."id", c."parent_id", CAST($4 AS BIGINT) FROM "bolt_thread_comments" AS c WHERE c."id" = $1 AND c."commentable_type" = $2 AND c."comme
