@@ -3,7 +3,7 @@ package = "autumn-web"
 bench = "comment_thread"
 mode = "marginal"
 date = "2026-12-26"
-commit = "f62bfcec248d"
+commit = "95d3d1f3b797"
 rustc = "rustc 1.100.1 (20ddd0171 2026-11-25)"
 valgrind = "valgrind-3.22.0"
 source_sha256 = "6d67e3d84d81ff6110fee9fa8263146d83c12ffd1217f3c40130889751c32bfa"
@@ -13,15 +13,15 @@ dhat = "valgrind --tool=dhat --dhat-out-file=dhat-run.json \"$BIN\" --rounds 80 
 
 [totals]
 unit = "per iteration (N-iteration run minus zero-iteration run, divided by N)"
-instructions = 1552850
-alloc_bytes = 264233
-alloc_blocks = 1693
-peak_live_bytes = 124800
+instructions = 1268141
+alloc_bytes = 207470
+alloc_blocks = 1343
+peak_live_bytes = 132028
 callgrind_n = 200
 dhat_n = 80
-instructions_base = 116989060
-instructions_run = 427559156
-alloc_bytes_base = 10205867
-alloc_bytes_run = 31344500
+instructions_base = 105398889
+instructions_run = 359027094
+alloc_bytes_base = 7883225
+alloc_bytes_run = 24480812
 top_function = "_int_free"
-top_function_share = 6.0
+top_function_share = 5.8

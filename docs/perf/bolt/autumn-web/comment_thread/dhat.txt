@@ -2,29 +2,29 @@
 # unit: per iteration (N-iteration run minus zero-iteration run, divided by N)
 # tool: valgrind --tool=dhat, by first workspace frame
 
-bytes allocated: 264,233
-blocks allocated: 1,693
-peak live bytes (whole run): 124,800
+bytes allocated: 207,470
+blocks allocated: 1,343
+peak live bytes (whole run): 132,028
 
          bytes      blocks  site
 
         36,291          88  autumn_web::commentable::nest
-        35,728          17  <futures_util::stream::try_stream::try_collect::TryCollect as core::future::future::Future>::poll
-        32,910         246  autumn_web::commentable::probe_parent::{closure#0}
-        32,331         194  autumn_web::commentable::add_comment::{closure#0}::{closure#0}::{closure#0}
-        15,049          12  <tokio_postgres::client::InnerClient>::with_buf
-        14,438           2  <tokio_util::codec::framed_impl::FramedImpl as futures_core::stream::Stream>::poll_next
+        35,728          17  <diesel_async::run_query_dsl::utils::AndThen as core::future::future::Future>::poll
+        21,878          96  autumn_web::commentable::add_comment::{closure#0}::{closure#0}::{closure#0}
+        19,392         114  autumn_web::commentable::probe_parent::{closure#0}
         13,864          83  <tokio_postgres::row::Row>::new
+        12,698           2  <tokio_util::codec::framed_impl::FramedImpl as futures_core::stream::Stream>::poll_next
          9,000           4  <diesel_async::pg::AsyncPgConnection>::with_prepared_statement_after_sql_built
          7,296         104  autumn_web::commentable::page_statement
          6,227         169  <autumn_web::commentable::Comment as diesel::deserialize::QueryableByName>::build
          6,172           9  <diesel_async::pg::AsyncPgConnection>::with_prepared_statement_after_sql_built::{closure#0}
-         5,976          14  diesel_async::pg::prepare_statement_helper
          5,112           4  <diesel_async::stmt_cache::QueryFragmentHelper as diesel::connection::statement_cache::QueryFragmentForCachedStatement>::construct_sql
          5,112           4  <diesel::pg::query_builder::PgQueryBuilder as diesel::query_builder::QueryBuilder>::push_sql
-         4,816           9  <diesel::connection::statement_cache::StatementCache>::cached_statement_non_generic
+         5,068          94  <autumn_web::db::cached_sql::Cached as diesel::query_builder::QueryFragment>::collect_binds
          4,272           6  autumn_web::db::session_timeout::idle_check_hook::{closure#0}
-         3,910          55  <futures_util::future::try_future::into_future::IntoFuture as core::future::future::Future>::poll
-         3,500          70  futures_channel::mpsc::channel
-         2,286          27  <diesel::query_builder::bind_collector::RawBytesBindCollector as diesel::query_builder::bind_collector::BindCollector>::push_bound_value
          2,172           6  <comment_thread::PgBoltThreadPostRepository as comment_thread::BoltThreadPostComments>::add_comment::{closure#0}
+         1,700          34  futures_channel::mpsc::channel
+         1,680          36  autumn_web::db::session_timeout::send_without_reply::{closure#0}
+         1,537           9  <(alloc::vec::Vec, alloc::vec::Vec) as core::iter::traits::collect::default_extend::SpecExtend>::extend
+         1,458          36  <autumn_web::commentable::PageSql>::thread
+         1,457         100  autumn_web::counter_cache::quote_ident
