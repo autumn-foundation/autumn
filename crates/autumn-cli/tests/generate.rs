@@ -2044,6 +2044,52 @@ fn authenticator_code(conn: &mut diesel::PgConnection, secret: &str) -> String {
     format!("{:06}", (word & 0x7fff_ffff) % 1_000_000)
 }
 
+/// What keeps a booted app alive, in the order to stop it.
+type RunningApp = (
+    ServerGuard,
+    testcontainers::ContainerAsync<testcontainers_modules::postgres::Postgres>,
+    tempfile::TempDir,
+);
+
+/// Generate an app with `generate auth User --totp`, migrate it and boot it.
+async fn boot_totp_app(name: &str) -> (AdminGuideBrowser, diesel::PgConnection, RunningApp) {
+    use diesel::Connection as _;
+
+    // 32 zero bytes in base64: a key for these tests alone.
+    let totp_key = format!("{}=", "A".repeat(43));
+
+    let (tmp, project) = fresh_project(name);
+    patch_generated_cargo_toml(&project);
+    run_autumn(&project, &["generate", "auth", "User", "--totp"]);
+    let autumn_toml = project.join("autumn.toml");
+    let config = fs::read_to_string(&autumn_toml).unwrap();
+    fs::write(
+        &autumn_toml,
+        format!("{config}\n[mail]\ntransport = \"file\"\n"),
+    )
+    .unwrap();
+
+    let (postgres, database_url) = start_postgres().await;
+    let client = reqwest::Client::builder()
+        .cookie_store(true)
+        .build()
+        .unwrap();
+    let (server, base) = migrate_build_and_boot_with_env(
+        &project,
+        &database_url,
+        &client,
+        &[("TOTP_ENC_KEY", &totp_key)],
+    )
+    .await;
+    let browser = AdminGuideBrowser {
+        client,
+        base,
+        mail_dir: project.join("target/mail"),
+    };
+    let db = diesel::PgConnection::establish(&database_url).expect("connect");
+    (browser, db, (server, postgres, tmp))
+}
+
 /// Slow live-HTTP check of `generate auth User --totp`: a "remember me" cookie
 /// from another device stops working when the account turns two-factor on,
 /// resets its password, or turns two-factor off.
@@ -2056,42 +2102,11 @@ fn authenticator_code(conn: &mut diesel::PgConnection, secret: &str) -> String {
 #[tokio::test]
 #[ignore = "slow: starts Postgres, runs diesel migrations, builds and boots a generated app"]
 async fn generated_two_factor_changes_end_remembered_logins() {
-    use diesel::{Connection as _, connection::SimpleConnection as _};
+    use diesel::connection::SimpleConnection as _;
 
     const EMAIL: &str = "victim@example.com";
     const NEW_PASSWORD: &str = "river-lantern-cobalt-47";
-    // 32 zero bytes in base64: a key for this test alone.
-    let totp_key = format!("{}=", "A".repeat(43));
-
-    let (_tmp, project) = fresh_project("auth-totp-live");
-    patch_generated_cargo_toml(&project);
-    run_autumn(&project, &["generate", "auth", "User", "--totp"]);
-    let autumn_toml = project.join("autumn.toml");
-    let config = fs::read_to_string(&autumn_toml).unwrap();
-    fs::write(
-        &autumn_toml,
-        format!("{config}\n[mail]\ntransport = \"file\"\n"),
-    )
-    .unwrap();
-
-    let (_postgres, database_url) = start_postgres().await;
-    let client = reqwest::Client::builder()
-        .cookie_store(true)
-        .build()
-        .unwrap();
-    let (_server, base) = migrate_build_and_boot_with_env(
-        &project,
-        &database_url,
-        &client,
-        &[("TOTP_ENC_KEY", &totp_key)],
-    )
-    .await;
-    let browser = AdminGuideBrowser {
-        client,
-        base,
-        mail_dir: project.join("target/mail"),
-    };
-    let mut db = diesel::PgConnection::establish(&database_url).expect("connect");
+    let (browser, mut db, _running) = boot_totp_app("auth-totp-live").await;
 
     browser.sign_up_and_confirm(EMAIL).await;
     let control = browser.remember_cookie(EMAIL).await;
@@ -2181,45 +2196,15 @@ async fn generated_two_factor_changes_end_remembered_logins() {
 #[tokio::test]
 #[ignore = "slow: starts Postgres, runs diesel migrations, builds and boots a generated app"]
 async fn generated_two_factor_codes_cannot_be_guessed() {
-    use diesel::{Connection as _, connection::SimpleConnection as _};
+    use diesel::connection::SimpleConnection as _;
 
     const EMAIL: &str = "victim@example.com";
     // Two rounds of six pass the default threshold of 10. Each round starts
     // with the correct password where the page asks for it.
     const ROUNDS: usize = 2;
     const GUESSES: usize = 6;
-    // 32 zero bytes in base64: a key for this test alone.
-    let totp_key = format!("{}=", "A".repeat(43));
-
-    let (_tmp, project) = fresh_project("auth-totp-guess");
-    patch_generated_cargo_toml(&project);
-    run_autumn(&project, &["generate", "auth", "User", "--totp"]);
-    let autumn_toml = project.join("autumn.toml");
-    let config = fs::read_to_string(&autumn_toml).unwrap();
-    fs::write(
-        &autumn_toml,
-        format!("{config}\n[mail]\ntransport = \"file\"\n"),
-    )
-    .unwrap();
-
-    let (_postgres, database_url) = start_postgres().await;
-    let client = reqwest::Client::builder()
-        .cookie_store(true)
-        .build()
-        .unwrap();
-    let (_server, base) = migrate_build_and_boot_with_env(
-        &project,
-        &database_url,
-        &client,
-        &[("TOTP_ENC_KEY", &totp_key)],
-    )
-    .await;
-    let victim = AdminGuideBrowser {
-        client,
-        base: base.clone(),
-        mail_dir: project.join("target/mail"),
-    };
-    let mut db = diesel::PgConnection::establish(&database_url).expect("connect");
+    let (victim, mut db, _running) = boot_totp_app("auth-totp-guess").await;
+    let base = victim.base.clone();
     db.batch_execute("CREATE EXTENSION pgcrypto").unwrap();
     // A new account state for the next page: no misses, no used code.
     let unlock = "UPDATE users SET failed_attempts = 0, locked_at = NULL, \
