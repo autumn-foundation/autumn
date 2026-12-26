@@ -126,8 +126,8 @@ hmac = "0.13"
 html5ever = "0.40"
 include_dir = "0.7"
 indicatif = "0.18"
-notify = "8"
-notify-debouncer-mini = "0.7"
+notify = "9"
+notify-debouncer-mini = "0.8"
 ratatui = "0.30"
 reqwest = { version = "0.13", features = ["blocking", "json", "rustls", "multipart", "cookies"], default-features = false }
 jiff = { workspace = true }
@@ -191,7 +191,7 @@ testcontainers-modules = { workspace = true }
 rcgen = { workspace = true }
 # Parses the YAML that `autumn slo generate` writes, in its tests (#3069).
 # The lock file already has it through `autumn-web/openapi`.
-serde-saphyr = "2"
+serde-saphyr = "3"
 # Parses each schema `autumn contracts export --avro` writes, and checks Avro
 # schema resolution against `autumn contracts check`. Test-only: the export
 # writes text and needs no Avro library.

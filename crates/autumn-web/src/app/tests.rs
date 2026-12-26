@@ -7909,6 +7909,35 @@ fn cron_sleep_duration_saturates_at_zero_for_a_past_tick() {
     );
 }
 
+// The patterns the migration guide lists as errors, and the ones that moved.
+#[test]
+fn scheduler_rejects_a_cron_pattern_that_names_no_clear_time() {
+    for pattern in [
+        "0 0 0 * * JAN",
+        "0 0 0 * * SUN6",
+        "0 0 0 * * */FRI",
+        "0 0 0 * * L",
+        "0 1,,2 0 * * *",
+        "0 0 0 15W5 * *",
+    ] {
+        assert!(super::parse_cron_expression(pattern).is_err(), "{pattern}");
+    }
+
+    let next = |pattern: &str| {
+        let cron = super::parse_cron_expression(pattern).expect(pattern);
+        let from = cron_new_york(2027, 1, 1, 12, 0);
+        let next = super::next_cron_occurrence_after(&cron, &from, &from).expect("next");
+        crate::time::compat::rfc3339(next.timestamp())
+    };
+    // Even years, or the odd years of a range.
+    assert_eq!(next("0 0 0 1 1 * */2"), "2028-01-01T05:00:00+00:00");
+    assert_eq!(next("0 0 0 1 1 * 1971-5000/2"), "2029-01-01T05:00:00+00:00");
+    // 2027-01-01 is a Friday.
+    assert_eq!(next("0 0 0 * * SUN-SUN"), "2027-01-03T05:00:00+00:00");
+    // The last weekday of January 2027 is Friday 29, the last day Sunday 31.
+    assert_eq!(next("0 0 0 L,LW 1 *"), "2027-01-29T05:00:00+00:00");
+}
+
 // croner 4 made shorthand steps (`5/5`) opt-in; the scheduler keeps
 // accepting what croner 3 accepted, with the same meaning.
 #[test]
