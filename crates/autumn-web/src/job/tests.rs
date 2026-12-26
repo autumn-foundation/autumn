@@ -308,6 +308,29 @@ fn instantly_panicking_handler(
     panic!("panic before future")
 }
 
+/// A backend that does not override `counts` answers from its snapshot.
+#[tokio::test]
+async fn job_admin_counts_default_to_the_snapshot_totals() {
+    let backend = JobAdminMemoryBackend::new_for_test(32);
+    for _ in 0..30 {
+        backend.record_enqueue_for_test("digest", serde_json::json!({}), 1, 1);
+    }
+    let running = backend.record_enqueue_for_test("digest", serde_json::json!({}), 1, 1);
+    backend.try_record_start(&running, 1);
+    let failed = backend.record_enqueue_for_test("digest", serde_json::json!({}), 1, 1);
+    backend.record_failure(&failed, "down".to_owned());
+
+    assert_eq!(
+        backend.counts().await.unwrap(),
+        crate::job::JobAdminCounts {
+            enqueued: 30,
+            running: 1,
+            failed: 1,
+            ..Default::default()
+        }
+    );
+}
+
 #[tokio::test]
 async fn job_admin_backend_lists_and_operates_failed_jobs() {
     let backend = JobAdminMemoryBackend::new_for_test(32);
@@ -9686,6 +9709,83 @@ mod pg {
             "5,000 waiting rows must not each probe the running jobs: {} buffers",
             survey.buffers
         );
+    }
+
+    /// An open dashboard polls the totals every 2 s. They equal the totals of
+    /// the snapshot, and no statement reads the listed jobs.
+    #[tokio::test]
+    #[ignore = "requires Docker (testcontainers)"]
+    async fn pg_admin_counts_equal_the_snapshot_totals_and_read_no_job() {
+        use crate::job::JobAdminCounts;
+
+        #[derive(diesel::QueryableByName)]
+        struct Statement {
+            #[diesel(sql_type = diesel::sql_types::Text)]
+            query: String,
+        }
+        let (url, _container) = pg_claim_test_url().await;
+        let pool = pg_test_pool(&url);
+        pg_exec(&pool, "CREATE EXTENSION IF NOT EXISTS pg_stat_statements").await;
+        pg_reset_jobs_table(&pool).await;
+        let backend = PgJobAdminBackend {
+            pool: pool.clone(),
+            registry: crate::actuator::JobRegistry::new(),
+            clock: std::sync::Arc::new(crate::time::SystemClock),
+        };
+        assert_eq!(
+            backend.counts().await.unwrap(),
+            JobAdminCounts::default(),
+            "an empty table"
+        );
+
+        // More ready jobs than one page holds, and rows on both sides of each window.
+        pg_exec(
+            &pool,
+            "INSERT INTO autumn_jobs (id, name, status, run_at, started_at, finished_at) \
+             SELECT 'r' || g, 'x', 'enqueued', NOW(), NULL::timestamptz, NULL::timestamptz \
+               FROM generate_series(1, 40) g \
+             UNION ALL SELECT 's' || g, 'x', 'enqueued', NOW() + interval '1 hour', NULL, NULL \
+               FROM generate_series(1, 7) g \
+             UNION ALL SELECT 'w' || g, 'x', 'running', NOW(), NOW(), NULL \
+               FROM generate_series(1, 3) g \
+             UNION ALL SELECT st || h, 'x', st, NOW(), NOW(), NOW() - h * interval '1 hour' \
+               FROM unnest(ARRAY['completed', 'failed', 'discarded']) st, \
+                    unnest(ARRAY[1, 23, 25, 167, 169]) h",
+        )
+        .await;
+        pg_exec(&pool, "SELECT pg_stat_statements_reset()").await;
+        let counts = backend.counts().await.unwrap();
+        let mut conn = pool.get().await.unwrap();
+        let statements = diesel::sql_query(
+            "SELECT query FROM pg_stat_statements \
+             WHERE dbid = (SELECT oid FROM pg_database WHERE datname = current_database()) \
+               AND query LIKE '%FROM autumn_jobs%'",
+        )
+        .load::<Statement>(&mut *conn)
+        .await
+        .unwrap();
+        drop(conn);
+
+        assert_eq!(
+            counts,
+            JobAdminCounts {
+                enqueued: 40,
+                scheduled: 7,
+                running: 3,
+                completed: 2,
+                failed: 4,
+            }
+        );
+        let snapshot = backend.snapshot(JobAdminQuery::default()).await.unwrap();
+        assert_eq!(counts, JobAdminCounts::from(&snapshot));
+        assert_eq!(statements.len(), 3, "completed and failed share a text");
+        for statement in statements {
+            assert!(
+                !statement.query.contains("payload"),
+                "the totals read job rows: {}",
+                statement.query
+            );
+        }
     }
 
     /// The enqueue INSERT is a cached statement, so Postgres may plan it once

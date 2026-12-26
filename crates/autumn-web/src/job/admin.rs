@@ -215,6 +215,37 @@ impl JobAdminSnapshot {
     }
 }
 
+/// How many jobs each dashboard list holds: the `total` of every page of a
+/// [`JobAdminSnapshot`].
+///
+/// Fields are added over time. Build one with `..Default::default()` so a
+/// later field does not break the literal.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+pub struct JobAdminCounts {
+    /// Jobs ready to run.
+    pub enqueued: u64,
+    /// Scheduled (delayed) jobs awaiting their due time.
+    pub scheduled: u64,
+    /// Running jobs.
+    pub running: u64,
+    /// Jobs completed in the last 24 hours.
+    pub completed: u64,
+    /// Jobs failed in the last 7 days.
+    pub failed: u64,
+}
+
+impl From<&JobAdminSnapshot> for JobAdminCounts {
+    fn from(snapshot: &JobAdminSnapshot) -> Self {
+        Self {
+            enqueued: snapshot.enqueued.total,
+            scheduled: snapshot.scheduled.total,
+            running: snapshot.running.total,
+            completed: snapshot.completed.total,
+            failed: snapshot.failed.total,
+        }
+    }
+}
+
 /// Per-list pagination for the job dashboard.
 #[derive(Debug, Clone)]
 pub struct JobAdminQuery {
@@ -253,6 +284,18 @@ impl Default for JobAdminQuery {
 pub trait JobAdminBackend: Send + Sync + 'static {
     /// Return the dashboard snapshot for the supplied pagination.
     fn snapshot(&self, query: JobAdminQuery) -> JobAdminFuture<'_, JobAdminSnapshot>;
+
+    /// Return the totals of the dashboard lists, without their jobs.
+    ///
+    /// An open dashboard polls this every 2 seconds. The default takes a whole
+    /// [`snapshot`](Self::snapshot): override it when the backend can count
+    /// without a read of the listed jobs.
+    fn counts(&self) -> JobAdminFuture<'_, JobAdminCounts> {
+        Box::pin(async move {
+            let snapshot = self.snapshot(JobAdminQuery::default()).await?;
+            Ok(JobAdminCounts::from(&snapshot))
+        })
+    }
 
     /// Retry a failed job using its original payload.
     fn retry(&self, id: &JobId) -> JobAdminFuture<'_, ()>;
