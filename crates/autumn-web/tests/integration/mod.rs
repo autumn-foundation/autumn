@@ -33,6 +33,8 @@ mod bot_protection_pipeline;
 mod boundary_hooks_integration;
 #[cfg(feature = "ws")]
 mod broadcast_recorder;
+#[cfg(feature = "db")]
+mod bulk_delete_commit_hooks_profile;
 #[cfg(all(feature = "db", feature = "cache-moka"))]
 mod cache_coherence;
 #[cfg(all(feature = "db", feature = "cache-moka", feature = "test-support"))]
@@ -481,6 +483,8 @@ mod ledger_as_of_deep_chain_profile;
 mod repository_audit_actor;
 #[cfg(feature = "db")]
 mod repository_authorization;
+#[cfg(feature = "db")]
+mod repository_bulk_delete_commit_hooks;
 #[cfg(feature = "db")]
 mod repository_bulk_operations;
 #[cfg(feature = "db")]
