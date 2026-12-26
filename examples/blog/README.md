@@ -94,7 +94,6 @@ autumn generate admin Post \
   published:bool \
   created_at:DateTime \
   updated_at:DateTime \
-  --readonly slug \
   --readonly created_at \
   --readonly updated_at \
   --dry-run
