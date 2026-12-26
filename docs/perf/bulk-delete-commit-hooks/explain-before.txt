@@ -1,0 +1,18 @@
+                                                                                                                                                                                                                                                                                                                                                                                                                
+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ Insert on public.autumn_repository_commit_hooks  (cost=0.00..0.01 rows=0 width=0) (actual rows=0 loops=1)
+   Conflict Resolution: NOTHING
+   Conflict Arbiter Indexes: autumn_repository_commit_hooks_pkey
+   Tuples Inserted: 1
+   Conflicting Tuples: 0
+   Buffers: shared hit=28
+   WAL: records=5 bytes=1503
+   ->  Result  (cost=0.00..0.01 rows=1 width=312) (actual rows=1 loops=1)
+         Output: 'a1ed81fa-8d41-419a-9a4f-0aca187da749'::text, 'PgBhCommentRepository'::text, 'delete'::text, '{"op": "Delete", "now": "2026-12-26T17:45:06.144536+00:00", "actor": null, "request_id": "b075be31-26bd-4e02-a7f3-f4a1edf1ea60", "invalidate_keys": []}'::jsonb, '{"id": 335329, "body": "d4595b8ce560bd4a014859b25521672bd4595b8ce560bd4a014859b25521672bd4595b8ce560bd4a014859b25521672bd4595b8
+ Query Identifier: -8816446726736133560
+ Planning:
+   Buffers: shared hit=93
+ Planning Time: 0.179 ms
+ Execution Time: 0.188 ms
+(14 rows)
+
