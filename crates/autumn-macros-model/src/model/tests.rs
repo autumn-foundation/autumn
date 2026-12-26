@@ -15,7 +15,7 @@ use super::derivation::{
 };
 use super::expand::model_macro;
 use super::factory::{excluded_from_new, fake_expr_core, fake_expr_for_field};
-use super::field_attrs::{field_already_skips_serialization, user_attrs};
+use super::field_attrs::{field_already_skips_serialization, is_diesel_option, user_attrs};
 use super::filter::{FilterFields, LoweredFilter, filter_field_map, lower_filter};
 use super::form::{datetime_local_serde_attr, form_control_tokens, pascal_case};
 use super::normalize::{Normalizer, parse_field_normalize, validate_normalize_field};
@@ -9570,4 +9570,49 @@ fn allow_deprecated_on_the_struct_or_the_field_silences_the_marker() {
             "{expanded}"
         );
     }
+}
+
+/// Only a plain `Option` column of `NewX` is defaultable. Any other column
+/// keeps diesel from caching the INSERT for no reason.
+#[test]
+fn only_a_plain_option_column_treats_none_as_the_default() {
+    let generated = model_macro(
+        TokenStream::new(),
+        quote! {
+            pub struct Note {
+                #[id]
+                pub id: i64,
+                pub title: String,
+                pub flavor: Option<String>,
+                pub due_at: Option<autumn_web::time::Timestamp>,
+            }
+        },
+    )
+    .to_string();
+    let start = generated.find("pub struct NewNote").expect("NewNote");
+    let end = start + generated[start..].find('}').expect("end of NewNote");
+    assert!(
+        generated[..start].ends_with(
+            "# [diesel (table_name = notes)] # [diesel (treat_none_as_default_value = false)] "
+        ),
+        "{}",
+        &generated[..start]
+    );
+    let fields = &generated[start..end];
+    assert_eq!(fields.matches("treat_none_as_default_value").count(), 1);
+    assert!(
+        fields.contains("# [diesel (treat_none_as_default_value = true)] pub flavor"),
+        "{fields}"
+    );
+}
+
+#[test]
+fn a_type_from_a_macro_is_still_an_option_to_diesel() {
+    let ty: syn::Type = syn::parse_quote!(Option<String>);
+    let group = proc_macro2::Group::new(proc_macro2::Delimiter::None, quote! { Option<String> });
+    let grouped: syn::Type = syn::parse_quote!(#group);
+    assert!(matches!(grouped, syn::Type::Group(_)));
+    assert!(is_diesel_option(&ty));
+    assert!(is_diesel_option(&grouped));
+    assert!(!is_diesel_option(&syn::parse_quote!((String))));
 }

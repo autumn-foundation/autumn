@@ -8,14 +8,15 @@
 //! loader needs no change here. A config that loads then goes through the
 //! checks boot makes after the load ([`boot_checks`]).
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
 use std::process::Command;
 
 use autumn_web::config::{AutumnConfig, ConfigError};
 use autumn_web::reexports::tracing;
 use serde::{Deserialize, Serialize};
 
-use self::boot_checks::{BootFindings, boot_findings};
+use self::boot_checks::{BootFindings, boot_findings, refused_in_other_rows};
 use super::types::{CheckResult, CheckStatus};
 use crate::deploy::canonicalize_deploy_profile;
 
@@ -67,6 +68,8 @@ struct LoadReport {
     error: Option<LoadError>,
     refused: Vec<String>,
     doubtful: Vec<String>,
+    /// Refusals that doctor grades in a row of their own.
+    other_rows: Vec<String>,
 }
 
 /// One profile's load.
@@ -224,33 +227,79 @@ pub(super) fn check_config_values(active: &str, declared: BTreeSet<String>) -> C
 
 fn load_in_child(profile: String, active: bool) -> std::io::Result<ProfileLoad> {
     let mut command = Command::new(std::env::current_exe()?);
-    command
-        .arg(LOAD_COMMAND)
-        // The `autumn_toml` check reports unknown keys. This CLI is built
-        // without some of the app's features, so a strict load here would
-        // also refuse keys that the app knows.
-        .env("AUTUMN_SERVER__STRICT_CONFIG", "false");
     // The active profile keeps the environment as it is, spelling included.
     if !active {
         command.env("AUTUMN_ENV", &profile);
     }
-    let output = command.output()?;
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    let report: LoadReport = serde_json::from_slice(&output.stdout).map_err(|_| {
-        std::io::Error::other(format!(
-            "`autumn {LOAD_COMMAND}` ended with {} and no report: {}",
-            output.status,
-            stderr.trim()
-        ))
-    })?;
+    let (report, ignored) = run_load(&mut command)?;
     Ok(ProfileLoad {
         profile,
         active,
         error: report.error,
         refused: report.refused,
         doubtful: report.doubtful,
-        ignored: ignored_values(&stderr),
+        ignored,
     })
+}
+
+/// The variables a child needs to start at all. `LLVM_PROFILE_FILE` tells an
+/// instrumented build where to write its counters.
+const PROCESS_ENV: [&str; 6] = [
+    "PATH",
+    "HOME",
+    "SYSTEMROOT",
+    "LD_LIBRARY_PATH",
+    "DYLD_LIBRARY_PATH",
+    "LLVM_PROFILE_FILE",
+];
+
+/// Why the app stops at boot when its config is the files in `dir` and its
+/// environment is `env`. Nothing else in this process's environment counts.
+pub fn boot_problems_in(
+    dir: &Path,
+    env: &BTreeMap<String, String>,
+) -> std::io::Result<Vec<String>> {
+    let mut command = Command::new(std::env::current_exe()?);
+    command
+        .current_dir(dir)
+        .env_clear()
+        .envs(
+            PROCESS_ENV
+                .iter()
+                .filter_map(|key| Some((key, std::env::var_os(key)?))),
+        )
+        .envs(env)
+        .env("AUTUMN_MANIFEST_DIR", dir);
+    let (report, _) = run_load(&mut command)?;
+    Ok(report
+        .error
+        .map(|error| error.message)
+        .into_iter()
+        .chain(report.refused)
+        .chain(report.other_rows)
+        .chain(report.doubtful)
+        .collect())
+}
+
+/// Run `autumn config-load` in the environment of `command`. Returns its
+/// report and the values it dropped.
+fn run_load(command: &mut Command) -> std::io::Result<(LoadReport, Vec<String>)> {
+    let output = command
+        .arg(LOAD_COMMAND)
+        // The `autumn_toml` check reports unknown keys. This CLI is built
+        // without some of the app's features, so a strict load here would
+        // also refuse keys that the app knows.
+        .env("AUTUMN_SERVER__STRICT_CONFIG", "false")
+        .output()?;
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let report = serde_json::from_slice(&output.stdout).map_err(|_| {
+        std::io::Error::other(format!(
+            "`autumn {LOAD_COMMAND}` ended with {} and no report: {}",
+            output.status,
+            stderr.trim()
+        ))
+    })?;
+    Ok((report, ignored_values(&stderr)))
 }
 
 /// Run `autumn config-load`: load the config and check it as the app does, and
@@ -259,14 +308,19 @@ pub fn run_config_load() {
     // The loader reports some dropped values through `tracing` only. A
     // subscriber can be set once per process, and this process sets no other.
     let _ = tracing::subscriber::set_global_default(WarnToStderr);
-    let (error, findings) = match AutumnConfig::load_lenient_unknown_roots() {
-        Ok(config) => (None, boot_findings(&config)),
-        Err(error) => (Some(LoadError::from(&error)), BootFindings::default()),
+    let (error, findings, other_rows) = match AutumnConfig::load_lenient_unknown_roots() {
+        Ok(config) => (None, boot_findings(&config), refused_in_other_rows(&config)),
+        Err(error) => (
+            Some(LoadError::from(&error)),
+            BootFindings::default(),
+            Vec::new(),
+        ),
     };
     let report = LoadReport {
         error,
         refused: findings.refused,
         doubtful: findings.doubtful,
+        other_rows,
     };
     println!("{}", serde_json::json!(report));
 }

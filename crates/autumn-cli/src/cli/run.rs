@@ -247,7 +247,7 @@ pub fn run_command(command: Commands) -> Result<(), exit::Exit> {
                 db::run(&command, profile.as_deref())?;
             }
         },
-        Commands::Test { reset, cargo_args } => test_cmd::run(reset, &cargo_args),
+        Commands::Test { reset, cargo_args } => test_cmd::run(reset, &cargo_args)?,
         Commands::Fleet(cmd) => fleet::run(&cmd.into_command())?,
         Commands::Shard(cmd) => match cmd.command {
             ShardSubcommand::MoveSlot {
@@ -416,7 +416,7 @@ pub fn run_command(command: Commands) -> Result<(), exit::Exit> {
             upsert_by.as_deref(),
             cookie.as_deref(),
         )?,
-        Commands::Data(DataCommands::Capsule(command)) => run_data_capsule(command),
+        Commands::Data(DataCommands::Capsule(command)) => run_data_capsule(command)?,
         Commands::New {
             name,
             starter,
@@ -489,7 +489,7 @@ pub fn run_command(command: Commands) -> Result<(), exit::Exit> {
             secret,
             payload,
             event,
-        }) => webhook::run_sim(&provider, &url, &secret, &payload, event.as_deref()),
+        }) => webhook::run_sim(&provider, &url, &secret, &payload, event.as_deref())?,
         Commands::Alert(AlertCommands::Test { channel }) => alert::run_test(channel.as_deref())?,
         Commands::Slo(SloCommands::Generate(args)) => slo::run_generate(&slo::GenerateArgs {
             out_dir: args.out_dir,
@@ -538,7 +538,7 @@ pub fn run_command(command: Commands) -> Result<(), exit::Exit> {
             count,
             model.as_deref(),
             yes_i_mean_prod,
-        ),
+        )?,
         Commands::Edge { command } => match command {
             EdgeCommands::Serve {
                 capsule,
@@ -617,12 +617,12 @@ pub fn run_command(command: Commands) -> Result<(), exit::Exit> {
                 name: name.as_deref(),
                 tests_dir: &tests_dir,
                 force,
-            }),
+            })?,
             CapsuleCommands::Verify { dir, check_only } => {
                 capsule::verify(&capsule::VerifyOptions {
                     dir: &dir,
                     check_only,
-                });
+                })?;
             }
         },
         Commands::Replay {
@@ -674,7 +674,7 @@ pub fn run_command(command: Commands) -> Result<(), exit::Exit> {
             profile: &profile,
             dry_run,
             model: model.as_deref(),
-        }),
+        })?,
         Commands::Setup { force } => setup::run(force)?,
         Commands::Sbom {
             manifest_path,
@@ -823,7 +823,7 @@ pub fn run_command(command: Commands) -> Result<(), exit::Exit> {
                 check: args.check.as_deref(),
                 features,
                 release: args.release,
-            });
+            })?;
         }
         Commands::Calibrate {
             package,
@@ -902,6 +902,28 @@ pub fn run_command(command: Commands) -> Result<(), exit::Exit> {
                         profile: args.profile,
                     },
                 })?;
+            }
+            Some(RoutesSubcommands::Usage(args)) => {
+                let package = args.package.or(package);
+                let bin = args.bin.or(bin);
+                let code = routes::usage::run(&routes::usage::UsageOptions {
+                    package: package.as_deref(),
+                    bin: bin.as_deref(),
+                    features: routes::CargoFeatures {
+                        features: args.features,
+                        all: args.all_features,
+                        no_default: args.no_default_features,
+                    },
+                    profile: routes::CargoProfile {
+                        release: args.release,
+                        profile: args.profile,
+                    },
+                    log: &args.log,
+                    routes: args.routes.as_deref(),
+                    old_routes: args.old_routes.as_deref(),
+                    ignore: &args.ignore,
+                })?;
+                return exit::Exit::check(code);
             }
             Some(RoutesSubcommands::Posture(command)) => {
                 let code = match &command {

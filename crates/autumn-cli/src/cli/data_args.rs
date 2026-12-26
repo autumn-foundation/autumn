@@ -135,7 +135,7 @@ pub enum DataCapsuleCommands {
 }
 
 /// Dispatch `autumn data capsule`.
-pub fn run_data_capsule(command: DataCapsuleCommands) {
+pub fn run_data_capsule(command: DataCapsuleCommands) -> Result<(), crate::exit::Exit> {
     let (action, path, force, run) = match command {
         DataCapsuleCommands::Export { subject, out, run } => (
             data_capsule::CapsuleAction::Export { subject },
@@ -158,5 +158,5 @@ pub fn run_data_capsule(command: DataCapsuleCommands) {
         path: &path,
         force,
         json: run.json,
-    });
+    })
 }

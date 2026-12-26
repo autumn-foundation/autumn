@@ -567,7 +567,7 @@ pub(super) fn emit_query_surface(
     // With `cursor_key_type = Type` (always correct): the cursor payload is
     //   `(Type, i64)`, and the WHERE clause advances the `(cursor_key DESC, id
     //   DESC)` sort order exactly:
-    //     WHERE (cursor_key < after_k) OR (cursor_key = after_k AND id < after_id)
+    //     WHERE (cursor_key, id) < (after_k, after_id)
     //
     // Without `cursor_key_type`: the cursor payload is `id` alone and the filter is
     //   `id < after_id`. This is correct when cursor_key values are monotonically
@@ -638,15 +638,13 @@ pub(super) fn emit_query_surface(
             // cursor_key and id are monotonically correlated. A `jiff` key is
             // compared through its `autumn_web::db` wrapper.
             let key_ty: syn::Type = syn::parse_quote!(#key_type);
-            let wrap_key = |key: TokenStream| match JiffTimeKind::of(&key_ty) {
-                Some(kind) => {
+            let after_k = JiffTimeKind::of(&key_ty).map_or_else(
+                || quote! { after_k },
+                |kind| {
                     let wrapper = kind.wrapper();
-                    quote! { #wrapper::from(#key) }
-                }
-                None => key,
-            };
-            let after_k_lt = wrap_key(quote! { after_k.clone() });
-            let after_k_eq = wrap_key(quote! { after_k });
+                    quote! { #wrapper::from(after_k) }
+                },
+            );
             quote! {
                 async fn cursor_page(
                     &self,
@@ -662,13 +660,14 @@ pub(super) fn emit_query_surface(
                     if let ::core::option::Option::Some((after_k, after_id)) =
                         req.decode::<(#key_type, i64)>()
                     {
-                        query = query.filter(
-                            #table_ident::#cursor_key_ident.lt(#after_k_lt).or(
-                                #table_ident::#cursor_key_ident
-                                    .eq(#after_k_eq)
-                                    .and(#table_ident::id.lt(after_id)),
-                            ),
-                        );
+                        // A row comparison, so an index on the two columns
+                        // starts at the cursor.
+                        query = query.filter(::autumn_web::repository::keyset_before(
+                            #table_ident::#cursor_key_ident,
+                            #table_ident::id,
+                            #after_k,
+                            after_id,
+                        ));
                     }
                     // Apply soft-delete filter when enabled.
                     #[allow(unused_mut)]

@@ -208,3 +208,23 @@ fn a_store_the_app_can_replace_is_doubtful() {
         assert!(findings.doubtful[0].contains(method), "{findings:?}");
     }
 }
+
+#[test]
+fn a_refusal_with_a_doctor_row_of_its_own_is_kept_apart() {
+    let bare = config("prod", "");
+    assert_eq!(boot_findings(&bare), BootFindings::default());
+    let [finding] = &refused_in_other_rows(&bare)[..] else {
+        panic!("one finding");
+    };
+    assert!(finding.contains("security.trusted_hosts.hosts"));
+    assert_eq!(refused_in_other_rows(&config("dev", "")), [""; 0]);
+
+    let hosts = "[security.trusted_hosts]\nhosts = [\"a.test\"]\n";
+    let worker = format!("role = \"worker\"\n[jobs]\nbackend = \"local\"\n{hosts}");
+    let [finding] = &refused_in_other_rows(&config("prod", &worker))[..] else {
+        panic!("one finding");
+    };
+    assert!(finding.contains("\"worker\""), "{finding}");
+    let durable = worker.replace("local", "postgres");
+    assert_eq!(refused_in_other_rows(&config("prod", &durable)), [""; 0]);
+}

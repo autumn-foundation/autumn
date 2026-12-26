@@ -722,6 +722,10 @@ delete actions remain last-write-wins.
   `.read_only()` / `.deferrable()` / `.max_attempts(n)` /
   `.initial_backoff(d)` / `.max_backoff(d)`; retrying constructors default
   to 5 attempts.
+- Dead connections (Postgres): the pool pings a connection that was idle for a
+  second and replaces a dead one. One that dies sooner fails at the handler's
+  first statement, not at the checkout, so map that error like any other
+  database error.
 
 ## Hedged requests (`autumn_web::hedge`)
 

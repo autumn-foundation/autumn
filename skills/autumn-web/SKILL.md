@@ -739,6 +739,13 @@ The `api`, `retention` and `position` keys need autumn-web's
 Each is on by default. With `default-features = false`, add the feature of
 each key the app uses, or the key is a compile error.
 
+**A hand-written `New…` struct:** add
+`#[diesel(treat_none_as_default_value = false)]` next to its
+`#[derive(Insertable)]`. Without it Diesel prepares the `INSERT` again on each
+run, which is one more round trip. A `None` field then inserts `NULL`, not the
+column's default. `#[model]` does this for its `NewX`, and keeps the default
+for a `None` in a plain `Option` column.
+
 ### Associations and preloading (0.6.0)
 
 Declare `#[belongs_to]` / `#[has_many]` / `#[has_one]` on a `#[model]` for
@@ -1121,7 +1128,7 @@ raw Diesel:
 |---|---|
 | `find_by_id`, `find_all`, `count`, `exists_by_id`, `save`, `update`, `delete_by_id` | Core CRUD |
 | `page(&PageRequest)` | Offset pagination (`?page=N&size=M`, clamped, never 400) |
-| `cursor_page(&CursorRequest)` + `cursor_key = field` (opt. `cursor_key_type =`) | Keyset pagination for feeds/large tables; `cursor_key` must be non-nullable |
+| `cursor_page(&CursorRequest)` + `cursor_key = field` (opt. `cursor_key_type =`) | Keyset pagination for feeds/large tables; `cursor_key` must be non-nullable. Set `cursor_key_type` for deep pages: a page then starts at the cursor in the index. Add the index `(field DESC, id DESC)`, with the tenant column first for `tenant_scoped`. See `docs/guide/pagination.md` |
 | `save_many`, `save_many_skip_invalid`, `update_many`, `delete_many`, `upsert_many` | Bulk ops, hook-aware, auto-chunked under the 65,535-param ceiling; `upsert_many` is a compile error on hooked repositories |
 | `with_lock` | `SELECT ... FOR UPDATE` row locking in a transaction |
 | `primary_reads` (attr) / `on_primary()` | Pin reads to primary; read-your-writes after a save |
@@ -3833,6 +3840,13 @@ The stable log is read once, so it can come from a command
 (`--baseline <(kubectl logs deploy/shop-stable)`, or `--baseline -` when the
 canary is a file); only one side can be `-`.
 
+**Dropped routes** — `autumn routes usage --log prod.log` on the new code
+joins its route table with the running release's access log (JSON or text,
+`-` for stdin). It lists the routes with requests, the routes with none, and
+exits 2 when a requested route is not in the build. `--old-routes` (the
+running release's `autumn routes --format json`) leaves out endpoints no
+listing has (MCP, raw routers); `--ignore <PREFIX>` accepts a removal.
+
 **New errors** — `autumn logs triage --log canary.log --baseline stable.log`
 groups WARN/ERROR events into families (digit-holding words masked, templates
 of one level and target merged at `--similarity`, default 0.7) and exits 2
@@ -4241,7 +4255,7 @@ autumn upgrade                   # preview BOTH halves as per-file diffs, writin
 autumn upgrade --apply           # take them; --from/--to override the codemod range, --list-migrations shows what ships
 autumn upgrade --check           # scaffold files only, writes nothing, exit 3 on drift — the CI gate for scaffold freshness (#1593)
 autumn upgrade --accept <PATH>   # record a framework-owned file as the developer's own: never offered or written again, and not drift (#1593)
-autumn deploy check              # SSH/secret/DB/migrate-safety preflight per configured host; `doctor --online` runs the same graders
+autumn deploy check              # SSH/secret/DB/migrate-safety preflight per configured host; `doctor --online` runs the same graders. Its `host_config` row (deploy check/up only) loads the config from only what the deploy sends (the manifests, signing secret, DB URL, AUTUMN_ENV) and warns when boot would stop there, naming the `.env`/shell settings and credentials file that are not sent
 autumn deploy plan               # dry-run: representative unit + ordered steps (+ fleet rollout order when `[deploy] hosts` is set)
 autumn deploy up                 # real deploy over SSH; with `[deploy] hosts` a serial rolling deploy across the fleet (#1621)
 autumn deploy up --only web-2 --no-rollback   # narrow to a subset (repair lever, warns about a mixed fleet) / halt-and-freeze on failure

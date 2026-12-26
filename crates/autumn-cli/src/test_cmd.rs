@@ -26,41 +26,36 @@
 //! / `autumn db`. Its exit code is the `cargo test` exit code, so a failing
 //! suite fails the command.
 
-// This module still calls `process::exit`. Return errors to `main` instead,
-// then remove this line.
-#![allow(clippy::exit)]
-
 use std::process::Command;
 
+use crate::exit::Exit;
 use crate::migrate;
 
 /// Entry point dispatched from `main`. Provisions and migrates the test
-/// database, then execs `cargo test`, and never returns: it always exits with
-/// either a non-zero setup-failure code or the exact `cargo test` exit code.
-pub fn run(reset: bool, cargo_args: &[String]) -> ! {
+/// database, then runs `cargo test`.
+///
+/// # Errors
+///
+/// An [`Exit`] with code 1 when setup fails, or with the `cargo test` exit
+/// code when the suite fails.
+pub fn run(reset: bool, cargo_args: &[String]) -> Result<(), Exit> {
     eprintln!("\u{1F342} autumn test\n");
 
     // Resolve under the `test` profile with `autumn migrate`'s precedence, so an
     // `autumn-test.toml` / `[profile.test.database]` overlay applies.
     let Some(base_url) = migrate::resolve_primary_url(Some("test")) else {
-        eprintln!("\u{2717} No test database URL found.");
-        eprintln!(
-            "  Set database.primary_url (or database.url) in autumn.toml (optionally under \
+        return Err(Exit::failure(
+            "\u{2717} No test database URL found.\n  \
+             Set database.primary_url (or database.url) in autumn.toml (optionally under \
              [profile.test.database]), or set AUTUMN_DATABASE__PRIMARY_URL / \
-             AUTUMN_DATABASE__URL / DATABASE_URL."
-        );
-        std::process::exit(1);
+             AUTUMN_DATABASE__URL / DATABASE_URL.",
+        ));
     };
 
     // Derive the `*_test` URL. This is also the guard: a URL whose database name cannot be made
     // test-shaped is refused here.
-    let (test_url, db_name) = match derive_test_url(&base_url) {
-        Ok(derived) => derived,
-        Err(e) => {
-            eprintln!("\u{2717} {e}");
-            std::process::exit(1);
-        }
-    };
+    let (test_url, db_name) =
+        derive_test_url(&base_url).map_err(|e| Exit::failure(format!("\u{2717} {e}")))?;
     eprintln!("  Test database: {db_name:?}");
     eprintln!("  Profile:       test (AUTUMN_ENV=test)\n");
 
@@ -69,12 +64,12 @@ pub fn run(reset: bool, cargo_args: &[String]) -> ! {
     if reset {
         // `--force` is redundant under the test profile but stays correct if the child resolves
         // the profile differently.
-        run_step("drop", &["db", "drop", "--force"], &test_url);
+        run_step("drop", &["db", "drop", "--force"], &test_url)?;
     }
     // Create-if-missing: without `--reset` an existing database is left intact.
-    run_step("create", &["db", "create"], &test_url);
+    run_step("create", &["db", "create"], &test_url)?;
 
-    run_step("migrate", &["migrate"], &test_url);
+    run_step("migrate", &["migrate"], &test_url)?;
 
     // `autumn.toml` is read from the current directory, so `Cargo.toml` is too.
     let workspace = std::fs::read_to_string("Cargo.toml").is_ok_and(|m| needs_workspace_flag(&m));
@@ -84,18 +79,10 @@ pub fn run(reset: bool, cargo_args: &[String]) -> ! {
         .env("AUTUMN_ENV", "test")
         .env("DATABASE_URL", &test_url)
         .env("AUTUMN_DATABASE__PRIMARY_URL", &test_url)
-        .status();
-
-    match status {
-        Ok(status) => {
-            // Killed by a signal: no code, so report a failure.
-            std::process::exit(status.code().unwrap_or(1));
-        }
-        Err(e) => {
-            eprintln!("\u{2717} Failed to run `cargo test`: {e}");
-            std::process::exit(1);
-        }
-    }
+        .status()
+        .map_err(|e| Exit::failure(format!("\u{2717} Failed to run `cargo test`: {e}")))?;
+    // Killed by a signal: no code, so report a failure.
+    Exit::check(status.code().unwrap_or(1))
 }
 
 /// Build the arguments passed to `cargo`, forwarding the user's trailing args to
@@ -141,37 +128,32 @@ pub fn needs_workspace_flag(manifest: &str) -> bool {
 }
 
 /// Run one provisioning step by self-invoking the `autumn` binary with the test
-/// environment pinned. Exits non-zero (naming the step) if the child fails.
-fn run_step(name: &str, args: &[&str], test_url: &str) {
+/// environment pinned. Fails with exit 1, naming the step, if the child fails.
+fn run_step(name: &str, args: &[&str], test_url: &str) -> Result<(), Exit> {
     eprintln!("\u{2500}\u{2500} {name} \u{2500}\u{2500}");
-    let exe = std::env::current_exe().unwrap_or_else(|e| {
-        eprintln!("\u{2717} Could not locate the autumn executable: {e}");
-        std::process::exit(1);
-    });
+    let exe = std::env::current_exe().map_err(|e| {
+        Exit::failure(format!(
+            "\u{2717} Could not locate the autumn executable: {e}"
+        ))
+    })?;
+    let command = args.join(" ");
     let status = Command::new(exe)
         .args(args)
         .env("AUTUMN_ENV", "test")
         .env("AUTUMN_DATABASE__PRIMARY_URL", test_url)
         .env("DATABASE_URL", test_url)
-        .status();
-    match status {
-        Ok(status) if status.success() => {}
-        Ok(status) => {
-            eprintln!(
-                "\u{2717} `autumn {}` failed ({}).",
-                args.join(" "),
-                status.code().map_or_else(
-                    || "terminated by signal".to_owned(),
-                    |c| format!("exit {c}")
-                ),
-            );
-            std::process::exit(1);
-        }
-        Err(e) => {
-            eprintln!("\u{2717} Failed to spawn `autumn {}`: {e}", args.join(" "));
-            std::process::exit(1);
-        }
+        .status()
+        .map_err(|e| Exit::failure(format!("\u{2717} Failed to spawn `autumn {command}`: {e}")))?;
+    if status.success() {
+        return Ok(());
     }
+    let how = status.code().map_or_else(
+        || "terminated by signal".to_owned(),
+        |c| format!("exit {c}"),
+    );
+    Err(Exit::failure(format!(
+        "\u{2717} `autumn {command}` failed ({how})."
+    )))
 }
 
 /// Whether a database name already satisfies the test-database convention:

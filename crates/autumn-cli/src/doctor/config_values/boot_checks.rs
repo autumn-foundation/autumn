@@ -13,10 +13,13 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use autumn_web::AppState;
 use autumn_web::actuator::actuator_router;
-use autumn_web::config::{AutumnConfig, IdempotencyBackend};
+use autumn_web::config::{AutumnConfig, IdempotencyBackend, split_role_requires_durable_backend};
 use autumn_web::redis_tls;
 use autumn_web::reexports::axum;
 use autumn_web::security::validate_signing_secret;
+
+use crate::doctor::config_checks::check_trusted_hosts_impl;
+use crate::doctor::types::CheckStatus;
 
 /// What boot does with a config that loaded.
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -56,6 +59,28 @@ pub(super) fn boot_findings(config: &AutumnConfig) -> BootFindings {
             .flatten()
             .collect(),
     }
+}
+
+/// The refusals that doctor grades in rows of their own, `trusted_hosts` and
+/// `process_role_backend`, for a caller that has no such rows.
+pub(super) fn refused_in_other_rows(config: &AutumnConfig) -> Vec<String> {
+    let is_production = matches!(config.profile.as_deref(), Some("prod" | "production"));
+    let hosts = check_trusted_hosts_impl(&config.security.trusted_hosts.hosts, is_production);
+    let hosts = (hosts.status == CheckStatus::Fail).then(|| {
+        "security.trusted_hosts.hosts is empty: production needs the host names the app serves"
+            .to_owned()
+    });
+    let role = config.resolve_role().ok().and_then(|role| {
+        let backend = config.jobs.backend.as_str();
+        split_role_requires_durable_backend(role.guard_base(), backend).then(|| {
+            format!(
+                "role {:?} on jobs.backend = {backend:?}: a split role needs a queue that other \
+                 processes share",
+                config.role.as_str()
+            )
+        })
+    });
+    [hosts, role].into_iter().flatten().collect()
 }
 
 fn tenancy(config: &AutumnConfig) -> Option<String> {

@@ -255,12 +255,12 @@ parameters, and the raw backend frames — `RowDescription`, every `DataRow`,
 `CommandComplete`, `ReadyForQuery` — exactly as they arrived. Nothing about
 diesel, the pool or your handler changes.
 
-Attribution rides along with work Autumn was already doing: `Db::checkout`
-merges `SET autumn.capsule_request = '<capsule id>'` into the same round trip as
-`SET statement_timeout`, and the recorder binds the connection to that capsule
-until the next marker replaces it. A checkout with no capture scope sends the
-*clearing* form, so background work can never be attributed to whoever held the
-connection last.
+Attribution takes one round trip per checkout: `Db::checkout` sends
+`SET autumn.capsule_request = '<capsule id>'` in the same message as
+`SET statement_timeout` and waits for the reply, and the recorder binds the
+connection to that capsule until the next marker replaces it. A checkout with no
+capture scope sends the *clearing* form, so background work can never be
+attributed to whoever held the connection last.
 
 A framework transaction opens with the `SET LOCAL statement_timeout` /
 `SET LOCAL idle_in_transaction_session_timeout` pair (#3057). The recorder
@@ -774,12 +774,11 @@ $ cargo test -p autumn-web --features test-support --test integration_tests \
 ```
 
 The design choices behind those numbers are worth knowing, because they are what
-you would otherwise have to check for yourself: attribution is merged into a
-round trip the checkout was making anyway rather than added as its own (in fact
-it replaces an extended-protocol `SET` with a single simple-query batch, which
-buys back a good part of what the tee costs); the body is teed as the handler
-reads it rather than buffered up front; and a successful request's buffer is
-dropped rather than written.
+you would otherwise have to check for yourself: attribution shares one message
+with the checkout's `SET statement_timeout` (with capture off, a checkout sends
+that `SET` and does not wait, so capture adds the wait for one reply); the body
+is teed as the handler reads it rather than buffered up front; and a successful
+request's buffer is dropped rather than written.
 
 ---
 

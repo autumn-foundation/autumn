@@ -12,11 +12,7 @@
 //! but never the user's models) cannot see them — mirrors `autumn jobs
 //! manifest` / `autumn task --list`.
 
-// This module still calls `process::exit`. Return errors to `main` instead,
-// then remove this line.
-#![allow(clippy::exit)]
-
-use crate::exit::OrExit as _;
+use crate::exit::Exit;
 use std::fmt::Write as _;
 use std::process::{Command, Stdio};
 
@@ -62,20 +58,24 @@ pub struct RetentionSweepReport {
 }
 
 /// Run `autumn retention`.
-pub fn run(opts: &RetentionOptions<'_>) {
+///
+/// # Errors
+///
+/// An [`Exit`] without `--dry-run`, when the app does not build, start or
+/// finish, or when it gives no report.
+pub fn run(opts: &RetentionOptions<'_>) -> Result<(), Exit> {
     if !opts.dry_run {
-        eprintln!("autumn retention: only --dry-run is supported today.");
-        eprintln!(
-            "Declared policies already run on their own fleet-coordinated schedule inside \
+        return Err(Exit::failure(
+            "autumn retention: only --dry-run is supported today.\n\
+             Declared policies already run on their own fleet-coordinated schedule inside \
              the app the moment it boots; there is no separate command to trigger a real \
-             sweep by hand."
-        );
-        std::process::exit(1);
+             sweep by hand.",
+        ));
     }
 
     eprintln!("\u{1F342} autumn retention --dry-run\n");
-    crate::routes::compile_binary(opts.package, opts.bin).or_exit();
-    let binary = crate::routes::find_binary(opts.package, opts.bin).or_exit();
+    crate::routes::compile_binary(opts.package, opts.bin)?;
+    let binary = crate::routes::find_binary(opts.package, opts.bin)?;
 
     let mut command = Command::new(&binary);
     clear_competing_one_shot_env(&mut command);
@@ -88,36 +88,30 @@ pub fn run(opts: &RetentionOptions<'_>) {
     apply_model_env(&mut command, opts.model);
     crate::task::apply_managed_pg_env(&mut command, opts.package);
 
-    let output = command.output().unwrap_or_else(|error| {
-        eprintln!("\u{2717} Failed to run {}: {error}", binary.display());
-        std::process::exit(1);
-    });
+    let output = crate::routes::output_of(&mut command, &binary)?;
 
     if !output.status.success() {
-        eprintln!(
+        return Err(Exit::child(output.status).with_message(format!(
             "\u{2717} Binary exited with status {} while running the retention dry-run",
             output.status
-        );
-        std::process::exit(output.status.code().unwrap_or(1));
+        )));
     }
 
     let stdout = String::from_utf8_lossy(&output.stdout);
-    let reports: Vec<RetentionSweepReport> = extract_dry_run_json(&stdout).map_or_else(
-        || {
-            eprintln!("Failed to find the retention dry-run report in the binary's output.");
-            eprintln!("Raw output: {stdout}");
-            std::process::exit(1);
-        },
-        |json| {
-            serde_json::from_str(json).unwrap_or_else(|error| {
-                eprintln!("Failed to parse retention dry-run JSON: {error}");
-                eprintln!("Raw output: {stdout}");
-                std::process::exit(1);
-            })
-        },
-    );
+    let Some(json) = extract_dry_run_json(&stdout) else {
+        return Err(Exit::failure(format!(
+            "Failed to find the retention dry-run report in the binary's output.\n\
+             Raw output: {stdout}"
+        )));
+    };
+    let reports: Vec<RetentionSweepReport> = serde_json::from_str(json).map_err(|error| {
+        Exit::failure(format!(
+            "Failed to parse retention dry-run JSON: {error}\nRaw output: {stdout}"
+        ))
+    })?;
 
     print!("{}", format_retention_report(&reports));
+    Ok(())
 }
 
 /// Clear the other internal one-shot mode env vars `AppBuilder::run` checks

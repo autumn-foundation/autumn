@@ -3794,12 +3794,9 @@ pub fn repository_macro(attr: TokenStream, item: TokenStream) -> TokenStream {
                 // statement timeout is tracked by #1996/#1910.
                 ::autumn_web::backend_select! {
                     pg => {{
-                        // Simple query protocol: one round trip. `sql_query(..).execute`
-                        // would prepare an unnamed statement first, which is two.
-                        ::autumn_web::reexports::diesel_async::SimpleAsyncConnection::batch_execute(
-                            &mut *conn,
-                            &::std::format!("SET statement_timeout = {timeout_ms}"),
-                        )
+                        // `SET statement_timeout`, on the wire ahead of the method's first
+                        // statement. No round trip.
+                        ::autumn_web::__private::set_session_timeout(&mut *conn, timeout_ms)
                         .await
                         .map_err(|e| {
                             ::autumn_web::reexports::tracing::error!(

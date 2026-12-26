@@ -745,6 +745,105 @@ async fn add_comment_creates_a_root_comment_and_increments_the_counter() {
     );
 }
 
+#[derive(diesel::QueryableByName)]
+struct PreparedText {
+    #[diesel(sql_type = Text)]
+    statement: String,
+}
+
+/// The comment statements' text comes from the model's spec, so the connection
+/// keeps each one prepared instead of preparing and closing it on every
+/// request. After three rounds of post, reply, read and delete, each is
+/// prepared exactly once, with two exceptions that are never kept. The soft
+/// delete lists the subtree's ids in its text, so keeping it would grow the
+/// connection's statement cache by one entry per delete. The whole-thread read
+/// needs a plan for the size of its thread.
+#[tokio::test]
+#[ignore = "requires Docker (testcontainers)"]
+async fn comment_statements_stay_prepared() {
+    let (pool, _container) = setup_pool().await;
+    // One connection: every statement below runs on the one we inspect.
+    pool.resize(1);
+    let repo = PgCmtPostRepository::with_pool_untracked(pool.clone());
+    let (author, post) = {
+        let mut conn = pool.get().await.expect("conn");
+        (
+            seed_user(&mut conn, "ada").await,
+            seed_one_col(&mut conn, "cmt_posts", "title", "hello").await,
+        )
+    };
+
+    for _ in 0..3 {
+        let a = repo.add_comment(post, author, "a", None).await.expect("a");
+        repo.add_comment(post, author, "a1", Some(a.id))
+            .await
+            .expect("a1");
+        let b = repo.add_comment(post, author, "b", None).await.expect("b");
+        // A full first page: it also reads whether a next page exists.
+        let first = repo
+            .comment_thread_page(post, None, 1)
+            .await
+            .expect("first page");
+        assert_eq!(roots(&first.nodes), vec!["a"]);
+        assert_eq!(first.next, Some(a.id));
+        let second = repo
+            .comment_thread_page(post, first.next, 1)
+            .await
+            .expect("second page");
+        assert_eq!(roots(&second.nodes), vec!["b"]);
+        let holding_b = repo
+            .comment_thread_page_containing(post, b.id, 1)
+            .await
+            .expect("the page that shows b");
+        assert_eq!(roots(&holding_b.nodes), vec!["b"]);
+        assert_eq!(repo.comment_thread(post).await.expect("thread").len(), 2);
+        assert_eq!(repo.delete_comment(post, a.id).await.expect("delete a"), 2);
+        assert_eq!(repo.delete_comment(post, b.id).await.expect("delete b"), 1);
+    }
+
+    let mut conn = pool.get().await.expect("conn");
+    assert_eq!(counter(&mut conn, "cmt_posts", post).await, 0);
+    let prepared: Vec<String> = diesel::sql_query("SELECT statement FROM pg_prepared_statements")
+        .load::<PreparedText>(&mut conn)
+        .await
+        .expect("read prepared statements")
+        .into_iter()
+        .map(|row| row.statement)
+        .collect();
+    for (what, start, texts) in [
+        // The plain probe and the one that takes the parent's row lock.
+        (
+            "the parent probe",
+            r#"SELECT "id" AS id FROM "cmt_posts""#,
+            2,
+        ),
+        ("the depth walk", "WITH RECURSIVE __autumn_cmt_anc", 1),
+        ("the insert", r#"INSERT INTO "cmt_comments""#, 1),
+        // One text for the first page, one for a page after a cursor.
+        ("the page read", "WITH RECURSIVE __autumn_cmt_page", 2),
+        (
+            "the next-page check",
+            r#"SELECT c."id" AS id FROM "cmt_comments""#,
+            1,
+        ),
+        ("the page lookup", "WITH RECURSIVE __autumn_cmt_up", 1),
+        (
+            "the whole thread",
+            r#"SELECT c."id" AS id, c."parent_id""#,
+            0,
+        ),
+        ("the delete's target", r#"SELECT "commentable_type""#, 1),
+        ("the subtree walk", "WITH RECURSIVE __autumn_cmt_sub", 1),
+        ("the soft delete", r#"UPDATE "cmt_comments""#, 0),
+    ] {
+        let count = prepared
+            .iter()
+            .filter(|statement| statement.starts_with(start))
+            .count();
+        assert_eq!(count, texts, "{what} ({start:?}): {prepared:#?}");
+    }
+}
+
 /// AC1 + AC5: two different parent models, one physical table. Neither can see
 /// the other's thread even when the ids collide.
 #[tokio::test]

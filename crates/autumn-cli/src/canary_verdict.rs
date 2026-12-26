@@ -266,7 +266,7 @@ pub struct SampleReader {
 }
 
 /// One access-log record.
-struct AccessRecord {
+pub struct AccessRecord {
     /// Its request id, as [`logs_triage::request_key`] keys it.
     request_key: Option<u64>,
 }
@@ -304,7 +304,7 @@ impl SampleReader {
     }
 
     /// The line as an access-log record, when it is one.
-    fn access_record(line: &LogLine<'_>) -> Option<AccessRecord> {
+    pub fn access_record(line: &LogLine<'_>) -> Option<AccessRecord> {
         line.status()?;
         let (target, request_key) = match line {
             LogLine::Json(value) => {

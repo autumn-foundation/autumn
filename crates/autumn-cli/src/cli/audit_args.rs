@@ -1,5 +1,7 @@
 //! Arguments of `check`, `routes`, `posture`, the audits and the boundary check.
 
+use std::path::PathBuf;
+
 use clap::Subcommand;
 
 /// Subcommands for `autumn check`.
@@ -49,6 +51,77 @@ pub enum RoutesSubcommands {
     ///     --expect-digest <digest> --repo owner/repo
     #[command(subcommand, verbatim_doc_comment)]
     Posture(PostureSubcommands),
+    /// Join the route table with an access log: which routes had no request,
+    /// and which requested routes does this build not have?
+    ///
+    /// Compiles the app, lists its routes, and counts the requests of each
+    /// one in Autumn's access log (JSON or text). Prints the routes with
+    /// requests, the routes with none, and the requested routes that are not
+    /// in this build. Give it the log of the running release before you
+    /// deploy: the last group is the callers the deploy would break. A
+    /// renamed parameter is not a missing route. Exits 0, or 2 when a
+    /// requested route is missing, or 1 when the log or the routes cannot be
+    /// read.
+    ///
+    /// # Examples
+    ///
+    ///   autumn routes usage --log app.log
+    ///   kubectl logs deploy/shop | autumn routes usage --log -
+    ///   autumn routes usage --log app.log --routes routes.json --ignore /beta
+    #[command(verbatim_doc_comment)]
+    Usage(RoutesUsageArgs),
+}
+
+/// Arguments for `autumn routes usage`.
+///
+/// A separate `Args` struct for the same reason as [`CacheAuditArgs`]: it
+/// keeps clap's derive frame small.
+#[derive(clap::Args, Clone, Debug, PartialEq, Eq)]
+pub struct RoutesUsageArgs {
+    /// The access log. `-` reads standard input.
+    #[arg(long, value_name = "FILE")]
+    pub log: PathBuf,
+    /// Read the routes from this file (the output of `autumn routes --format
+    /// json`) and do not build the app.
+    #[arg(
+        long,
+        value_name = "FILE",
+        conflicts_with_all = ["features", "all_features", "no_default_features", "release", "profile"]
+    )]
+    pub routes: Option<PathBuf>,
+    /// The routes of the release that wrote the log (its `autumn routes
+    /// --format json`). A requested path it does not list either is an
+    /// endpoint `autumn routes` cannot see, such as MCP or a raw router, and
+    /// is not reported as missing.
+    #[arg(long, value_name = "FILE")]
+    pub old_routes: Option<PathBuf>,
+    /// Do not report missing routes under this path prefix (repeatable), for
+    /// a route removed on purpose.
+    #[arg(long, value_name = "PREFIX")]
+    pub ignore: Vec<String>,
+    /// Package to inspect (for workspaces).
+    #[arg(short, long)]
+    pub package: Option<String>,
+    /// Binary target to inspect (for packages with multiple bin targets).
+    #[arg(long, value_name = "BIN")]
+    pub bin: Option<String>,
+    /// Cargo features to build the app with. Repeat the flag or give a
+    /// comma-separated list. A route behind a feature that is not enabled
+    /// counts as missing.
+    #[arg(long, value_name = "FEATURES")]
+    pub features: Vec<String>,
+    /// Build the app with all Cargo features enabled.
+    #[arg(long)]
+    pub all_features: bool,
+    /// Build the app without default Cargo features.
+    #[arg(long)]
+    pub no_default_features: bool,
+    /// List the routes of the release build.
+    #[arg(long, conflicts_with = "profile")]
+    pub release: bool,
+    /// List the routes of the build with this Cargo profile.
+    #[arg(long, value_name = "NAME")]
+    pub profile: Option<String>,
 }
 
 /// Subcommands for `autumn routes posture` (issue #1624).

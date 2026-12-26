@@ -318,6 +318,13 @@ const DB_IGNORED: &[Run] = &[
         r#"cargo llvm-cov --no-report -p autumn-web --features "$PG_FEATURES" --test integration_tests -- --ignored shard_local_jobs:: tenant_db_bulkhead:: ledger_postgres:: data_capsule_pg:: scheduled_coordination_pg:: directory_shard_router:: commit_hook_drain:: model_counter_cache:: model_derivation:: mail_suppression::pg_store_"#,
         "isolation",
     ),
+    // The timeout `SET`s that nothing waits for, and the pool's check of an
+    // idle connection, run only in these Docker tests of the consolidated
+    // binary. Check the count.
+    ran(
+        r#"cargo llvm-cov --no-report -p autumn-web --features "$PG_FEATURES" --test integration_tests -- --ignored checkout_session_timeout:: tx_local_timeouts::"#,
+        "session timeouts",
+    ),
     // Issue #2555: the Postgres `TestDb::reset_table` runs only in this
     // Docker test of the consolidated binary. Check the count.
     ran(
@@ -532,10 +539,10 @@ const DB_IGNORED: &[Run] = &[
     // Same gap for the typed command errors: `exit::`, the commands that
     // return them (`task::`, `graph::`, `openapi::`, `build::`,
     // `routes_audit::`, `db backup`, `canary`, `maintenance`, `schema-org
-    // audit`) and `main`'s
+    // audit`, `webhook sim`) and `main`'s
     // exit point. Check the count.
     ran(
-        "cargo llvm-cov --no-report -p autumn-cli --bin autumn -- exit:: task::tests:: graph::tests:: openapi::tests:: build::tests:: routes_audit::tests:: db::backup::tests::a_backup_error_ db::backup::tests::a_dotenv_error_ tests::routes_with_an_unknown_format canary::tests:: maintenance::tests:: schema_org::audit::tests::run_",
+        "cargo llvm-cov --no-report -p autumn-cli --bin autumn -- exit:: task::tests:: graph::tests:: openapi::tests:: build::tests:: routes_audit::tests:: db::backup::tests::a_backup_error_ db::backup::tests::a_dotenv_error_ tests::routes_with_an_unknown_format canary::tests:: maintenance::tests:: schema_org::audit::tests::run_ webhook::tests::",
         "cli exit",
     ),
     // The `exit_contract_` tests run the real binary for each failure a
@@ -820,11 +827,27 @@ const DB_IGNORED: &[Run] = &[
         "cargo llvm-cov --no-report -p autumn-cli --test cli_tests -- doctor_config_values::",
         "cli doctor config load",
     ),
+    // Same gap for the `host_config` row of `autumn deploy check`: it loads
+    // the config in a child of the real binary. Check the count.
+    ran(
+        "cargo llvm-cov --no-report -p autumn-cli --test cli_tests -- integration::deploy::deploy_check",
+        "cli deploy check",
+    ),
     // Same gap for `autumn check patch` (`patch_check::`, plus its clap
     // parse tests). Check the count.
     ran(
         "cargo llvm-cov --no-report -p autumn-cli --bin autumn -- patch_check:: parse_check_patch",
         "cli check patch",
+    ),
+    // Same gap for `autumn routes usage` (`routes::usage::`, plus its clap
+    // parse test, and its run through the real binary). Check both counts.
+    ran(
+        "cargo llvm-cov --no-report -p autumn-cli --bin autumn -- routes::usage:: parse_routes_usage",
+        "cli routes usage",
+    ),
+    ran(
+        "cargo llvm-cov --no-report -p autumn-cli --test cli_tests -- routes_usage::",
+        "cli routes usage run",
     ),
     exit("cargo llvm-cov report --lcov --output-path lcov.info"),
 ];

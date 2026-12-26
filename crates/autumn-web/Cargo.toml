@@ -174,6 +174,9 @@ postgres = [
     "dep:webpki-roots",
     "diesel/postgres",
     "diesel-async/postgres",
+    # The constructors of `InstrumentationEvent` (`db/session_timeout.rs`).
+    # diesel-async turns this on already, so it adds nothing to a build.
+    "diesel/i-implement-a-third-party-backend-and-opt-into-breaking-changes",
 ]
 # Offline-first local store + background sync engine for occasionally-
 # connected apps (e.g. Tauri mobile, issue #1508). Local state lives in an
@@ -874,6 +877,13 @@ name = "web_push_send"
 harness = false
 required-features = ["push", "http-client"]
 
+# SMTP transport workload for profilers: transactional mail through
+# `Mailer::send` against a loopback mail server. See the file header.
+[[bench]]
+name = "mail_smtp"
+harness = false
+required-features = ["mail"]
+
 # Social sign-in workload for profilers: finishes OAuth2/OIDC logins against an
 # in-process identity provider. See the file header.
 [[bench]]
@@ -940,6 +950,14 @@ required-features = ["postgres"]
 # Needs a TLS-free Postgres in DATABASE_URL. See the file header.
 [[bench]]
 name = "repository_counter_cache"
+harness = false
+required-features = ["postgres"]
+
+# Reads comment threads a page at a time and posts comments and replies through
+# `#[commentable]` on Postgres. Needs a TLS-free Postgres in DATABASE_URL. See
+# the file header.
+[[bench]]
+name = "comment_thread"
 harness = false
 required-features = ["postgres"]
 

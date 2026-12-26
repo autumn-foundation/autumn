@@ -806,6 +806,11 @@ pub struct Todo {
 Use one version or the other. The macro generates `NewTodo` too, so the
 queries below work with both.
 
+Diesel prepares the `INSERT` of a hand-written `NewTodo` again on each run. To
+keep it prepared, as the macro does, add
+`#[diesel(treat_none_as_default_value = false)]` to the struct. A `None` field
+then inserts `NULL`, not the column's default.
+
 Omit `table = "..."` and the table name is inferred from the struct name:
 `BlogPost` becomes `blog_posts`, `User` becomes `users`.
 

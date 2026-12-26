@@ -5,11 +5,7 @@
 //! secret. It prints one JSON line that starts with
 //! `AUTUMN_DATA_CAPSULE_REPORT=`, then exits.
 
-// This module still calls `process::exit`. Return errors to `main` instead,
-// then remove this line.
-#![allow(clippy::exit)]
-
-use crate::exit::OrExit as _;
+use crate::exit::Exit;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -75,34 +71,36 @@ pub struct CapsuleOptions<'a> {
 }
 
 /// Run `autumn data capsule`.
-pub fn run(opts: &CapsuleOptions<'_>) {
+///
+/// # Errors
+///
+/// An [`Exit`] when the import is refused, the app does not build or start,
+/// or the app gives no report or a failed one.
+pub fn run(opts: &CapsuleOptions<'_>) -> Result<(), Exit> {
     eprintln!(
         "\u{1F342} autumn data capsule {}\n",
         opts.action.env_value()
     );
     if let Some(refusal) = production_refusal(opts) {
-        eprintln!("\u{2717} {refusal}");
-        std::process::exit(1);
+        return Err(Exit::failure(format!("\u{2717} {refusal}")));
     }
-    let path = std::path::absolute(opts.path).unwrap_or_else(|error| {
-        eprintln!("\u{2717} Bad path {}: {error}", opts.path);
-        std::process::exit(1);
-    });
-    crate::routes::compile_binary(opts.package, opts.bin).or_exit();
-    let binary = crate::routes::find_binary(opts.package, opts.bin).or_exit();
+    let path = std::path::absolute(opts.path)
+        .map_err(|error| Exit::failure(format!("\u{2717} Bad path {}: {error}", opts.path)))?;
+    crate::routes::compile_binary(opts.package, opts.bin)?;
+    let binary = crate::routes::find_binary(opts.package, opts.bin)?;
     let manifest_dir = opts.package.and_then(crate::dev::find_manifest_dir);
     let mut command = build_command(&binary, opts, &path, manifest_dir.as_deref());
     crate::task::apply_managed_pg_env(&mut command, opts.package);
 
-    let output = command.output().unwrap_or_else(|error| {
-        eprintln!("\u{2717} Failed to run {}: {error}", binary.display());
-        std::process::exit(1);
-    });
+    let output = crate::routes::output_of(&mut command, &binary)?;
     let stdout = String::from_utf8_lossy(&output.stdout);
     let Some(json) = extract_report_json(&stdout) else {
-        eprintln!("Failed to find the capsule report in the binary's output.");
         // A binary that exits 0 with no report did not run the command.
-        std::process::exit(output.status.code().filter(|code| *code != 0).unwrap_or(1));
+        let code = output.status.code().filter(|code| *code != 0).unwrap_or(1);
+        return Err(
+            Exit::failure("Failed to find the capsule report in the binary's output.")
+                .with_code(code),
+        );
     };
     if opts.json {
         println!("{json}");
@@ -110,8 +108,9 @@ pub fn run(opts: &CapsuleOptions<'_>) {
         println!("{}", format_report(json, &path));
     }
     if !output.status.success() {
-        std::process::exit(output.status.code().unwrap_or(1));
+        return Err(Exit::child(output.status));
     }
+    Ok(())
 }
 
 /// Why an `import` is refused, if it is.

@@ -21,11 +21,7 @@
 //!
 //! See `docs/guide/data-classification.md`.
 
-// This module still calls `process::exit`. Return errors to `main` instead,
-// then remove this line.
-#![allow(clippy::exit)]
-
-use crate::exit::OrExit as _;
+use crate::exit::Exit;
 use autumn_web::classify::manifest::{DataFlowManifest, parse_manifest_dump};
 
 use crate::routes;
@@ -153,7 +149,12 @@ pub fn write_manifest(manifest: &DataFlowManifest, path: &std::path::Path) -> st
 }
 
 /// Run `autumn data-flow`.
-pub fn run(opts: &DataFlowOptions<'_>) {
+///
+/// # Errors
+///
+/// An [`Exit`] when the app does not build or give a manifest, a file cannot
+/// be read or written, or the manifest drifted from `--check`.
+pub fn run(opts: &DataFlowOptions<'_>) -> Result<(), Exit> {
     eprintln!("\u{1F342} autumn data-flow\n");
     if !opts.features.is_default() {
         eprintln!("Building with {}\n", opts.features.to_args().join(" "));
@@ -162,44 +163,29 @@ pub fn run(opts: &DataFlowOptions<'_>) {
         eprintln!("Building the release profile\n");
     }
     let profile = routes::CargoProfile::from_release(opts.release);
-    routes::compile_binary_with(opts.package, opts.bin, &opts.features, &profile).or_exit();
-    let binary = routes::find_binary_in_profile(opts.package, opts.bin, &profile).or_exit();
+    routes::compile_binary_with(opts.package, opts.bin, &opts.features, &profile)?;
+    let binary = routes::find_binary_in_profile(opts.package, opts.bin, &profile)?;
 
-    let stdout = routes::run_dump_mode(&binary, DUMP_ENV, "the data-flow manifest").or_exit();
+    let stdout = routes::run_dump_mode(&binary, DUMP_ENV, "the data-flow manifest")?;
     let Some(manifest) = parse_manifest_dump(&stdout) else {
-        eprintln!(
+        return Err(Exit::failure(format!(
             "\u{2717} The app produced no data-flow manifest. Either it was built against an \
              autumn-web without `autumn data-flow` support, or it took a different startup path \
              first \u{2014} `AUTUMN_BUILD_STATIC`, `AUTUMN_DUMP_ROUTES` and \
              `AUTUMN_DUMP_CACHE_COHERENCE` are all handled before the manifest dump and are \
              cleared for this run, so an app that exits earlier for its own reasons will land \
-             here too."
-        );
-        eprintln!("Raw output: {stdout}");
-        std::process::exit(1);
+             here too.\nRaw output: {stdout}"
+        )));
     };
 
     // Read the committed copy before writing anything: with `--manifest P
     // --check P` the check would otherwise compare against this run's own output.
-    let committed = opts.check.map(|path| match std::fs::read_to_string(path) {
-        Ok(text) => match serde_json::from_str::<DataFlowManifest>(&text) {
-            Ok(m) => m,
-            Err(e) => {
-                eprintln!("\u{2717} {path} is not a data-flow manifest: {e}");
-                std::process::exit(1);
-            }
-        },
-        Err(e) => {
-            eprintln!("\u{2717} Failed to read {path}: {e}");
-            std::process::exit(1);
-        }
-    });
+    let committed = opts.check.map(read_committed).transpose()?;
 
     if let Some(path) = opts.manifest {
-        if let Err(e) = write_manifest(&manifest, std::path::Path::new(path)) {
-            eprintln!("\u{2717} Failed to write manifest to {path}: {e}");
-            std::process::exit(1);
-        }
+        write_manifest(&manifest, std::path::Path::new(path)).map_err(|e| {
+            Exit::failure(format!("\u{2717} Failed to write manifest to {path}: {e}"))
+        })?;
         eprintln!("\u{2713} Wrote data-flow manifest \u{2192} {path}");
     }
 
@@ -211,14 +197,22 @@ pub fn run(opts: &DataFlowOptions<'_>) {
 
     if let (Some(path), Some(committed)) = (opts.check, committed) {
         if let Some(drift) = format_drift(&committed, &manifest) {
-            eprintln!("{drift}");
-            eprintln!(
-                "\nIf the change is intended, re-run with `--manifest {path}` and commit the result."
-            );
-            std::process::exit(1);
+            return Err(Exit::failure(format!(
+                "{drift}\n\nIf the change is intended, re-run with `--manifest {path}` and \
+                 commit the result."
+            )));
         }
         eprintln!("\u{2713} The data-flow manifest matches {path}.");
     }
+    Ok(())
+}
+
+/// The committed manifest at `path`, for `--check`.
+fn read_committed(path: &str) -> Result<DataFlowManifest, Exit> {
+    let text = std::fs::read_to_string(path)
+        .map_err(|e| Exit::failure(format!("\u{2717} Failed to read {path}: {e}")))?;
+    serde_json::from_str(&text)
+        .map_err(|e| Exit::failure(format!("\u{2717} {path} is not a data-flow manifest: {e}")))
 }
 
 #[cfg(test)]

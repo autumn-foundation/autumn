@@ -40,8 +40,8 @@ use super::confidential::{
 use super::derivation::{derivation_parent_table, is_derivation_attr, resolve_derivations};
 use super::factory::{excluded_from_new, fake_expr_for_field, validate_factory_assoc_attrs};
 use super::field_attrs::{
-    field_already_skips_serialization, field_hidden_from_json, field_is_private, user_attrs,
-    validate_attrs, validate_attrs_for_patch,
+    field_already_skips_serialization, field_hidden_from_json, field_is_private, is_diesel_option,
+    user_attrs, validate_attrs, validate_attrs_for_patch,
 };
 use super::form::{
     datetime_local_serde_attr, emit_form_model_impl, pascal_case, widen_decimals_tokens,
@@ -1528,7 +1528,15 @@ pub fn model_macro(attr: TokenStream, item: TokenStream) -> TokenStream {
                     )
                 },
             );
-            quote! { #(#val_attrs)* #enc #classified_diesel #time_diesel #bool_default #datetime_local #classified_skip pub #ident: #new_ty }
+            // `None` in a plain `Option` column inserts the column's default. A wrapper
+            // (`serialize_as`) always writes a value, `NULL` for `None`. See the struct
+            // attribute on `NewX`.
+            let none_default = (enc.is_none()
+                && classified.is_none()
+                && time_diesel.is_none()
+                && is_diesel_option(ty))
+            .then(|| quote! { #[diesel(treat_none_as_default_value = true)] });
+            quote! { #(#val_attrs)* #enc #classified_diesel #time_diesel #none_default #bool_default #datetime_local #classified_skip pub #ident: #new_ty }
         })
         .collect();
 
@@ -3591,6 +3599,10 @@ pub fn model_macro(attr: TokenStream, item: TokenStream) -> TokenStream {
         #[derive(::serde::Serialize, ::serde::Deserialize)]
         #validate_derive
         #[diesel(table_name = #table_ident)]
+        // diesel's default, `true`, makes every column defaultable, and diesel
+        // never caches such an INSERT: each run prepares it again, which is one
+        // more round trip. Only an `Option` column needs it, and sets it itself.
+        #[diesel(treat_none_as_default_value = false)]
         #vis struct #new_name {
             #(#new_fields,)*
         }

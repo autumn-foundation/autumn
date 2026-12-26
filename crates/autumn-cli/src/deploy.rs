@@ -36,6 +36,7 @@ mod db_target;
 mod entry;
 mod fleet_refusals;
 mod graders;
+mod host_config;
 mod maintenance;
 mod output;
 mod plan;

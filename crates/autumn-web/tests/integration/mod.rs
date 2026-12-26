@@ -66,6 +66,12 @@ mod chaos_rate_limit_fuzz;
 mod chaos_rate_limit_loom;
 mod chaos_session_loom;
 mod chaos_state_loom;
+#[cfg(all(
+    feature = "test-support",
+    feature = "postgres",
+    not(feature = "sqlite")
+))]
+mod checkout_session_timeout;
 mod circuit_breaker_integration;
 mod clock_integration;
 #[cfg(feature = "cluster")]
@@ -97,6 +103,8 @@ mod config_runtime_drift;
 mod constela;
 mod cost_deferral_durable;
 mod cost_metering;
+#[cfg(feature = "db")]
+mod cursor_page_profile;
 #[cfg(feature = "acme")]
 mod custom_domain_issuance;
 mod custom_domains;
@@ -303,6 +311,8 @@ mod model_counter_cache;
 mod model_derivation;
 #[cfg(feature = "db")]
 mod model_field_attrs;
+#[cfg(all(feature = "postgres", not(feature = "sqlite")))]
+mod model_insert_prepared;
 #[cfg(feature = "db")]
 mod model_votable;
 #[cfg(feature = "db")]
@@ -475,6 +485,8 @@ mod repository_authorization;
 mod repository_bulk_operations;
 #[cfg(feature = "db")]
 mod repository_commit_hooks_claim_ack_profile;
+#[cfg(feature = "db")]
+mod repository_cursor_page;
 #[cfg(feature = "db")]
 mod repository_dependent_destroy;
 #[cfg(feature = "db")]

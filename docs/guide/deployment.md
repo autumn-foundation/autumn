@@ -503,6 +503,25 @@ same fleet-wide preflight and abort on any failure.
 autumn deploy check      # doctor --online runs the same graders (plain doctor skips network probes)
 ```
 
+`deploy check` and `deploy up` also print a `host_config` row. The other rows
+read the config as your machine resolves it, with `.env.prod` and your shell on
+top. The host gets only the manifests and the three variables above. This row
+loads the config from those alone and says whether the app still boots:
+
+```text
+⚠️  host_config: with only what the deploy sends, the app stops at boot:
+    idempotency.backend = "redis" needs a URL in idempotency.redis.url;
+    the deploy does not send AUTUMN_IDEMPOTENCY__REDIS__URL, STRIPE_KEY
+```
+
+It names every variable of your `.env` files, every `AUTUMN_SECTION__KEY`
+variable of your shell, and the encrypted credentials file
+(`config/credentials/<profile>.toml.enc`) that stay on your machine. It never
+prints a value. The row warns and does not stop the deploy, because you can set
+those values on the host, and the CLI cannot see them there. Checks that need
+the app's own code, or a cargo feature that the CLI does not have, are not part
+of it.
+
 Build the single embedded binary, then deploy:
 
 ```bash
