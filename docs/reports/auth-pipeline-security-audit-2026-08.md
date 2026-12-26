@@ -319,6 +319,11 @@ verified against the code.)*
 
 ### L13. TOTP/passkey/email-change credential flows do not revoke remember chains
 
+**Update, 2026-12-24:** the TOTP and passkey handlers, and the password reset
+that `login_verify` commits, now delete the chains
+([write-up](../security/2026-12-24-remember-me-survives-credential-change/README.md)).
+`confirm_email_change` is unchanged.
+
 `change_password` and `reset_password` delete the user's remember-token rows
 inside their transactions ("the old password is compromised"), but the other
 credential-changing flows do not. Two sub-cases:

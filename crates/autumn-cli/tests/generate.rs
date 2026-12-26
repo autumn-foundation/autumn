@@ -1444,6 +1444,16 @@ async fn migrate_build_and_boot(
     database_url: &str,
     client: &reqwest::Client,
 ) -> (ServerGuard, String) {
+    migrate_build_and_boot_with_env(project, database_url, client, &[]).await
+}
+
+/// [`migrate_build_and_boot`], with extra environment variables for the server.
+async fn migrate_build_and_boot_with_env(
+    project: &Path,
+    database_url: &str,
+    client: &reqwest::Client,
+    envs: &[(&str, &str)],
+) -> (ServerGuard, String) {
     run_autumn_with_env(
         project,
         &["migrate"],
@@ -1457,6 +1467,7 @@ async fn migrate_build_and_boot(
         .current_dir(project)
         .env("AUTUMN_SERVER__PORT", port.to_string())
         .env("AUTUMN_DATABASE__URL", database_url)
+        .envs(envs.iter().copied())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
@@ -1756,7 +1767,7 @@ struct AdminGuideBrowser {
 }
 
 impl AdminGuideBrowser {
-    async fn post(&self, path: &str, form: &[(&str, &str)]) {
+    async fn post(&self, path: &str, form: &[(&str, &str)]) -> String {
         let response = self
             .client
             .post(format!("{}{path}", self.base))
@@ -1767,6 +1778,7 @@ impl AdminGuideBrowser {
         let status = response.status();
         let text = response.text().await.unwrap_or_default();
         assert!(status.is_success(), "POST {path}: {status}\n{text}");
+        text
     }
 
     async fn admin_posts(&self) -> (u16, String) {
@@ -1816,11 +1828,14 @@ impl AdminGuideBrowser {
     /// The answer from `/admin/posts` for a browser that has only the
     /// "remember me" cookie of `email`.
     async fn admin_posts_from_remember_cookie(&self, email: &str) -> u16 {
-        let client = reqwest::Client::builder()
-            .redirect(reqwest::redirect::Policy::none())
-            .build()
-            .unwrap();
-        let login = client
+        let cookie = self.remember_cookie(email).await;
+        self.status_with_cookie("/admin/posts", &cookie).await
+    }
+
+    /// Sign in as `email` on another device, with "remember me" ticked. Returns
+    /// the "remember me" cookie.
+    async fn remember_cookie(&self, email: &str) -> String {
+        let login = cookieless_client()
             .post(format!("{}/login", self.base))
             .form(&[
                 ("email", email),
@@ -1830,23 +1845,34 @@ impl AdminGuideBrowser {
             .send()
             .await
             .expect("POST /login");
-        let cookie = login
+        login
             .headers()
             .get_all("set-cookie")
             .iter()
             .filter_map(|value| value.to_str().ok()?.split(';').next())
             .find(|pair| pair.contains("remember"))
             .expect("a remember-me cookie")
-            .to_owned();
-        client
-            .get(format!("{}/admin/posts", self.base))
+            .to_owned()
+    }
+
+    /// The status of `path` for a browser that has only `cookie`.
+    async fn status_with_cookie(&self, path: &str, cookie: &str) -> u16 {
+        cookieless_client()
+            .get(format!("{}{path}", self.base))
             .header("Cookie", cookie)
             .send()
             .await
-            .expect("GET /admin/posts")
+            .expect("GET")
             .status()
             .as_u16()
     }
+}
+
+fn cookieless_client() -> reqwest::Client {
+    reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .unwrap()
 }
 
 const GUIDE_PASSWORD: &str = "maple-harbor-quartz-91";
@@ -1963,6 +1989,179 @@ async fn admin_guide_reaches_the_admin_page() {
         )
         .await;
     assert_eq!(browser.admin_posts().await.0, 403, "member reset password");
+}
+
+/// The text of the first `<code>` element after `marker`.
+fn code_after<'a>(html: &'a str, marker: &str) -> &'a str {
+    html.split_once(marker)
+        .and_then(|(_, rest)| rest.split_once("<code>"))
+        .and_then(|(_, rest)| rest.split_once("</code>"))
+        .unwrap_or_else(|| panic!("no <code> after `{marker}`:\n{html}"))
+        .0
+}
+
+/// The six-digit code an authenticator app shows now for a base32 `secret`.
+/// Postgres computes the HMAC-SHA1, so the test needs no TOTP crate.
+fn authenticator_code(conn: &mut diesel::PgConnection, secret: &str) -> String {
+    use diesel::RunQueryDsl as _;
+
+    #[derive(diesel::QueryableByName)]
+    struct Mac {
+        #[diesel(sql_type = diesel::sql_types::Binary)]
+        mac: Vec<u8>,
+    }
+
+    let mut key = Vec::new();
+    let (mut bits, mut buffer) = (0_u32, 0_u32);
+    for c in secret.trim_end_matches('=').chars() {
+        let value = match c {
+            'A'..='Z' => u32::from(c) - u32::from('A'),
+            '2'..='7' => u32::from(c) - u32::from('2') + 26,
+            _ => panic!("not base32: {secret}"),
+        };
+        buffer = (buffer << 5) | value;
+        bits += 5;
+        if bits >= 8 {
+            bits -= 8;
+            key.push(u8::try_from((buffer >> bits) & 0xff).unwrap());
+        }
+    }
+
+    let step = std::time::UNIX_EPOCH.elapsed().unwrap().as_secs() / 30;
+    let mac = diesel::sql_query("SELECT hmac($1, $2, 'sha1') AS mac")
+        .bind::<diesel::sql_types::Binary, _>(step.to_be_bytes().to_vec())
+        .bind::<diesel::sql_types::Binary, _>(key)
+        .get_result::<Mac>(conn)
+        .expect("hmac")
+        .mac;
+    let offset = usize::from(mac[19] & 0x0f);
+    let word = u32::from_be_bytes(mac[offset..offset + 4].try_into().unwrap());
+    format!("{:06}", (word & 0x7fff_ffff) % 1_000_000)
+}
+
+/// Slow live-HTTP check of `generate auth User --totp`: a "remember me" cookie
+/// from another device stops working when the account turns two-factor on,
+/// resets its password, or turns two-factor off.
+///
+/// "Remember me" signs a browser in with no password and no second factor, so
+/// a cookie that outlives one of these changes undoes it.
+///
+/// Ignored by default; requires Docker and `diesel` CLI on PATH. Run with:
+/// `cargo test -p autumn-cli --test generate generated_two_factor_changes_end_remembered_logins -- --ignored --exact`
+#[tokio::test]
+#[ignore = "slow: starts Postgres, runs diesel migrations, builds and boots a generated app"]
+async fn generated_two_factor_changes_end_remembered_logins() {
+    use diesel::{Connection as _, connection::SimpleConnection as _};
+
+    const EMAIL: &str = "victim@example.com";
+    const NEW_PASSWORD: &str = "river-lantern-cobalt-47";
+    // 32 zero bytes in base64: a key for this test alone.
+    let totp_key = format!("{}=", "A".repeat(43));
+
+    let (_tmp, project) = fresh_project("auth-totp-live");
+    patch_generated_cargo_toml(&project);
+    run_autumn(&project, &["generate", "auth", "User", "--totp"]);
+    let autumn_toml = project.join("autumn.toml");
+    let config = fs::read_to_string(&autumn_toml).unwrap();
+    fs::write(
+        &autumn_toml,
+        format!("{config}\n[mail]\ntransport = \"file\"\n"),
+    )
+    .unwrap();
+
+    let (_postgres, database_url) = start_postgres().await;
+    let client = reqwest::Client::builder()
+        .cookie_store(true)
+        .build()
+        .unwrap();
+    let (_server, base) = migrate_build_and_boot_with_env(
+        &project,
+        &database_url,
+        &client,
+        &[("TOTP_ENC_KEY", &totp_key)],
+    )
+    .await;
+    let browser = AdminGuideBrowser {
+        client,
+        base,
+        mail_dir: project.join("target/mail"),
+    };
+    let mut db = diesel::PgConnection::establish(&database_url).expect("connect");
+
+    browser.sign_up_and_confirm(EMAIL).await;
+    let control = browser.remember_cookie(EMAIL).await;
+    assert_eq!(
+        browser.status_with_cookie("/account", &control).await,
+        200,
+        "a remember-me cookie signs in"
+    );
+    let [before_enable, before_reset, before_disable] = [
+        browser.remember_cookie(EMAIL).await,
+        browser.remember_cookie(EMAIL).await,
+        browser.remember_cookie(EMAIL).await,
+    ];
+    // An account can have two-factor on and still have a remembered login, if
+    // it turned two-factor on before the app revoked them. Keep a copy of the
+    // rows, and put it back before each later step.
+    db.batch_execute(
+        "CREATE EXTENSION pgcrypto; \
+         CREATE TABLE remembered AS SELECT * FROM user_remember_tokens;",
+    )
+    .expect("copy the remembered logins");
+    let put_back = "DELETE FROM user_remember_tokens; \
+                    INSERT INTO user_remember_tokens SELECT * FROM remembered;";
+    let mut after = Vec::new();
+
+    let enroll = browser
+        .post("/account/2fa/enable", &[("password", GUIDE_PASSWORD)])
+        .await;
+    let code = authenticator_code(&mut db, code_after(&enroll, "enter this key manually"));
+    let enrolled = browser
+        .post("/account/2fa/confirm", &[("code", &code)])
+        .await;
+    let recovery_code = code_after(&enrolled, "Save these recovery codes now");
+    after.push((
+        "two-factor on",
+        browser.status_with_cookie("/account", &before_enable).await,
+    ));
+
+    db.batch_execute(put_back).expect("put back");
+    browser.post("/forgot-password", &[("email", EMAIL)]).await;
+    let token = browser.take_mailed_token("/reset-password?token=");
+    browser
+        .post(
+            "/reset-password",
+            &[("token", &token), ("password", NEW_PASSWORD)],
+        )
+        .await;
+    browser
+        .post("/login/verify", &[("code", recovery_code)])
+        .await;
+    after.push((
+        "password reset",
+        browser.status_with_cookie("/account", &before_reset).await,
+    ));
+
+    db.batch_execute(put_back).expect("put back");
+    browser
+        .post("/account/2fa/disable", &[("password", NEW_PASSWORD)])
+        .await;
+    after.push((
+        "two-factor off",
+        browser
+            .status_with_cookie("/account", &before_disable)
+            .await,
+    ));
+
+    assert_eq!(
+        after,
+        [
+            ("two-factor on", 401),
+            ("password reset", 401),
+            ("two-factor off", 401),
+        ],
+        "the status of /account for an old remember-me cookie after each change"
+    );
 }
 
 /// Give a freshly generated app a test-only session sign-in route.

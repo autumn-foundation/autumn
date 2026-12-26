@@ -110,6 +110,7 @@ use diesel_async::RunQueryDsl;
 use serde::{Deserialize, Serialize};
 use webauthn_rs::prelude::*;
 
+use crate::models::__SNAKE___remember_token::revoke_remember_rows;
 use crate::models::__SNAKE___session::revoke_session_rows;
 
 /// Encode an opaque credential ID as a base64url (no padding) string.
@@ -368,6 +369,9 @@ pub async fn passkey_register_finish(
             if revoke_other_sessions_in_txn {
                 revoke_session_rows(conn, &txn_state, __SNAKE___id, Some(&current_token_digest)).await?;
             }
+            // A remember-me cookie skips the credential check, so its chains
+            // always end here, on this device too.
+            revoke_remember_rows(conn, __SNAKE___id).await?;
             Ok(())
         })
         .await
@@ -666,6 +670,9 @@ pub async fn passkey_revoke(
             if revoke_other_sessions_in_txn {
                 revoke_session_rows(conn, &txn_state, user_id, Some(&current_token_digest)).await?;
             }
+            // A remember-me cookie skips the credential check, so its chains
+            // always end here, on this device too.
+            revoke_remember_rows(conn, user_id).await?;
             Ok(())
         })
         .await

@@ -704,6 +704,9 @@ pub async fn two_factor_confirm(
             if revoke_other_sessions_in_txn {
                 revoke_session_rows(conn, &txn_state, user_id, Some(&current_token_digest)).await?;
             }
+            // A remember-me cookie signs in with no password and no second
+            // factor, so its chains always end here, on this device too.
+            crate::models::__SNAKE___remember_token::revoke_remember_rows(conn, user_id).await?;
             Ok(())
         })
         .await;
@@ -818,6 +821,9 @@ pub async fn two_factor_disable(
 __MAGIC_LINK_TOTP_DISABLE_CLEAR__            if revoke_other_sessions_in_txn {
                 revoke_session_rows(conn, &txn_state, user_id, Some(&current_token_digest)).await?;
             }
+            // A remember-me cookie signs in with no password and no second
+            // factor, so its chains always end here, on this device too.
+            crate::models::__SNAKE___remember_token::revoke_remember_rows(conn, user_id).await?;
             Ok(())
         })
         .await
@@ -982,6 +988,11 @@ pub async fn login_verify(
                     // fresh login is recorded below.
                     if updated == 1 && revoke_existing_sessions {
                         revoke_session_rows(conn, &txn_state, user_id, None).await?;
+                    }
+                    // Remember-me chains always end with the old password, as
+                    // in `reset_password`.
+                    if updated == 1 {
+                        crate::models::__SNAKE___remember_token::revoke_remember_rows(conn, user_id).await?;
                     }
 __MAGIC_LINK_RESET_CLEAR__                    Ok(updated == 1)
                 })
