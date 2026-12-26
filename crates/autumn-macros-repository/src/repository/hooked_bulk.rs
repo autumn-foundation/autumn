@@ -1843,29 +1843,51 @@ pub(super) fn emit_hooked_mutate_many(
             quote! {}
         };
 
-        let delete_commit_hook_setup = if commit_hooks_enabled {
-            quote! {
-                let mut __autumn_commit_hook_discriminator: ::core::option::Option<::std::string::String> =
-                    ::core::option::Option::None;
-                if let ::core::option::Option::Some(__autumn_idempotency) = &self.idempotency {
-                    __autumn_commit_hook_discriminator =
-                        ::core::option::Option::Some(__autumn_idempotency.next_mutation_discriminator());
+        // The hook loop over the batch, given the tokens that mark each root.
+        // A row's commit hook is queued with the others of its chunk in one
+        // `INSERT`, not one for each row. A chunk's rows are written after its
+        // `before_delete` hooks ran, and before the cascade queues its own.
+        let before_delete_loop = |root_mark: &proc_macro2::TokenStream| {
+            if commit_hooks_enabled {
+                quote! {
+                    for __autumn_chunk in current_rows.chunks(1000) {
+                        let mut __autumn_queued = ::std::vec::Vec::with_capacity(__autumn_chunk.len());
+                        for record in __autumn_chunk {
+                            let mut ctx = MutationContext::new(MutationOp::Delete);
+                            #idempotency_setup
+                            self.hooks.before_delete(&mut ctx, record).await?;
+                            let __autumn_commit_hook_discriminator = self
+                                .idempotency
+                                .as_ref()
+                                .map(|__autumn_idempotency| __autumn_idempotency.next_mutation_discriminator());
+                            let __autumn_commit_hook_record = record.__autumn_commit_hook_to_value()?;
+                            __autumn_queued.push((ctx, __autumn_commit_hook_discriminator, __autumn_commit_hook_record));
+                            #root_mark
+                        }
+                        let __autumn_queued: ::std::vec::Vec<_> = __autumn_queued
+                            .iter()
+                            .map(|(ctx, discriminator, record)| {
+                                (ctx.idempotency_key.clone(), discriminator.clone(), ctx, record)
+                            })
+                            .collect();
+                        ::autumn_web::__private::enqueue_repository_commit_hooks_bulk_on_conn(
+                            conn,
+                            Self::__autumn_repository_commit_hook_key(),
+                            "delete",
+                            &__autumn_queued,
+                        )
+                        .await?;
+                    }
                 }
-
-                let __autumn_commit_hook_record = record.__autumn_commit_hook_to_value()?;
-                ::autumn_web::__private::enqueue_repository_commit_hook_on_conn(
-                    conn,
-                    Self::__autumn_repository_commit_hook_key(),
-                    "delete",
-                    ctx.idempotency_key.as_deref(),
-                    __autumn_commit_hook_discriminator.as_deref(),
-                    &ctx,
-                    &__autumn_commit_hook_record,
-                )
-                .await?;
+            } else {
+                quote! {
+                    for record in &current_rows {
+                        let mut ctx = MutationContext::new(MutationOp::Delete);
+                        self.hooks.before_delete(&mut ctx, record).await?;
+                        #root_mark
+                    }
+                }
             }
-        } else {
-            quote! {}
         };
 
         let kick_dispatcher = if commit_hooks_enabled {
@@ -1888,6 +1910,7 @@ pub(super) fn emit_hooked_mutate_many(
              delete_many_tx_ok: &proc_macro2::TokenStream,
              delete_many_post_publish: &proc_macro2::TokenStream,
              delete_many_root_mark: &proc_macro2::TokenStream| {
+                let before_delete_loop = before_delete_loop(delete_many_root_mark);
                 quote! {
                     use ::autumn_web::reexports::diesel::prelude::*;
                     use ::autumn_web::reexports::diesel_async::RunQueryDsl;
@@ -1930,13 +1953,7 @@ pub(super) fn emit_hooked_mutate_many(
                             // enqueue, so both fire exactly once.
                             #delete_many_probe
 
-                            for record in &current_rows {
-                                let mut ctx = MutationContext::new(MutationOp::Delete);
-                                #idempotency_setup
-                                self.hooks.before_delete(&mut ctx, record).await?;
-                                #delete_commit_hook_setup
-                                #delete_many_root_mark
-                            }
+                            #before_delete_loop
 
                             #delete_many_mutating
 

@@ -452,6 +452,75 @@ async fn queued_hook_survives_restart_and_is_delivered_exactly_once_on_sqlite() 
     );
 }
 
+/// The batch enqueue behind `delete_many` keeps each row's record and the
+/// caller's tenant, and a retry with the same idempotency key adds no row.
+#[tokio::test]
+async fn a_batch_enqueue_delivers_each_row_once_under_its_tenant_on_sqlite() {
+    let TestDb { pool, _dir } = boot("hook_batch").await;
+    let handler_key = unique_handler_key();
+
+    let observed = Arc::new(Mutex::new(Vec::new()));
+    let runner_observed = observed.clone();
+    autumn_web::__private::register_repository_commit_hook_runner(
+        handler_key,
+        |_ctx, _record| async { Ok(()) },
+        |_ctx, _record| async { Ok(()) },
+        move |_ctx, record| {
+            let observed = runner_observed.clone();
+            async move {
+                let tenant = ::autumn_web::tenancy::TenantId::current()
+                    .map(::autumn_web::tenancy::TenantId::into_string);
+                observed
+                    .lock()
+                    .unwrap()
+                    .push((record["id"].as_i64(), tenant));
+                Ok(())
+            }
+        },
+    );
+
+    let context = json!({ "op": "delete" });
+    let records = [json!({ "id": 1 }), json!({ "id": 2 }), json!({ "id": 3 })];
+    let batch: Vec<_> = records
+        .iter()
+        .enumerate()
+        .map(|(slot, record)| {
+            (
+                Some("idem-batch".to_string()),
+                Some(slot.to_string()),
+                &context,
+                record,
+            )
+        })
+        .collect();
+    with_tenant("tenant-a".to_string(), async {
+        let mut conn = pool.get().await.expect("checkout");
+        for _attempt in 0..2 {
+            autumn_web::__private::enqueue_repository_commit_hooks_bulk_on_conn(
+                &mut conn,
+                handler_key,
+                "delete",
+                &batch,
+            )
+            .await
+            .expect("enqueue batch");
+        }
+    })
+    .await;
+    let queued = "SELECT COUNT(*) AS n FROM autumn_repository_commit_hooks";
+    assert_eq!(count_rows(&pool, queued, None).await, 3);
+
+    autumn_web::test::drain_ready_repository_commit_hooks(&pool, 16).await;
+
+    let mut runs = observed.lock().unwrap().clone();
+    runs.sort();
+    let tenant = Some("tenant-a".to_string());
+    assert_eq!(
+        runs,
+        [1, 2, 3].map(|id| (Some(id), tenant.clone())).to_vec()
+    );
+}
+
 // ── (e) adversarial cross-tenant isolation ────────────────────────────────────
 
 #[tokio::test]

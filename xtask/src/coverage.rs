@@ -401,6 +401,12 @@ const DB_IGNORED: &[Run] = &[
         r#"cargo llvm-cov --no-report -p autumn-web --features "$PG_FEATURES" --test integration_tests -- --ignored pg_job_statement_cache::"#,
         "pg job statement cache",
     ),
+    // The Postgres arm of the batch commit-hook enqueue runs only in these
+    // Docker tests. Check the count: a filter that matches nothing exits 0.
+    ran(
+        r#"cargo llvm-cov --no-report -p autumn-web --features "$PG_FEATURES" --test integration_tests -- --ignored repository_bulk_delete_commit_hooks::"#,
+        "bulk delete commit hooks",
+    ),
     // `PgSyncBackend` (offline sync's Postgres store, incl. the tombstone
     // index build in `ensure_schema`) runs only in these Docker tests.
     ran(

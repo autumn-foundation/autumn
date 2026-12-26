@@ -3079,6 +3079,49 @@ fn hooked_commit_repository_versioned_save_many_writes_history_before_enqueuing_
 }
 
 #[test]
+fn delete_many_queues_commit_hooks_once_for_each_batch() {
+    for attr in [
+        quote! { Post, hooks = PostHooks, commit_hooks = true },
+        quote! { Post, hooks = PostHooks, commit_hooks = true, soft_delete, tenant_scoped },
+        quote! { Post, hooks = PostHooks, commit_hooks = true, dependent(PgCommentRepository, fk = "post_id", on_delete = destroy) },
+    ] {
+        let generated = repository_macro(attr, quote! { pub trait PostRepository {} }).to_string();
+        let section = delete_many_section(&generated);
+        // `delete_many` has a body with the run-time cascade and one without.
+        for body in section
+            .split("chunk_rows")
+            .filter(|b| b.contains("before_delete"))
+        {
+            let veto = body.find("before_delete").expect("root hook");
+            let push = body.find("__autumn_queued . push").expect("collected");
+            let enqueue = body
+                .find("enqueue_repository_commit_hooks_bulk_on_conn")
+                .expect("delete_many must queue its commit hooks in one statement");
+            assert!(
+                veto < push && push < enqueue,
+                "a batch is queued after its before_delete hooks: {body}"
+            );
+        }
+        assert!(
+            section.contains("enqueue_repository_commit_hooks_bulk_on_conn")
+                && !section.contains("enqueue_repository_commit_hook_on_conn"),
+            "delete_many must not queue one hook for each row: {section}"
+        );
+    }
+
+    let plain = repository_macro(
+        quote! { Post, hooks = PostHooks },
+        quote! { pub trait PostRepository {} },
+    )
+    .to_string();
+    let section = delete_many_section(&plain);
+    assert!(
+        section.contains("before_delete") && !section.contains("enqueue_repository"),
+        "without commit_hooks nothing is queued: {section}"
+    );
+}
+
+#[test]
 fn hooked_repository_versioned_delete_many_writes_history() {
     let generated = repository_macro(
         quote! { Post, hooks = PostHooks, versioned = true },

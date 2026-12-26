@@ -1,0 +1,19 @@
+                                                                                                                                                                                                                                                                                                                                                                                                                
+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ Insert on public.autumn_repository_commit_hooks  (cost=0.01..25.01 rows=0 width=0) (actual rows=0 loops=1)
+   Conflict Resolution: NOTHING
+   Conflict Arbiter Indexes: autumn_repository_commit_hooks_pkey
+   Tuples Inserted: 1000
+   Conflicting Tuples: 0
+   Buffers: shared hit=12642 dirtied=90 written=85
+   WAL: records=5061 fpi=5 bytes=1096040
+   ->  Function Scan on t  (cost=0.01..25.01 rows=1000 width=312) (actual rows=1000 loops=1)
+         Output: t.id, t.handler_key, t.hook_name, (t.context)::jsonb, (t.record)::jsonb, 'enqueued'::text, 1, 5, '1000'::bigint, now(), NULL::timestamp with time zone, NULL::timestamp with time zone, NULL::text, NULL::timestamp with time zone, NULL::text, now()
+         Function Call: unnest('{f0df4d32-7215-45d4-acb6-085dcccdd160,46984321-8fac-47aa-92e0-ad50de1c8561,40fb4a37-39c6-47c6-90db-5740ba7cf8ef,ea78e0ab-7228-4434-9851-991a6d525a23,26ea277f-14a7-4413-bf3a-462cff5630a3,f4a967c9-1e14-4954-ab34-3ada3ad81692,d26b0ada-879f-457f-9ce5-518ca08fc6ea,cfe1791c-1546-406a-90df-d283d4afd27e,7d4465bc-7185-4670-b578-15902cf9cc1c,97c7cdc8-68ca-4c70-b64d-f02ebb02f7
+ Query Identifier: 2884981449364988629
+ Planning:
+   Buffers: shared hit=90
+ Planning Time: 3.987 ms
+ Execution Time: 18.703 ms
+(15 rows)
+

@@ -658,8 +658,13 @@ save_many with hooks:
 `update_many` with hooks issues **one `UPDATE` per record** (not a single bulk
 statement) inside the transaction, plus a `SELECT ... FOR UPDATE` beforehand
 to load current state for `before_update` hooks. For N records that is
-1 SELECT + N UPDATEs, all inside a single transaction. `delete_many` follows
-the same pattern: 1 SELECT + N DELETEs.
+1 SELECT + N UPDATEs, all inside a single transaction.
+
+`delete_many` with hooks loads the rows with `SELECT ... FOR UPDATE`, runs
+`before_delete` for each one, and deletes them in a single transaction. It sends
+one `SELECT` and one `DELETE` for each 1,000 rows. With `commit_hooks = true`, it
+also sends one `INSERT` for each 1,000 `after_delete_commit` rows. A repository
+with `position(...)` deletes one row at a time.
 
 ### Isolation from `db.tx`
 

@@ -221,14 +221,13 @@ async fn reset(conn: &mut AsyncPgConnection) {
 async fn run_hooks(pool: &Pool) {
     autumn_web::test::drain_ready_repository_commit_hooks(pool, usize::MAX).await;
     let mut conn = pool.get().await.expect("checkout");
-    while lines(
+    while !lines(
         &mut conn,
         "SELECT status AS line FROM autumn_repository_commit_hooks \
          WHERE status = 'running' LIMIT 1",
     )
     .await
-    .first()
-    .is_some()
+    .is_empty()
     {
         tokio::time::sleep(Duration::from_millis(1)).await;
     }

@@ -87,10 +87,10 @@ const HOOK_AFTER_HOOK_FAILURE_MARK_MAX_ATTEMPTS: usize = 3;
 // Statements that differ in structure (claim, nack, stale recovery, bulk enqueue) are
 // forked at the function level instead.
 //
-// The statements every hooked save runs (enqueue, stage, mark succeeded,
-// finalize) and the dispatcher's ack run through `cached`, so a connection
-// prepares each once and later runs are one round trip. They are constant
-// texts that touch one row by primary key, so a generic plan is the same
+// The statements every hooked save or bulk delete runs (enqueue, stage, mark
+// succeeded, finalize) and the dispatcher's ack run through `cached`, so a
+// connection prepares each once and later runs are one round trip. They are
+// constant texts that touch rows by primary key, so a generic plan is the same
 // plan.
 
 #[cfg(not(feature = "sqlite"))]
@@ -824,12 +824,14 @@ where
 
     crate::backend_select! {
         pg => {{
-            diesel::sql_query(SQL)
-                .bind::<diesel::sql_types::Array<diesel::sql_types::Text>, _>(ids)
-                .bind::<diesel::sql_types::Array<diesel::sql_types::Text>, _>(handler_keys)
-                .bind::<diesel::sql_types::Array<diesel::sql_types::Text>, _>(hook_names)
-                .bind::<diesel::sql_types::Array<diesel::sql_types::Text>, _>(contexts)
-                .bind::<diesel::sql_types::Array<diesel::sql_types::Text>, _>(records)
+            cached(
+                diesel::sql_query(SQL)
+                    .bind::<diesel::sql_types::Array<diesel::sql_types::Text>, _>(ids)
+                    .bind::<diesel::sql_types::Array<diesel::sql_types::Text>, _>(handler_keys)
+                    .bind::<diesel::sql_types::Array<diesel::sql_types::Text>, _>(hook_names)
+                    .bind::<diesel::sql_types::Array<diesel::sql_types::Text>, _>(contexts)
+                    .bind::<diesel::sql_types::Array<diesel::sql_types::Text>, _>(records),
+            )
                 .execute(conn)
                 .await
                 .map(|_| ())
@@ -841,12 +843,14 @@ where
         }},
         sqlite => {{
             for index in 0..ids.len() {
-                diesel::sql_query(HOOK_ENQUEUE_INSERT_SQL)
-                    .bind::<diesel::sql_types::Text, _>(ids[index].clone())
-                    .bind::<diesel::sql_types::Text, _>(handler_keys[index].clone())
-                    .bind::<diesel::sql_types::Text, _>(hook_names[index].clone())
-                    .bind::<diesel::sql_types::Text, _>(contexts[index].clone())
-                    .bind::<diesel::sql_types::Text, _>(records[index].clone())
+                cached(
+                    diesel::sql_query(HOOK_ENQUEUE_INSERT_SQL)
+                        .bind::<diesel::sql_types::Text, _>(ids[index].clone())
+                        .bind::<diesel::sql_types::Text, _>(handler_keys[index].clone())
+                        .bind::<diesel::sql_types::Text, _>(hook_names[index].clone())
+                        .bind::<diesel::sql_types::Text, _>(contexts[index].clone())
+                        .bind::<diesel::sql_types::Text, _>(records[index].clone()),
+                )
                     .execute(&mut *conn)
                     .await
                     .map_err(|error| {
