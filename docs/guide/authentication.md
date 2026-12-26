@@ -144,6 +144,17 @@ never receives the cookie. Call `session.touch()` in that situation.
 save, the layer deletes the previous id from the store — so a captured cookie
 cannot be replayed afterwards.
 
+This also holds for a request that is still running when the user logs out. The
+layer writes a session back only if the store still has it. If it is gone, the
+layer drops the changes that request made (a flash message, for example) and
+sends no session cookie. The handler's response is not changed.
+
+One case is not covered: a request that **itself calls `rotate_id()`** and
+finishes after the logout still creates its new session, with the data it
+loaded. A login must be able to do that, for example when the user submits the
+form twice. In a handler that rotates a signed-in session, ask for the password
+or a second factor first, or check a session row in your database.
+
 ### Cookie and backend configuration
 
 ```toml
@@ -177,7 +188,9 @@ Every key has an `AUTUMN_SESSION__*` environment override
   rather than a silent downgrade.
 - Anything else — implement `SessionStore` (three async methods: `load`, `save`,
   `destroy`) and install it with `AppBuilder::with_session_store(…)`, which
-  bypasses config-driven backend selection entirely.
+  bypasses config-driven backend selection entirely. Also override `update` with
+  one atomic write if your backend has one; see
+  [custom subsystems](./custom-subsystems.md#sessionstore--replace-the-memoryredis-backend-with-anything-else).
 
 If the store is unreachable mid-request the response is `503 Service
 Unavailable` — sessions fail closed, they do not silently degrade to

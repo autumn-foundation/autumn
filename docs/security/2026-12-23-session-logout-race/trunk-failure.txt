@@ -1,0 +1,39 @@
+running 4 tests
+test session_logout_race::a_live_session_still_saves_and_renews_its_cookie ... ok
+test session_logout_race::an_in_flight_request_does_not_revive_a_cleared_and_rotated_session ... FAILED
+test session_logout_race::an_in_flight_request_does_not_revive_a_destroyed_session ... FAILED
+test session_logout_race::an_in_flight_request_does_not_revive_the_id_a_password_change_retired ... FAILED
+
+failures:
+
+---- session_logout_race::an_in_flight_request_does_not_revive_a_cleared_and_rotated_session stdout ----
+
+thread 'session_logout_race::an_in_flight_request_does_not_revive_a_cleared_and_rotated_session' panicked at crates/autumn-web/tests/integration/security/session_logout_race.rs:176:5:
+assertion `left == right` failed: the captured cookie works again after POST /logout-rotate: sentinel-private-page
+  left: 200
+ right: 401
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- session_logout_race::an_in_flight_request_does_not_revive_a_destroyed_session stdout ----
+
+thread 'session_logout_race::an_in_flight_request_does_not_revive_a_destroyed_session' panicked at crates/autumn-web/tests/integration/security/session_logout_race.rs:176:5:
+assertion `left == right` failed: the captured cookie works again after POST /logout: sentinel-private-page
+  left: 200
+ right: 401
+
+---- session_logout_race::an_in_flight_request_does_not_revive_the_id_a_password_change_retired stdout ----
+
+thread 'session_logout_race::an_in_flight_request_does_not_revive_the_id_a_password_change_retired' panicked at crates/autumn-web/tests/integration/security/session_logout_race.rs:204:5:
+assertion `left == right` failed: the captured cookie works again after the password change
+  left: 200
+ right: 401
+
+
+failures:
+    session_logout_race::an_in_flight_request_does_not_revive_a_cleared_and_rotated_session
+    session_logout_race::an_in_flight_request_does_not_revive_a_destroyed_session
+    session_logout_race::an_in_flight_request_does_not_revive_the_id_a_password_change_retired
+
+test result: FAILED. 1 passed; 3 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.13s
+
+error: test failed, to rerun pass `-p autumn-web --test zz_warden_tmp`

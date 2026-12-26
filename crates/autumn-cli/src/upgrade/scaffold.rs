@@ -365,6 +365,8 @@ fn interrupted(held: &Path) -> String {
 
 /// Wait a little longer after each lost swap, so writers stop colliding.
 fn back_off(attempt: u32) {
+    #[cfg(test)]
+    tests::run_on_back_off();
     std::thread::sleep(std::time::Duration::from_millis(5) * attempt);
 }
 
@@ -2205,6 +2207,32 @@ mod tests {
 
     // --- provenance manifest ---
 
+    thread_local! {
+        /// What the next [`back_off`] on this thread runs, once.
+        static ON_BACK_OFF: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
+            const { std::cell::RefCell::new(None) };
+    }
+
+    /// End a held swap from inside the reader's own wait.
+    ///
+    /// A second thread that sleeps and then restores the file races the
+    /// reader's bounded wait, and loses it when the machine is busy.
+    fn on_back_off(action: impl FnOnce() + 'static) -> std::rc::Rc<std::cell::Cell<bool>> {
+        let ran = std::rc::Rc::new(std::cell::Cell::new(false));
+        let flag = std::rc::Rc::clone(&ran);
+        ON_BACK_OFF.set(Some(Box::new(move || {
+            action();
+            flag.set(true);
+        })));
+        ran
+    }
+
+    pub(super) fn run_on_back_off() {
+        if let Some(action) = ON_BACK_OFF.take() {
+            action();
+        }
+    }
+
     #[test]
     fn manifest_round_trips_through_toml() {
         let mut digests = BTreeMap::new();
@@ -3767,13 +3795,12 @@ mod tests {
         let manifest_path = tmp.path().join(MANIFEST_PATH);
         let held = manifest_path.with_file_name(".autumn-upgrade-scaffold.toml.claim.old");
         fs::rename(&manifest_path, &held).unwrap();
-        let restore = std::thread::spawn(move || {
-            std::thread::sleep(std::time::Duration::from_millis(30));
+        let restored = on_back_off(move || {
             fs::rename(&held, &manifest_path).unwrap();
         });
 
         let accepted = accept(tmp.path(), &["tailwind.config.js".to_owned()]);
-        restore.join().unwrap();
+        assert!(restored.get(), "the read must have waited");
         let manifest = accepted.expect("owned by the recorded flavor");
         assert!(manifest.pinned.contains("tailwind.config.js"));
         assert!(!manifest.digests.is_empty(), "the history survives");
@@ -3787,13 +3814,12 @@ mod tests {
         let manifest_path = tmp.path().join(MANIFEST_PATH);
         let held = manifest_path.with_file_name(".autumn-upgrade-scaffold.toml.claim.old");
         fs::rename(&manifest_path, &held).unwrap();
-        let restore = std::thread::spawn(move || {
-            std::thread::sleep(std::time::Duration::from_millis(30));
+        let restored = on_back_off(move || {
             fs::rename(&held, &manifest_path).unwrap();
         });
 
         let loaded = Manifest::load(tmp.path());
-        restore.join().unwrap();
+        assert!(restored.get(), "the read must have waited");
         assert!(loaded.is_some(), "the manifest was only held aside");
     }
 
@@ -3805,13 +3831,12 @@ mod tests {
         let path = tmp.path().join("Dockerfile");
         let held = path.with_file_name(".autumn-upgrade-Dockerfile.claim.old");
         fs::rename(&path, &held).unwrap();
-        let restore = std::thread::spawn(move || {
-            std::thread::sleep(std::time::Duration::from_millis(30));
+        let restored = on_back_off(move || {
             fs::rename(&held, &path).unwrap();
         });
 
         let report = plan_in(tmp.path());
-        restore.join().unwrap();
+        assert!(restored.get(), "the read must have waited");
         assert_eq!(*status_of(&report.entries, "Dockerfile"), Status::UpToDate);
     }
 
@@ -3896,14 +3921,13 @@ mod tests {
         let held = path.with_file_name(".autumn-upgrade-Dockerfile.claim.old");
         fs::rename(&path, &held).unwrap();
         fs::create_dir(&path).unwrap();
-        let restore = std::thread::spawn(move || {
-            std::thread::sleep(std::time::Duration::from_millis(30));
+        let restored = on_back_off(move || {
             fs::remove_dir(&path).unwrap();
             fs::rename(&held, &path).unwrap();
         });
 
         let report = plan_in(tmp.path());
-        restore.join().unwrap();
+        assert!(restored.get(), "the read must have waited");
         assert_eq!(*status_of(&report.entries, "Dockerfile"), Status::UpToDate);
     }
 
