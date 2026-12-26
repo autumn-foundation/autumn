@@ -784,11 +784,8 @@ content_security_policy = "default-src 'self'"
     /// A script that stays up until it is killed.
     #[cfg(unix)]
     fn long_running_script(dir: &Path) -> PathBuf {
-        use std::os::unix::fs::PermissionsExt;
         let script = dir.join("preview.sh");
-        std::fs::write(&script, "#!/bin/sh\nexec sleep 30\n").expect("write script");
-        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755))
-            .expect("make script executable");
+        crate::test_script::write_executable(&script, "#!/bin/sh\nexec sleep 30\n");
         script
     }
 
