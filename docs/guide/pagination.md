@@ -135,6 +135,10 @@ WHERE (created_at < $after_k) OR (created_at = $after_k AND id < $after_id)
 > In SQL, comparisons involving `NULL` (`<`, `=`) evaluate to `UNKNOWN`, so
 > a nullable sort key silently drops rows from all keyset pagination queries.
 > Make the column `NOT NULL` or implement `cursor_page` manually.
+>
+> **Do not** use a column that JSON hides (`#[private]`, `#[serde(skip)]`) as
+> `cursor_key` together with `cursor_key_type`. The client gets the cursor, and
+> the cursor holds the value: it is encoded, not encrypted.
 
 ### Calling `cursor_page`
 
@@ -336,6 +340,10 @@ requested key against the model's own columns through Diesel's typed DSL:
 
 - only the model's columns are sortable;
 - only its non-null `String` / integer / `bool` columns are filterable;
+- a column that JSON does not show is neither: `#[private]`, `#[classified]`,
+  `#[confidential]`, a hidden `#[encrypted]` column, `#[serde(skip)]` and
+  `#[serde(skip_serializing)]`. A visitor could otherwise read its values from
+  the order of the rows;
 - **any other key hits the default arm and is silently ignored** — it can never
   be interpolated into SQL.
 

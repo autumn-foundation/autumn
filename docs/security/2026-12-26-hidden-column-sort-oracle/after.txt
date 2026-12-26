@@ -1,0 +1,5 @@
+running 2 tests
+test hidden_column_sort_oracle::the_list_order_does_not_reveal_a_hidden_column ... ok
+test hidden_column_sort_oracle::a_list_filter_does_not_confirm_a_hidden_value ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.58s

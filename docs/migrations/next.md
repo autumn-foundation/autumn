@@ -677,6 +677,43 @@ autumn search reindex --profile prod
 
 **Automation:** `manual` — the change is in stored data, not in source code.
 
+### Models: `list()` ignores `?sort=` and `?filter[..]` on a `#[serde(skip)]` column
+
+**Why:** A visitor chooses these keys. A member who could write the hidden
+column in a row of their own could read the values of other rows from the
+order of the list, one character at a time.
+
+**You are affected if** a `#[model]` column has `#[serde(skip)]` or
+`#[serde(skip_serializing)]`, and a `ListQuery` names that column in `sort` or
+`filter[..]`. This includes a `ListQuery` that your own code builds. The key is
+now ignored, like an unknown one, and nothing fails: **a `filter` on such a
+column no longer narrows the list.** `#[private]` columns have the same rule.
+
+**Before (`{X.Y}`):**
+
+```rust,ignore
+// `org_id` has `#[serde(skip)]`
+let query = ListQuery::new(None, SortDir::Asc, &[("org_id", "7")]);
+let page = repo.list(&query, &page_req).await?;
+```
+
+**After (`{(X+1).0}`):** put a condition of your own on the repository query,
+not in a `ListQuery`.
+
+```rust,ignore
+#[autumn_web::repository(Post, owner = org_id)]
+pub trait PostRepository {}
+
+let page = repo.list_scoped(7, &list_query, &page_req).await?;
+```
+
+To let visitors sort or filter by the column, remove the serde attribute, and
+return a view type that does not have the column.
+
+**Automation:** `manual` — the compiler does not name these sites. Search for
+the hidden columns in `ListQuery::new` calls and in links with `sort=` or
+`filter[`.
+
 ### {Area}: {Short description}
 
 **Why:** One or two sentences on the motivation.

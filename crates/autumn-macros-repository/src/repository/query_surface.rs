@@ -214,7 +214,8 @@ pub(super) fn emit_query_surface(
         /// pagination from a [`::autumn_web::pagination::PageRequest`].
         ///
         /// Only the model's own columns are sortable, and only its non-null
-        /// `String`/integer/`bool` columns are filterable; any other requested
+        /// `String`/integer/`bool` columns are filterable. A column hidden from
+        /// JSON (`#[private]`, `#[serde(skip)]`) is neither. Any other requested
         /// key is silently ignored (never interpolated into SQL). An empty or
         /// unknown `sort` falls back to primary-key-descending order.
         fn list(
