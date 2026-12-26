@@ -457,14 +457,15 @@ fn covers(route: &str, logged: &str) -> bool {
 }
 
 /// The order in which the router tries patterns that match one path: fixed
-/// text before a parameter, before a catch-all, segment by segment.
-fn rank(pattern: &str) -> Vec<u8> {
+/// text before a parameter, before a catch-all, segment by segment. Of two
+/// parameters with text before them, the one with more text is first.
+fn rank(pattern: &str) -> Vec<(u8, Reverse<usize>)> {
     segments(pattern)
         .map(|segment| match segment {
-            Segment::Fixed(_) => 0,
-            Segment::Mixed(..) => 1,
-            Segment::Param => 2,
-            Segment::Rest => 3,
+            Segment::Fixed(_) => (0, Reverse(0)),
+            Segment::Mixed(before, _) => (1, Reverse(before.len())),
+            Segment::Param => (2, Reverse(0)),
+            Segment::Rest => (3, Reverse(0)),
         })
         .collect()
 }
