@@ -205,9 +205,9 @@ mod redis_records;
 mod redis_worker;
 
 pub use self::admin::{
-    JobAdminBackend, JobAdminBackendEntry, JobAdminFuture, JobAdminMemoryBackend, JobAdminPage,
-    JobAdminQuery, JobAdminRecord, JobAdminSnapshot, JobAdminStatus, JobScheduleSummary,
-    job_admin_backend,
+    JobAdminBackend, JobAdminBackendEntry, JobAdminCounts, JobAdminFuture, JobAdminMemoryBackend,
+    JobAdminPage, JobAdminQuery, JobAdminRecord, JobAdminSnapshot, JobAdminStatus,
+    JobScheduleSummary, job_admin_backend,
 };
 pub use self::enqueue::{
     clear_global_job_client, enqueue, enqueue_after_commit, enqueue_at, enqueue_at_after_commit,

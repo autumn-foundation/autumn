@@ -95,6 +95,9 @@ Custom backends provide the same read and operate surface:
 
 - `snapshot(query)` returns paginated enqueued, running, completed, and failed
   pages plus schedule summaries.
+- `counts()` returns the totals of those pages, for the counters that the
+  dashboard polls. The default takes a whole `snapshot`. Override it when the
+  backend can count without a read of the listed jobs.
 - `retry(id)` retries a failed job.
 - `discard(id)` removes a failed job from active operator attention.
 - `cancel(id)` cancels an enqueued job that has not started.
@@ -108,6 +111,9 @@ The counter fragment at `/admin/jobs/counters` refreshes with htmx at most every
 2 seconds. The local backend clamps page size to 100 rows and keeps at most
 1,000 lifecycle entries, so each refresh is a bounded in-memory scan rather than
 an unbounded queue traversal.
+
+The Postgres backend sends 4 count statements per refresh and reads no job row
+for the lists.
 
 The Redis backend uses `LLEN`/`ZCARD` for active queue counters and reads only
 the bounded completed/dead-letter history window for recent completed and failed

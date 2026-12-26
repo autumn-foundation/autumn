@@ -444,13 +444,13 @@ const DB_IGNORED: &[Run] = &[
         r#"cargo llvm-cov --no-report -p autumn-web --features "$PG_FEATURES" --lib -- --ignored pg_tracking_cleanup_deletes_expired_rows"#,
         "tracking cleanup",
     ),
-    // Issue #2576: the Postgres admin-retry key restore runs only in
-    // these `--lib` Docker tests. Check the count: a filter that matches
-    // nothing exits 0.
+    // The Postgres admin-retry key restore (#2576) and the job dashboard's
+    // totals run only in these `--lib` Docker tests. Check the count: a
+    // filter that matches nothing exits 0.
     ran_exactly(
-        r#"cargo llvm-cov --no-report -p autumn-web --features "$PG_FEATURES" --lib -- --ignored --test-threads=1 job::tests::pg::pg_admin_retry_restores_pending_window_unique_key job::tests::pg::pg_admin_retry_leaves_pending_key_when_a_live_twin_holds_it"#,
-        "pg admin retry key",
-        2,
+        r#"cargo llvm-cov --no-report -p autumn-web --features "$PG_FEATURES" --lib -- --ignored --test-threads=1 job::tests::pg::pg_admin_retry_restores_pending_window_unique_key job::tests::pg::pg_admin_retry_leaves_pending_key_when_a_live_twin_holds_it job::tests::pg::pg_admin_counts_equal_the_snapshot_totals_and_read_no_job"#,
+        "pg job admin",
+        3,
     ),
     // Issue #3995: how the `job_queue` breaker counts a row that Postgres
     // refuses runs only in this `--lib` Docker test. Check the count: a

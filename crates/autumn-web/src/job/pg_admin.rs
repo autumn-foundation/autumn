@@ -20,6 +20,8 @@ use super::admin::DEFAULT_JOB_ADMIN_HISTORY_LIMIT;
 #[cfg(feature = "postgres")]
 use super::admin::JobAdminBackend;
 #[cfg(feature = "postgres")]
+use super::admin::JobAdminCounts;
+#[cfg(feature = "postgres")]
 use super::admin::JobAdminFuture;
 #[cfg(feature = "postgres")]
 use super::admin::JobAdminPage;
@@ -127,10 +129,7 @@ impl PgJobAdminBackend {
             &mut conn,
             PG_STATUS_COMPLETED,
             "finished_at",
-            Some(crate::time_math::saturating_ts_add(
-                now,
-                crate::time::SignedDuration::from_hours(-24),
-            )),
+            Some(completed_since(now)),
             query.completed_page,
             per_page,
         )
@@ -139,10 +138,7 @@ impl PgJobAdminBackend {
             &mut conn,
             PG_STATUS_FAILED,
             "finished_at",
-            Some(crate::time_math::saturating_ts_add(
-                now,
-                crate::time::SignedDuration::from_hours(-168),
-            )),
+            Some(failed_since(now)),
             query.failed_page,
             per_page,
         )
@@ -156,6 +152,37 @@ impl PgJobAdminBackend {
             failed,
             schedules: Vec::new(),
             bounded_history_limit: DEFAULT_JOB_ADMIN_HISTORY_LIMIT,
+        })
+    }
+
+    /// The totals of [`Self::pg_snapshot`], from the same count statements.
+    async fn pg_counts(&self) -> AutumnResult<JobAdminCounts> {
+        let mut conn = self.pool.get().await.map_err(|e| {
+            AutumnError::internal_server_error_msg(format!("pg admin pool error: {e}"))
+        })?;
+        let now = self.clock.now();
+        let queue = pg_queue_counts(&mut conn).await?;
+        let running = pg_admin_count(&mut conn, PG_STATUS_RUNNING, "started_at", None).await?;
+        let completed = pg_admin_count(
+            &mut conn,
+            PG_STATUS_COMPLETED,
+            "finished_at",
+            Some(completed_since(now)),
+        )
+        .await?;
+        let failed = pg_admin_count(
+            &mut conn,
+            PG_STATUS_FAILED,
+            "finished_at",
+            Some(failed_since(now)),
+        )
+        .await?;
+        Ok(JobAdminCounts {
+            enqueued: u64::try_from(queue.enqueued_count).unwrap_or(0),
+            scheduled: u64::try_from(queue.scheduled_count).unwrap_or(0),
+            running: u64::try_from(running).unwrap_or(0),
+            completed: u64::try_from(completed).unwrap_or(0),
+            failed: u64::try_from(failed).unwrap_or(0),
         })
     }
 
@@ -330,6 +357,10 @@ impl JobAdminBackend for PgJobAdminBackend {
         Box::pin(async move { self.pg_snapshot(&query).await })
     }
 
+    fn counts(&self) -> JobAdminFuture<'_, JobAdminCounts> {
+        Box::pin(async move { self.pg_counts().await })
+    }
+
     fn retry(&self, id: &JobId) -> JobAdminFuture<'_, ()> {
         let id = id.as_str().to_owned();
         Box::pin(async move { self.pg_retry_failed(&id).await })
@@ -344,6 +375,47 @@ impl JobAdminBackend for PgJobAdminBackend {
         let id = id.as_str().to_owned();
         Box::pin(async move { self.pg_cancel_enqueued(&id).await })
     }
+}
+
+/// Start of the window of completed jobs that the dashboard shows.
+#[cfg(feature = "postgres")]
+fn completed_since(now: Timestamp) -> Timestamp {
+    crate::time_math::saturating_ts_add(now, crate::time::SignedDuration::from_hours(-24))
+}
+
+/// Start of the window of failed jobs that the dashboard shows.
+#[cfg(feature = "postgres")]
+fn failed_since(now: Timestamp) -> Timestamp {
+    crate::time_math::saturating_ts_add(now, crate::time::SignedDuration::from_hours(-168))
+}
+
+/// How many jobs [`pg_admin_page`] pages over for the same arguments.
+#[cfg(feature = "postgres")]
+async fn pg_admin_count(
+    conn: &mut diesel_async::pooled_connection::deadpool::Object<diesel_async::AsyncPgConnection>,
+    status: &str,
+    sort_col: &'static str,
+    since: Option<Timestamp>,
+) -> AutumnResult<i64> {
+    use diesel_async::RunQueryDsl as _;
+
+    if let Some(since) = since {
+        diesel::sql_query(format!(
+            "SELECT COUNT(*) AS count FROM autumn_jobs \
+             WHERE status = $1 AND {sort_col} >= $2"
+        ))
+        .bind::<diesel::sql_types::Text, _>(status)
+        .bind::<diesel::sql_types::Timestamptz, _>(crate::db::SqlTimestamp(since))
+        .get_result::<PgCount>(&mut **conn)
+        .await
+    } else {
+        diesel::sql_query("SELECT COUNT(*) AS count FROM autumn_jobs WHERE status = $1")
+            .bind::<diesel::sql_types::Text, _>(status)
+            .get_result::<PgCount>(&mut **conn)
+            .await
+    }
+    .map(|row| row.count)
+    .map_err(|e| AutumnError::internal_server_error_msg(format!("pg admin count: {e}")))
 }
 
 /// Paginated query for one status group in the admin dashboard.
@@ -376,19 +448,9 @@ pub(super) async fn pg_admin_page(
         _ => JobAdminStatus::Failed,
     };
 
-    let (total, rows) = if let Some(since) = since {
-        let total = diesel::sql_query(format!(
-            "SELECT COUNT(*) AS count FROM autumn_jobs \
-             WHERE status = $1 AND {sort_col} >= $2"
-        ))
-        .bind::<diesel::sql_types::Text, _>(status)
-        .bind::<diesel::sql_types::Timestamptz, _>(crate::db::SqlTimestamp(since))
-        .get_result::<PgCount>(&mut **conn)
-        .await
-        .map_err(|e| AutumnError::internal_server_error_msg(format!("pg admin count: {e}")))?
-        .count;
-
-        let rows = diesel::sql_query(format!(
+    let total = pg_admin_count(conn, status, sort_col, since).await?;
+    let rows = if let Some(since) = since {
+        diesel::sql_query(format!(
             "SELECT {PG_JOB_SELECT_COLS} FROM autumn_jobs \
              WHERE status = $1 AND {sort_col} >= $2 \
              ORDER BY {sort_col} DESC \
@@ -400,21 +462,8 @@ pub(super) async fn pg_admin_page(
         .bind::<diesel::sql_types::BigInt, _>(offset)
         .load::<PgJobRow>(&mut **conn)
         .await
-        .map_err(|e| AutumnError::internal_server_error_msg(format!("pg admin page: {e}")))?;
-
-        (total, rows)
     } else {
-        let total =
-            diesel::sql_query("SELECT COUNT(*) AS count FROM autumn_jobs WHERE status = $1")
-                .bind::<diesel::sql_types::Text, _>(status)
-                .get_result::<PgCount>(&mut **conn)
-                .await
-                .map_err(|e| {
-                    AutumnError::internal_server_error_msg(format!("pg admin count: {e}"))
-                })?
-                .count;
-
-        let rows = diesel::sql_query(format!(
+        diesel::sql_query(format!(
             "SELECT {PG_JOB_SELECT_COLS} FROM autumn_jobs \
              WHERE status = $1 \
              ORDER BY {sort_col} DESC NULLS LAST \
@@ -425,10 +474,8 @@ pub(super) async fn pg_admin_page(
         .bind::<diesel::sql_types::BigInt, _>(offset)
         .load::<PgJobRow>(&mut **conn)
         .await
-        .map_err(|e| AutumnError::internal_server_error_msg(format!("pg admin page: {e}")))?;
-
-        (total, rows)
-    };
+    }
+    .map_err(|e| AutumnError::internal_server_error_msg(format!("pg admin page: {e}")))?;
 
     let records = rows
         .iter()
@@ -440,6 +487,24 @@ pub(super) async fn pg_admin_page(
         page,
         u64::try_from(per_page).unwrap_or(10),
     ))
+}
+
+/// How many enqueued jobs are ready, and how many wait for a later `run_at`.
+#[cfg(feature = "postgres")]
+async fn pg_queue_counts(
+    conn: &mut diesel_async::pooled_connection::deadpool::Object<diesel_async::AsyncPgConnection>,
+) -> AutumnResult<PgEnqueuedCounts> {
+    use diesel_async::RunQueryDsl as _;
+
+    diesel::sql_query(
+        "SELECT \
+           COALESCE(SUM(CASE WHEN run_at IS NULL OR run_at <= NOW() THEN 1 ELSE 0 END), 0) AS enqueued_count, \
+           COALESCE(SUM(CASE WHEN run_at > NOW()  THEN 1 ELSE 0 END), 0) AS scheduled_count \
+         FROM autumn_jobs WHERE status = 'enqueued'",
+    )
+    .get_result::<PgEnqueuedCounts>(&mut **conn)
+    .await
+    .map_err(|e| AutumnError::internal_server_error_msg(format!("pg admin count: {e}")))
 }
 
 /// Fetch both the ready-enqueued page and the scheduled page for the Postgres
@@ -458,15 +523,7 @@ pub(super) async fn pg_enqueued_and_scheduled_pages(
 ) -> AutumnResult<(JobAdminPage, JobAdminPage)> {
     use diesel_async::RunQueryDsl as _;
 
-    let counts = diesel::sql_query(
-        "SELECT \
-           COALESCE(SUM(CASE WHEN run_at IS NULL OR run_at <= NOW() THEN 1 ELSE 0 END), 0) AS enqueued_count, \
-           COALESCE(SUM(CASE WHEN run_at > NOW()  THEN 1 ELSE 0 END), 0) AS scheduled_count \
-         FROM autumn_jobs WHERE status = 'enqueued'",
-    )
-    .get_result::<PgEnqueuedCounts>(&mut **conn)
-    .await
-    .map_err(|e| AutumnError::internal_server_error_msg(format!("pg admin count: {e}")))?;
+    let counts = pg_queue_counts(conn).await?;
 
     let enq_page = enqueued_page.max(1);
     let enq_offset = i64::try_from(
