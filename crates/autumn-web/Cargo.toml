@@ -946,6 +946,14 @@ name = "repository_counter_cache"
 harness = false
 required-features = ["postgres"]
 
+# Reads comment threads a page at a time and posts comments and replies through
+# `#[commentable]` on Postgres. Needs a TLS-free Postgres in DATABASE_URL. See
+# the file header.
+[[bench]]
+name = "comment_thread"
+harness = false
+required-features = ["postgres"]
+
 # Creates and updates rows through a `#[repository(ledgered = true)]`
 # repository on Postgres: per write, the version-history insert and the
 # ledger's chain read, revision insert and high-water upsert. Needs a TLS-free

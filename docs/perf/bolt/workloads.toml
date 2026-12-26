@@ -78,6 +78,19 @@ dhat_n = 6000
 
 [[workload]]
 package = "autumn-web"
+bench = "comment_thread"
+mode = "marginal"
+args = ["--rounds", "{n}"]
+callgrind_n = 200
+dhat_n = 80
+# Needs a TLS-free Postgres. The runner passes BOLT_PG_URL through as
+# DATABASE_URL. The bench drops and recreates bolt_thread_users,
+# bolt_thread_posts and bolt_thread_comments there.
+env = ["DATABASE_URL={BOLT_PG_URL}"]
+ledger = "postgres"
+
+[[workload]]
+package = "autumn-web"
 bench = "csrf_verify"
 mode = "marginal"
 args = ["--iterations", "{n}"]
