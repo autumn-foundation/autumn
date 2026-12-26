@@ -12,7 +12,7 @@ pub mod csrf_path_traversal;
 pub mod csrf_timing;
 pub mod ctf;
 pub mod fallback_middleware_bypass;
-#[cfg(all(feature = "db", not(feature = "sqlite")))]
+#[cfg(all(feature = "db", feature = "test-support", not(feature = "sqlite")))]
 pub mod hidden_column_sort_oracle;
 pub mod maintenance;
 pub mod rate_limit_xff_bypass;
