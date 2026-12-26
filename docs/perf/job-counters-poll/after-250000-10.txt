@@ -1,0 +1,120 @@
+=== fixture: finished per day=250000 ready=10
+  status   |  count
+-----------+---------
+ completed | 1716221
+ discarded |   16667
+ enqueued  |   50010
+ failed    |   17111
+ running   |      16
+(5 rows)
+
+  heap   |  total
+---------+---------
+ 1250 MB | 2257 MB
+(1 row)
+
+=== EXPLAIN one poll
+--- SELECT COALESCE(SUM(CASE WHEN run_at IS NULL OR run_at <= NOW() THEN 1 ELSE 0 END), 0) AS enqueued_count, COALESCE(SUM(CASE WHEN run_at > NOW() THEN 1 ELSE 0 END), 0) AS scheduled_count FROM autumn_jobs WHERE status = enqueued
+                                                                                     QUERY PLAN
+-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ Aggregate  (cost=2217.68..2217.69 rows=1 width=16) (actual time=43.643..43.645 rows=1 loops=1)
+   Output: COALESCE(sum(CASE WHEN ((run_at IS NULL) OR (run_at <= now())) THEN 1 ELSE 0 END), '0'::bigint), COALESCE(sum(CASE WHEN (run_at > now()) THEN 1 ELSE 0 END), '0'::bigint)
+   Buffers: shared hit=47100
+   ->  Index Only Scan using idx_autumn_jobs_ready on public.autumn_jobs  (cost=0.42..1608.17 rows=40634 width=8) (actual time=20.099..39.990 rows=50010 loops=1)
+         Output: run_at
+         Heap Fetches: 99813
+         Buffers: shared hit=47100
+ Query Identifier: -7048403589806821197
+ Planning:
+   Buffers: shared hit=243
+ Planning Time: 0.692 ms
+ Execution Time: 43.697 ms
+(12 rows)
+
+--- SELECT COUNT(*) AS count FROM autumn_jobs WHERE status = $1
+                                                                             QUERY PLAN
+---------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ Aggregate  (cost=8.30..8.31 rows=1 width=8) (actual time=25.637..25.639 rows=1 loops=1)
+   Output: count(*)
+   Buffers: shared hit=45172
+   ->  Index Only Scan using idx_autumn_jobs_concurrency_running on public.autumn_jobs  (cost=0.29..8.30 rows=1 width=0) (actual time=0.014..25.616 rows=16 loops=1)
+         Output: name, concurrency_key
+         Heap Fetches: 83349
+         Buffers: shared hit=45172
+ Query Identifier: -5966482419817098331
+ Planning:
+   Buffers: shared hit=11
+ Planning Time: 0.168 ms
+ Execution Time: 25.704 ms
+(12 rows)
+
+--- SELECT COUNT(*) AS count FROM autumn_jobs WHERE status = $1 AND finished_at >= $2
+                                                                                  QUERY PLAN
+------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ Aggregate  (cost=39698.64..39698.65 rows=1 width=8) (actual time=76.777..76.779 rows=1 loops=1)
+   Output: count(*)
+   Buffers: shared hit=76186
+   ->  Index Only Scan using idx_autumn_jobs_status_finished on public.autumn_jobs  (cost=0.43..39224.37 rows=189707 width=0) (actual time=0.021..64.012 rows=245575 loops=1)
+         Output: status, finished_at
+         Index Cond: ((autumn_jobs.status = 'completed'::text) AND (autumn_jobs.finished_at >= '2026-12-23 17:47:32.129582+00'::timestamp with time zone))
+         Heap Fetches: 83023
+         Buffers: shared hit=76186
+ Query Identifier: 7940982736929020707
+ Planning:
+   Buffers: shared hit=13
+ Planning Time: 0.170 ms
+ Execution Time: 76.844 ms
+(13 rows)
+
+--- SELECT COUNT(*) AS count FROM autumn_jobs WHERE status = $1 AND finished_at >= $2
+                                                                                QUERY PLAN
+--------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ Aggregate  (cost=5289.48..5289.49 rows=1 width=8) (actual time=3.438..3.440 rows=1 loops=1)
+   Output: count(*)
+   Buffers: shared hit=640
+   ->  Index Only Scan using idx_autumn_jobs_status_finished on public.autumn_jobs  (cost=0.43..5243.09 rows=18553 width=0) (actual time=0.040..2.600 rows=17104 loops=1)
+         Output: status, finished_at
+         Index Cond: ((autumn_jobs.status = 'failed'::text) AND (autumn_jobs.finished_at >= '2026-12-17 17:47:32.129582+00'::timestamp with time zone))
+         Heap Fetches: 515
+         Buffers: shared hit=640
+ Query Identifier: 7940982736929020707
+ Planning:
+   Buffers: shared hit=2
+ Planning Time: 0.143 ms
+ Execution Time: 3.468 ms
+(13 rows)
+
+=== workload: 60 s, 30 polls, 173 jobs
+--- pg_stat_statements, by buffers
+ calls | buffers | buf % | calls % |   hit   | read | rows | temp | wal_bytes |                              query
+-------+---------+-------+---------+---------+------+------+------+-----------+------------------------------------------------------------------
+    60 | 2306429 |  65.9 |     9.0 | 2306429 |    0 |   60 |    0 |         0 | SELECT COUNT(*) AS count FROM autumn_jobs WHERE status = $1 AND
+    30 | 1082194 |  30.9 |     4.5 | 1082194 |    0 |   30 |    0 |       627 | SELECT COALESCE(SUM(CASE WHEN run_at IS NULL OR run_at <= NOW()
+   173 |   75651 |   2.2 |    26.1 |   75632 |   19 |  173 |    0 |    920315 | UPDATE autumn_jobs SET status = $4, started_at = NOW(), claimed_
+   173 |   20858 |   0.6 |    26.1 |   20858 |    0 |  173 |    0 |    749320 | UPDATE autumn_jobs SET status = $3, finished_at = NOW(), claimed
+    12 |    5030 |   0.1 |     1.8 |    5030 |    0 |   17 |    0 |         0 | SELECT queue, name, COUNT(*) AS count, CAST(EXTRACT($1 FROM (NOW
+   173 |    3447 |   0.1 |    26.1 |    3341 |  106 |  173 |    0 |   1159405 | INSERT INTO autumn_jobs (id, name, queue, payload, status, attem
+    30 |    3361 |   0.1 |     4.5 |    3361 |    0 |   30 |    0 |       912 | SELECT COUNT(*) AS count FROM autumn_jobs WHERE status = $1
+    12 |    1260 |   0.0 |     1.8 |    1260 |    0 |    0 |    0 |         0 | UPDATE autumn_jobs SET status = CASE WHEN attempt < max_attempts
+     1 |       0 |   0.0 |     0.2 |       0 |    0 |    1 |    0 |         0 | SELECT now() - interval $1 AS day, now() - interval $2 AS week
+(9 rows)
+
+ calls | total_buffers | wal_bytes
+-------+---------------+-----------
+   664 |       3498230 |   2830579
+(1 row)
+
+--- pg_stat_user_tables / pg_stat_user_indexes
+   relname   | seq_scan | seq_tup_read | idx_scan | idx_tup_fetch
+-------------+----------+--------------+----------+---------------
+ autumn_jobs |        0 |            0 |      687 |       3007113
+(1 row)
+
+            indexrelname             | idx_scan | idx_tup_read | idx_tup_fetch
+-------------------------------------+----------+--------------+---------------
+ autumn_jobs_pkey                    |      197 |          197 |           173
+ idx_autumn_jobs_concurrency_running |      215 |         3785 |          3613
+ idx_autumn_jobs_ready               |      215 |      1500765 |        494693
+ idx_autumn_jobs_status_finished     |       60 |      7882774 |       2508634
+(4 rows)
+

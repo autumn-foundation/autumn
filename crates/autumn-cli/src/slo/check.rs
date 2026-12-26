@@ -32,7 +32,7 @@ use crate::log_line::LogLine;
 pub const EXIT_MISSED: i32 = 2;
 
 /// The route label of a request that matched no route.
-const UNMATCHED: &str = "_unmatched";
+pub const UNMATCHED: &str = "_unmatched";
 
 /// One request read from the log.
 #[derive(Debug, Clone, PartialEq)]
@@ -229,7 +229,8 @@ pub fn classify(slo: &Slo, request: &Request) -> Option<bool> {
 }
 
 /// Whether `request` took longer than `bound` milliseconds.
-fn over(request: &Request, bound: u64) -> bool {
+#[must_use]
+pub fn over(request: &Request, bound: u64) -> bool {
     #[allow(clippy::cast_precision_loss, reason = "bounds are at most 10 000")]
     let bound = bound as f64;
     request.ms > bound
@@ -411,6 +412,15 @@ pub fn read_log<T, E: From<std::io::Error>>(
     }
 }
 
+/// The error for a log with no request in it.
+#[must_use]
+pub fn no_request(source: &str) -> String {
+    format!(
+        "Error: the log {source} holds no request (expected Autumn access-log lines with \
+         `route`, `status` and `duration_ms`)"
+    )
+}
+
 /// [`run`] with the SLOs already read.
 #[must_use]
 pub fn run_with(slos: &[Slo], log: &Path) -> i32 {
@@ -427,10 +437,7 @@ pub fn run_with(slos: &[Slo], log: &Path) -> i32 {
         }
     };
     if report.requests == 0 {
-        eprintln!(
-            "Error: the log {source} holds no request (expected Autumn access-log lines with \
-             `route`, `status` and `duration_ms`)"
-        );
+        eprintln!("{}", no_request(&source));
         return 1;
     }
     print!("{}", render(&report, &source));

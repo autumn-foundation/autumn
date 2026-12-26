@@ -312,6 +312,28 @@ pub enum SloCommands {
         #[arg(long, value_name = "FILE")]
         log: PathBuf,
     },
+    /// Suggest a first set of `[[slo]]` tables from a request log.
+    ///
+    /// Reads the log `autumn slo check` reads and prints, as TOML, an
+    /// availability and a latency SLO over all routes and a latency SLO for
+    /// each of the busiest routes. Each is the tightest objective that leaves
+    /// half of its error budget unspent on this log, and that the log is long
+    /// enough to show. An SLI and route that autumn.toml already covers is
+    /// left out. Exit 1 when the config or the log cannot be read.
+    ///
+    /// # Examples
+    ///
+    ///   autumn slo suggest --log access.log
+    ///   kubectl logs deploy/shop | autumn slo suggest --log - >> autumn.toml
+    #[command(verbatim_doc_comment)]
+    Suggest {
+        /// The request log. `-` reads standard input.
+        #[arg(long, value_name = "FILE")]
+        log: PathBuf,
+        /// How many of the busiest routes get their own latency SLO.
+        #[arg(long, value_name = "N", default_value_t = slo::suggest::DEFAULT_ROUTES)]
+        routes: usize,
+    },
 }
 
 #[derive(clap::Args)]

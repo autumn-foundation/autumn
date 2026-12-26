@@ -401,6 +401,12 @@ const DB_IGNORED: &[Run] = &[
         r#"cargo llvm-cov --no-report -p autumn-web --features "$PG_FEATURES" --test integration_tests -- --ignored pg_job_statement_cache::"#,
         "pg job statement cache",
     ),
+    // The Postgres arm of the batch commit-hook enqueue runs only in these
+    // Docker tests. Check the count: a filter that matches nothing exits 0.
+    ran(
+        r#"cargo llvm-cov --no-report -p autumn-web --features "$PG_FEATURES" --test integration_tests -- --ignored repository_bulk_delete_commit_hooks::"#,
+        "bulk delete commit hooks",
+    ),
     // `PgSyncBackend` (offline sync's Postgres store, incl. the tombstone
     // index build in `ensure_schema`) runs only in these Docker tests.
     ran(
@@ -444,13 +450,13 @@ const DB_IGNORED: &[Run] = &[
         r#"cargo llvm-cov --no-report -p autumn-web --features "$PG_FEATURES" --lib -- --ignored pg_tracking_cleanup_deletes_expired_rows"#,
         "tracking cleanup",
     ),
-    // Issue #2576: the Postgres admin-retry key restore runs only in
-    // these `--lib` Docker tests. Check the count: a filter that matches
-    // nothing exits 0.
+    // The Postgres admin-retry key restore (#2576) and the job dashboard's
+    // totals run only in these `--lib` Docker tests. Check the count: a
+    // filter that matches nothing exits 0.
     ran_exactly(
-        r#"cargo llvm-cov --no-report -p autumn-web --features "$PG_FEATURES" --lib -- --ignored --test-threads=1 job::tests::pg::pg_admin_retry_restores_pending_window_unique_key job::tests::pg::pg_admin_retry_leaves_pending_key_when_a_live_twin_holds_it"#,
-        "pg admin retry key",
-        2,
+        r#"cargo llvm-cov --no-report -p autumn-web --features "$PG_FEATURES" --lib -- --ignored --test-threads=1 job::tests::pg::pg_admin_retry_restores_pending_window_unique_key job::tests::pg::pg_admin_retry_leaves_pending_key_when_a_live_twin_holds_it job::tests::pg::pg_admin_counts_equal_the_snapshot_totals_and_read_no_job"#,
+        "pg job admin",
+        3,
     ),
     // Issue #3995: how the `job_queue` breaker counts a row that Postgres
     // refuses runs only in this `--lib` Docker test. Check the count: a
@@ -754,10 +760,10 @@ const DB_IGNORED: &[Run] = &[
         "cargo llvm-cov --no-report -p autumn-cli --bin autumn -- a11y:: edge_scan:: tests::parse_a11y",
         "cli a11y",
     ),
-    // Issue #4079: same gap for `dev::ui::` (the UI preview of `autumn dev`).
-    // Check the count.
+    // Issue #4079: same gap for `dev::ui::` (the UI preview of `autumn dev`)
+    // and the script writer its tests use. Check the count.
     ran(
-        "cargo llvm-cov --no-report -p autumn-cli --bin autumn -- dev::ui::",
+        "cargo llvm-cov --no-report -p autumn-cli --bin autumn -- dev::ui:: test_script::",
         "cli dev ui",
     ),
     // Issue #2589: same gap for `deploy::` (the SQLite data-file ops and
@@ -794,12 +800,13 @@ const DB_IGNORED: &[Run] = &[
         "cargo llvm-cov --no-report -p autumn-cli --bin autumn -- canary_verdict:: log_line:: parse_canary_verdict parse_canary_watch",
         "cli canary verdict",
     ),
-    // Same gap for `autumn slo check` and `autumn slo replay`
-    // (`slo::check::`, `slo::replay::`, plus the replay clap parse test):
-    // the log grader, the alert replay, the reports and the exit codes.
+    // Same gap for `autumn slo check`, `autumn slo replay` and `autumn slo
+    // suggest` (`slo::check::`, `slo::replay::`, `slo::suggest::`, plus two
+    // clap parse tests): the log grader, the alert replay, the suggestions,
+    // the reports and the exit codes.
     // Check the count.
     ran(
-        "cargo llvm-cov --no-report -p autumn-cli --bin autumn -- slo::check:: slo::replay:: parse_slo_replay",
+        "cargo llvm-cov --no-report -p autumn-cli --bin autumn -- slo::check:: slo::replay:: slo::suggest:: parse_slo_replay parse_slo_suggest",
         "cli slo check",
     ),
     // Same gap for `autumn logs triage` (`logs_triage::`, plus its clap

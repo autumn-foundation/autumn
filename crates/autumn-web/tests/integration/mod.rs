@@ -33,6 +33,8 @@ mod bot_protection_pipeline;
 mod boundary_hooks_integration;
 #[cfg(feature = "ws")]
 mod broadcast_recorder;
+#[cfg(feature = "db")]
+mod bulk_delete_commit_hooks_profile;
 #[cfg(all(feature = "db", feature = "cache-moka"))]
 mod cache_coherence;
 #[cfg(all(feature = "db", feature = "cache-moka", feature = "test-support"))]
@@ -103,6 +105,8 @@ mod config_runtime_drift;
 mod constela;
 mod cost_deferral_durable;
 mod cost_metering;
+#[cfg(feature = "db")]
+mod cursor_page_profile;
 #[cfg(feature = "acme")]
 mod custom_domain_issuance;
 mod custom_domains;
@@ -480,9 +484,13 @@ mod repository_audit_actor;
 #[cfg(feature = "db")]
 mod repository_authorization;
 #[cfg(feature = "db")]
+mod repository_bulk_delete_commit_hooks;
+#[cfg(feature = "db")]
 mod repository_bulk_operations;
 #[cfg(feature = "db")]
 mod repository_commit_hooks_claim_ack_profile;
+#[cfg(feature = "db")]
+mod repository_cursor_page;
 #[cfg(feature = "db")]
 mod repository_dependent_destroy;
 #[cfg(feature = "db")]

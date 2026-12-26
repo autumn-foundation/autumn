@@ -1,0 +1,24 @@
+index on the key alone, created_at, 100 rows down, ((created_at < $1) OR ((created_at = $1) AND (id < $2))): hit=32 | Incremental Sort < Index Scan Backward using cp_key_newest
+index on the key alone, created_at, 100 rows down, (created_at, id) < ($1, $2): hit=17 | Incremental Sort < Index Scan Backward using cp_key_newest
+index on the key alone, like_count, 100 rows down, ((like_count < $1) OR ((like_count = $1) AND (id < $2))): hit=1671 read=4 | Incremental Sort < Index Scan Backward using cp_key_top
+index on the key alone, like_count, 100 rows down, (like_count, id) < ($1, $2): hit=1678 | Incremental Sort < Index Scan Backward using cp_key_top
+index on the key alone, created_at, 10000 rows down, ((created_at < $1) OR ((created_at = $1) AND (id < $2))): hit=2386 | Incremental Sort < Index Scan Backward using cp_key_newest
+index on the key alone, created_at, 10000 rows down, (created_at, id) < ($1, $2): hit=18 | Incremental Sort < Index Scan Backward using cp_key_newest
+index on the key alone, like_count, 10000 rows down, ((like_count < $1) OR ((like_count = $1) AND (id < $2))): hit=10440 | Incremental Sort < Index Scan Backward using cp_key_top
+index on the key alone, like_count, 10000 rows down, (like_count, id) < ($1, $2): hit=56 | Incremental Sort < Index Scan Backward using cp_key_top
+index on the key alone, created_at, 400000 rows down, ((created_at < $1) OR ((created_at = $1) AND (id < $2))): hit=55816 read=37449 | Incremental Sort < Index Scan Backward using cp_key_newest
+index on the key alone, created_at, 400000 rows down, (created_at, id) < ($1, $2): hit=15 read=2 | Incremental Sort < Index Scan Backward using cp_key_newest
+index on the key alone, like_count, 400000 rows down, ((like_count < $1) OR ((like_count = $1) AND (id < $2))): hit=40025 read=348187 written=12 | Incremental Sort < Index Scan Backward using cp_key_top
+index on the key alone, like_count, 400000 rows down, (like_count, id) < ($1, $2): hit=16031 read=52576 | Sort < Parallel Seq Scan
+no index, created_at, 100 rows down, ((created_at < $1) OR ((created_at = $1) AND (id < $2))): hit=16201 read=52488 | Sort < Parallel Seq Scan
+no index, created_at, 100 rows down, (created_at, id) < ($1, $2): hit=16152 read=52479 | Sort < Parallel Seq Scan
+no index, like_count, 100 rows down, ((like_count < $1) OR ((like_count = $1) AND (id < $2))): hit=16227 read=52460 written=1 | Sort < Parallel Seq Scan
+no index, like_count, 100 rows down, (like_count, id) < ($1, $2): hit=16179 read=52450 | Sort < Parallel Seq Scan
+no index, created_at, 10000 rows down, ((created_at < $1) OR ((created_at = $1) AND (id < $2))): hit=16232 read=52457 | Sort < Parallel Seq Scan
+no index, created_at, 10000 rows down, (created_at, id) < ($1, $2): hit=16175 read=52456 | Sort < Parallel Seq Scan
+no index, like_count, 10000 rows down, ((like_count < $1) OR ((like_count = $1) AND (id < $2))): hit=16237 read=52450 | Sort < Parallel Seq Scan
+no index, like_count, 10000 rows down, (like_count, id) < ($1, $2): hit=16182 read=52447 | Sort < Parallel Seq Scan
+no index, created_at, 400000 rows down, ((created_at < $1) OR ((created_at = $1) AND (id < $2))): hit=16236 read=52453 | Sort < Parallel Seq Scan
+no index, created_at, 400000 rows down, (created_at, id) < ($1, $2): hit=16179 read=52452 | Sort < Parallel Seq Scan
+no index, like_count, 400000 rows down, ((like_count < $1) OR ((like_count = $1) AND (id < $2))): hit=16237 read=52450 | Sort < Parallel Seq Scan
+no index, like_count, 400000 rows down, (like_count, id) < ($1, $2): hit=16160 read=52447 | Sort < Parallel Seq Scan

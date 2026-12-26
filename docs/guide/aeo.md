@@ -386,10 +386,12 @@ Cloudflare verifies, not the draft's dictionary form.
 Price a route. A request without payment gets `402` and a
 `PAYMENT-REQUIRED` header. The facilitator verifies a retry that has
 `PAYMENT-SIGNATURE`. For `GET` and `HEAD`, the handler runs, then Autumn
-settles only a `2xx` answer (a redirect is not paid). For other methods,
-Autumn settles first, then runs the handler. A priced route never runs free: when
-`[aeo.x402]` is incomplete, the route's `amount` is invalid, or the build has
-no `http-client` feature, it answers `503`. A facilitator error answer is a
+settles only a `2xx` answer (a redirect is not paid). A priced `#[ws]` route
+is a `GET`: Autumn settles before the socket opens, so one payment opens one
+socket. For other methods, Autumn settles first, then runs the handler. A
+priced route never runs free: when `[aeo.x402]` is incomplete, the route's
+`amount` is invalid, or the build has no `http-client` feature, it answers
+`503`. A facilitator error answer is a
 `502`. An entry that can never match a request (a method that is not an HTTP
 method, or a `path` without a leading `/`, or with a space, a `?` query, or a
 `#` fragment) stops the app at startup, and so does a route priced for both

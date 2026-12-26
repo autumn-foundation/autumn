@@ -144,6 +144,17 @@ never receives the cookie. Call `session.touch()` in that situation.
 save, the layer deletes the previous id from the store — so a captured cookie
 cannot be replayed afterwards.
 
+This also holds for a request that is still running when the user logs out. The
+layer writes a session back only if the store still has it. If it is gone, the
+layer drops the changes that request made (a flash message, for example) and
+sends no session cookie. The handler's response is not changed.
+
+One case is not covered: a request that **itself calls `rotate_id()`** and
+finishes after the logout still creates its new session, with the data it
+loaded. A login must be able to do that, for example when the user submits the
+form twice. In a handler that rotates a signed-in session, ask for the password
+or a second factor first, or check a session row in your database.
+
 ### Cookie and backend configuration
 
 ```toml
@@ -177,7 +188,9 @@ Every key has an `AUTUMN_SESSION__*` environment override
   rather than a silent downgrade.
 - Anything else — implement `SessionStore` (three async methods: `load`, `save`,
   `destroy`) and install it with `AppBuilder::with_session_store(…)`, which
-  bypasses config-driven backend selection entirely.
+  bypasses config-driven backend selection entirely. Also override `update` with
+  one atomic write if your backend has one; see
+  [custom subsystems](./custom-subsystems.md#sessionstore--replace-the-memoryredis-backend-with-anything-else).
 
 If the store is unreachable mid-request the response is `503 Service
 Unavailable` — sessions fail closed, they do not silently degrade to
@@ -848,6 +861,32 @@ in the logout handler **before** tearing down the session, or a stolen cookie
 re-establishes the login; and treat a remember-authenticated request as *weakly*
 authenticated — send it through [step-up](./step-up-authentication.md) before
 anything sensitive.
+
+A remember-me cookie signs in with no password and no second factor. So each
+credential change must delete the account's chains in its own transaction: a
+password change or reset, two-factor on or off, a passkey added or removed. The
+generated handlers do this on every change, also when
+`revoke_on_credential_change` is off. In your own handlers, call the generated
+`revoke_remember_rows(conn, user_id)`.
+
+An app generated before this function existed keeps the chains when two-factor
+or a passkey changes, and when an account with two-factor on resets its
+password. Add this delete to the transactions in `two_factor_confirm`,
+`two_factor_disable`, `login_verify` (only where it stores the new password),
+`passkey_register_finish` and `passkey_revoke`:
+
+```rust,ignore
+diesel::delete(user_remember_tokens::table.filter(user_remember_tokens::user_id.eq(user_id)))
+    .execute(conn)
+    .await?;
+```
+
+Then end the chains that accounts with two-factor on still have:
+
+```sql
+DELETE FROM user_remember_tokens
+WHERE user_id IN (SELECT id FROM users WHERE totp_enabled);
+```
 
 End-to-end wiring: [`examples/saas/src/remember.rs`](../../examples/saas/src/remember.rs).
 

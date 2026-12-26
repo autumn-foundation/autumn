@@ -511,6 +511,12 @@ pub fn run_command(command: Commands) -> Result<(), exit::Exit> {
                 return Err(exit::Exit::silent(code));
             }
         }
+        Commands::Slo(SloCommands::Suggest { log, routes }) => {
+            let code = slo::suggest::run(&log, routes);
+            if code != 0 {
+                return Err(exit::Exit::silent(code));
+            }
+        }
         Commands::Console {
             profile,
             package,
@@ -538,7 +544,7 @@ pub fn run_command(command: Commands) -> Result<(), exit::Exit> {
             count,
             model.as_deref(),
             yes_i_mean_prod,
-        ),
+        )?,
         Commands::Edge { command } => match command {
             EdgeCommands::Serve {
                 capsule,
@@ -617,12 +623,12 @@ pub fn run_command(command: Commands) -> Result<(), exit::Exit> {
                 name: name.as_deref(),
                 tests_dir: &tests_dir,
                 force,
-            }),
+            })?,
             CapsuleCommands::Verify { dir, check_only } => {
                 capsule::verify(&capsule::VerifyOptions {
                     dir: &dir,
                     check_only,
-                });
+                })?;
             }
         },
         Commands::Replay {

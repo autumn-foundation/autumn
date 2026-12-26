@@ -893,11 +893,12 @@ pub enum Commands {
     Alert(AlertCommands),
 
     /// Turn the `[[slo]]` tables in autumn.toml into monitoring files, or
-    /// grade them against a request log.
+    /// suggest and grade them from a request log.
     ///
     /// `generate` writes Prometheus burn-rate rules, a Grafana dashboard, and
-    /// Argo Rollouts and Flagger analysis templates. `check` grades every SLO
-    /// against an access log. See docs/guide/slo.md.
+    /// Argo Rollouts and Flagger analysis templates. `suggest` picks a first
+    /// set of SLOs from an access log, and `check` grades every SLO against
+    /// one. See docs/guide/slo.md.
     #[command(subcommand)]
     Slo(SloCommands),
     /// Issue and revoke API bearer tokens backed by the `api_tokens` table.

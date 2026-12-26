@@ -1128,7 +1128,7 @@ raw Diesel:
 |---|---|
 | `find_by_id`, `find_all`, `count`, `exists_by_id`, `save`, `update`, `delete_by_id` | Core CRUD |
 | `page(&PageRequest)` | Offset pagination (`?page=N&size=M`, clamped, never 400) |
-| `cursor_page(&CursorRequest)` + `cursor_key = field` (opt. `cursor_key_type =`) | Keyset pagination for feeds/large tables; `cursor_key` must be non-nullable |
+| `cursor_page(&CursorRequest)` + `cursor_key = field` (opt. `cursor_key_type =`) | Keyset pagination for feeds/large tables; `cursor_key` must be non-nullable. Set `cursor_key_type` for deep pages: a page then starts at the cursor in the index. Add the index `(field DESC, id DESC)`, with the tenant column first for `tenant_scoped`. See `docs/guide/pagination.md` |
 | `save_many`, `save_many_skip_invalid`, `update_many`, `delete_many`, `upsert_many` | Bulk ops, hook-aware, auto-chunked under the 65,535-param ceiling; `upsert_many` is a compile error on hooked repositories |
 | `with_lock` | `SELECT ... FOR UPDATE` row locking in a transaction |
 | `primary_reads` (attr) / `on_primary()` | Pin reads to primary; read-your-writes after a save |
@@ -3874,10 +3874,14 @@ sli = "availability"      # or "latency" (needs threshold_ms, a bucket bound)
 ```bash
 autumn slo generate --selector 'job="shop"'   # writes deploy/slo/ (6 files)
 autumn slo generate --check                   # CI: fail on drift
+autumn slo suggest --log access.log           # print a first set of [[slo]] tables for this traffic
 autumn slo check --log access.log             # grade each SLO on a log; exit 2 on a miss
 autumn slo replay --log incident.log          # when would the burn-rate alerts have fired? exit 2 on a page
 ```
 
+`autumn slo suggest` prints the tightest objectives that leave half of their
+error budget unspent on the log and that the log is long enough to show, as
+TOML to append to `autumn.toml` (`--routes N` busiest routes, default 3).
 `autumn slo check` counts the events the generated rules count, from the
 access log, and prints the budget spent and, for latency SLOs, the tightest
 `threshold_ms` the traffic meets. `autumn slo replay` runs the three
@@ -4201,6 +4205,13 @@ autumn plugin-check --plugin-name autumn-admin-plugin --prefix /admin
 autumn plugin list
 autumn plugin add autumn-admin-plugin
 ```
+
+For `autumn generate admin`, list every column that the model requires.
+`--readonly`, `--hidden` and
+`--exclude` are refused on a required column with no default, because the
+create form could not make a record. Give the column a `#[default]`, make it an
+`Option`, or add `.create_only()` to the field in the generated adapter. An
+edit writes only the fields on the form.
 
 **(0.6.0)** CLI additions — absent from a 0.5.x `autumn-cli`, but present in
 every published release since 0.6.0, so they are safe to suggest unless the

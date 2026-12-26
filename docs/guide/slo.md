@@ -56,6 +56,62 @@ The app does not read these tables at run time. Strict config validation
 includes these keys. The `prod` profile accepts them. It rejects a key with a
 typo.
 
+### Start from your own traffic
+
+You do not have to guess the first objectives. Give the command Autumn's
+access log, and it suggests a set:
+
+```bash
+autumn slo suggest --log access.log
+kubectl logs deploy/shop | autumn slo suggest --log - >> autumn.toml
+```
+
+```toml
+# SLOs suggested by `autumn slo suggest` from 12000 request(s). Each one leaves at least
+# half of its error budget unspent on that traffic.
+
+# 12000 request(s), 4 failed (5xx): 33% of the error budget.
+[[slo]]
+name = "availability"
+objective = 99.9
+sli = "availability"
+
+# 2998 request(s), 3 over 250 ms: 10% of the error budget.
+[[slo]]
+name = "api-orders-latency"
+objective = 99
+sli = "latency"
+route = "/api/orders"
+threshold_ms = 250
+```
+
+The output is TOML, with every remark in a comment, so you can append it to
+`autumn.toml`. The command suggests an availability SLO and a latency SLO over
+all routes, then a latency SLO for each of the busiest routes (`--routes N`,
+default 3; 0 for none). It leaves out what `autumn.toml` already covers with an
+SLO of the same kind and route.
+
+Each suggestion is the tightest one that passes two rules:
+
+- **Headroom.** The log spends at most half of the error budget.
+- **Evidence.** The error budget over the log is at least 10 requests. To
+  suggest 99.99 %, the log must hold 100,000 requests. With fewer than 200
+  requests, the command suggests nothing and says so.
+
+Availability goes from 99.99 % down to 95 %. Latency takes the lowest bucket
+bound from 100 ms up that holds 99 % of requests with headroom, or 95 % when no
+bound holds 99 %. People do not notice a wait under about 100 ms, so set a
+tighter `threshold_ms` yourself where machines call the route.
+
+The suggestions describe what the app does, not what its users need. Use a log
+of normal traffic: an outage in the log loosens the objectives. Read each one
+before you commit it, then run
+[`autumn slo replay`](#replay-the-alerts-against-a-log) to see how often its
+alerts would have fired.
+
+The exit code is 0 when the command wrote its report, and 1 when
+`autumn.toml` or the log cannot be read or the log holds no request.
+
 ### Which metrics each SLO reads
 
 | SLO | Series |

@@ -6,7 +6,8 @@
 
 use autumn_web::flash::{FLASH_CSS, FlashMessage, flash_messages};
 use autumn_web::job::{
-    JobAdminPage, JobAdminRecord, JobAdminSnapshot, JobAdminStatus, JobScheduleSummary,
+    JobAdminCounts, JobAdminPage, JobAdminRecord, JobAdminSnapshot, JobAdminStatus,
+    JobScheduleSummary,
 };
 use autumn_web::pagination::Page;
 use autumn_web::runtime_config::{ConfigChangeRecord, ConfigEntry};
@@ -836,18 +837,19 @@ pub fn jobs_page(chrome: &AdminChrome<'_>, snapshot: &JobAdminSnapshot) -> Marku
 }
 
 /// Render the HTMX-refreshable job counter fragment.
-pub fn jobs_counters(snapshot: &JobAdminSnapshot, prefix: &str) -> Markup {
+pub fn jobs_counters(counts: impl Into<JobAdminCounts>, prefix: &str) -> Markup {
+    let counts = counts.into();
     html! {
         div id="jobs-counters"
             class="jobs-counter-grid"
             hx-get={ (prefix) "/jobs/counters" }
             hx-trigger="load, every 2s"
             hx-swap="outerHTML" {
-            (job_counter("Enqueued", snapshot.enqueued.total))
-            (job_counter("Scheduled", snapshot.scheduled.total))
-            (job_counter("Running", snapshot.running.total))
-            (job_counter("Completed 24h", snapshot.completed.total))
-            (job_counter("Failed 7d", snapshot.failed.total))
+            (job_counter("Enqueued", counts.enqueued))
+            (job_counter("Scheduled", counts.scheduled))
+            (job_counter("Running", counts.running))
+            (job_counter("Completed 24h", counts.completed))
+            (job_counter("Failed 7d", counts.failed))
         }
     }
 }

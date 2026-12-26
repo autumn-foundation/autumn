@@ -828,6 +828,20 @@ pub async fn delete_remember_series(
         }})
 }}
 
+/// Delete every remember-me chain of an account. Returns the number deleted.
+///
+/// Call it inside the transaction of each credential change (password, second
+/// factor, passkey). A remember-me cookie signs in with no password and no
+/// second factor, so a chain that stays undoes the change.
+pub async fn revoke_remember_rows(
+    conn: &mut impl diesel_async::AsyncConnection<Backend = ::autumn_web::RuntimeBackend>,
+    user_id: i64,
+) -> Result<usize, diesel::result::Error> {{
+    diesel::delete({rem_table}::table.filter({rem_table}::user_id.eq(user_id)))
+        .execute(conn)
+        .await
+}}
+
 impl {user_pascal} {{
     /// All persistent remember-me chains for this account, most recently used
     /// first, so they can be listed as their own entries on the device page and
@@ -880,8 +894,7 @@ impl {user_pascal} {{
         &self,
         conn: &mut impl diesel_async::AsyncConnection<Backend = ::autumn_web::RuntimeBackend>,
     ) -> autumn_web::AutumnResult<usize> {{
-        diesel::delete({rem_table}::table.filter({rem_table}::user_id.eq(self.id)))
-            .execute(conn)
+        revoke_remember_rows(conn, self.id)
             .await
             .map_err(|e| {{
                 autumn_web::AutumnError::internal_server_error_msg(format!(

@@ -1442,6 +1442,10 @@ to a downloadable PDF `IntoResponse` built on `Download`.
   no-op) and `autumn_web::session::revoke_digests(&state, &digests)`: tells a
   custom store which tracked sessions the app revoked. Call it in the
   transaction that deletes the rows. A wrapper store must forward it.
+- **(next)**: `SessionStore::update(&SessionId, data) -> bool` writes a session
+  only if the store still has it (default: `load`, then `save`). In a custom
+  store, override it with one atomic write, or a request that runs during a
+  logout can bring the old session back. A wrapper store must forward it.
 - **(next, ADR 0061)**: `autumn_web::job::JobId`.
   `JobAdminBackend::{retry, discard, cancel}` take `&JobId`;
   `JobAdminRecord::id` is one.

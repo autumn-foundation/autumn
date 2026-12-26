@@ -1,0 +1,115 @@
+=== 600 actions, COMMENTS=400000 ===
+TOTAL calls=61555 buffers=1805008 temp=0 wal_records=441415 wal_bytes=154837685
+calls=29150 (47.4%) buffers=808596 (44.8%) disk=0 rows=28000 wal_records=121430 wal_bytes=16246026 (10.5%) | UPDATE autumn_repository_commit_hooks SET status = $3, started_at = NOW(), claimed_by = $2, claimed_at = NOW() WHERE id = ( SELECT id FROM autumn_repository_commit_hooks WHERE status = $4 AND run_at <= NOW() AND handler_key = ANY($1) ORDER BY run_at ASC, enqueued_at ASC LIMIT $5 FOR UPDATE SKIP LOCKED ) RETURNING id, handler_key
+calls=28000 (45.5%) buffers=351629 (19.5%) disk=0 rows=28000 wal_records=98577 wal_bytes=9220354 (6.0%) | UPDATE autumn_repository_commit_hooks SET status = $3, finished_at = NOW(), context = $4::JSONB, record = $5::JSONB, claimed_by = $6, claimed_at = $7, last_error = $8 WHERE id = $1 AND claimed_by = $2 AND status = $9
+calls=600 (1.0%) buffers=0 (0.0%) disk=0 rows=0 wal_records=0 wal_bytes=0 (0.0%) | BEGIN
+calls=600 (1.0%) buffers=0 (0.0%) disk=0 rows=0 wal_records=0 wal_bytes=0 (0.0%) | SET statement_timeout = 0
+calls=596 (1.0%) buffers=0 (0.0%) disk=0 rows=0 wal_records=0 wal_bytes=0 (0.0%) | COMMIT
+calls=450 (0.7%) buffers=4168 (0.2%) disk=0 rows=450 wal_records=1823 wal_bytes=458862 (0.3%) | INSERT INTO autumn_repository_commit_hooks (id, handler_key, hook_name, context, record, status, attempt, max_attempts, initial_backoff_ms, enqueued_at, run_at, claimed_by, claimed_at) VALUES ($1, $2, $3, $4::JSONB, $5::JSONB, $7, $8, $9, $10, NOW(), NOW(), $6, NOW()) ON CONFLICT (id) DO UPDATE SET handler_key = EXCLUDED.handler
+calls=450 (0.7%) buffers=5046 (0.3%) disk=0 rows=450 wal_records=1438 wal_bytes=168080 (0.1%) | UPDATE autumn_repository_commit_hooks SET context = $1::JSONB, record = $2::JSONB, status = $5, claimed_at = NOW(), last_error = $6 WHERE id = $3 AND claimed_by = $4 AND status = $7
+calls=450 (0.7%) buffers=7027 (0.4%) disk=0 rows=450 wal_records=1914 wal_bytes=209776 (0.1%) | UPDATE autumn_repository_commit_hooks SET status = $3, run_at = NOW(), enqueued_at = COALESCE(enqueued_at, NOW()), claimed_by = $4, claimed_at = $5, last_error = $6 WHERE id = $1 AND claimed_by = $2 AND status = $7
+calls=178 (0.3%) buffers=907 (0.1%) disk=0 rows=174 wal_records=292 wal_bytes=1022012 (0.7%) | SELECT "bh_comments"."id", "bh_comments"."post_id", "bh_comments"."author", "bh_comments"."author_email", "bh_comments"."body", "bh_comments"."flagged" FROM "bh_comments" WHERE ("bh_comments"."id" = $1) LIMIT $2 FOR UPDATE
+calls=165 (0.3%) buffers=1319 (0.1%) disk=0 rows=165 wal_records=512 wal_bytes=1125978 (0.7%) | INSERT INTO "bh_comments" ("post_id", "author", "author_email", "body", "flagged") VALUES ($1, $2, $3, $4, $5) RETURNING "bh_comments"."id", "bh_comments"."post_id", "bh_comments"."author", "bh_comments"."author_email", "bh_comments"."body", "bh_comments"."flagged"
+calls=159 (0.3%) buffers=123349 (6.8%) disk=0 rows=27550 wal_records=27550 wal_bytes=1487700 (1.0%) | DELETE FROM "bh_comments" WHERE ("bh_comments"."id" = ANY($1))
+calls=159 (0.3%) buffers=125448 (6.9%) disk=0 rows=27550 wal_records=27550 wal_bytes=7196889 (4.6%) | SELECT "bh_comments"."id", "bh_comments"."post_id", "bh_comments"."author", "bh_comments"."author_email", "bh_comments"."body", "bh_comments"."flagged" FROM "bh_comments" WHERE ("bh_comments"."id" = ANY($1)) ORDER BY "bh_comments"."id" ASC FOR UPDATE
+calls=159 (0.3%) buffers=342953 (19.0%) disk=0 rows=27550 wal_records=140387 wal_bytes=38059617 (24.6%) | INSERT INTO autumn_repository_commit_hooks (id, handler_key, hook_name, context, record, status, attempt, max_attempts, initial_backoff_ms, enqueued_at, run_at) SELECT t.id, t.handler_key, t.hook_name, t.context::JSONB, t.record::JSONB, $6, $7, $8, $9, NOW(), NOW() FROM UNNEST($1::TEXT[], $2::TEXT[], $3::TEXT[], $4::TEXT[], $5::
+calls=146 (0.2%) buffers=32530 (1.8%) disk=0 rows=27550 wal_records=19402 wal_bytes=78687001 (50.8%) | SELECT "bh_comments"."id" FROM "bh_comments" WHERE "bh_comments"."flagged" ORDER BY "bh_comments"."id" ASC LIMIT $1
+calls=111 (0.2%) buffers=902 (0.0%) disk=0 rows=111 wal_records=342 wal_bytes=755807 (0.5%) | INSERT INTO "bh_comments" ("post_id", "author", "author_email", "body", "flagged") VALUES ($1, $2, DEFAULT, $3, $4) RETURNING "bh_comments"."id", "bh_comments"."post_id", "bh_comments"."author", "bh_comments"."author_email", "bh_comments"."body", "bh_comments"."flagged"
+calls=107 (0.2%) buffers=688 (0.0%) disk=0 rows=107 wal_records=119 wal_bytes=97647 (0.1%) | UPDATE "bh_comments" SET "post_id" = $1, "author" = $2, "author_email" = $3, "body" = $4, "flagged" = $5 WHERE ("bh_comments"."id" = $6) RETURNING "bh_comments"."id", "bh_comments"."post_id", "bh_comments"."author", "bh_comments"."author_email", "bh_comments"."body", "bh_comments"."flagged"
+calls=67 (0.1%) buffers=446 (0.0%) disk=0 rows=67 wal_records=79 wal_bytes=101936 (0.1%) | UPDATE "bh_comments" SET "post_id" = $1, "author" = $2, "body" = $3, "flagged" = $4 WHERE ("bh_comments"."id" = $5) RETURNING "bh_comments"."id", "bh_comments"."post_id", "bh_comments"."author", "bh_comments"."author_email", "bh_comments"."body", "bh_comments"."flagged"
+calls=4 (0.0%) buffers=0 (0.0%) disk=0 rows=0 wal_records=0 wal_bytes=0 (0.0%) | ROLLBACK
+calls=2 (0.0%) buffers=0 (0.0%) disk=0 rows=0 wal_records=0 wal_bytes=0 (0.0%) | SET CLIENT_ENCODING TO 'UTF8'
+calls=2 (0.0%) buffers=0 (0.0%) disk=0 rows=0 wal_records=0 wal_bytes=0 (0.0%) | SET TIME ZONE 'UTC'
+autumn_repository_commit_hooks seq_scan=0 idx_scan=114871 n_tup_ins=27706 n_tup_upd=56154 n_tup_hot_upd=0 n_tup_del=0
+bh_comments seq_scan=0 idx_scan=55032 n_tup_ins=263 n_tup_upd=168 n_tup_hot_upd=160 n_tup_del=27275
+comments=372726 md5=a956b49bd9a513a4debd6a5d20b81c67 hooks=create/completed/1=276 delete/completed/1=27550 update/completed/1=174
+hooks run=28000 md5=9837c41858429a23038fd146a4b2710c
+--- one delete_many, without the dispatcher's statements ---
+batch=1 TOTAL calls=7 buffers=22 temp=0 wal_records=8 wal_bytes=1134
+batch=10 TOTAL calls=6 buffers=260 temp=0 wal_records=75 wal_bytes=18546
+batch=100 TOTAL calls=6 buffers=2357 temp=0 wal_records=742 wal_bytes=144272
+batch=1000 TOTAL calls=6 buffers=23269 temp=0 wal_records=7353 wal_bytes=1354994
+    calls=1 (16.7%) buffers=0 (0.0%) disk=0 rows=0 wal_records=0 wal_bytes=0 (0.0%) | BEGIN
+    calls=1 (16.7%) buffers=0 (0.0%) disk=0 rows=0 wal_records=0 wal_bytes=0 (0.0%) | COMMIT
+    calls=1 (16.7%) buffers=0 (0.0%) disk=0 rows=0 wal_records=0 wal_bytes=0 (0.0%) | SET statement_timeout = 0
+    calls=1 (16.7%) buffers=12681 (54.5%) disk=0 rows=1000 wal_records=5094 wal_bytes=1229175 (90.7%) | INSERT INTO autumn_repository_commit_hooks (id, handler_key, hook_name, context, record, status, attempt, max_attempts, initial_backoff_ms, enqueued_at, run_at) SELECT t.id, t.handler_key, t.hook_name, t.context::JSONB, t.record::JSONB, 'enqueued', 1, 5, 1000, NOW(), NOW() FROM UNNEST($1::TEXT[], $2::TEXT[], $3::TEXT[], $4::TEXT
+    calls=1 (16.7%) buffers=4651 (20.0%) disk=0 rows=1000 wal_records=1000 wal_bytes=54000 (4.0%) | DELETE FROM "bh_comments" WHERE ("bh_comments"."id" = ANY($1))
+    calls=1 (16.7%) buffers=5937 (25.5%) disk=0 rows=1000 wal_records=1259 wal_bytes=71819 (5.3%) | SELECT "bh_comments"."id", "bh_comments"."post_id", "bh_comments"."author", "bh_comments"."author_email", "bh_comments"."body", "bh_comments"."flagged" FROM "bh_comments" WHERE ("bh_comments"."id" = ANY($1)) ORDER BY "bh_comments"."id" ASC FOR UPDATE
+batch=5000 TOTAL calls=18 buffers=115299 temp=0 wal_records=36919 wal_bytes=6695887
+hooks run=6111 md5=26db2265db35798df6c01084d53c7e45
+=== 600 actions, COMMENTS=1000000 ===
+TOTAL calls=61567 buffers=1770928 temp=0 wal_records=440728 wal_bytes=163659078
+calls=29154 (47.4%) buffers=802496 (45.3%) disk=0 rows=28002 wal_records=121171 wal_bytes=16157816 (9.9%) | UPDATE autumn_repository_commit_hooks SET status = $3, started_at = NOW(), claimed_by = $2, claimed_at = NOW() WHERE id = ( SELECT id FROM autumn_repository_commit_hooks WHERE status = $4 AND run_at <= NOW() AND handler_key = ANY($1) ORDER BY run_at ASC, enqueued_at ASC LIMIT $5 FOR UPDATE SKIP LOCKED ) RETURNING id, handler_key
+calls=28002 (45.5%) buffers=321072 (18.1%) disk=0 rows=28002 wal_records=98566 wal_bytes=9208498 (5.6%) | UPDATE autumn_repository_commit_hooks SET status = $3, finished_at = NOW(), context = $4::JSONB, record = $5::JSONB, claimed_by = $6, claimed_at = $7, last_error = $8 WHERE id = $1 AND claimed_by = $2 AND status = $9
+calls=600 (1.0%) buffers=0 (0.0%) disk=0 rows=0 wal_records=0 wal_bytes=0 (0.0%) | BEGIN
+calls=600 (1.0%) buffers=0 (0.0%) disk=0 rows=0 wal_records=0 wal_bytes=0 (0.0%) | SET statement_timeout = 0
+calls=598 (1.0%) buffers=0 (0.0%) disk=0 rows=0 wal_records=0 wal_bytes=0 (0.0%) | COMMIT
+calls=452 (0.7%) buffers=4109 (0.2%) disk=0 rows=452 wal_records=1818 wal_bytes=503676 (0.3%) | INSERT INTO autumn_repository_commit_hooks (id, handler_key, hook_name, context, record, status, attempt, max_attempts, initial_backoff_ms, enqueued_at, run_at, claimed_by, claimed_at) VALUES ($1, $2, $3, $4::JSONB, $5::JSONB, $7, $8, $9, $10, NOW(), NOW(), $6, NOW()) ON CONFLICT (id) DO UPDATE SET handler_key = EXCLUDED.handler
+calls=452 (0.7%) buffers=4964 (0.3%) disk=0 rows=452 wal_records=1459 wal_bytes=172282 (0.1%) | UPDATE autumn_repository_commit_hooks SET context = $1::JSONB, record = $2::JSONB, status = $5, claimed_at = NOW(), last_error = $6 WHERE id = $3 AND claimed_by = $4 AND status = $7
+calls=452 (0.7%) buffers=7202 (0.4%) disk=0 rows=452 wal_records=1912 wal_bytes=209075 (0.1%) | UPDATE autumn_repository_commit_hooks SET status = $3, run_at = NOW(), enqueued_at = COALESCE(enqueued_at, NOW()), claimed_by = $4, claimed_at = $5, last_error = $6 WHERE id = $1 AND claimed_by = $2 AND status = $7
+calls=178 (0.3%) buffers=906 (0.1%) disk=0 rows=176 wal_records=333 wal_bytes=1350991 (0.8%) | SELECT "bh_comments"."id", "bh_comments"."post_id", "bh_comments"."author", "bh_comments"."author_email", "bh_comments"."body", "bh_comments"."flagged" FROM "bh_comments" WHERE ("bh_comments"."id" = $1) LIMIT $2 FOR UPDATE
+calls=165 (0.3%) buffers=1493 (0.1%) disk=0 rows=165 wal_records=508 wal_bytes=1788057 (1.1%) | INSERT INTO "bh_comments" ("post_id", "author", "author_email", "body", "flagged") VALUES ($1, $2, $3, $4, $5) RETURNING "bh_comments"."id", "bh_comments"."post_id", "bh_comments"."author", "bh_comments"."author_email", "bh_comments"."body", "bh_comments"."flagged"
+calls=159 (0.3%) buffers=123351 (7.0%) disk=0 rows=27550 wal_records=27550 wal_bytes=1487700 (0.9%) | DELETE FROM "bh_comments" WHERE ("bh_comments"."id" = ANY($1))
+calls=159 (0.3%) buffers=125447 (7.1%) disk=0 rows=27550 wal_records=27550 wal_bytes=7213999 (4.4%) | SELECT "bh_comments"."id", "bh_comments"."post_id", "bh_comments"."author", "bh_comments"."author_email", "bh_comments"."body", "bh_comments"."flagged" FROM "bh_comments" WHERE ("bh_comments"."id" = ANY($1)) ORDER BY "bh_comments"."id" ASC FOR UPDATE
+calls=159 (0.3%) buffers=340035 (19.2%) disk=0 rows=27550 wal_records=139887 wal_bytes=43995465 (26.9%) | INSERT INTO autumn_repository_commit_hooks (id, handler_key, hook_name, context, record, status, attempt, max_attempts, initial_backoff_ms, enqueued_at, run_at) SELECT t.id, t.handler_key, t.hook_name, t.context::JSONB, t.record::JSONB, $6, $7, $8, $9, NOW(), NOW() FROM UNNEST($1::TEXT[], $2::TEXT[], $3::TEXT[], $4::TEXT[], $5::
+calls=146 (0.2%) buffers=37692 (2.1%) disk=0 rows=27550 wal_records=19418 wal_bytes=80053333 (48.9%) | SELECT "bh_comments"."id" FROM "bh_comments" WHERE "bh_comments"."flagged" ORDER BY "bh_comments"."id" ASC LIMIT $1
+calls=111 (0.2%) buffers=950 (0.1%) disk=0 rows=111 wal_records=341 wal_bytes=1198096 (0.7%) | INSERT INTO "bh_comments" ("post_id", "author", "author_email", "body", "flagged") VALUES ($1, $2, DEFAULT, $3, $4) RETURNING "bh_comments"."id", "bh_comments"."post_id", "bh_comments"."author", "bh_comments"."author_email", "bh_comments"."body", "bh_comments"."flagged"
+calls=102 (0.2%) buffers=686 (0.0%) disk=0 rows=102 wal_records=120 wal_bytes=153718 (0.1%) | UPDATE "bh_comments" SET "post_id" = $1, "author" = $2, "author_email" = $3, "body" = $4, "flagged" = $5 WHERE ("bh_comments"."id" = $6) RETURNING "bh_comments"."id", "bh_comments"."post_id", "bh_comments"."author", "bh_comments"."author_email", "bh_comments"."body", "bh_comments"."flagged"
+calls=74 (0.1%) buffers=525 (0.0%) disk=0 rows=74 wal_records=95 wal_bytes=166372 (0.1%) | UPDATE "bh_comments" SET "post_id" = $1, "author" = $2, "body" = $3, "flagged" = $4 WHERE ("bh_comments"."id" = $5) RETURNING "bh_comments"."id", "bh_comments"."post_id", "bh_comments"."author", "bh_comments"."author_email", "bh_comments"."body", "bh_comments"."flagged"
+calls=2 (0.0%) buffers=0 (0.0%) disk=0 rows=0 wal_records=0 wal_bytes=0 (0.0%) | ROLLBACK
+calls=2 (0.0%) buffers=0 (0.0%) disk=0 rows=0 wal_records=0 wal_bytes=0 (0.0%) | SET CLIENT_ENCODING TO 'UTF8'
+autumn_repository_commit_hooks seq_scan=0 idx_scan=115598 n_tup_ins=27968 n_tup_upd=56445 n_tup_hot_upd=0 n_tup_del=0
+bh_comments seq_scan=0 idx_scan=55556 n_tup_ins=263 n_tup_upd=171 n_tup_hot_upd=159 n_tup_del=27534
+comments=972726 md5=21cc6dcc5e32514d8173a7e6a83569b1 hooks=create/completed/1=276 delete/completed/1=27550 update/completed/1=176
+hooks run=28002 md5=b7d5431f503469ea9c6e8777789d4e7e
+--- one delete_many, without the dispatcher's statements ---
+batch=1 TOTAL calls=7 buffers=22 temp=0 wal_records=8 wal_bytes=1134
+batch=10 TOTAL calls=6 buffers=260 temp=0 wal_records=75 wal_bytes=14687
+batch=100 TOTAL calls=6 buffers=2346 temp=0 wal_records=734 wal_bytes=135982
+batch=1000 TOTAL calls=6 buffers=23099 temp=0 wal_records=7344 wal_bytes=1353413
+    calls=1 (16.7%) buffers=0 (0.0%) disk=0 rows=0 wal_records=0 wal_bytes=0 (0.0%) | BEGIN
+    calls=1 (16.7%) buffers=0 (0.0%) disk=0 rows=0 wal_records=0 wal_bytes=0 (0.0%) | COMMIT
+    calls=1 (16.7%) buffers=0 (0.0%) disk=0 rows=0 wal_records=0 wal_bytes=0 (0.0%) | SET statement_timeout = 0
+    calls=1 (16.7%) buffers=12538 (54.3%) disk=0 rows=1000 wal_records=5088 wal_bytes=1228069 (90.7%) | INSERT INTO autumn_repository_commit_hooks (id, handler_key, hook_name, context, record, status, attempt, max_attempts, initial_backoff_ms, enqueued_at, run_at) SELECT t.id, t.handler_key, t.hook_name, t.context::JSONB, t.record::JSONB, 'enqueued', 1, 5, 1000, NOW(), NOW() FROM UNNEST($1::TEXT[], $2::TEXT[], $3::TEXT[], $4::TEXT
+    calls=1 (16.7%) buffers=4656 (20.2%) disk=0 rows=1000 wal_records=1000 wal_bytes=54000 (4.0%) | DELETE FROM "bh_comments" WHERE ("bh_comments"."id" = ANY($1))
+    calls=1 (16.7%) buffers=5905 (25.6%) disk=0 rows=1000 wal_records=1256 wal_bytes=71344 (5.3%) | SELECT "bh_comments"."id", "bh_comments"."post_id", "bh_comments"."author", "bh_comments"."author_email", "bh_comments"."body", "bh_comments"."flagged" FROM "bh_comments" WHERE ("bh_comments"."id" = ANY($1)) ORDER BY "bh_comments"."id" ASC FOR UPDATE
+batch=5000 TOTAL calls=18 buffers=114909 temp=0 wal_records=36911 wal_bytes=6674602
+hooks run=6111 md5=bff53eb73d1217307607e172a437ae8d
+=== 600 actions, COMMENTS=3000000 ===
+TOTAL calls=61567 buffers=1765148 temp=0 wal_records=441152 wal_bytes=185981938
+calls=29154 (47.4%) buffers=799231 (45.3%) disk=0 rows=28002 wal_records=121220 wal_bytes=16595804 (8.9%) | UPDATE autumn_repository_commit_hooks SET status = $3, started_at = NOW(), claimed_by = $2, claimed_at = NOW() WHERE id = ( SELECT id FROM autumn_repository_commit_hooks WHERE status = $4 AND run_at <= NOW() AND handler_key = ANY($1) ORDER BY run_at ASC, enqueued_at ASC LIMIT $5 FOR UPDATE SKIP LOCKED ) RETURNING id, handler_key
+calls=28002 (45.5%) buffers=319649 (18.1%) disk=0 rows=28002 wal_records=98715 wal_bytes=9209486 (5.0%) | UPDATE autumn_repository_commit_hooks SET status = $3, finished_at = NOW(), context = $4::JSONB, record = $5::JSONB, claimed_by = $6, claimed_at = $7, last_error = $8 WHERE id = $1 AND claimed_by = $2 AND status = $9
+calls=600 (1.0%) buffers=0 (0.0%) disk=0 rows=0 wal_records=0 wal_bytes=0 (0.0%) | BEGIN
+calls=600 (1.0%) buffers=0 (0.0%) disk=0 rows=0 wal_records=0 wal_bytes=0 (0.0%) | SET statement_timeout = 0
+calls=598 (1.0%) buffers=0 (0.0%) disk=0 rows=0 wal_records=0 wal_bytes=0 (0.0%) | COMMIT
+calls=452 (0.7%) buffers=4114 (0.2%) disk=0 rows=452 wal_records=1826 wal_bytes=776866 (0.4%) | INSERT INTO autumn_repository_commit_hooks (id, handler_key, hook_name, context, record, status, attempt, max_attempts, initial_backoff_ms, enqueued_at, run_at, claimed_by, claimed_at) VALUES ($1, $2, $3, $4::JSONB, $5::JSONB, $7, $8, $9, $10, NOW(), NOW(), $6, NOW()) ON CONFLICT (id) DO UPDATE SET handler_key = EXCLUDED.handler
+calls=452 (0.7%) buffers=4949 (0.3%) disk=0 rows=452 wal_records=1454 wal_bytes=178570 (0.1%) | UPDATE autumn_repository_commit_hooks SET context = $1::JSONB, record = $2::JSONB, status = $5, claimed_at = NOW(), last_error = $6 WHERE id = $3 AND claimed_by = $4 AND status = $7
+calls=452 (0.7%) buffers=7011 (0.4%) disk=0 rows=452 wal_records=1944 wal_bytes=211547 (0.1%) | UPDATE autumn_repository_commit_hooks SET status = $3, run_at = NOW(), enqueued_at = COALESCE(enqueued_at, NOW()), claimed_by = $4, claimed_at = $5, last_error = $6 WHERE id = $1 AND claimed_by = $2 AND status = $7
+calls=178 (0.3%) buffers=907 (0.1%) disk=0 rows=176 wal_records=344 wal_bytes=1457157 (0.8%) | SELECT "bh_comments"."id", "bh_comments"."post_id", "bh_comments"."author", "bh_comments"."author_email", "bh_comments"."body", "bh_comments"."flagged" FROM "bh_comments" WHERE ("bh_comments"."id" = $1) LIMIT $2 FOR UPDATE
+calls=165 (0.3%) buffers=1522 (0.1%) disk=0 rows=165 wal_records=504 wal_bytes=1967916 (1.1%) | INSERT INTO "bh_comments" ("post_id", "author", "author_email", "body", "flagged") VALUES ($1, $2, $3, $4, $5) RETURNING "bh_comments"."id", "bh_comments"."post_id", "bh_comments"."author", "bh_comments"."author_email", "bh_comments"."body", "bh_comments"."flagged"
+calls=159 (0.3%) buffers=123348 (7.0%) disk=0 rows=27550 wal_records=27550 wal_bytes=1487700 (0.8%) | DELETE FROM "bh_comments" WHERE ("bh_comments"."id" = ANY($1))
+calls=159 (0.3%) buffers=125447 (7.1%) disk=0 rows=27550 wal_records=27550 wal_bytes=7205970 (3.9%) | SELECT "bh_comments"."id", "bh_comments"."post_id", "bh_comments"."author", "bh_comments"."author_email", "bh_comments"."body", "bh_comments"."flagged" FROM "bh_comments" WHERE ("bh_comments"."id" = ANY($1)) ORDER BY "bh_comments"."id" ASC FOR UPDATE
+calls=159 (0.3%) buffers=338980 (19.2%) disk=0 rows=27550 wal_records=140065 wal_bytes=65063353 (35.0%) | INSERT INTO autumn_repository_commit_hooks (id, handler_key, hook_name, context, record, status, attempt, max_attempts, initial_backoff_ms, enqueued_at, run_at) SELECT t.id, t.handler_key, t.hook_name, t.context::JSONB, t.record::JSONB, $6, $7, $8, $9, NOW(), NOW() FROM UNNEST($1::TEXT[], $2::TEXT[], $3::TEXT[], $4::TEXT[], $5::
+calls=146 (0.2%) buffers=37835 (2.1%) disk=0 rows=27550 wal_records=19424 wal_bytes=80177229 (43.1%) | SELECT "bh_comments"."id" FROM "bh_comments" WHERE "bh_comments"."flagged" ORDER BY "bh_comments"."id" ASC LIMIT $1
+calls=112 (0.2%) buffers=754 (0.0%) disk=0 rows=112 wal_records=135 wal_bytes=185726 (0.1%) | UPDATE "bh_comments" SET "post_id" = $1, "author" = $2, "author_email" = $3, "body" = $4, "flagged" = $5 WHERE ("bh_comments"."id" = $6) RETURNING "bh_comments"."id", "bh_comments"."post_id", "bh_comments"."author", "bh_comments"."author_email", "bh_comments"."body", "bh_comments"."flagged"
+calls=111 (0.2%) buffers=958 (0.1%) disk=0 rows=111 wal_records=342 wal_bytes=1347209 (0.7%) | INSERT INTO "bh_comments" ("post_id", "author", "author_email", "body", "flagged") VALUES ($1, $2, DEFAULT, $3, $4) RETURNING "bh_comments"."id", "bh_comments"."post_id", "bh_comments"."author", "bh_comments"."author_email", "bh_comments"."body", "bh_comments"."flagged"
+calls=64 (0.1%) buffers=443 (0.0%) disk=0 rows=64 wal_records=79 wal_bytes=117405 (0.1%) | UPDATE "bh_comments" SET "post_id" = $1, "author" = $2, "body" = $3, "flagged" = $4 WHERE ("bh_comments"."id" = $5) RETURNING "bh_comments"."id", "bh_comments"."post_id", "bh_comments"."author", "bh_comments"."author_email", "bh_comments"."body", "bh_comments"."flagged"
+calls=2 (0.0%) buffers=0 (0.0%) disk=0 rows=0 wal_records=0 wal_bytes=0 (0.0%) | ROLLBACK
+calls=2 (0.0%) buffers=0 (0.0%) disk=0 rows=0 wal_records=0 wal_bytes=0 (0.0%) | SET CLIENT_ENCODING TO 'UTF8'
+autumn_repository_commit_hooks seq_scan=0 idx_scan=115749 n_tup_ins=27968 n_tup_upd=56549 n_tup_hot_upd=0 n_tup_del=0
+bh_comments seq_scan=0 idx_scan=55556 n_tup_ins=263 n_tup_upd=171 n_tup_hot_upd=160 n_tup_del=27534
+comments=2972726 md5=92212962ee2501855584ae394416ec2d hooks=create/completed/1=276 delete/completed/1=27550 update/completed/1=176
+hooks run=28002 md5=8dd8e35584a02f81199e5b86e8cc48c8
+--- one delete_many, without the dispatcher's statements ---
+batch=1 TOTAL calls=7 buffers=22 temp=0 wal_records=8 wal_bytes=1134
+batch=10 TOTAL calls=6 buffers=259 temp=0 wal_records=75 wal_bytes=14683
+batch=100 TOTAL calls=6 buffers=2330 temp=0 wal_records=738 wal_bytes=136756
+batch=1000 TOTAL calls=6 buffers=23007 temp=0 wal_records=7353 wal_bytes=1407638
+    calls=1 (16.7%) buffers=0 (0.0%) disk=0 rows=0 wal_records=0 wal_bytes=0 (0.0%) | BEGIN
+    calls=1 (16.7%) buffers=0 (0.0%) disk=0 rows=0 wal_records=0 wal_bytes=0 (0.0%) | COMMIT
+    calls=1 (16.7%) buffers=0 (0.0%) disk=0 rows=0 wal_records=0 wal_bytes=0 (0.0%) | SET statement_timeout = 0
+    calls=1 (16.7%) buffers=12430 (54.0%) disk=0 rows=1000 wal_records=5097 wal_bytes=1282216 (91.1%) | INSERT INTO autumn_repository_commit_hooks (id, handler_key, hook_name, context, record, status, attempt, max_attempts, initial_backoff_ms, enqueued_at, run_at) SELECT t.id, t.handler_key, t.hook_name, t.context::JSONB, t.record::JSONB, 'enqueued', 1, 5, 1000, NOW(), NOW() FROM UNNEST($1::TEXT[], $2::TEXT[], $3::TEXT[], $4::TEXT
+    calls=1 (16.7%) buffers=4662 (20.3%) disk=0 rows=1000 wal_records=1000 wal_bytes=54000 (3.8%) | DELETE FROM "bh_comments" WHERE ("bh_comments"."id" = ANY($1))
+    calls=1 (16.7%) buffers=5915 (25.7%) disk=0 rows=1000 wal_records=1256 wal_bytes=71422 (5.1%) | SELECT "bh_comments"."id", "bh_comments"."post_id", "bh_comments"."author", "bh_comments"."author_email", "bh_comments"."body", "bh_comments"."flagged" FROM "bh_comments" WHERE ("bh_comments"."id" = ANY($1)) ORDER BY "bh_comments"."id" ASC FOR UPDATE
+batch=5000 TOTAL calls=18 buffers=114374 temp=0 wal_records=36933 wal_bytes=6832005
+hooks run=6111 md5=af5adcaa4fae348b47f2ac55fae523b0

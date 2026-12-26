@@ -80,6 +80,7 @@ use scoped_futures::ScopedFutureExt as _;
 use crate::counter_cache::{
     CounterCacheSpec, TenantScope, counter_cache_apply_delta, is_plain_identifier, quote_ident,
 };
+use crate::db::cached_sql::{Cached, cached};
 use crate::db::{RuntimeConnection, scoped_immediate_transaction};
 use crate::{AutumnError, AutumnResult};
 
@@ -926,15 +927,16 @@ pub async fn delete_comment(
 
             // Resolved first so the parent is locked before the subtree: the same lock order
             // (parent, then comments) as `add_comment`, so two writers cannot deadlock.
-            let target: Option<TargetRow> = diesel::sql_query(format!(
+            let query = diesel::sql_query(format!(
                 "SELECT {type_column} AS commentable_type, {id_column} AS commentable_id \
                  FROM {comments} WHERE {pk} = {}",
                 ph(1)
             ))
-            .bind::<BigInt, _>(comment_id)
-            .get_result::<TargetRow>(conn)
-            .await
-            .optional_row()?;
+            .bind::<BigInt, _>(comment_id);
+            let target: Option<TargetRow> = cached(query)
+                .get_result::<TargetRow>(conn)
+                .await
+                .optional_row()?;
 
             // Scoped to the record, not just the model: otherwise any comment id would be
             // deletable from any record of the same model.
@@ -1115,6 +1117,9 @@ pub async fn comment_thread(
     // moved to another tenant after the probe yields an empty thread (#2281, #2287). The
     // probe stays because it gives the `404`.
     let statement = thread_statement(spec, soft_deletes, tenant);
+    // Not `cached`, though its text is fixed: the best plan depends on the size of the
+    // thread. A kept statement gets one plan for every thread, which looks up each comment's
+    // author on its own and reads far more pages than a hash join on a long thread.
     let query = diesel::sql_query(statement.sql)
         .bind::<Text, _>(parent_type)
         .bind::<BigInt, _>(parent_id)
@@ -1365,10 +1370,15 @@ struct PageScope<'a> {
 }
 
 /// A paged statement with its binds applied.
-type PageQuery = diesel::query_builder::BoxedSqlQuery<
-    'static,
-    crate::db::RuntimeBackend,
-    diesel::query_builder::SqlQuery,
+///
+/// Its text comes from the spec and from which binds are present (a cursor, a
+/// tenant), never from their values, so the connection keeps it prepared.
+type PageQuery = Cached<
+    diesel::query_builder::BoxedSqlQuery<
+        'static,
+        crate::db::RuntimeBackend,
+        diesel::query_builder::SqlQuery,
+    >,
 >;
 
 /// A bind value for a paged statement.
@@ -1410,7 +1420,7 @@ impl PageSql {
                 PageBind::BigInt(value) => query.bind::<BigInt, _>(value),
             };
         }
-        query
+        cached(query)
     }
 }
 
@@ -1923,12 +1933,14 @@ async fn probe_parent(
     let query = diesel::sql_query(sql).bind::<BigInt, _>(parent_id);
     let found: Option<ParentRow> = match visibility.tenant {
         // `tenant` is `Some` exactly when the predicate carries the tenant placeholder.
-        Some(tenant) => query
-            .bind::<Text, _>(tenant)
+        Some(tenant) => cached(query.bind::<Text, _>(tenant))
             .get_result::<ParentRow>(conn)
             .await
             .optional_row()?,
-        None => query.get_result::<ParentRow>(conn).await.optional_row()?,
+        None => cached(query)
+            .get_result::<ParentRow>(conn)
+            .await
+            .optional_row()?,
     };
 
     if found.is_none() {
@@ -1991,10 +2003,11 @@ async fn comment_depth(
         ph(2),
         ph(3),
     );
-    let row: DepthRow = diesel::sql_query(sql)
+    let query = diesel::sql_query(sql)
         .bind::<BigInt, _>(comment_id)
         .bind::<Text, _>(parent_type)
-        .bind::<BigInt, _>(parent_id)
+        .bind::<BigInt, _>(parent_id);
+    let row: DepthRow = cached(query)
         .get_result::<DepthRow>(conn)
         .await
         .map_err(AutumnError::from)?;
@@ -2071,13 +2084,12 @@ async fn insert_comment(
         .bind::<BigInt, _>(author_id)
         .bind::<Text, _>(body);
     if resolves_author_name {
-        query
-            .bind::<BigInt, _>(author_id)
+        cached(query.bind::<BigInt, _>(author_id))
             .get_result::<Comment>(conn)
             .await
             .map_err(AutumnError::from)
     } else {
-        query
+        cached(query)
             .get_result::<Comment>(conn)
             .await
             .map_err(AutumnError::from)
@@ -2119,7 +2131,7 @@ async fn delete_subtree(
     let anchor_live = spec.live_comments("c");
     let descendant_live = spec.live_comments("d");
 
-    let ids: Vec<SubtreeRow> = diesel::sql_query(format!(
+    let query = diesel::sql_query(format!(
         "WITH RECURSIVE __autumn_cmt_sub(id, depth) AS (\
            SELECT c.{pk}, CAST(0 AS BIGINT) FROM {comments} AS c \
             WHERE c.{pk} = {} AND c.{type_column} = {} AND c.{id_column} = {}{anchor_live} \
@@ -2139,10 +2151,11 @@ async fn delete_subtree(
     .bind::<Text, _>(parent_type)
     .bind::<BigInt, _>(parent_id)
     .bind::<Text, _>(parent_type)
-    .bind::<BigInt, _>(parent_id)
-    .load::<SubtreeRow>(conn)
-    .await
-    .map_err(AutumnError::from)?;
+    .bind::<BigInt, _>(parent_id);
+    let ids: Vec<SubtreeRow> = cached(query)
+        .load::<SubtreeRow>(conn)
+        .await
+        .map_err(AutumnError::from)?;
 
     // Deduplicate before counting: `UNION ALL` does not, and a `parent_id` cycle in imported
     // or hand-edited rows re-emits the same ids at every depth until the guard. `ids.len()` is

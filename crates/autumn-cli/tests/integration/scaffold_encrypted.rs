@@ -484,8 +484,8 @@ fn encrypted_variant_project(name: &str, extra: &[&str]) -> (tempfile::TempDir, 
 ///
 /// This leg exists because the admin adapter reaches the database through code
 /// the scaffold never emits — its own `.values(..)` insert, its
-/// `Update{Model}` changeset, and (with a `lock_version` column) a raw
-/// `col.eq(..)` tuple. `generate admin` also does NOT add `mod admin;` or the
+/// `Update{Model}` changeset, and (with a `lock_version` column) a version
+/// bump beside it. `generate admin` also does NOT add `mod admin;` or the
 /// plugin dependency, so a bare `cargo check` on a freshly generated project
 /// silently skips the whole file: the adapter has to be wired up here or this
 /// proves nothing.
@@ -495,10 +495,11 @@ fn encrypted_admin_scaffold_cargo_checks() {
     let tmp = tempfile::tempdir().expect("tempdir");
     run_autumn_ok(tmp.path(), &["new", "encrypted-admin-check-app"]);
     let project = tmp.path().join("encrypted-admin-check-app");
-    // `lock_version` puts the admin on its raw `col.eq(..)` update path, which
-    // is a different write path from the ordinary changeset one.
+    // `lock_version` puts the admin on the update path that counts the version
+    // up, which differs from the ordinary changeset one.
     let fields = [
         "username:String",
+        "birthday:Date",
         "api_token:String{encrypted}",
         "email:String{encrypted:deterministic}",
         "lock_version:i32",
@@ -512,9 +513,18 @@ fn encrypted_admin_scaffold_cargo_checks() {
     // Date and time columns use `serialize_as` too, and `Event` has no
     // `lock_version`, so this is the ordinary changeset path.
     for command in ["scaffold", "admin"] {
-        let event = ["Event", "day:Date", "starts_at:DateTime"];
+        let event = [
+            "Event",
+            "day:Date",
+            "starts_at:DateTime",
+            "note:Option<String>",
+            "seats:Option<i64>",
+        ];
         run_autumn_ok(&project, &[&["generate", command], &event[..]].concat());
     }
+    // No editable field: the adapter must compile without the edit helper.
+    run_autumn_ok(&project, &["generate", "scaffold", "Tag", "title:String"]);
+    run_autumn_ok(&project, &["generate", "admin", "Tag"]);
 
     // Wire the generated adapter in, per docs/guide/admin.md — `generate admin`
     // deliberately leaves both steps to the developer.

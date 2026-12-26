@@ -185,6 +185,15 @@ When you install a custom store, `build_session_layer` skips the
 config-driven `memory` vs `redis` selection entirely — your store handles
 all sessions for the app.
 
+**Override `update` if you can.** The session layer writes a session it loaded
+through `SessionStore::update`, which must not write a session that is no longer
+in the store. Otherwise a request that was running during a logout writes the
+signed-in session back, and the old cookie works again. The default `update`
+calls `load` and then `save`, so a logout between the two calls is still lost.
+Replace it with one atomic operation where your backend has one, and return
+whether it wrote: `UPDATE sessions SET data = $2 WHERE id = $1` returns the row
+count on SQL, and `SET key value XX EX ttl` returns nil on Redis.
+
 **When to reach for it:** database-backed sessions, encrypted cookie stores,
 enterprise SSO bridges, multi-tenant session isolation, or anything else
 that doesn't fit the built-in memory/Redis split.

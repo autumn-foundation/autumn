@@ -99,8 +99,15 @@ revoke_on_credential_change = true  # default
 last_seen_update_secs = 60          # default
 ```
 
+The same changes, and a password change while signed in, also delete every
+remember-me chain of the account, the current device's too. A remember-me
+cookie signs in with no password and no second factor.
+
 A scheduled account deletion revokes all sessions and remember-me chains,
-the current one too. `revoke_on_credential_change` does not control this.
+the current one too.
+
+`revoke_on_credential_change` controls neither the remember-me chains nor the
+account deletion.
 
 ## Privacy posture for stored IP and User-Agent
 

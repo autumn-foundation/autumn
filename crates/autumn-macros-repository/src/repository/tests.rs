@@ -3079,6 +3079,49 @@ fn hooked_commit_repository_versioned_save_many_writes_history_before_enqueuing_
 }
 
 #[test]
+fn delete_many_queues_commit_hooks_once_for_each_batch() {
+    for attr in [
+        quote! { Post, hooks = PostHooks, commit_hooks = true },
+        quote! { Post, hooks = PostHooks, commit_hooks = true, soft_delete, tenant_scoped },
+        quote! { Post, hooks = PostHooks, commit_hooks = true, dependent(PgCommentRepository, fk = "post_id", on_delete = destroy) },
+    ] {
+        let generated = repository_macro(attr, quote! { pub trait PostRepository {} }).to_string();
+        let section = delete_many_section(&generated);
+        // `delete_many` has a body with the run-time cascade and one without.
+        for body in section
+            .split("chunk_rows")
+            .filter(|b| b.contains("before_delete"))
+        {
+            let veto = body.find("before_delete").expect("root hook");
+            let push = body.find("__autumn_queued . push").expect("collected");
+            let enqueue = body
+                .find("enqueue_repository_commit_hooks_bulk_on_conn")
+                .expect("delete_many must queue its commit hooks in one statement");
+            assert!(
+                veto < push && push < enqueue,
+                "a batch is queued after its before_delete hooks: {body}"
+            );
+        }
+        assert!(
+            section.contains("enqueue_repository_commit_hooks_bulk_on_conn")
+                && !section.contains("enqueue_repository_commit_hook_on_conn"),
+            "delete_many must not queue one hook for each row: {section}"
+        );
+    }
+
+    let plain = repository_macro(
+        quote! { Post, hooks = PostHooks },
+        quote! { pub trait PostRepository {} },
+    )
+    .to_string();
+    let section = delete_many_section(&plain);
+    assert!(
+        section.contains("before_delete") && !section.contains("enqueue_repository"),
+        "without commit_hooks nothing is queued: {section}"
+    );
+}
+
+#[test]
 fn hooked_repository_versioned_delete_many_writes_history() {
     let generated = repository_macro(
         quote! { Post, hooks = PostHooks, versioned = true },
@@ -5360,20 +5403,20 @@ fn repository_macro_generates_two_part_filter_when_cursor_key_type_set() {
         generated.contains("fn cursor_page"),
         "cursor_key + cursor_key_type must generate cursor_page(): {generated}"
     );
-    // The two-part keyset filter (lt + or + eq + and) must be emitted.
+    // The two-part keyset filter is one row comparison, which an index on
+    // `(cursor_key, id)` serves from the cursor.
+    let filter = "query . filter (:: autumn_web :: repository :: keyset_before (\
+                  posts :: created_at , posts :: id , \
+                  :: autumn_web :: db :: SqlTimestamp :: from (after_k) , after_id ,))";
     assert!(
-        generated.contains("lt") && generated.contains("eq") && generated.contains("and"),
-        "cursor_key_type must cause a two-part keyset filter: {generated}"
+        generated.contains(filter),
+        "cursor_key_type must cause a two-part keyset filter, with a `jiff` key \
+         bound through its Diesel wrapper: {generated}"
     );
     // Concrete type ΓÇö no inference placeholder.
     assert!(
         generated.contains("decode :: < (autumn_web :: time :: Timestamp , i64) >"),
         "cursor_key_type must appear in the decode call: {generated}"
-    );
-    // A `jiff` key is compared through its Diesel wrapper.
-    assert!(
-        generated.contains("lt (:: autumn_web :: db :: SqlTimestamp :: from (after_k . clone ()))"),
-        "a Timestamp cursor key must bind through SqlTimestamp: {generated}"
     );
 }
 

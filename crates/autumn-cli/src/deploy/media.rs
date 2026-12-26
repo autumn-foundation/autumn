@@ -2818,7 +2818,6 @@ unit_name = \"mediamtx-prod\"
     #[cfg(unix)]
     impl InstallRun {
         fn new() -> Self {
-            use std::os::unix::fs::PermissionsExt as _;
             let dir = tempfile::TempDir::new().expect("tempdir");
             let fake = dir.path().join("fakebin");
             std::fs::create_dir(&fake).unwrap();
@@ -2831,9 +2830,7 @@ unit_name = \"mediamtx-prod\"
                 cp) printf '#!/bin/sh\\necho %s\\n' \"$FAKE_VERSION\" > \"$3\" ;;\n\
                 esac\n";
             for (name, body) in [("docker", docker), ("systemctl", "#!/bin/sh\nexit 0\n")] {
-                let path = fake.join(name);
-                std::fs::write(&path, body).unwrap();
-                std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+                crate::test_script::write_executable(&fake.join(name), body);
             }
             let bin = dir.path().join("usr local/bin/mediamtx");
             Self { dir, bin }
@@ -2897,11 +2894,9 @@ unit_name = \"mediamtx-prod\"
     #[cfg(unix)]
     #[test]
     fn install_shell_keeps_an_executable_that_is_already_there() {
-        use std::os::unix::fs::PermissionsExt as _;
         let run = InstallRun::new();
         std::fs::create_dir_all(run.bin.parent().unwrap()).unwrap();
-        std::fs::write(&run.bin, "#!/bin/sh\necho operator-build\n").unwrap();
-        std::fs::set_permissions(&run.bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+        crate::test_script::write_executable(&run.bin, "#!/bin/sh\necho operator-build\n");
 
         let out = run.run(&format!("v{MEDIAMTX_KNOWN_GOOD_VERSION}"));
         assert!(
