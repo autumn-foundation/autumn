@@ -134,9 +134,12 @@ fn a_more_general_path_does_not_take_over_a_dropped_method() {
         record(1, "GET", "/posts/new", 200),
         record(1, "HEAD", "/tags/new", 200),
         record(1, "GET", "/en/about", 200),
+        record(1, "GET", "/file.tar.{ext}", 200),
     ]);
     let usage = join(
         vec![
+            route("GET", "/file.{ext}"),
+            route("POST", "/file.tar.{ext}"),
             route("POST", "/posts/new"),
             route("GET", "/posts/{id}"),
             route("GET", "/tags/new"),
@@ -152,7 +155,11 @@ fn a_more_general_path_does_not_take_over_a_dropped_method() {
     );
     assert_eq!(
         gone(&usage),
-        [("GET", "/en/about", 1), ("GET", "/posts/new", 1)]
+        [
+            ("GET", "/en/about", 1),
+            ("GET", "/file.tar.{ext}", 1),
+            ("GET", "/posts/new", 1)
+        ]
     );
     assert_eq!(requests(&usage), [("GET", "/tags/new", 1)]);
 }

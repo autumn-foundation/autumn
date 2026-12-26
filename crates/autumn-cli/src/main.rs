@@ -112,5 +112,7 @@ fn main() {
     }
 }
 
+#[cfg(all(test, unix))]
+mod test_script;
 #[cfg(test)]
 mod tests;

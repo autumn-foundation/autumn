@@ -754,10 +754,10 @@ const DB_IGNORED: &[Run] = &[
         "cargo llvm-cov --no-report -p autumn-cli --bin autumn -- a11y:: edge_scan:: tests::parse_a11y",
         "cli a11y",
     ),
-    // Issue #4079: same gap for `dev::ui::` (the UI preview of `autumn dev`).
-    // Check the count.
+    // Issue #4079: same gap for `dev::ui::` (the UI preview of `autumn dev`)
+    // and the script writer its tests use. Check the count.
     ran(
-        "cargo llvm-cov --no-report -p autumn-cli --bin autumn -- dev::ui::",
+        "cargo llvm-cov --no-report -p autumn-cli --bin autumn -- dev::ui:: test_script::",
         "cli dev ui",
     ),
     // Issue #2589: same gap for `deploy::` (the SQLite data-file ops and
@@ -794,12 +794,13 @@ const DB_IGNORED: &[Run] = &[
         "cargo llvm-cov --no-report -p autumn-cli --bin autumn -- canary_verdict:: log_line:: parse_canary_verdict parse_canary_watch",
         "cli canary verdict",
     ),
-    // Same gap for `autumn slo check` and `autumn slo replay`
-    // (`slo::check::`, `slo::replay::`, plus the replay clap parse test):
-    // the log grader, the alert replay, the reports and the exit codes.
+    // Same gap for `autumn slo check`, `autumn slo replay` and `autumn slo
+    // suggest` (`slo::check::`, `slo::replay::`, `slo::suggest::`, plus two
+    // clap parse tests): the log grader, the alert replay, the suggestions,
+    // the reports and the exit codes.
     // Check the count.
     ran(
-        "cargo llvm-cov --no-report -p autumn-cli --bin autumn -- slo::check:: slo::replay:: parse_slo_replay",
+        "cargo llvm-cov --no-report -p autumn-cli --bin autumn -- slo::check:: slo::replay:: slo::suggest:: parse_slo_replay parse_slo_suggest",
         "cli slo check",
     ),
     // Same gap for `autumn logs triage` (`logs_triage::`, plus its clap

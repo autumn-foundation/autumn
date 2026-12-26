@@ -370,6 +370,20 @@ fn parse_slo_replay_reads_the_log_path() {
 }
 
 #[test]
+fn parse_slo_suggest_reads_the_log_path_and_route_count() {
+    for (extra, expected) in [(&[][..], 3), (&["--routes", "0"][..], 0)] {
+        let args = ["autumn", "slo", "suggest", "--log", "-"];
+        let cli = Cli::try_parse_from(args.iter().chain(extra)).unwrap();
+        let Commands::Slo(SloCommands::Suggest { log, routes }) = cli.command else {
+            panic!("expected slo suggest");
+        };
+        assert_eq!(log, PathBuf::from("-"));
+        assert_eq!(routes, expected);
+    }
+    assert!(Cli::try_parse_from(["autumn", "slo", "suggest"]).is_err());
+}
+
+#[test]
 fn parse_canary_verdict_errors_flag() {
     let base = [
         "autumn",

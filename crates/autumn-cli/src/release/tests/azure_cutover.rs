@@ -684,7 +684,6 @@ pub(super) fn run_azure_cutover_with_args(
     placeholder_replicas: u32,
     extra_env: &[(&str, &str)],
 ) -> Option<(std::process::ExitStatus, String, String)> {
-    use std::os::unix::fs::PermissionsExt;
     if std::process::Command::new("jq")
         .arg("--version")
         .output()
@@ -711,9 +710,7 @@ pub(super) fn run_azure_cutover_with_args(
         if no_curl && name == "curl" {
             continue;
         }
-        let path = bin.join(name);
-        fs::write(&path, body).unwrap();
-        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+        crate::test_script::write_executable(&bin.join(name), body);
     }
     let log = tmp.path().join("az.log");
     let system_path = std::env::var("PATH").unwrap_or_default();
@@ -724,16 +721,13 @@ pub(super) fn run_azure_cutover_with_args(
             .map(|dir| dir.join("jq"))
             .find(|path| path.is_file())
             .expect("jq on PATH");
-        let path = bin.join("jq");
-        fs::write(
-            &path,
-            format!(
+        crate::test_script::write_executable(
+            &bin.join("jq"),
+            &format!(
                 "#!/bin/sh\nprintf 'jq %s\\n' \"$*\" >> \"$STUB_LOG\"\nexec '{}' \"$@\"\n",
                 real.display()
             ),
-        )
-        .unwrap();
-        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+        );
     }
     let path = if no_curl {
         // The host's tools, without its curl, as links in one directory.
