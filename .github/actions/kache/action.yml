@@ -165,7 +165,7 @@ runs:
         } >> "$GITHUB_ENV"
     # v1 as of 2026-09-25.
     - if: runner.os != 'macOS'
-      uses: kunobi-ninja/kache-action@061011817fd04b0e460f79d6bb3c115b1fc8f029
+      uses: kunobi-ninja/kache-action@66f8e9fa2c4dc1d4e3e1b2018a2cd8161ae41288
       with:
         # v2.0.0 ignored KACHE_SHARED_HARDLINK_RESTORES.
         version: v2.5.1
