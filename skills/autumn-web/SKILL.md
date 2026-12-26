@@ -1128,7 +1128,7 @@ raw Diesel:
 |---|---|
 | `find_by_id`, `find_all`, `count`, `exists_by_id`, `save`, `update`, `delete_by_id` | Core CRUD |
 | `page(&PageRequest)` | Offset pagination (`?page=N&size=M`, clamped, never 400) |
-| `cursor_page(&CursorRequest)` + `cursor_key = field` (opt. `cursor_key_type =`) | Keyset pagination for feeds/large tables; `cursor_key` must be non-nullable |
+| `cursor_page(&CursorRequest)` + `cursor_key = field` (opt. `cursor_key_type =`) | Keyset pagination for feeds/large tables; `cursor_key` must be non-nullable. Set `cursor_key_type` for deep pages: a page then starts at the cursor in the index. Add the index `(field DESC, id DESC)`, with the tenant column first for `tenant_scoped`. See `docs/guide/pagination.md` |
 | `save_many`, `save_many_skip_invalid`, `update_many`, `delete_many`, `upsert_many` | Bulk ops, hook-aware, auto-chunked under the 65,535-param ceiling; `upsert_many` is a compile error on hooked repositories |
 | `with_lock` | `SELECT ... FOR UPDATE` row locking in a transaction |
 | `primary_reads` (attr) / `on_primary()` | Pin reads to primary; read-your-writes after a save |

@@ -1,0 +1,84 @@
+=== created_at, 100 rows down
+Limit  (cost=0.42..6.21 rows=21 width=712) (actual rows=21 loops=1)
+  Output: id, author_id, title, body, like_count, created_at, deleted_at
+  Buffers: shared hit=26
+  ->  Index Scan using idx_cp_posts_created_at_id on public.cp_posts  (cost=0.42..209607.22 rows=760326 width=712) (actual rows=21 loops=1)
+        Output: id, author_id, title, body, like_count, created_at, deleted_at
+        Filter: ((cp_posts.deleted_at IS NULL) AND ((cp_posts.created_at < '2026-10-05 18:37:00+00'::timestamp with time zone) OR ((cp_posts.created_at = '2026-10-05 18:37:00+00'::timestamp with time zone) AND (cp_posts.id < '799994'::bigint))))
+        Rows Removed by Filter: 101
+        Buffers: shared hit=26
+Query Identifier: -5843548058216117651
+Planning:
+  Buffers: shared hit=191 read=15
+Planning Time: 1.604 ms
+Execution Time: 0.107 ms
+=== created_at, 10000 rows down
+Limit  (cost=0.42..6.23 rows=21 width=712) (actual rows=21 loops=1)
+  Output: id, author_id, title, body, like_count, created_at, deleted_at
+  Buffers: shared hit=2364
+  ->  Index Scan using idx_cp_posts_created_at_id on public.cp_posts  (cost=0.42..209607.22 rows=757687 width=712) (actual rows=21 loops=1)
+        Output: id, author_id, title, body, like_count, created_at, deleted_at
+        Filter: ((cp_posts.deleted_at IS NULL) AND ((cp_posts.created_at < '2026-10-01 20:20:30+00'::timestamp with time zone) OR ((cp_posts.created_at = '2026-10-01 20:20:30+00'::timestamp with time zone) AND (cp_posts.id < '788681'::bigint))))
+        Rows Removed by Filter: 10414
+        Buffers: shared hit=2364
+Query Identifier: -5843548058216117651
+Planning:
+  Buffers: shared hit=206
+Planning Time: 0.877 ms
+Execution Time: 4.709 ms
+=== created_at, 400000 rows down
+Limit  (cost=0.42..12.31 rows=21 width=712) (actual rows=21 loops=1)
+  Output: id, author_id, title, body, like_count, created_at, deleted_at
+  Buffers: shared hit=58317 read=37975
+  ->  Index Scan using idx_cp_posts_created_at_id on public.cp_posts  (cost=0.42..209607.22 rows=370473 width=712) (actual rows=21 loops=1)
+        Output: id, author_id, title, body, like_count, created_at, deleted_at
+        Filter: ((cp_posts.deleted_at IS NULL) AND ((cp_posts.created_at < '2026-05-11 04:16:00+00'::timestamp with time zone) OR ((cp_posts.created_at = '2026-05-11 04:16:00+00'::timestamp with time zone) AND (cp_posts.id < '374912'::bigint))))
+        Rows Removed by Filter: 416683
+        Buffers: shared hit=58317 read=37975
+Query Identifier: -5843548058216117651
+Planning:
+  Buffers: shared hit=159 read=37
+Planning Time: 0.919 ms
+Execution Time: 262.374 ms
+=== like_count, 100 rows down
+Limit  (cost=0.42..8.51 rows=21 width=712) (actual rows=21 loops=1)
+  Output: id, author_id, title, body, like_count, created_at, deleted_at
+  Buffers: shared hit=105 read=21
+  ->  Index Scan using idx_cp_posts_like_count_id on public.cp_posts  (cost=0.42..294839.48 rows=765463 width=712) (actual rows=21 loops=1)
+        Output: id, author_id, title, body, like_count, created_at, deleted_at
+        Filter: ((cp_posts.deleted_at IS NULL) AND ((cp_posts.like_count < 2000) OR ((cp_posts.like_count = 2000) AND (cp_posts.id < '741203'::bigint))))
+        Rows Removed by Filter: 103
+        Buffers: shared hit=105 read=21
+Query Identifier: 3555808669508048696
+Planning:
+  Buffers: shared hit=188 read=12
+Planning Time: 1.400 ms
+Execution Time: 0.403 ms
+=== like_count, 10000 rows down
+Limit  (cost=0.42..8.60 rows=21 width=712) (actual rows=21 loops=1)
+  Output: id, author_id, title, body, like_count, created_at, deleted_at
+  Buffers: shared hit=10339 read=107
+  ->  Index Scan using idx_cp_posts_like_count_id on public.cp_posts  (cost=0.42..294839.48 rows=757308 width=712) (actual rows=21 loops=1)
+        Output: id, author_id, title, body, like_count, created_at, deleted_at
+        Filter: ((cp_posts.deleted_at IS NULL) AND ((cp_posts.like_count < 227) OR ((cp_posts.like_count = 227) AND (cp_posts.id < '500267'::bigint))))
+        Rows Removed by Filter: 10401
+        Buffers: shared hit=10339 read=107
+Query Identifier: 3555808669508048696
+Planning:
+  Buffers: shared hit=195
+Planning Time: 0.904 ms
+Execution Time: 17.289 ms
+=== like_count, 400000 rows down
+Limit  (cost=0.42..17.21 rows=21 width=712) (actual rows=21 loops=1)
+  Output: id, author_id, title, body, like_count, created_at, deleted_at
+  Buffers: shared hit=51802 read=285955
+  ->  Index Scan using idx_cp_posts_like_count_id on public.cp_posts  (cost=0.42..294839.48 rows=368801 width=712) (actual rows=21 loops=1)
+        Output: id, author_id, title, body, like_count, created_at, deleted_at
+        Filter: ((cp_posts.deleted_at IS NULL) AND ((cp_posts.like_count < 0) OR ((cp_posts.like_count = 0) AND (cp_posts.id < '738078'::bigint))))
+        Rows Removed by Filter: 416678
+        Buffers: shared hit=51802 read=285955
+Query Identifier: 3555808669508048696
+Planning:
+  Buffers: shared hit=158 read=42
+Planning Time: 1.356 ms
+Execution Time: 1088.939 ms
