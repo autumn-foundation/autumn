@@ -1226,5 +1226,6 @@ pub fn run_generate(args: &GenerateArgs) -> Result<(), crate::exit::Exit> {
 
 pub mod check;
 pub mod replay;
+pub mod suggest;
 #[cfg(test)]
 mod tests;

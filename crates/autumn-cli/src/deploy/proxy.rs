@@ -1959,7 +1959,6 @@ mod tests {
         // `set -e` does nothing inside `( … ) || …`, so each step must stop the shell
         // itself. A partial copy must never reach the binary path, or every later deploy
         // refuses to replace it.
-        use std::os::unix::fs::PermissionsExt as _;
         let dir = tempfile::TempDir::new().expect("tempdir");
         let fake = dir.path().join("fakebin");
         std::fs::create_dir(&fake).unwrap();
@@ -1973,9 +1972,7 @@ mod tests {
             ("systemctl", "#!/bin/sh\nexit 0\n"),
             ("curl", "#!/bin/sh\nexit 0\n"),
         ] {
-            let path = fake.join(name);
-            std::fs::write(&path, body).unwrap();
-            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+            crate::test_script::write_executable(&fake.join(name), body);
         }
         let bin = dir.path().join("kamal-proxy");
         let out = std::process::Command::new("sh")

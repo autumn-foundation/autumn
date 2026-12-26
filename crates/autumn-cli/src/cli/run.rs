@@ -511,6 +511,12 @@ pub fn run_command(command: Commands) -> Result<(), exit::Exit> {
                 return Err(exit::Exit::silent(code));
             }
         }
+        Commands::Slo(SloCommands::Suggest { log, routes }) => {
+            let code = slo::suggest::run(&log, routes);
+            if code != 0 {
+                return Err(exit::Exit::silent(code));
+            }
+        }
         Commands::Console {
             profile,
             package,

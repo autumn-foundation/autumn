@@ -3874,10 +3874,14 @@ sli = "availability"      # or "latency" (needs threshold_ms, a bucket bound)
 ```bash
 autumn slo generate --selector 'job="shop"'   # writes deploy/slo/ (6 files)
 autumn slo generate --check                   # CI: fail on drift
+autumn slo suggest --log access.log           # print a first set of [[slo]] tables for this traffic
 autumn slo check --log access.log             # grade each SLO on a log; exit 2 on a miss
 autumn slo replay --log incident.log          # when would the burn-rate alerts have fired? exit 2 on a page
 ```
 
+`autumn slo suggest` prints the tightest objectives that leave half of their
+error budget unspent on the log and that the log is long enough to show, as
+TOML to append to `autumn.toml` (`--routes N` busiest routes, default 3).
 `autumn slo check` counts the events the generated rules count, from the
 access log, and prints the budget spent and, for latency SLOs, the tightest
 `threshold_ms` the traffic meets. `autumn slo replay` runs the three

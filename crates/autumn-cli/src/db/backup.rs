@@ -3287,7 +3287,6 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn verify_artifact_resolves_pg_restore_from_managed_tools() {
-        use std::os::unix::fs::PermissionsExt;
         // Verify must use the caller's managed-data-dir-aware tools: the bundled
         // `pg_restore` is not on PATH, so a bare `PgTools::locate()` reports it missing
         // (#1595).
@@ -3297,12 +3296,10 @@ mod tests {
         // A fake `pg_restore` that prints a one-entry TOC. A real or absent binary would
         // reject this synthetic archive, so a pass proves the bundled one ran.
         let pg_restore = bundle_bin.join("pg_restore");
-        std::fs::write(
+        crate::test_script::write_executable(
             &pg_restore,
             "#!/bin/sh\necho ';'\necho '215; 1259 16385 TABLE public posts app'\n",
-        )
-        .unwrap();
-        std::fs::set_permissions(&pg_restore, std::fs::Permissions::from_mode(0o755)).unwrap();
+        );
 
         let data_dir = tmp.path().join("pgdata");
         std::fs::create_dir_all(&data_dir).unwrap();
