@@ -133,6 +133,9 @@ use proc_macro::TokenStream;
 /// repo.set_tags(post_id, &tag_ids).await?;   // replace-all, one transaction
 /// ```
 ///
+/// `set_{plural}` writes only the links that differ. A link that stays keeps
+/// its row, with the values of any other column of the join table.
+///
 /// The `add_`/`remove_` singular is derived from the target *type* name, so a
 /// model may declare at most one m2m association per target type by default —
 /// a second one to the same target would generate colliding helpers (a compile

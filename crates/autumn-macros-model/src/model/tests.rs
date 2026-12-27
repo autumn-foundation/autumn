@@ -3027,6 +3027,33 @@ fn model_macro_m2m_emits_mutation_trait() {
 }
 
 #[test]
+fn model_macro_m2m_set_locks_the_links_and_writes_only_the_difference() {
+    let generated = model_macro(
+        quote! {},
+        quote! {
+            #[has_many(Tag, through = post_tags)]
+            pub struct Post {
+                #[id]
+                pub id: i64,
+                pub title: String,
+            }
+        },
+    )
+    .to_string();
+    let set = &generated[generated.rfind("async fn set_tags").expect("set_tags")..];
+    let at = |needle: &str| {
+        set.find(needle)
+            .unwrap_or_else(|| panic!("no `{needle}`: {set}"))
+    };
+    // It reads before it writes, as the other read-modify-write paths do.
+    assert!(at("scoped_immediate_transaction") < at("maybe_for_update"));
+    assert!(at("maybe_for_update") < at("diesel :: delete"));
+    // The delete names the stale links instead of taking all of them.
+    assert!(at("diesel :: delete") < at("eq_any (__stale)"));
+    assert!(at("eq_any (__stale)") < at("insert_into"));
+}
+
+#[test]
 fn model_macro_m2m_mutations_refuse_a_ledgered_join_table() {
     // #2319: the link writes record no ledger revision.
     let generated = model_macro(
