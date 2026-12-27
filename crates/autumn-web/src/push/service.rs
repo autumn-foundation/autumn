@@ -31,7 +31,7 @@ use super::store::{
     StoredSubscription, endpoint_origin,
 };
 use super::transport::{PushRequest, PushTransport};
-use super::vapid::VapidKey;
+use super::vapid::{VapidKey, VapidTokens};
 use crate::state::AppState;
 
 /// Default `TTL` (RFC 8030 §5.2) on a dispatched message: how long the push
@@ -156,6 +156,8 @@ pub struct WebPush {
     /// `None` when no VAPID key is configured. Sending then fails with
     /// [`PushError::NotConfigured`] — never silently succeeds.
     vapid: Option<Arc<VapidKey>>,
+    /// Tokens already signed with `vapid` for `subject`. Clones share them.
+    vapid_tokens: Arc<VapidTokens>,
     subject: Arc<str>,
     transport: Arc<dyn PushTransport>,
     ttl_secs: u32,
@@ -177,6 +179,7 @@ impl WebPush {
         Self {
             store: Arc::new(store),
             vapid: Some(Arc::new(vapid)),
+            vapid_tokens: Arc::default(),
             subject: subject.into().trim().into(),
             transport: Arc::new(transport),
             ttl_secs: DEFAULT_TTL_SECS,
@@ -200,6 +203,7 @@ impl WebPush {
         Self {
             store: Arc::new(store),
             vapid: None,
+            vapid_tokens: Arc::default(),
             subject: subject.into().trim().into(),
             transport: Arc::new(transport),
             ttl_secs: DEFAULT_TTL_SECS,
@@ -219,6 +223,8 @@ impl WebPush {
     #[must_use]
     pub fn with_clock(mut self, clock: Arc<dyn crate::time::ClockSource>) -> Self {
         self.clock = clock;
+        // A clone may still send on the old clock, so do not share tokens with it.
+        self.vapid_tokens = Arc::default();
         self
     }
 
@@ -521,8 +527,12 @@ impl WebPush {
     ) -> Result<PushRequest, PushError> {
         let body = encryption::encrypt(payload, subscription.p256dh(), subscription.auth())?;
         let issued_at = u64::try_from(self.clock.now().as_second()).unwrap_or(0);
-        let authorization =
-            vapid.authorization_header(subscription.endpoint(), &self.subject, issued_at)?;
+        let authorization = self.vapid_tokens.authorization_header(
+            vapid,
+            subscription.endpoint(),
+            &self.subject,
+            issued_at,
+        )?;
         Ok(PushRequest {
             endpoint: subscription.endpoint().to_owned(),
             headers: vec![
@@ -580,6 +590,7 @@ impl WebPush {
         Self {
             store,
             vapid: vapid.map(Arc::new),
+            vapid_tokens: Arc::default(),
             subject: subject.into(),
             transport,
             ttl_secs,
@@ -1623,6 +1634,48 @@ mod tests {
             1_800_000_000 + crate::push::vapid::VAPID_TOKEN_TTL_SECS,
             "exp must be derived from the injected clock, not wall time or zero"
         );
+    }
+
+    #[tokio::test]
+    async fn messages_to_one_push_service_carry_one_signed_token() {
+        let transport = RecordingPushTransport::new();
+        let (push, _) = web_push_with(transport.clone());
+        // The clock moves between the sends: ES256 signing is deterministic here, so two
+        // signatures over the same second would look like one reused token.
+        let clock = crate::time::TickingClock::starting_at(
+            crate::time::Timestamp::from_second(1_800_000_000).expect("time"),
+        );
+        let push = push.with_clock(std::sync::Arc::new(clock.clone()));
+        for endpoint in [
+            "https://push.example.com/a",
+            "https://push.example.com/b",
+            "https://other.example.com/c",
+        ] {
+            push.subscribe(7_i64, &browser_subscription(endpoint))
+                .await
+                .expect("subscribe");
+        }
+        let message = PushMessage::new("Hi", "There");
+        push.send(7_i64, &message).await.expect("send");
+        clock.advance(std::time::Duration::from_secs(60));
+        // A later clone shares the tokens, as every request's extractor does.
+        push.clone().send(7_i64, &message).await.expect("send");
+
+        let mut tokens =
+            std::collections::HashMap::<bool, std::collections::HashSet<String>>::new();
+        for request in transport.requests() {
+            tokens
+                .entry(request.endpoint.starts_with("https://push.example.com/"))
+                .or_default()
+                .insert(request.header("authorization").expect("header").to_owned());
+        }
+        assert_eq!(tokens[&true].len(), 1, "one token for push.example.com");
+        assert_eq!(tokens[&false].len(), 1, "one token for other.example.com");
+        assert!(tokens[&true].is_disjoint(&tokens[&false]));
+        // Only the token is shared: each message still has its own key and salt.
+        let bodies: std::collections::HashSet<_> =
+            transport.requests().into_iter().map(|r| r.body).collect();
+        assert_eq!(bodies.len(), 6);
     }
 
     // ── Store failures ──────────────────────────────────────────────────────

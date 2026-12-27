@@ -453,6 +453,11 @@ RFC's inputs, Autumn must reproduce the RFC's output byte-for-byte. That is
 what guarantees the payload actually decrypts in a real browser rather than
 merely round-tripping against Autumn's own code.
 
+The VAPID token names the push service, not the message, so Autumn signs one
+per push service and sends it with every message there for up to an hour
+(RFC 8292 §5 encourages this). Each message still gets its own encryption key
+and salt.
+
 The curve is `p256` 0.14, behind the `push` feature. `aes-gcm`, `hmac`,
 `sha2` and `base64` are non-optional dependencies used elsewhere too, so the
 feature adds only `p256` and its elliptic-curve stack.
