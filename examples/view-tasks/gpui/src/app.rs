@@ -123,24 +123,16 @@ impl Client {
     ) -> Self {
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
-        let mut lines = Vec::new();
-        if let Source::File(file) = &source {
-            lines.push(format!(
-                "Offline: drawing {}. Clicks are logged, not sent.",
-                file.display()
-            ));
-        }
-        if !theme.missing.is_empty() {
-            let missing = theme.missing.join(", ");
-            eprintln!("tokens missing from tokens.css, drawn with defaults: {missing}");
-            lines.push(format!(
-                "Tokens missing from tokens.css, drawn with defaults: {missing}"
-            ));
-        }
-        let notice = (!lines.is_empty()).then(|| Notice {
-            error: false,
-            text: lines.join(" "),
-        });
+        let notice = match &source {
+            Source::File(file) => Some(Notice {
+                error: false,
+                text: format!(
+                    "Offline: drawing {}. Clicks are logged, not sent.",
+                    file.display()
+                ),
+            }),
+            Source::Remote { .. } => None,
+        };
         let mut client = Self {
             source,
             theme,

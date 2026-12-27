@@ -39,9 +39,8 @@ assert_eq!(screen.click("Open project").name(), "open");
 
 ## What the proof of concept leaves out
 
-Text input, an effect a client completes and resumes (ADR 0060, decision 5),
-the canonical Rust tokens (decision 10) and the autumn-web action route
-(decision 8). `examples/view-tasks` shows the whole loop on the web, in tests
+Text input, an effect a client completes and resumes (ADR 0060, decision 5)
+and the autumn-web action route (decision 8). `examples/view-tasks` shows the whole loop on the web, in tests
 and in a native GPUI window.
 
 ## Model-written UI

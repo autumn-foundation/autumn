@@ -11,4 +11,4 @@
 //! assert!(stylesheet.contains("--bg"));
 //! ```
 
-pub use autumn_ui::tokens::{FLASH_CSS, TOKENS_CSS, inspect};
+pub use autumn_ui::tokens::{FLASH_CSS, TOKENS_CSS, inspect, table};

@@ -56,7 +56,8 @@ The `#[commentable]` router renders `comment_thread`, so it needs
 
 The widget stylesheet uses the design tokens in `autumn_web::ui::tokens`
 (#3396). The admin plugin, the actuator dashboard and the error pages use the
-same tokens.
+same tokens. `autumn_web::ui::tokens::table` holds them as Rust values, for
+output that is not CSS: `table::Color::Primary.in_scheme(Scheme::Dark)`.
 
 | Group | Tokens |
 | --- | --- |

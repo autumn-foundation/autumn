@@ -7,7 +7,8 @@ The client knows no app. It asks the server for a screen as JSON, draws the
 `autumn_view::View` that comes back, posts the action a button carries to the
 path that screen names, and applies the `ActionOutcome`: it replaces the
 regions the server names, and follows a navigate effect. Colors and sizes
-come from autumn-ui's `tokens.css`, the file the web build reads.
+come from autumn-ui's token table (`autumn_ui::tokens::table`), which also
+writes the web's `tokens.css`.
 
 It depends on `autumn-view` (feature `wire`) and `autumn-ui` (tokens only). It
 does not depend on autumn-web or on the view-tasks app.

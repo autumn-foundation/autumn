@@ -574,3 +574,30 @@ is not decided here.
   autumn-web's side.
 - autumn-web's `markdown` feature no longer names `ammonia`; it reaches it
   through autumn-rich-text. The two new crates publish before autumn-web.
+
+## Amendment 4 (2026-12-27): the tokens are canonical in Rust
+
+Status stays Proposed. Decision 10 is built. `tokens.css` was canonical when
+this ADR was written; the table is now.
+
+- The table is `autumn_ui::tokens::table`. Each scale is an enum (`Color`,
+  `Space`, `FontSize`, `Radius`, …) with the CSS name and a typed value for
+  each token. The macro that declares an enum also builds its `ALL`, so
+  `table::css` cannot leave out a token of a scale.
+- `table::css` writes `tokens.css`. The bytes did not change, so no
+  stylesheet, URL hash or page changed. The file has no "generated" header
+  for the same reason: the text ships to browsers.
+- `crates/autumn-ui/tests/tokens_css.rs` fails when the two differ, and
+  writes the file with `UPDATE_GOLDEN=1`. There is no build script.
+- The contrast tests still read the CSS. They check what a browser gets.
+- The GPUI client reads the table as constants. It parses no CSS, so its
+  fallback colors and its "tokens missing" notice are gone.
+- autumn-view's core does not name the table. It is std only, and a native
+  client builds it without autumn-ui. `Space::rem` repeats the five lengths it
+  offers, and a test holds each one to the generated `tokens.css`.
+- autumn-view has no `Color` type. No node takes a color: `Tone` and
+  `Variant` name a role, and each renderer picks the token. Decision 1 listed
+  `Color`; it waits for a screen that needs it.
+- `Level::rem`, the heading size a native renderer uses, is not a token.
+  `tokens.css` has no size for 1.75 rem or 1.375 rem, and adding one would
+  change the stylesheet. The screen port decides it.

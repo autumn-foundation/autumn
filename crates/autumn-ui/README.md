@@ -11,7 +11,7 @@ so the preview and the production app render the same functions.
 
 | Module | What it holds |
 | --- | --- |
-| `tokens` | `TOKENS_CSS` (colors in light and dark, space, type, radius, z-index, breakpoints), `FLASH_CSS`, and `inspect` to read a token or check contrast |
+| `tokens` | `TOKENS_CSS` (colors in light and dark, space, type, radius, z-index, breakpoints), `FLASH_CSS`, `table` (the same tokens as Rust values, the source of `tokens.css`), and `inspect` to read a token or check contrast |
 | `theme` | `Theme` (system, light, dark) from the `autumn.theme` cookie, and `Density` |
 | `document` | `Document`: `<html>`, `<head>` and `<body>` with no inline script or style |
 | `fixture` | `Catalogue`, `Fixture` and `Mock`: every layout and state from mock data, and fragments that answer htmx requests |
@@ -46,6 +46,18 @@ pub fn catalogue() -> Catalogue {
 Keep markup a pure function of its inputs: a handler in the app loads data,
 checks permissions and builds a view model, then calls in. A fixture builds the
 same view model by hand. See `docs/adr/0054-autumn-ui-markup-crate.md`.
+
+## Changing a token
+
+`src/tokens/table.rs` is the source. `src/tokens.css` is written from it and
+stays committed, so the CSS is there to read. Edit the table, then write the
+file again and review the diff:
+
+```sh
+UPDATE_GOLDEN=1 cargo test -p autumn-ui --test tokens_css
+```
+
+Without `UPDATE_GOLDEN`, that test fails when the two differ.
 
 ## Features
 
