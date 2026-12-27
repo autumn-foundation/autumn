@@ -34,6 +34,7 @@ mod exit_contract_data;
 mod exit_contract_db;
 mod exit_contract_dev;
 mod exit_contract_dispatch;
+mod exit_contract_doctor;
 mod exit_contract_fleet;
 mod exit_contract_helpers;
 mod exit_contract_migrate;

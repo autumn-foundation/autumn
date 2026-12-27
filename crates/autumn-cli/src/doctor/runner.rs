@@ -1,9 +1,5 @@
 //! The `doctor` entry point.
 
-// This module still calls `process::exit`. Return errors to `main` instead,
-// then remove this line.
-#![allow(clippy::exit)]
-
 use autumn_web::config::{ProcessRole, Role};
 
 #[cfg(feature = "tls")]
@@ -139,8 +135,13 @@ pub(super) const DEPLOY_HOST_SPELLING_REACHABILITY_HINT: &str = "Fix the [deploy
 /// 2. **Check phase** (parallel) — every applicable check is spawned on its own
 ///    thread so that slow operations (TCP connect, subprocess calls) overlap.
 ///    Results are joined back in display order.
+///
+/// # Errors
+///
+/// A silent [`Exit`](crate::exit::Exit) with the summary's code when a check
+/// fails, or warns under `--strict`. The report is already printed.
 #[allow(clippy::too_many_lines)]
-pub fn run(opts: DoctorOptions) {
+pub fn run(opts: DoctorOptions) -> Result<(), crate::exit::Exit> {
     type Task = Box<dyn FnOnce() -> CheckResult + Send>;
 
     let cli_version = env!("CARGO_PKG_VERSION");
@@ -149,6 +150,9 @@ pub fn run(opts: DoctorOptions) {
     // reach it. Stop it here, or it keeps Cargo's package-cache lock.
     let _ = ctrlc::set_handler(|| {
         crate::deps::stop_all();
+        // The handler runs on its own thread with no way back to `main`, so it
+        // ends the process with the shell's code for an interrupt.
+        #[allow(clippy::exit)]
         std::process::exit(130);
     });
 
@@ -1258,13 +1262,13 @@ pub fn run(opts: DoctorOptions) {
     }
 
     // ── Phase 3: spawn all tasks concurrently ────────────────────────────────
-    run_doctor_tasks(tasks, opts);
+    run_doctor_tasks(tasks, opts)
 }
 
 pub(super) fn run_doctor_tasks(
     tasks: Vec<Box<dyn FnOnce() -> CheckResult + Send>>,
     opts: DoctorOptions,
-) {
+) -> Result<(), crate::exit::Exit> {
     #[allow(clippy::needless_collect)]
     let handles: Vec<std::thread::JoinHandle<CheckResult>> =
         tasks.into_iter().map(std::thread::spawn).collect();
@@ -1295,5 +1299,5 @@ pub(super) fn run_doctor_tasks(
         println!("{}", format_summary_line(&summary, code));
     }
 
-    std::process::exit(code);
+    crate::exit::Exit::check(code)
 }
