@@ -1,0 +1,12 @@
+autumn-asset-map 1
+/static/css/autumn-flash.css	/static/css/autumn-flash.f0f87a54.css
+/static/css/autumn-widgets.css	/static/css/autumn-widgets.467aae1d.css
+/static/css/autumn.css	/static/css/autumn.aaa16826.css
+/static/js/autumn-csrf.js	/static/js/autumn-csrf.76b7783a.js
+/static/js/autumn-htmx-csrf.js	/static/js/autumn-htmx-csrf.f2fdd6ca.js
+/static/js/autumn-theme.js	/static/js/autumn-theme.21250f7a.js
+/static/js/autumn-webmcp.js	/static/js/autumn-webmcp.5efdb725.js
+/static/js/autumn-widgets.js	/static/js/autumn-widgets.8016eb75.js
+/static/js/htmx.min.js	/static/js/htmx.min.32cdecad.js
+/static/js/idiomorph.min.js	/static/js/idiomorph.min.e3812010.js
+/static/js/sse.js	/static/js/sse.d7f83374.js
