@@ -323,6 +323,9 @@ credential-stuffing attacks that rotate source IPs to bypass IP-rate limiting.
 5. After `cooloff_secs` elapses without a login attempt, the account auto-unlocks
    on the next successful login.
 
+Under `--totp`, each check of a two-factor code counts as well, and only a
+correct code clears the counter of an account with two-factor on.
+
 ### Configuration (`autumn.toml`)
 
 ```toml

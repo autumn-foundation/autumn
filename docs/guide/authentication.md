@@ -775,6 +775,13 @@ generated login handler therefore also counts failures **per account**:
    accounts are locked.
 4. A successful login clears the counter and the lock; the account auto-unlocks
    on the first successful login after the cool-off elapses.
+5. With `--totp`, each check of a two-factor code counts too: at sign-in, on
+   `/reauth`, and when two-factor is turned on or off. A code has six digits, so
+   without a limit it can be found by trial. For an account with two-factor on,
+   only a correct code clears the counter. A correct password or an emailed
+   link does not, because whoever guesses the code already has one of them.
+   While locked, a correct code gets the same answer as a wrong one. These
+   locks do not log.
 
 ```toml
 [auth.lockout]
@@ -798,6 +805,17 @@ For operator recovery the generator emits `POST /auth/admin/unlock`, guarded by
 an `X-Admin-Secret` header matched against `AUTUMN_ADMIN_SECRET`. Set that to a
 strong random value and put network-level controls in front of the route; if the
 variable is unset the endpoint always refuses.
+
+An app generated with `--totp` before two-factor codes counted has no limit on
+guesses. Generate a new app with the same flags and copy these parts of its
+`src/routes/auth.rs`:
+
+- the functions `take_second_factor_attempt` and `clear_second_factor_attempts`,
+  and their calls in `two_factor_confirm`, `two_factor_disable`,
+  `login_verify` and `reauth`;
+- the `failed_attempts` value that `login`, `reauth` and `magic_link_verify`
+  write (`case_when(…)` in place of `0`). Without it, the correct password
+  gives an attacker new attempts.
 
 Complementary, not redundant: pair lockout with
 [`#[throttle]`](./rate-limiting.md) on `/login` and

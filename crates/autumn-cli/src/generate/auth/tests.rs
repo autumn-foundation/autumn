@@ -7747,3 +7747,66 @@ fn every_credential_change_revokes_remember_chains() {
         "these handlers keep the old remember-me logins: {kept:?}"
     );
 }
+
+// ── Second-factor codes count toward the account lockout ────────────────
+
+/// The attempt is counted before the code is checked, so parallel guesses
+/// cannot pass the threshold.
+#[test]
+fn every_second_factor_check_first_takes_a_lockout_attempt() {
+    for magic_link in [false, true] {
+        let features = AuthFeatures {
+            totp: true,
+            magic_link,
+            ..AuthFeatures::default()
+        };
+        let routes = render_routes_file("User", "user", "users", &[], features);
+        let unbounded: Vec<_> = [
+            "two_factor_confirm",
+            "two_factor_disable",
+            "login_verify",
+            "reauth",
+        ]
+        .into_iter()
+        .filter(|handler| {
+            let body = handler_body(&routes, handler);
+            let check = body.find("verify_totp_code(").expect("a code check");
+            let counted = body[..check].contains("take_second_factor_attempt(");
+            !(counted && body[check..].contains("clear_second_factor_attempts("))
+        })
+        .collect();
+        assert!(
+            unbounded.is_empty(),
+            "these handlers do not bound the guesses: {unbounded:?}"
+        );
+    }
+}
+
+/// A correct password or an emailed link must not give a two-factor account
+/// new attempts: whoever guesses the code already has one of them.
+#[test]
+fn the_first_factor_keeps_the_attempts_of_a_two_factor_account() {
+    let features = AuthFeatures {
+        totp: true,
+        magic_link: true,
+        ..AuthFeatures::default()
+    };
+    let routes = render_routes_file("User", "user", "users", &[], features);
+    let resets: Vec<_> = ["login", "reauth", "magic_link_verify"]
+        .into_iter()
+        .filter(|handler| {
+            let body = handler_body(&routes, handler);
+            let start = body.find("let rows_cleared = ").expect("a reset");
+            let reset = &body[start..start + body[start..].find(".execute(").unwrap()];
+            !reset.contains("users::totp_enabled")
+        })
+        .collect();
+    assert!(
+        resets.is_empty(),
+        "these handlers reset the count before the second factor: {resets:?}"
+    );
+
+    // An app without two-factor has no such column.
+    let plain = render_routes_file("User", "user", "users", &[], AuthFeatures::default());
+    assert!(!plain.contains("totp_enabled"));
+}
