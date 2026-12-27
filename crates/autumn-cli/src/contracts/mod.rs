@@ -6,10 +6,6 @@
 //! with a deployed one, in both deploy windows, and names a safe deploy order
 //! when only one exists. See `docs/guide/wire-contracts.md`.
 
-// This module still calls `process::exit`. Return errors to `main` instead,
-// then remove this line.
-#![allow(clippy::exit)]
-
 pub mod avro;
 pub mod bundle;
 pub mod compat;
@@ -22,6 +18,7 @@ use autumn_macros_support::wire::Crates;
 use bundle::Bundle;
 use compat::Order;
 
+use crate::exit::Exit;
 use crate::routes::CargoFeatures;
 
 /// Which crates the export pass checks.
@@ -133,7 +130,12 @@ impl Against {
 }
 
 /// Run `autumn contracts export`.
-pub fn run_export(opts: &ExportOptions) {
+///
+/// # Errors
+///
+/// An [`Exit`] with [`EXIT_ERROR`] when the export cannot run, or
+/// [`EXIT_STALE`] when `--check` finds a stale export.
+pub fn run_export(opts: &ExportOptions) -> Result<(), Exit> {
     let bundle = opts
         .from
         .as_deref()
@@ -147,21 +149,21 @@ pub fn run_export(opts: &ExportOptions) {
                 }
             },
         )
-        .unwrap_or_else(|e| fail(&e));
+        .map_err(|e| fail(&e))?;
     if let Some(args) = &opts.avro {
         let Some(out) = &opts.out else {
-            fail("`--avro` needs `--out <DIR>`");
+            return Err(fail("`--avro` needs `--out <DIR>`"));
         };
         match run_avro(&bundle, out, args) {
             Ok(changes) if args.check && !changes.is_empty() => {
                 for change in &changes {
                     eprintln!("\u{2717} {change}");
                 }
-                eprintln!(
+                return Err(Exit::failure(
                     "The Avro export is not up to date. Run `autumn contracts export --avro \
-                     --out <DIR>` again. Then commit the files."
-                );
-                std::process::exit(EXIT_STALE);
+                     --out <DIR>` again. Then commit the files.",
+                )
+                .with_code(EXIT_STALE));
             }
             Ok(_) if args.check => eprintln!("The Avro export is up to date."),
             Ok(changes) => eprintln!(
@@ -169,24 +171,24 @@ pub fn run_export(opts: &ExportOptions) {
                 out.display(),
                 changes.len()
             ),
-            Err(e) => fail(&e),
+            Err(e) => return Err(fail(&e)),
         }
-        return;
+        return Ok(());
     }
     if let Some(args) = &opts.proto {
         let Some(out) = &opts.out else {
-            fail("`--proto` needs `--out <DIR>`");
+            return Err(fail("`--proto` needs `--out <DIR>`"));
         };
         match run_proto(&bundle, out, args) {
             Ok(changes) if args.check && !changes.is_empty() => {
                 for change in &changes {
                     eprintln!("\u{2717} {change}");
                 }
-                eprintln!(
+                return Err(Exit::failure(
                     "The proto export is not up to date. Run `autumn contracts export --proto \
-                     --out <DIR>` again. Then commit the files and the lock."
-                );
-                std::process::exit(EXIT_STALE);
+                     --out <DIR>` again. Then commit the files and the lock.",
+                )
+                .with_code(EXIT_STALE));
             }
             Ok(_) if args.check => eprintln!("The proto export and its lock are up to date."),
             Ok(changes) => eprintln!(
@@ -198,24 +200,23 @@ pub fn run_export(opts: &ExportOptions) {
                     .unwrap_or_else(|| default_lock(out))
                     .display()
             ),
-            Err(e) => fail(&e),
+            Err(e) => return Err(fail(&e)),
         }
-        return;
+        return Ok(());
     }
     let bytes = bundle.to_bytes();
     let Some(path) = &opts.out else {
         use std::io::Write as _;
         std::io::stdout()
             .write_all(&bytes)
-            .unwrap_or_else(|e| fail(&format!("write stdout: {e}")));
-        return;
+            .map_err(|e| fail(&format!("write stdout: {e}")))?;
+        return Ok(());
     };
     if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
         std::fs::create_dir_all(parent)
-            .unwrap_or_else(|e| fail(&format!("create {}: {e}", parent.display())));
+            .map_err(|e| fail(&format!("create {}: {e}", parent.display())))?;
     }
-    std::fs::write(path, &bytes)
-        .unwrap_or_else(|e| fail(&format!("write {}: {e}", path.display())));
+    std::fs::write(path, &bytes).map_err(|e| fail(&format!("write {}: {e}", path.display())))?;
     for unresolved in &bundle.unresolved {
         eprintln!("warning: event consumer not in the bundle: {unresolved}");
     }
@@ -227,6 +228,7 @@ pub fn run_export(opts: &ExportOptions) {
         bundle.listeners.len(),
         path.display()
     );
+    Ok(())
 }
 
 /// Export `bundle` as protobuf files in `out`, with the numbers in the lock.
@@ -467,25 +469,30 @@ fn list_files(dir: &Path, ext: &str, out: &mut Vec<PathBuf>) {
 }
 
 /// Run `autumn contracts check`. Exits with the report's code.
-pub fn run_check(opts: &CheckOptions) {
+///
+/// # Errors
+///
+/// An [`Exit`] with the report's code when the change is not safe, or
+/// [`EXIT_ERROR`] when the check cannot run.
+pub fn run_check(opts: &CheckOptions) -> Result<(), Exit> {
     let deployed =
-        load_against(&opts.against, opts.allow_http, &opts.pass).unwrap_or_else(|e| fail(&e));
+        load_against(&opts.against, opts.allow_http, &opts.pass).map_err(|e| fail(&e))?;
     let current = opts
         .current
         .as_deref()
         .map_or_else(|| export_pass(Path::new("."), &opts.pass), read_bundle)
-        .unwrap_or_else(|e| fail(&e));
+        .map_err(|e| fail(&e))?;
     let report = compat::compare(&deployed, &current);
     print!("{}", report.render(opts.order));
-    std::process::exit(report.exit_code(opts.order));
+    Exit::check(report.exit_code(opts.order))
 }
 
 /// Exit code: the tool could not run the check. It is not a verdict.
 pub const EXIT_ERROR: i32 = 4;
 
-fn fail(message: &str) -> ! {
-    eprintln!("\u{2717} {message}");
-    std::process::exit(EXIT_ERROR);
+/// Exit [`EXIT_ERROR`] with `\u{2717} <message>`.
+fn fail(message: &str) -> Exit {
+    Exit::failure(format!("\u{2717} {message}")).with_code(EXIT_ERROR)
 }
 
 /// The largest bundle a URL may serve.

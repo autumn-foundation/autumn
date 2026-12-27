@@ -33,11 +33,7 @@
 //!
 //! See `docs/guide/agent-authority.md`.
 
-// This module still calls `process::exit`. Return errors to `main` instead,
-// then remove this line.
-#![allow(clippy::exit)]
-
-use crate::exit::OrExit as _;
+use crate::exit::Exit;
 use autumn_web::agent_authority::manifest::{
     ActionRow, AgentAuthorityManifest, UngovernedTool, UnregisteredAuthority, parse_manifest_dump,
 };
@@ -645,7 +641,12 @@ pub fn write_manifest(
 }
 
 /// Run `autumn agents manifest`.
-pub fn run(opts: &AgentsManifestOptions<'_>) {
+///
+/// # Errors
+///
+/// An [`Exit`] when the app does not build or give a manifest, a file cannot
+/// be read or written, or a `--check` gate fails.
+pub fn run(opts: &AgentsManifestOptions<'_>) -> Result<(), Exit> {
     eprintln!("\u{1F342} autumn agents manifest\n");
     if !opts.features.is_default() {
         eprintln!("Building with {}\n", opts.features.to_args().join(" "));
@@ -654,45 +655,30 @@ pub fn run(opts: &AgentsManifestOptions<'_>) {
         eprintln!("Building the release profile\n");
     }
     let profile = routes::CargoProfile::from_release(opts.release);
-    routes::compile_binary_with(opts.package, opts.bin, &opts.features, &profile).or_exit();
-    let binary = routes::find_binary_in_profile(opts.package, opts.bin, &profile).or_exit();
+    routes::compile_binary_with(opts.package, opts.bin, &opts.features, &profile)?;
+    let binary = routes::find_binary_in_profile(opts.package, opts.bin, &profile)?;
 
-    let stdout = routes::run_dump_mode(&binary, DUMP_ENV, "the agent-authority manifest").or_exit();
+    let stdout = routes::run_dump_mode(&binary, DUMP_ENV, "the agent-authority manifest")?;
     let Some(manifest) = parse_manifest_dump(&stdout) else {
-        eprintln!(
+        return Err(Exit::failure(format!(
             "\u{2717} The app produced no agent-authority manifest. Either it was built against \
              an autumn-web without `autumn agents manifest` support, or it took a different \
              startup path first \u{2014} `AUTUMN_BUILD_STATIC`, `AUTUMN_DUMP_ROUTES`, \
              `AUTUMN_DUMP_CACHE_COHERENCE`, `AUTUMN_DUMP_DATA_FLOW` and `AUTUMN_DUMP_JOBS` are \
              all handled before the manifest dump and are cleared for this run, so an app that \
-             exits earlier for its own reasons will land here too."
-        );
-        eprintln!("Raw output: {stdout}");
-        std::process::exit(1);
+             exits earlier for its own reasons will land here too.\nRaw output: {stdout}"
+        )));
     };
 
     // Read the committed copy BEFORE writing anything. `--manifest P --check P`
     // would otherwise compare the fresh manifest against the copy this very run
     // just wrote and always pass -- a gate that certifies itself.
-    let committed = opts.check.map(|path| match std::fs::read_to_string(path) {
-        Ok(text) => match serde_json::from_str::<AgentAuthorityManifest>(&text) {
-            Ok(m) => m,
-            Err(e) => {
-                eprintln!("\u{2717} {path} is not an agent-authority manifest: {e}");
-                std::process::exit(1);
-            }
-        },
-        Err(e) => {
-            eprintln!("\u{2717} Failed to read {path}: {e}");
-            std::process::exit(1);
-        }
-    });
+    let committed = opts.check.map(read_committed).transpose()?;
 
     if let Some(path) = opts.manifest {
-        if let Err(e) = write_manifest(&manifest, std::path::Path::new(path)) {
-            eprintln!("\u{2717} Failed to write manifest to {path}: {e}");
-            std::process::exit(1);
-        }
+        write_manifest(&manifest, std::path::Path::new(path)).map_err(|e| {
+            Exit::failure(format!("\u{2717} Failed to write manifest to {path}: {e}"))
+        })?;
         eprintln!("\u{2713} Wrote agent-authority manifest \u{2192} {path}");
     }
 
@@ -739,8 +725,20 @@ pub fn run(opts: &AgentsManifestOptions<'_>) {
     }
 
     if failed {
-        std::process::exit(1);
+        return Err(Exit::silent(1));
     }
+    Ok(())
+}
+
+/// The committed manifest at `path`, for `--check`.
+fn read_committed(path: &str) -> Result<AgentAuthorityManifest, Exit> {
+    let text = std::fs::read_to_string(path)
+        .map_err(|e| Exit::failure(format!("\u{2717} Failed to read {path}: {e}")))?;
+    serde_json::from_str(&text).map_err(|e| {
+        Exit::failure(format!(
+            "\u{2717} {path} is not an agent-authority manifest: {e}"
+        ))
+    })
 }
 
 #[cfg(test)]

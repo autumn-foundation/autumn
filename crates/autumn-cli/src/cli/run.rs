@@ -748,7 +748,7 @@ pub fn run_command(command: Commands) -> Result<(), exit::Exit> {
                 allow_unaudited: args.allow_unaudited,
                 features,
                 release: args.release,
-            });
+            })?;
         }
         Commands::Cache(CacheSubcommands::Audit(args)) => {
             let features = routes::CargoFeatures {
@@ -798,7 +798,7 @@ pub fn run_command(command: Commands) -> Result<(), exit::Exit> {
                 pass: pass.into_pass(),
                 avro: proto.to_avro(),
                 proto: proto.into_proto(),
-            });
+            })?;
         }
         Commands::Contracts(ContractsSubcommands::Check {
             against,
@@ -813,7 +813,7 @@ pub fn run_command(command: Commands) -> Result<(), exit::Exit> {
                 order,
                 allow_http,
                 pass: pass.into_pass(),
-            });
+            })?;
         }
         Commands::DataFlow(args) => {
             let features = routes::CargoFeatures {
