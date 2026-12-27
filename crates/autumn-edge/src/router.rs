@@ -65,9 +65,9 @@ async fn unknown_route(uri: Uri) -> Response {
 /// Answers "which capabilities does the route serving this URI declare?" using
 /// the same matcher [`build_edge_router`] uses.
 ///
-/// The capsule runtime consults this *before* dispatch so a route whose seam
-/// the host cannot mediate never runs a single line of handler code — the
-/// request falls through to the origin instead of half-executing.
+/// A host can ask it which seams a request needs before it runs a capsule. The
+/// capsule runtime does not use it: there the check is on the route itself, so
+/// a capsule builds one router and matches each request once.
 ///
 /// It is a real (tiny) `axum` router rather than a hand-rolled path matcher on
 /// purpose: a second matcher would be a second thing that can disagree with

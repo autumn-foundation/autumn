@@ -3,7 +3,7 @@ package = "autumn-edge"
 bench = "capsule_request"
 mode = "marginal"
 date = "2026-12-27"
-commit = "6a718d546109"
+commit = "47ddf54868d2"
 rustc = "rustc 1.100.1 (20ddd0171 2026-11-25)"
 valgrind = "valgrind-3.22.0"
 source_sha256 = "2226cfe457fca66fcce2aa1be8cd6aed281314f2c7f23b0f132a4bb94c074b64"
@@ -13,15 +13,15 @@ dhat = "valgrind --tool=dhat --dhat-out-file=dhat-run.json \"$BIN\" --requests 7
 
 [totals]
 unit = "per iteration (N-iteration run minus zero-iteration run, divided by N)"
-instructions = 6360941
-alloc_bytes = 1335238
-alloc_blocks = 167
-peak_live_bytes = 4496372
+instructions = 4202816
+alloc_bytes = 1335286
+alloc_blocks = 168
+peak_live_bytes = 4461665
 callgrind_n = 70
 dhat_n = 70
-instructions_base = 168221807
-instructions_run = 613487676
-alloc_bytes_base = 12925942
-alloc_bytes_run = 106392613
-top_function = "wasmi::engine::executor::handler::dispatch::backend::execute_until_done"
-top_function_share = 19.9
+instructions_base = 151879528
+instructions_run = 446076645
+alloc_bytes_base = 12889232
+alloc_bytes_run = 106359263
+top_function = "__memset_avx2_unaligned_erms"
+top_function_share = 28.7

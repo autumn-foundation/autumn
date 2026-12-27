@@ -560,7 +560,30 @@ fn a_route_whose_capability_is_not_provided_falls_through_before_dispatch() {
     assert_eq!(frames.len(), 1, "{frames:?}");
     let (reason, detail) = expect_fallthrough(&frames[0]);
     assert_eq!(reason, FallthroughReason::MissingCapability);
-    assert!(detail.contains("kv"), "{detail}");
+    assert_eq!(
+        detail,
+        "the route serving /note/greeting needs the `kv` capability, which this host did not \
+         provide (provided: [])"
+    );
+}
+
+#[test]
+fn a_head_request_is_gated_as_its_get_is_and_only_on_its_own_route() {
+    let head = |uri: &str| {
+        let mut request = EdgeRequest::get(uri);
+        "HEAD".clone_into(&mut request.method);
+        request
+    };
+    let frames = drive(&[
+        request_line(head("/note/greeting"), &[EdgeCapability::Identity]),
+        request_line(head("/greet/ada"), &[]),
+    ]);
+
+    assert_eq!(frames.len(), 2, "{frames:?}");
+    let (reason, detail) = expect_fallthrough(&frames[0]);
+    assert_eq!(reason, FallthroughReason::MissingCapability);
+    assert!(detail.contains("`kv`"), "{detail}");
+    assert_eq!(expect_response(&frames[1]).status, 200);
 }
 
 #[test]
