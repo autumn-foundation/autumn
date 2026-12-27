@@ -1,0 +1,29 @@
+running 2 tests
+test hidden_column_sort_oracle::the_list_order_does_not_reveal_a_hidden_column ... FAILED
+test hidden_column_sort_oracle::a_list_filter_does_not_confirm_a_hidden_value ... FAILED
+
+failures:
+
+---- hidden_column_sort_oracle::the_list_order_does_not_reveal_a_hidden_column stdout ----
+
+thread 'hidden_column_sort_oracle::the_list_order_does_not_reveal_a_hidden_column' (19455) panicked at crates/autumn-web/tests/integration/security/hidden_column_sort_oracle.rs:161:5:
+assertion `left != right` failed: a member read another member's hidden email from the order of the public list
+  left: "victim-sentinel@example.test"
+ right: "victim-sentinel@example.test"
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- hidden_column_sort_oracle::a_list_filter_does_not_confirm_a_hidden_value stdout ----
+
+thread 'hidden_column_sort_oracle::a_list_filter_does_not_confirm_a_hidden_value' (19454) panicked at crates/autumn-web/tests/integration/security/hidden_column_sort_oracle.rs:190:9:
+assertion `left == right` failed: filter[email] confirms whose hidden email this is
+  left: [1]
+ right: [2, 1]
+
+
+failures:
+    hidden_column_sort_oracle::a_list_filter_does_not_confirm_a_hidden_value
+    hidden_column_sort_oracle::the_list_order_does_not_reveal_a_hidden_column
+
+test result: FAILED. 0 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 6.27s
+
+error: test failed, to rerun pass `-p autumn-web --test warden_tmp`

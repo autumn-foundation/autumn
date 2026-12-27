@@ -5627,6 +5627,51 @@ fn a_classified_column_is_not_client_filterable_or_sortable() {
 }
 
 #[test]
+fn a_column_hidden_by_serde_is_not_client_filterable_or_sortable() {
+    let generated = model_macro(
+        quote! { table = "members" },
+        quote! {
+            pub struct Member {
+                #[id]
+                pub id: i64,
+                pub name: String,
+                #[serde(skip)]
+                pub skipped: String,
+                #[serde(default, skip_serializing)]
+                pub write_only: i64,
+                #[private]
+                pub private: String,
+                #[serde(skip_deserializing)]
+                pub read_only: String,
+                #[serde(skip_serializing_if = "String::is_empty")]
+                pub often_shown: String,
+            }
+        },
+    )
+    .to_string();
+    let helpers_start = generated
+        .find("fn __autumn_list_apply_filters")
+        .expect("filter helper must be generated");
+    let orders_start = generated
+        .find("fn __autumn_list_apply_order")
+        .expect("order helper must be generated");
+    let orders_end = generated[orders_start..]
+        .find("} impl ")
+        .map_or(generated.len(), |o| orders_start + o);
+    for helper in [
+        &generated[helpers_start..orders_start],
+        &generated[orders_start..orders_end],
+    ] {
+        for hidden in ["\"skipped\"", "\"write_only\"", "\"private\""] {
+            assert!(!helper.contains(hidden), "{hidden} in {helper}");
+        }
+        for shown in ["\"name\"", "\"read_only\"", "\"often_shown\""] {
+            assert!(helper.contains(shown), "{shown} not in {helper}");
+        }
+    }
+}
+
+#[test]
 fn every_model_publishes_its_classified_column_list() {
     assert!(
         classified_model().contains("__AUTUMN_CLASSIFIED_COLUMNS"),
