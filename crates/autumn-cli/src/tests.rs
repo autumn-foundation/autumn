@@ -4,10 +4,11 @@ use super::*;
 use crate::cli::{
     A11ySubcommands, CacheSubcommands, CanaryCommands, CheckSubcommands, Commands, ConfigCommands,
     ContractsSubcommands, CredentialsCommands, DbCommands, DeployCommands, EdgeCommands,
-    GenerateCommands, I18nSubcommands, IndexSubcommands, JobsSubcommands, LogsCommands,
-    MaintenanceCommands, MigrateCommands, OffsiteCommands, OpenApiSubcommands, PluginSubcommands,
-    PostureSubcommands, ReleaseCommands, RoutesSubcommands, SchemaOrgSubcommands, ServeCommands,
-    ShardSubcommand, SloCommands, TokenCommands, db_retention_mode, normalize_pin,
+    ExperimentsCommands, GenerateCommands, I18nSubcommands, IndexSubcommands, JobsSubcommands,
+    LogsCommands, MaintenanceCommands, MigrateCommands, OffsiteCommands, OpenApiSubcommands,
+    PluginSubcommands, PostureSubcommands, ReleaseCommands, RoutesSubcommands,
+    SchemaOrgSubcommands, ServeCommands, ShardSubcommand, SloCommands, TokenCommands,
+    db_retention_mode, normalize_pin,
 };
 
 /// Parse `autumn fleet ...` into the `fleet` module's command.
@@ -381,6 +382,33 @@ fn parse_slo_suggest_reads_the_log_path_and_route_count() {
         assert_eq!(routes, expected);
     }
     assert!(Cli::try_parse_from(["autumn", "slo", "suggest"]).is_err());
+}
+
+#[test]
+fn parse_experiments_plan_reads_percentages_and_needs_a_name_or_weights() {
+    let parse = |extra: &[&str]| {
+        let args = ["autumn", "experiments", "plan", "--baseline", "4%"];
+        Cli::try_parse_from(args.iter().chain(extra))
+    };
+    let cli = parse(&["checkout_v2", "--detect", "150%"]).unwrap();
+    let Commands::Experiments(ExperimentsCommands::Plan {
+        name,
+        baseline,
+        detect,
+        alpha,
+        power,
+        ..
+    }) = cli.command
+    else {
+        panic!("expected experiments plan");
+    };
+    assert_eq!(name.as_deref(), Some("checkout_v2"));
+    assert_eq!((baseline, detect), (0.04, Some(1.5)));
+    assert_eq!((alpha, power), (0.05, 0.8));
+
+    assert!(parse(&["--weights", "a=1,b=1"]).is_ok());
+    assert!(parse(&[]).is_err(), "neither a name nor weights");
+    assert!(parse(&["checkout_v2", "--per-day", "0"]).is_err());
 }
 
 #[test]

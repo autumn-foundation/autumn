@@ -430,3 +430,76 @@ async fn experiments_srm_flags_a_lopsided_split_and_reopens_the_window_on_new_we
         &envs,
     );
 }
+
+#[tokio::test]
+#[ignore = "requires Docker (testcontainers); run with -- --ignored"]
+async fn experiments_plan_reads_enrolment_and_pace() {
+    let (_container, url) = start_experiments_db().await;
+    seed_experiment(
+        &url,
+        "checkout_flow",
+        r#"[{"name":"control","weight":50},{"name":"treatment","weight":50}]"#,
+    )
+    .await;
+    let tmp = tempfile::tempdir().unwrap();
+    let envs = [("AUTUMN_DATABASE__URL", url.as_str())];
+    let plan = |extra: &[&str]| {
+        let mut args = vec!["experiments", "plan", "checkout_flow", "--baseline", "4%"];
+        args.extend_from_slice(extra);
+        args.push("--json");
+        let (stdout, _) = run_autumn_ok(tmp.path(), &args, &envs);
+        serde_json::from_str::<serde_json::Value>(&stdout).expect("plan --json is JSON")
+    };
+
+    let empty = plan(&["--detect", "10%"]);
+    assert!(empty["actors_per_day"].is_null(), "{empty}");
+    assert_eq!(empty["variants"][0]["needed"], 39_475, "{empty}");
+
+    // One actor a minute for ten days, alternating: 1,440 a day, 7,200 a variant.
+    apply_sql(
+        &url,
+        &[
+            "INSERT INTO autumn_experiment_assignments (experiment, actor, variant, assigned_at) \
+             SELECT 'checkout_flow', 'u:' || g, CASE WHEN g % 2 = 0 THEN 'control' ELSE 'treatment' END, \
+             NOW() - g * interval '1 minute' FROM generate_series(1, 14400) g;",
+            "INSERT INTO autumn_experiment_assignments (experiment, actor, variant, is_override) \
+             SELECT 'checkout_flow', 'qa:' || g, 'treatment', TRUE FROM generate_series(1, 500) g;",
+        ],
+    )
+    .await;
+    let report = plan(&["--detect", "10%"]);
+    let per_day = report["actors_per_day"].as_f64().unwrap();
+    assert!((per_day - 1_440.0).abs() < 2.0, "{report}");
+    for variant in [0, 1] {
+        assert_eq!(report["variants"][variant]["enrolled"], 7_200, "{report}");
+    }
+    let days = report["days_left"].as_f64().unwrap();
+    assert!((days - 44.83).abs() < 0.1, "{report}");
+    assert!(
+        report["detectable_now"].as_f64().unwrap() > 0.10,
+        "{report}"
+    );
+
+    // Weights nobody has enrolled under yet, at the measured pace.
+    let what_if = plan(&["--weights", "control=90,treatment=10"]);
+    assert_eq!(what_if["variants"][0]["enrolled"], 0, "{what_if}");
+    assert!(what_if["actors_per_day"].is_f64(), "{what_if}");
+
+    run_autumn_ok(
+        tmp.path(),
+        &["experiments", "conclude", "checkout_flow", "treatment"],
+        &envs,
+    );
+    let (stdout, _) = run_autumn_ok(
+        tmp.path(),
+        &["experiments", "plan", "checkout_flow", "--baseline", "4%"],
+        &envs,
+    );
+    assert!(stdout.contains("the experiment is concluded"), "{stdout}");
+
+    run_autumn_fail(
+        tmp.path(),
+        &["experiments", "plan", "no_such", "--baseline", "4%"],
+        &envs,
+    );
+}

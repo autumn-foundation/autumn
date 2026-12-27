@@ -954,6 +954,7 @@ pub enum Commands {
     ///   autumn experiments set-weights checkout_v2 control=50,treatment=50
     ///   autumn experiments conclude checkout_v2 treatment
     ///   autumn experiments override checkout_v2 qa@example.com treatment
+    ///   autumn experiments plan checkout_v2 --baseline 4% --detect 10%
     #[command(subcommand, verbatim_doc_comment)]
     #[allow(clippy::doc_markdown)]
     Experiments(ExperimentsCommands),

@@ -15,11 +15,14 @@
 //! autumn experiments conclude <name> <winner>              # pin winner, stop assignments
 //! autumn experiments override <name> <actor_id> <variant>  # pin actor to variant (QA/staff)
 //! autumn experiments srm <name>                            # sample ratio mismatch check
+//! autumn experiments plan <name> --baseline <pct>          # how many actors, how many days
 //! ```
 
 use crate::exit::Exit;
 use crate::pg::{self, ResultExt as _};
 use crate::srm;
+
+pub mod plan;
 
 // ── Options ───────────────────────────────────────────────────────────────────
 
@@ -63,6 +66,22 @@ pub struct SrmOptions {
     pub json: bool,
     /// Seconds after the last weight change before assignments count.
     pub settle_secs: u32,
+}
+
+/// Options for `autumn experiments plan [name]`.
+pub struct PlanOptions {
+    /// The experiment to read variants, enrolment and pace from.
+    pub name: Option<String>,
+    /// `variant=weight` pairs to plan with instead of the experiment's own.
+    pub weights: Option<String>,
+    /// The variant the others are compared with.
+    pub control: Option<String>,
+    /// What the experiment has to be able to show.
+    pub goal: plan::Goal,
+    /// New actors a day, instead of the measured pace.
+    pub per_day: Option<u32>,
+    /// Print the plan as JSON instead of a table.
+    pub json: bool,
 }
 
 // ── SQL helpers ──────────────────────────────────────────────────────────────
@@ -111,6 +130,18 @@ const SRM_COUNTS_SQL: &str = concat!(
     srm_window_start!(),
     "), '-infinity'::timestamptz) \
      GROUP BY variant ORDER BY variant;"
+);
+
+// The same assignments as `SRM_COUNTS_SQL`: how many came in the last seven days, and how many of
+// those days there have been assignments for.
+const PLAN_PACE_SQL: &str = concat!(
+    "SELECT (COUNT(*) FILTER (WHERE assigned_at >= NOW() - interval '7 days'))::text, \
+     LEAST(EXTRACT(EPOCH FROM NOW() - MIN(assigned_at)) / 86400, 7)::text \
+     FROM autumn_experiment_assignments \
+     WHERE experiment = $1 AND NOT is_override \
+     AND assigned_at >= COALESCE((",
+    srm_window_start!(),
+    "), '-infinity'::timestamptz);"
 );
 
 // Each mutation below checks its guard in its own WHERE/EXISTS clause rather than in a separate
@@ -332,6 +363,123 @@ pub fn run_srm(opts: &SrmOptions) -> Result<(), Exit> {
     Ok(())
 }
 
+/// Run `autumn experiments plan [name]`.
+pub fn run_plan(opts: &PlanOptions) -> Result<(), Exit> {
+    let fail = |e: String| pg::failure("experiments plan", e);
+    let stored = opts.name.as_deref().map(read_enrolment).transpose()?;
+    let (variants_json, counts) = match (&opts.weights, &stored) {
+        // New weights open a new window (see `srm_window_start!`), so nobody has enrolled yet.
+        (Some(weights), _) => (parse_weights_to_json(weights).map_err(fail)?, &[][..]),
+        (None, Some(stored)) => (stored.variants_json.clone(), &stored.counts[..]),
+        (None, None) => return Err(fail("give an experiment name or --weights".to_owned())),
+    };
+    let (arms, _) = srm_arms(&variants_json, counts).map_err(fail)?;
+
+    let (per_day, pace) = match (opts.per_day, &stored) {
+        (Some(per_day), _) => (Some(f64::from(per_day)), "from --per-day".to_owned()),
+        (None, Some(stored)) => stored.pace(),
+        (None, None) => (None, "give the new actors a day with --per-day".to_owned()),
+    };
+    let plan = plan::plan(&arms, opts.control.as_deref(), opts.goal, per_day)
+        .map_err(|e| pg::failure("experiments plan", e))?;
+    if opts.json {
+        println!("{}", plan::render_json(opts.name.as_deref(), &plan));
+    } else {
+        let title = match (&opts.name, &opts.weights) {
+            (Some(name), Some(weights)) => format!("{name} with weights {weights}"),
+            (Some(name), None) => name.clone(),
+            (None, weights) => weights.clone().unwrap_or_default(),
+        };
+        print!("{}", plan::render_text(&title, &pace, &plan));
+    }
+    Ok(())
+}
+
+/// What the database knows about an experiment's enrolment.
+struct Enrolment {
+    state: String,
+    variants_json: String,
+    /// `(variant, count)` rows since the weights were last set.
+    counts: Vec<Vec<Option<String>>>,
+    /// Actors enrolled in the last `days` days.
+    recent: f64,
+    /// Up to seven, and `None` when nobody has enrolled.
+    days: Option<f64>,
+}
+
+impl Enrolment {
+    /// New actors a day, and where that number comes from or why there is none.
+    fn pace(&self) -> (Option<f64>, String) {
+        if self.state != "running" {
+            return (
+                None,
+                format!(
+                    "the experiment is {}, so it enrols nobody; give a pace with --per-day",
+                    self.state
+                ),
+            );
+        }
+        match self.days {
+            // Part of a day says little about a whole one.
+            Some(days) if days >= 1.0 && self.recent > 0.0 => (
+                Some(self.recent / days),
+                format!(
+                    "measured over the last {} days",
+                    (days * 10.0).round() / 10.0
+                ),
+            ),
+            Some(days) if days >= 1.0 => (
+                None,
+                "nobody has enrolled in the last 7 days; give a pace with --per-day".to_owned(),
+            ),
+            _ => (
+                None,
+                "less than a day of enrolment to measure; give a pace with --per-day".to_owned(),
+            ),
+        }
+    }
+}
+
+fn read_enrolment(name: &str) -> Result<Enrolment, Exit> {
+    let db_url = resolve_database_url()?;
+    let (config_rows, count_rows, pace_rows) = pg::block_on_or_exit("experiments plan", async {
+        let mut client = pg::connect("experiments plan", &db_url).await?;
+        // One snapshot, so that the weights, the counts and the pace belong together.
+        let txn = client
+            .build_transaction()
+            .isolation_level(tokio_postgres::IsolationLevel::RepeatableRead)
+            .read_only(true)
+            .start()
+            .await
+            .pg()?;
+        let settle = f64::from(DEFAULT_SRM_SETTLE_SECS);
+        let config = txn.query(SRM_CONFIG_SQL, &[&name, &settle]).await.pg()?;
+        let counts = txn.query(SRM_COUNTS_SQL, &[&name, &settle]).await.pg()?;
+        let pace = txn.query(PLAN_PACE_SQL, &[&name, &settle]).await.pg()?;
+        txn.commit().await.pg()?;
+        Ok((config, counts, pace))
+    })?;
+    let Some(config) = config_rows.first().map(pg::row_to_strings) else {
+        return Err(pg::failure(
+            "experiments plan",
+            format!("experiment '{name}' not found"),
+        ));
+    };
+    let text = |i: usize| config.get(i).cloned().flatten().unwrap_or_default();
+    let pace = pace_rows
+        .first()
+        .map(pg::row_to_strings)
+        .unwrap_or_default();
+    let number = |i: usize| pace.get(i).cloned().flatten().and_then(|n| n.parse().ok());
+    Ok(Enrolment {
+        state: text(0),
+        variants_json: text(1),
+        counts: count_rows.iter().map(pg::row_to_strings).collect(),
+        recent: number(0).unwrap_or(0.0),
+        days: number(1),
+    })
+}
+
 /// Configured variants with their counts, and counts for unknown variant names.
 type SrmCounts = (Vec<srm::Arm>, Vec<(String, u64)>);
 
@@ -474,6 +622,49 @@ mod tests {
                 .unwrap_err()
                 .contains("count")
         );
+    }
+
+    fn enrolment(state: &str, recent: f64, days: Option<f64>) -> Enrolment {
+        Enrolment {
+            state: state.to_owned(),
+            variants_json: "[]".to_owned(),
+            counts: Vec::new(),
+            recent,
+            days,
+        }
+    }
+
+    #[test]
+    fn pace_is_the_actors_enrolled_over_the_days_measured() {
+        let (rate, why) = enrolment("running", 900.0, Some(4.5)).pace();
+        assert_eq!(rate, Some(200.0));
+        assert_eq!(why, "measured over the last 4.5 days");
+    }
+
+    #[test]
+    fn pace_is_unknown_when_enrolment_says_nothing_about_a_day() {
+        for (state, recent, days, reason) in [
+            ("concluded", 900.0, Some(7.0), "is concluded"),
+            ("draft", 0.0, None, "is draft"),
+            ("running", 0.0, None, "less than a day"),
+            ("running", 900.0, Some(0.9), "less than a day"),
+            ("running", 0.0, Some(7.0), "nobody has enrolled"),
+        ] {
+            let (rate, why) = enrolment(state, recent, days).pace();
+            assert_eq!(rate, None, "{state} {recent} {days:?}");
+            assert!(why.contains(reason), "{why}");
+            assert!(why.contains("--per-day"), "{why}");
+        }
+    }
+
+    #[test]
+    fn plan_pace_reads_the_same_assignments_as_the_counts() {
+        let same_rows = |sql: &str| {
+            let (_, rest) = sql.split_once("WHERE experiment = $1").unwrap();
+            let (rows, _) = rest.split_once("'-infinity'").unwrap();
+            rows.to_owned()
+        };
+        assert_eq!(same_rows(PLAN_PACE_SQL), same_rows(SRM_COUNTS_SQL));
     }
 
     #[test]

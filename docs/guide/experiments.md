@@ -225,7 +225,75 @@ autumn experiments override checkout_v2 qa@example.com treatment
 
 # Check that assignment follows the weights
 autumn experiments srm checkout_v2
+
+# How many actors does it need, and how long will that take?
+autumn experiments plan checkout_v2 --baseline 4% --detect 10%
 ```
+
+### Plan the sample size
+
+Decide how many actors an experiment needs before you look at its results. A
+test that ends too early usually misses a real change. A test that ends on the
+first good-looking day reports changes that are not real.
+
+`autumn experiments plan` takes the share of control actors who meet your
+metric today (`--baseline`) and the change you want to be able to detect
+(`--detect`). The change is relative: 10% on a baseline of 4% means 4.4%.
+
+```text
+Experiment plan: checkout_v2
+
+  4% of the actors in "control" are expected to meet the metric.
+  To detect a change of 10% (to 4.4%, or down to 3.6%):
+
+  variant     share    enrolled      needed     to come
+  control       50%       12000       39475       27475
+  treatment     50%       12000       39475       27475
+
+  2000 new actors a day (measured over the last 7 days).
+  Enough actors in about 28 days.
+
+  Smallest change you could detect:
+    now         18.5%
+    in 1 week   14.6%
+    in 2 weeks  12.4%
+    in 4 weeks  9.93%
+    in 8 weeks  7.58%
+```
+
+If the wait is too long, the last table shows what you can have sooner. Leave
+out `--detect` to see only that.
+
+Autumn does not know your baseline, because it does not record outcomes. Read
+it from your own data: the share of actors who convert today, over about as
+many days as the experiment will run.
+
+You can plan before the experiment exists. Without a name, the command needs no
+database:
+
+```sh
+autumn experiments plan --weights control=50,treatment=50 \
+  --baseline 4% --detect 10% --per-day 2000
+```
+
+With a name, `--weights` answers what another split would cost. A 90/10 split
+needs 2.7 times as many actors as 50/50 for the example above. Nobody counts
+as enrolled in that answer, because new weights start a new sample.
+
+- **The metric is yes or no per actor**: signed up, checked out. The plan does
+  not cover averages, such as revenue per actor.
+- **The test planned for** is the two-sided two-proportion z-test of each
+  treatment against the control, at 5% significance (`--alpha`) and 80% power
+  (`--power`). With several treatments, the significance level is split evenly
+  over them. Use the same settings in your analysis tool.
+- **The control** is the variant named `control`, else the first one. Choose
+  another with `--control`.
+- **Enrolment counts the same assignments as `srm`**: since the weights were
+  last set, overrides excluded.
+- **The pace is an average of up to the last 7 days**, and needs at least one
+  full day. Enrolment usually slows down, because regular visitors enrol first,
+  so read the days as the least it will take. Give your own pace with
+  `--per-day`.
 
 ### Sample ratio mismatch
 
@@ -336,7 +404,7 @@ assert_eq!(variant, again);
 
 ## Out of scope
 
-- **Analytics / significance**: autumn emits exposures; downstream tools join them to outcomes.
+- **Analytics / significance**: autumn emits exposures; downstream tools join them to outcomes. `autumn experiments plan` works out the sample size, not the result.
 - **Client-side delivery**: server-rendered assignment only.
 - **Multi-armed bandits**: fixed-weight experiments only.
 - **Cross-experiment causal inference**: use mutual exclusion groups for isolation.

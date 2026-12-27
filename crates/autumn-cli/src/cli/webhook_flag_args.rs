@@ -2,7 +2,8 @@
 
 use clap::Subcommand;
 
-use crate::{experiments, srm};
+use crate::experiments::{self, plan};
+use crate::srm;
 
 #[derive(Subcommand)]
 pub enum WebhookCommands {
@@ -283,5 +284,56 @@ pub enum ExperimentsCommands {
         /// Seconds after the last weight change before assignments count.
         #[arg(long, value_name = "SECS", default_value_t = experiments::DEFAULT_SRM_SETTLE_SECS)]
         settle: u32,
+    },
+    /// Work out how many actors an experiment needs, and how long that takes.
+    ///
+    /// Give the share of control actors who meet your metric today and the
+    /// change you want to be able to detect. The plan prints the actors each
+    /// variant needs, how many have enrolled since the weights were last set,
+    /// the days left at the pace of the last week, and the smallest change
+    /// you could detect now and in the coming weeks.
+    ///
+    /// Changes are relative: --detect 10% on a baseline of 4% means 4.4%.
+    /// The plan is for a two-sided two-proportion z-test of each treatment
+    /// against the control, with the significance level split over the
+    /// treatments.
+    ///
+    /// With --weights, plan for a split you have not set. Without a name, no
+    /// database is needed.
+    ///
+    /// # Example
+    ///
+    ///   autumn experiments plan checkout_v2 --baseline 4% --detect 10%
+    ///   autumn experiments plan checkout_v2 --baseline 4% --weights control=90,treatment=10
+    ///   autumn experiments plan --weights a=50,b=50 --baseline 4% --detect 10% --per-day 2000
+    #[command(verbatim_doc_comment)]
+    Plan {
+        /// Experiment name.
+        #[arg(required_unless_present = "weights")]
+        name: Option<String>,
+        /// Share of control actors who meet the metric today (e.g. `4%` or `0.04`).
+        #[arg(long, value_name = "PCT", value_parser = plan::parse_baseline)]
+        baseline: f64,
+        /// Relative change to detect (e.g. `10%`). Leave it out to see only what is detectable.
+        #[arg(long, value_name = "PCT", value_parser = plan::parse_lift)]
+        detect: Option<f64>,
+        /// Plan for these weights (`"variant=weight,..."`) instead of the experiment's own.
+        #[arg(long, value_name = "WEIGHTS")]
+        weights: Option<String>,
+        /// Variant to compare the others with [default: `control`, else the first].
+        #[arg(long, value_name = "VARIANT")]
+        control: Option<String>,
+        /// New actors a day over all variants, instead of the measured pace.
+        #[arg(long, value_name = "N", value_parser = clap::value_parser!(u32).range(1..))]
+        per_day: Option<u32>,
+        /// Significance level: the chance of reporting a change when there is none.
+        #[arg(long, value_name = "P", default_value_t = plan::DEFAULT_ALPHA, value_parser = srm::parse_alpha)]
+        alpha: f64,
+        /// Chance of showing a change that is really there.
+        #[arg(long, value_name = "P", default_value_t = plan::DEFAULT_POWER, value_parser = plan::parse_power)]
+        power: f64,
+        /// Print the plan as JSON.
+        #[arg(long)]
+        json: bool,
     },
 }
