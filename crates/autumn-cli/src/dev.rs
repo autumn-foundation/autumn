@@ -16,10 +16,6 @@
 //! `--ui` runs the app's UI preview instead of the app, and `--with-ui` runs
 //! both. See [`ui`].
 
-// This module still calls `process::exit`. Return errors to `main` instead,
-// then remove this line.
-#![allow(clippy::exit)]
-
 pub mod ui;
 
 use notify_debouncer_mini::{DebouncedEventKind, new_debouncer};
@@ -28,6 +24,8 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
+
+use crate::exit::Exit;
 use std::time::Duration;
 
 /// Debounce interval for checking the shutdown flag in the watch loop.
@@ -831,7 +829,12 @@ impl Drop for DependencyAudit {
 }
 
 /// Run the dev server with file watching.
-pub fn run(package: Option<&str>, show_config: bool, mode: ui::UiMode) {
+///
+/// # Errors
+///
+/// An [`Exit`] when the app or UI binary cannot be found, or a `.env` cannot
+/// be read.
+pub fn run(package: Option<&str>, show_config: bool, mode: ui::UiMode) -> Result<(), Exit> {
     eprintln!("\u{1F342} autumn dev\n");
 
     // Maintenance mode makes the app answer 503; say so up front.
@@ -865,9 +868,9 @@ pub fn run(package: Option<&str>, show_config: bool, mode: ui::UiMode) {
         package,
         &package_dir(package),
         reload_state.as_ref().map(DevReloadState::path),
-    );
+    )?;
     let mut child = if mode.runs_app() {
-        start_app(package, reload_state.as_mut(), show_config)
+        start_app(package, reload_state.as_mut(), show_config)?
     } else {
         None
     };
@@ -956,12 +959,13 @@ pub fn run(package: Option<&str>, show_config: bool, mode: ui::UiMode) {
             reload_state.as_mut(),
             show_config,
             preview.as_mut(),
-        ) {
+        )? {
             break;
         }
     }
 
     stop_server(&mut child, package);
+    Ok(())
 }
 
 /// Build and start the app. A failed first build is recorded for the overlay,
@@ -970,7 +974,7 @@ fn start_app(
     package: Option<&str>,
     mut reload_state: Option<&mut DevReloadState>,
     show_config: bool,
-) -> Option<Child> {
+) -> Result<Option<Child>, Exit> {
     // Cold start: no server is up to render the overlay, so the terminal errors are the
     // feedback. The state file still records a failure; the first green build dismisses it.
     let (built, diagnostics) = cargo_build_capturing(build_cargo_command(package, false));
@@ -984,7 +988,7 @@ fn start_app(
         }
     }
 
-    let binary = find_binary(package, false);
+    let binary = find_binary(package, false)?;
     start_server(
         &binary,
         package,
@@ -1137,7 +1141,7 @@ fn process_events(
     reload_state: Option<&mut DevReloadState>,
     show_config: bool,
     preview: Option<&mut ui::UiPreview>,
-) -> bool {
+) -> Result<bool, Exit> {
     match rx.recv_timeout(Duration::from_millis(SHUTDOWN_CHECK_INTERVAL_MS)) {
         Ok(Ok(events)) => {
             // Only a settled event is acted on. Judging an `AnyContinuous` one would use
@@ -1150,12 +1154,12 @@ fn process_events(
                 .collect();
             let plan = plan_changes(&events, custom_watch_dirs);
             if plan.is_empty() {
-                return true;
+                return Ok(true);
             }
 
             let changed = collect_relevant_changes(&events, custom_watch_dirs);
             if changed.is_empty() {
-                return true;
+                return Ok(true);
             }
 
             eprintln!("\n  Changed: {}", changed.join(", "));
@@ -1175,23 +1179,23 @@ fn process_events(
                         child,
                         reload_state.as_deref_mut(),
                         show_config,
-                    );
+                    )?;
                     if let (Some(result), Some(state)) = (ui_build, reload_state) {
                         ui::report_alongside(result, preview.is_running(), state);
                     }
                 }
-                None => execute_plan(plan, package, child, reload_state, show_config),
+                None => execute_plan(plan, package, child, reload_state, show_config)?,
             }
-            true
+            Ok(true)
         }
         Ok(Err(error)) => {
             eprintln!("  Watch error: {error:?}");
-            true
+            Ok(true)
         }
-        Err(mpsc::RecvTimeoutError::Timeout) => true,
+        Err(mpsc::RecvTimeoutError::Timeout) => Ok(true),
         Err(mpsc::RecvTimeoutError::Disconnected) => {
             eprintln!("  Watch channel error: channel disconnected");
-            false
+            Ok(false)
         }
     }
 }
@@ -1282,7 +1286,7 @@ fn execute_plan(
     child: &mut Option<Child>,
     mut reload_state: Option<&mut DevReloadState>,
     show_config: bool,
-) {
+) -> Result<(), Exit> {
     if plan.build {
         // On Unix a running binary can be replaced mid-build (inode semantics), so build first
         // with the old binary still serving: a failed rebuild leaves it up to render the
@@ -1307,7 +1311,7 @@ fn execute_plan(
                 child,
                 reload_state.as_ref().map(|s| s.path()),
                 show_config,
-            ) && let Some(reload_state) = reload_state.as_mut()
+            )? && let Some(reload_state) = reload_state.as_mut()
                 && let Err(error) = reload_state.signal_build_success(ReloadKind::Full)
             {
                 // Only a green build clears the overlay.
@@ -1325,7 +1329,7 @@ fn execute_plan(
                 eprintln!("  Warning: live reload signal failed: {error}");
             }
         }
-        return;
+        return Ok(());
     }
 
     let mut applied_reload = ReloadKind::None;
@@ -1341,7 +1345,7 @@ fn execute_plan(
             child,
             reload_state.as_ref().map(|s| s.path()),
             show_config,
-        ) {
+        )? {
             applied_reload = ReloadKind::Full;
         }
     } else if plan.reload == ReloadKind::Full {
@@ -1356,6 +1360,7 @@ fn execute_plan(
     {
         eprintln!("  Warning: live reload signal failed: {error}");
     }
+    Ok(())
 }
 
 /// Collect display paths for all relevant file changes from a debounced batch.
@@ -1607,7 +1612,7 @@ fn start_server(
     package: Option<&str>,
     reload_state_path: Option<&Path>,
     show_config: bool,
-) -> Option<Child> {
+) -> Result<Option<Child>, Exit> {
     eprintln!("  Starting server...\n");
 
     let member_dir = selected_member_dir(package);
@@ -1615,15 +1620,9 @@ fn start_server(
     // The child also loads it itself; injecting it here makes a bare `DATABASE_URL` visible to
     // it. A malformed `.env` fails loudly. Applied before the explicit `.env(...)` calls below
     // so those win on overlap.
-    let dotenv_vars = match autumn_web::dotenv::resolve_process_dotenv_in(&package_dir_from(
-        member_dir.clone(),
-    )) {
-        Ok(v) => v,
-        Err(e) => {
-            eprintln!("  \u{274C} .env: {e}");
-            std::process::exit(1);
-        }
-    };
+    let dotenv_vars =
+        autumn_web::dotenv::resolve_process_dotenv_in(&package_dir_from(member_dir.clone()))
+            .map_err(|e| Exit::failure(format!("  \u{274C} .env: {e}")))?;
 
     let mut command = Command::new(binary);
     command.envs(dotenv_vars);
@@ -1665,13 +1664,13 @@ fn start_server(
         record_child_stop_budget(resolve_cooperative_stop_budget(package));
     }
 
-    match command.spawn() {
+    Ok(match command.spawn() {
         Ok(child) => Some(child),
         Err(e) => {
             eprintln!("  \u{2717} Failed to start {}: {e}", binary.display());
             None
         }
-    }
+    })
 }
 
 /// Stop the running server process gracefully.
@@ -1973,10 +1972,10 @@ fn restart_server(
     child: &mut Option<Child>,
     reload_state_path: Option<&Path>,
     show_config: bool,
-) -> bool {
-    let binary = find_binary(package, false);
-    *child = start_server(&binary, package, reload_state_path, show_config);
-    child.is_some()
+) -> Result<bool, Exit> {
+    let binary = find_binary(package, false)?;
+    *child = start_server(&binary, package, reload_state_path, show_config)?;
+    Ok(child.is_some())
 }
 
 /// Run Tailwind for the app in `app_dir`.
@@ -2586,7 +2585,7 @@ fn stop_booted_child(
 }
 
 pub fn resolve_target_directory() -> Result<PathBuf, String> {
-    let metadata = cargo_metadata();
+    let metadata = read_cargo_metadata()?;
     metadata["target_directory"]
         .as_str()
         .map(PathBuf::from)
@@ -2617,19 +2616,25 @@ pub fn try_resolve_target_directory() -> Option<PathBuf> {
         .map(PathBuf::from)
 }
 
-fn cargo_metadata() -> serde_json::Value {
+/// `cargo metadata` for the workspace, or an [`Exit`] that says why not.
+fn cargo_metadata() -> Result<serde_json::Value, Exit> {
+    read_cargo_metadata().map_err(|message| Exit::failure(format!("\u{2717} {message}")))
+}
+
+/// `cargo metadata` for the workspace, or why it could not be read.
+fn read_cargo_metadata() -> Result<serde_json::Value, String> {
     let output = Command::new("cargo")
         .args(["metadata", "--format-version=1", "--no-deps"])
         .output()
-        .expect("failed to run cargo metadata");
-
+        .map_err(|e| format!("Failed to run cargo metadata: {e}"))?;
     if !output.status.success() {
-        eprintln!("\u{2717} Failed to read cargo metadata");
-        eprintln!("{}", String::from_utf8_lossy(&output.stderr));
-        std::process::exit(1);
+        return Err(format!(
+            "Failed to read cargo metadata\n{}",
+            String::from_utf8_lossy(&output.stderr)
+        ));
     }
-
-    serde_json::from_slice(&output.stdout).expect("parse cargo metadata")
+    serde_json::from_slice(&output.stdout)
+        .map_err(|e| format!("Failed to parse cargo metadata: {e}"))
 }
 
 /// Best-effort `cargo metadata`: returns `None` instead of exiting when the
@@ -2756,29 +2761,34 @@ pub fn packages_under<'a>(
 ///
 /// Resolves the debug-profile path; when `release` is set, swaps the profile
 /// directory to `release` (used by `autumn serve` for production builds).
-pub fn find_binary(package: Option<&str>, release: bool) -> PathBuf {
-    let metadata = cargo_metadata();
-
-    let cwd = std::env::current_dir().expect("current dir");
-
-    let path = resolve_binary_from_metadata(&metadata, package, &cwd).unwrap_or_else(|e| {
-        eprintln!("\u{2717} {e}");
-        if package.is_none() {
-            eprintln!("  Hint: use -p <package> to specify the target package");
-        }
-        std::process::exit(1);
-    });
+///
+/// # Errors
+///
+/// An [`Exit`] when `cargo metadata` fails or names no binary.
+pub fn find_binary(package: Option<&str>, release: bool) -> Result<PathBuf, Exit> {
+    let metadata = cargo_metadata()?;
+    let cwd = crate::cli::resolve_cwd()?;
+    let path = resolve_binary_from_metadata(&metadata, package, &cwd).map_err(|e| {
+        let hint = if package.is_none() {
+            "\n  Hint: use -p <package> to specify the target package"
+        } else {
+            ""
+        };
+        Exit::failure(format!("\u{2717} {e}{hint}"))
+    })?;
 
     if release {
         // `.../<target>/debug/<bin>` -> `.../<target>/release/<bin>`.
         if let (Some(target_dir), Some(bin)) =
             (path.parent().and_then(Path::parent), path.file_name())
         {
-            return crate::built_artifact::prefer_built(target_dir.join("release").join(bin));
+            return Ok(crate::built_artifact::prefer_built(
+                target_dir.join("release").join(bin),
+            ));
         }
     }
     // `build.target` moves the artifact under `<triple>/`; use Cargo's own path.
-    crate::built_artifact::prefer_built(path)
+    Ok(crate::built_artifact::prefer_built(path))
 }
 
 #[cfg(test)]
@@ -4233,14 +4243,16 @@ mod tests {
 
     #[test]
     fn start_server_returns_none_for_missing_binary() {
-        let result = start_server(Path::new("/nonexistent/binary/path"), None, None, false);
+        let result = start_server(Path::new("/nonexistent/binary/path"), None, None, false)
+            .expect("no .env, so no error");
         assert!(result.is_none());
     }
 
     #[cfg(unix)]
     #[test]
     fn start_server_returns_child_for_valid_binary() {
-        let child = start_server(Path::new("/bin/sleep"), None, None, false);
+        let child =
+            start_server(Path::new("/bin/sleep"), None, None, false).expect("no .env, so no error");
         assert!(child.is_some());
         let mut child = child.unwrap();
         let _ = child.kill();
@@ -4477,13 +4489,13 @@ mod tests {
     fn find_binary_resolves_workspace_package() {
         // We're running inside the autumn workspace, so this should find
         // the hello example's binary.
-        let path = find_binary(Some("hello"), false);
+        let path = find_binary(Some("hello"), false).expect("hello binary");
         assert!(path.ends_with("debug/hello") || path.ends_with("debug/hello.exe"));
     }
 
     #[test]
     fn find_binary_release_resolves_release_dir() {
-        let path = find_binary(Some("hello"), true);
+        let path = find_binary(Some("hello"), true).expect("hello binary");
         assert!(path.ends_with("release/hello") || path.ends_with("release/hello.exe"));
     }
 
@@ -4882,7 +4894,7 @@ mod tests {
 
     #[test]
     fn cargo_metadata_includes_target_directory_and_packages() {
-        let metadata = cargo_metadata();
+        let metadata = cargo_metadata().expect("cargo metadata");
         assert!(metadata["target_directory"].is_string());
         assert!(metadata["packages"].is_array());
     }

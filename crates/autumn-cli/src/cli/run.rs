@@ -70,7 +70,7 @@ pub fn run_command(command: Commands) -> Result<(), exit::Exit> {
             package.as_deref(),
             show_config,
             dev::ui::UiMode::from_flags(ui, with_ui),
-        ),
+        )?,
         Commands::Serve {
             action,
             daemon,
