@@ -39,6 +39,7 @@ mod exit_contract_misc;
 mod exit_contract_openapi;
 mod exit_contract_ops;
 mod exit_contract_pg;
+mod exit_contract_plugin_console;
 mod exit_contract_reports;
 mod exit_contract_routes_audit;
 mod exit_contract_scaffold;

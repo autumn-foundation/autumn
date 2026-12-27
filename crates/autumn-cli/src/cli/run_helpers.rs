@@ -181,8 +181,7 @@ pub fn run_plugin_check_command(
         contracts: &plugin_check::ContractDump::Absent,
         deny_experimental,
         no_routes,
-    });
-    Ok(())
+    })
 }
 
 pub fn run_deprecations_check(package: Option<&str>, bin: Option<&str>) -> Result<(), exit::Exit> {

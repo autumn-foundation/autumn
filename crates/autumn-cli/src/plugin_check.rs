@@ -26,11 +26,7 @@
 //! (issue #1601). A binary that emits no marker — an app built before the
 //! contract existed — skips both rather than failing.
 
-// This module still calls `process::exit`. Return errors to `main` instead,
-// then remove this line.
-#![allow(clippy::exit)]
-
-use crate::exit::OrExit as _;
+use crate::exit::Exit;
 use std::process::Command;
 
 use serde::{Deserialize, Serialize};
@@ -158,10 +154,15 @@ pub struct PluginCheckOptions<'a> {
 }
 
 /// Run `autumn plugin-check`.
-pub fn run(opts: &PluginCheckOptions<'_>) {
+///
+/// # Errors
+///
+/// An [`Exit`] when the app does not build or give a route listing, or the
+/// report fails.
+pub fn run(opts: &PluginCheckOptions<'_>) -> Result<(), Exit> {
     eprintln!("\u{1F342} autumn plugin-check\n");
-    compile_binary(opts.package, opts.bin).or_exit();
-    let binary = find_binary(opts.package, opts.bin).or_exit();
+    compile_binary(opts.package, opts.bin)?;
+    let binary = find_binary(opts.package, opts.bin)?;
 
     // stderr is piped so the plugin-contract marker can be read off it. Every
     // other line is relayed verbatim afterwards, so the operator still sees the
@@ -170,14 +171,10 @@ pub fn run(opts: &PluginCheckOptions<'_>) {
     command.env(routes::DUMP_ENV, "1");
     command.env("AUTUMN_DUMP_PLUGIN_CONTRACT", "1");
     routes::clear_other_dump_modes(&mut command, routes::DUMP_ENV);
-    let output = command
+    command
         .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped())
-        .output()
-        .unwrap_or_else(|e| {
-            eprintln!("\u{2717} Failed to run {}: {e}", binary.display());
-            std::process::exit(1);
-        });
+        .stderr(std::process::Stdio::piped());
+    let output = routes::output_of(&mut command, &binary)?;
 
     let stderr = String::from_utf8_lossy(&output.stderr);
     for line in stderr.lines() {
@@ -188,19 +185,18 @@ pub fn run(opts: &PluginCheckOptions<'_>) {
     let contracts = parse_plugin_contracts(&stderr);
 
     if !output.status.success() {
-        eprintln!(
+        return Err(Exit::child(output.status).with_message(format!(
             "\u{2717} Binary exited with status {} while dumping routes",
             output.status
-        );
-        std::process::exit(output.status.code().unwrap_or(1));
+        )));
     }
 
     let stdout = String::from_utf8_lossy(&output.stdout);
-    let routes: Vec<RouteInfo> = serde_json::from_str(&stdout).unwrap_or_else(|e| {
-        eprintln!("\u{2717} Failed to parse route listing JSON: {e}");
-        eprintln!("Raw output: {stdout}");
-        std::process::exit(1);
-    });
+    let routes: Vec<RouteInfo> = serde_json::from_str(&stdout).map_err(|e| {
+        Exit::failure(format!(
+            "\u{2717} Failed to parse route listing JSON: {e}\nRaw output: {stdout}"
+        ))
+    })?;
 
     let mut report = build_report(
         &PluginCheckOptions {
@@ -248,8 +244,9 @@ pub fn run(opts: &PluginCheckOptions<'_>) {
     }
 
     if !report.passed() {
-        std::process::exit(1);
+        return Err(Exit::silent(1));
     }
+    Ok(())
 }
 
 /// Build the conformance report from a route listing and options.

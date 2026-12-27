@@ -531,7 +531,7 @@ pub fn run_command(command: Commands) -> Result<(), exit::Exit> {
                 scaffold_only,
                 repl,
             },
-        ),
+        )?,
         Commands::Seed {
             profile,
             package,
@@ -1228,7 +1228,7 @@ pub fn run_command(command: Commands) -> Result<(), exit::Exit> {
                         manifest: std::path::Path::new(&manifest),
                         module: std::path::Path::new(&module),
                         out: std::path::Path::new(&out),
-                    });
+                    })?;
                     0
                 }
                 PluginSubcommands::Inspect {
@@ -1243,7 +1243,7 @@ pub fn run_command(command: Commands) -> Result<(), exit::Exit> {
                         std::path::Path::new(&artifact),
                         &format,
                         against.as_deref().map(std::path::Path::new),
-                    );
+                    )?;
                     0
                 }
                 PluginSubcommands::Index { action } => run_plugin_index(action),
