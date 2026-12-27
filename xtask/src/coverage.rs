@@ -569,9 +569,9 @@ const DB_IGNORED: &[Run] = &[
         "cli deps",
     ),
     // Same gap for `srm::` and its `experiments::` caller (the
-    // sample ratio mismatch check). Check the count.
+    // sample ratio mismatch check and the sample size plan). Check the count.
     ran(
-        "cargo llvm-cov --no-report -p autumn-cli --bin autumn -- srm:: experiments::",
+        "cargo llvm-cov --no-report -p autumn-cli --bin autumn -- srm:: experiments:: parse_experiments_plan",
         "cli srm",
     ),
     // Issue #2374: same gap for `built_artifact::`. Check the count.

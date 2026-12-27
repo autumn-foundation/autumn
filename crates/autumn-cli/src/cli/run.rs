@@ -1361,6 +1361,31 @@ pub fn run_command(command: Commands) -> Result<(), exit::Exit> {
                     actor,
                 })?;
             }
+            ExperimentsCommands::Plan {
+                name,
+                baseline,
+                detect,
+                weights,
+                control,
+                per_day,
+                alpha,
+                power,
+                json,
+            } => {
+                experiments::run_plan(&experiments::PlanOptions {
+                    name,
+                    weights,
+                    control,
+                    goal: experiments::plan::Goal {
+                        baseline,
+                        lift: detect,
+                        alpha,
+                        power,
+                    },
+                    per_day,
+                    json,
+                })?;
+            }
             ExperimentsCommands::Srm {
                 name,
                 alpha,
