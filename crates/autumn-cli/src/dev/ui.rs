@@ -7,10 +7,6 @@
 //! live-reload state, and rebuilds and restarts it on each save. `--ui` runs
 //! only the preview. `--with-ui` runs the app and the preview side by side.
 
-// This module still calls `process::exit`. Return errors to `main` instead,
-// then remove this line.
-#![allow(clippy::exit)]
-
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -19,6 +15,8 @@ use autumn_ui::preview::{
     ADDR_ENV, CSP_ENV, DEFAULT_ADDR, PLUGIN_ASSETS_ENV, RELOAD_STATE_ENV, STATIC_DIR_ENV,
 };
 use serde::Deserialize;
+
+use crate::exit::Exit;
 
 use super::{BuildDiagnostic, ChangePlan, DevReloadState, ReloadKind};
 
@@ -270,15 +268,19 @@ pub(super) struct UiPreview {
 
 impl UiPreview {
     /// Find the UI crate for the app in `app_dir` (or `app_package`) and its
-    /// binary. Exits with a message when there is none.
+    /// binary.
+    ///
+    /// # Errors
+    ///
+    /// An [`Exit`] with a message when there is none.
     pub fn resolve(
         mode: UiMode,
         app_package: Option<&str>,
         app_dir: &Path,
         reload_state: Option<&Path>,
-    ) -> Self {
+    ) -> Result<Self, Exit> {
         let settings = UiSettings::load(&app_dir.join(super::AUTUMN_TOML));
-        let metadata = super::cargo_metadata();
+        let metadata = super::cargo_metadata()?;
         let app = app_package
             .map(str::to_owned)
             .or_else(|| package_in(&metadata, app_dir));
@@ -287,20 +289,17 @@ impl UiPreview {
             app.as_deref(),
             &member_names(&metadata),
         )
-        .unwrap_or_else(|message| {
-            eprintln!("\u{2717} {message}");
-            std::process::exit(1);
-        });
+        .map_err(|message| Exit::failure(format!("\u{2717} {message}")))?;
         let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
-        let binary = super::resolve_binary_from_metadata(&metadata, Some(&package), &cwd)
-            .unwrap_or_else(|message| {
-                eprintln!("\u{2717} {message}");
-                eprintln!(
-                    "  Hint: give `{package}` a binary that calls `autumn_ui::preview::run(catalogue())`"
-                );
-                std::process::exit(1);
-            });
-        Self {
+        let binary = super::resolve_binary_from_metadata(&metadata, Some(&package), &cwd).map_err(
+            |message| {
+                Exit::failure(format!(
+                    "\u{2717} {message}\n  Hint: give `{package}` a binary that calls \
+                     `autumn_ui::preview::run(catalogue())`"
+                ))
+            },
+        )?;
+        Ok(Self {
             mode,
             dir: package_dir(&metadata, &package),
             package,
@@ -309,7 +308,7 @@ impl UiPreview {
             reload_state: reload_state.map(Path::to_path_buf),
             child: None,
             built_features: None,
-        }
+        })
     }
 
     /// `[dev] ui_features` in the app's `autumn.toml` as it is now.
@@ -439,15 +438,17 @@ fn report(result: Result<(), String>) {
     }
 }
 
-/// Find the preview for `mode`, or `None` for [`UiMode::Off`]. Exits with a
+/// Find the preview for `mode`, or `None` for [`UiMode::Off`]. Fails with a
 /// message when there is no UI crate, so call it before the app starts.
 pub(super) fn resolve(
     mode: UiMode,
     app_package: Option<&str>,
     app_dir: &Path,
     reload_state: Option<&Path>,
-) -> Option<UiPreview> {
-    (mode != UiMode::Off).then(|| UiPreview::resolve(mode, app_package, app_dir, reload_state))
+) -> Result<Option<UiPreview>, Exit> {
+    (mode != UiMode::Off)
+        .then(|| UiPreview::resolve(mode, app_package, app_dir, reload_state))
+        .transpose()
 }
 
 /// Build and start `preview`. A failed first build shows in the overlay.
@@ -801,7 +802,11 @@ content_security_policy = "default-src 'self'"
     #[test]
     fn off_resolves_no_preview_and_starts_none() {
         let tmp = tempfile::TempDir::new().unwrap();
-        assert!(resolve(UiMode::Off, None, tmp.path(), None).is_none());
+        assert!(
+            resolve(UiMode::Off, None, tmp.path(), None)
+                .expect("off resolves nothing")
+                .is_none()
+        );
         assert!(start(None, None).is_none());
     }
 

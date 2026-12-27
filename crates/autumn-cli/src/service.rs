@@ -619,7 +619,10 @@ mod windows_impl {
             eprintln!("\u{2717} Build failed. Fix the errors above and retry.");
             return 1;
         }
-        let binary = crate::dev::find_binary(opts.package.as_deref(), opts.release);
+        let binary = match crate::dev::find_binary(opts.package.as_deref(), opts.release) {
+            Ok(binary) => binary,
+            Err(exit) => return exit.report(),
+        };
         let binary = std::fs::canonicalize(&binary).unwrap_or(binary);
         let working_dir = opts
             .package
