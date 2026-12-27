@@ -65,7 +65,7 @@ use crate::extract::EdgeCache;
 use crate::kv::EdgeKv;
 use crate::negotiate::{self, names_markdown};
 use crate::route::{EdgeCapability, EdgeRoute};
-use crate::router::{CapabilityProbe, build_edge_router};
+use crate::router::build_edge_router;
 use crate::wire::{
     EdgeOutcome, EdgeRequest, EdgeResponse, FallthroughReason, GuestFrame, HostFrame, WIRE_VERSION,
     allowed_request_headers, canonicalize_headers, from_line, strip_sentinel, to_line,
@@ -119,14 +119,9 @@ where
     W: Write + Send + 'static,
 {
     #[cfg(feature = "ui")]
-    return serve_router(
-        routes,
-        |router| with_assets(router, crate::ui::EdgeAssets::baked()),
-        reader,
-        writer,
-    );
+    return serve_io_with_assets(routes, crate::ui::EdgeAssets::baked(), reader, writer);
     #[cfg(not(feature = "ui"))]
-    serve_router(routes, |router| router, reader, writer)
+    serve_router(routes, |_| {}, reader, writer)
 }
 
 /// [`serve_io`] with these asset URLs in place of the baked map.
@@ -148,22 +143,27 @@ where
     R: BufRead + Send + 'static,
     W: Write + Send + 'static,
 {
-    serve_router(routes, |router| with_assets(router, assets), reader, writer)
+    serve_router(
+        routes,
+        move |extensions| {
+            if let Some(assets) = &assets {
+                extensions.insert(assets.clone());
+            }
+        },
+        reader,
+        writer,
+    )
 }
 
-/// Put `assets` on each request the router serves. `None` puts nothing.
-#[cfg(feature = "ui")]
-fn with_assets(router: Router<()>, assets: Option<crate::ui::EdgeAssets>) -> Router<()> {
-    match assets {
-        Some(assets) => router.layer(axum::Extension(assets)),
-        None => router,
-    }
-}
-
-/// The serve loop over the router that `layer` makes from `routes`.
+/// The serve loop. `install` puts what the runtime gives a handler on each
+/// request.
+///
+/// A host can start a new instance for each request, so everything before the
+/// first read is a cost of every request. Thus there is one router, and what a
+/// request needs goes on the request, not in a layer around each route.
 fn serve_router<R, W>(
     routes: Vec<EdgeRoute>,
-    layer: impl FnOnce(Router<()>) -> Router<()>,
+    install: impl Fn(&mut http::Extensions),
     reader: R,
     writer: W,
 ) -> std::io::Result<()>
@@ -171,8 +171,7 @@ where
     R: BufRead + Send + 'static,
     W: Write + Send + 'static,
 {
-    let probe = CapabilityProbe::new(&routes);
-    let dispatch_router = layer(build_edge_router(routes));
+    let edge_router = build_edge_router(routes.into_iter().map(gate_needs).collect());
     let transport = Arc::new(Mutex::new(Transport { reader, writer }));
 
     loop {
@@ -184,7 +183,7 @@ where
             continue;
         }
 
-        let outcome = handle(&dispatch_router, &probe, &transport, &line);
+        let outcome = handle(&edge_router, &install, &transport, &line);
         lock(&transport).write_frame(&GuestFrame::from_outcome(outcome))?;
     }
 }
@@ -224,7 +223,7 @@ fn lock<R, W>(transport: &Arc<Mutex<Transport<R, W>>>) -> MutexGuard<'_, Transpo
 
 fn handle<R, W>(
     router: &Router<()>,
-    probe: &CapabilityProbe,
+    install: &impl Fn(&mut http::Extensions),
     transport: &Arc<Mutex<Transport<R, W>>>,
     line: &str,
 ) -> EdgeOutcome
@@ -277,19 +276,14 @@ where
 
     let provided_capabilities =
         effective_capabilities(provided_capabilities, request.identity.is_some());
-    if let Some(missing) = missing_capability(probe, &request.uri, &provided_capabilities) {
-        return EdgeOutcome::fallthrough(
-            FallthroughReason::MissingCapability,
-            format!(
-                "the route serving {} needs the `{missing}` capability, which this host did not \
-                 provide (provided: [{}])",
-                request.uri,
-                render_capabilities(&provided_capabilities)
-            ),
-        );
-    }
-
-    dispatch(router, transport, method, request, &provided_capabilities)
+    dispatch(
+        router,
+        install,
+        transport,
+        method,
+        request,
+        provided_capabilities,
+    )
 }
 
 /// `GET` and `HEAD` only. `HEAD` is answered by the `GET` handler; axum's
@@ -314,17 +308,59 @@ fn effective_capabilities(
     provided
 }
 
-/// The first declared capability the host did not provide, if any. `None` for
-/// an unmatched path: that is the router's answer to give, not the gate's.
+/// The capabilities the host provided, on each request the router serves.
+#[derive(Clone)]
+struct Provided(Vec<EdgeCapability>);
+
+/// On the response of [`gate_needs`]: the capability the route needs and the
+/// host did not provide.
+#[derive(Clone, Copy)]
+struct Missing(EdgeCapability);
+
+/// Refuse a request before any handler code when the host did not provide a
+/// capability the route needs.
+///
+/// The gate is on the route itself, so the router's own match decides which
+/// route's needs apply. A route with no needs is not changed.
+fn gate_needs(mut route: EdgeRoute) -> EdgeRoute {
+    let needs = route.needs;
+    if !needs.is_empty() {
+        route.handler = route.handler.layer(axum::middleware::from_fn(
+            move |request: axum::extract::Request, next: axum::middleware::Next| async move {
+                let provided = request.extensions().get::<Provided>();
+                let missing = needs
+                    .iter()
+                    .copied()
+                    .find(|needed| !provided.is_some_and(|provided| provided.0.contains(needed)));
+                match missing {
+                    Some(missing) => {
+                        let mut refusal = axum::response::Response::default();
+                        refusal.extensions_mut().insert(Missing(missing));
+                        refusal
+                    }
+                    None => next.run(request).await,
+                }
+            },
+        ));
+    }
+    route
+}
+
+/// The fallthrough for a response [`gate_needs`] made, or `None` for any other.
 fn missing_capability(
-    probe: &CapabilityProbe,
     uri: &str,
+    response: &axum::response::Response,
     provided: &[EdgeCapability],
-) -> Option<EdgeCapability> {
-    probe
-        .needs(uri)?
-        .into_iter()
-        .find(|needed| !provided.contains(needed))
+) -> Option<EdgeOutcome> {
+    let Missing(missing) = response.extensions().get::<Missing>()?;
+    Some(EdgeOutcome::fallthrough(
+        FallthroughReason::MissingCapability,
+        format!(
+            "the route serving {uri} needs the `{missing}` capability, which this host did not \
+             provide (provided: [{}])",
+            render_capabilities(provided)
+        ),
+    ))
 }
 
 fn render_capabilities(capabilities: &[EdgeCapability]) -> String {
@@ -406,10 +442,11 @@ fn wire_headers(
 
 fn dispatch<R, W>(
     router: &Router<()>,
+    install: &impl Fn(&mut http::Extensions),
     transport: &Arc<Mutex<Transport<R, W>>>,
     method: http::Method,
     request: EdgeRequest,
-    provided: &[EdgeCapability],
+    provided: Vec<EdgeCapability>,
 ) -> EdgeOutcome
 where
     R: BufRead + Send + 'static,
@@ -448,6 +485,10 @@ where
     if let Some(identity) = identity {
         http_request.extensions_mut().insert(identity);
     }
+    install(http_request.extensions_mut());
+    http_request
+        .extensions_mut()
+        .insert(Provided(provided.clone()));
 
     let router = router.clone();
     futures::executor::block_on(async move {
@@ -455,6 +496,10 @@ where
         // irrefutable — which is exactly why the dispatch needs no fallible
         // arm and no `unwrap`.
         let Ok(response) = router.oneshot(http_request).await;
+
+        if let Some(refusal) = missing_capability(&uri, &response, &provided) {
+            return refusal;
+        }
 
         let status = response.status().as_u16();
         let mut headers = match wire_headers(&uri, response.headers()) {

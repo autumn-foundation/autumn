@@ -75,7 +75,7 @@ impl EdgeAssets {
     #[must_use]
     pub fn baked() -> Option<Self> {
         static MAP: OnceLock<Option<EdgeAssets>> = OnceLock::new();
-        MAP.get_or_init(|| parse_baked(BAKED)).clone()
+        MAP.get_or_init(|| baked_assets(BAKED)).clone()
     }
 
     /// The extension value for one router.
@@ -98,15 +98,31 @@ impl EdgeAssets {
 /// The asset URLs of the origin routes. See [`EdgeAssets::install_origin_default`].
 static ORIGIN_DEFAULT: OnceLock<EdgeAssets> = OnceLock::new();
 
-/// `None` for empty text. The build script checked the text, so a parse
-/// error cannot occur; it also gives `None`.
-fn parse_baked(text: &str) -> Option<EdgeAssets> {
-    if text.is_empty() {
-        return None;
+/// `None` for empty text.
+fn baked_assets(text: &'static str) -> Option<EdgeAssets> {
+    (!text.is_empty()).then(|| {
+        EdgeAssets::new(Arc::new(BakedMap {
+            text,
+            map: OnceLock::new(),
+        }))
+    })
+}
+
+/// The baked map, parsed at the first URL a handler asks for. A host can start
+/// a new instance for each request, and most routes ask for no URL.
+struct BakedMap {
+    text: &'static str,
+    map: OnceLock<AssetMap>,
+}
+
+impl AssetUrls for BakedMap {
+    fn url(&self, path: &'static str) -> String {
+        self.map
+            // The build script parsed this text and refused an invalid one, so
+            // the default (bare paths) does not occur.
+            .get_or_init(|| AssetMap::parse(self.text).unwrap_or_default())
+            .url(path)
     }
-    AssetMap::parse(text)
-        .ok()
-        .map(|map| EdgeAssets::new(Arc::new(map)))
 }
 
 impl AssetUrls for EdgeAssets {
@@ -195,10 +211,22 @@ mod tests {
 
     #[test]
     fn empty_baked_text_is_no_map() {
-        assert!(parse_baked("").is_none());
+        assert!(baked_assets("").is_none());
         let some =
-            parse_baked("autumn-asset-map 1\n/static/a.css\t/static/a.1.css\n").expect("a map");
+            baked_assets("autumn-asset-map 1\n/static/a.css\t/static/a.1.css\n").expect("a map");
         assert_eq!(some.url("/static/a.css"), "/static/a.1.css");
+    }
+
+    #[test]
+    fn a_baked_map_is_not_parsed_before_a_url_is_asked_for() {
+        let baked = BakedMap {
+            text: "autumn-asset-map 1\n/static/a.css\t/static/a.1.css\n",
+            map: OnceLock::new(),
+        };
+        assert!(baked.map.get().is_none());
+        assert_eq!(baked.url("/static/a.css"), "/static/a.1.css");
+        assert_eq!(baked.url("/static/b.css"), "/static/b.css");
+        assert!(baked.map.get().is_some());
     }
 
     #[test]

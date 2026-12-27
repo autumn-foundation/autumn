@@ -35,6 +35,16 @@ dhat_n = 4000
 follow_exec = true
 
 [[workload]]
+package = "autumn-edge"
+bench = "capsule_request"
+features = ["host"]
+mode = "marginal"
+args = ["--requests", "{n}"]
+# Build the capsule first; the bench's module docs give the command.
+callgrind_n = 70
+dhat_n = 70
+
+[[workload]]
 package = "autumn-web"
 bench = "admission"
 mode = "criterion"

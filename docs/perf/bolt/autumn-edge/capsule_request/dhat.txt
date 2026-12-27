@@ -1,0 +1,30 @@
+# Bolt profile: autumn-edge/capsule_request
+# unit: per iteration (N-iteration run minus zero-iteration run, divided by N)
+# tool: valgrind --tool=dhat, by first workspace frame
+
+bytes allocated: 1,335,286
+blocks allocated: 168
+peak live bytes (whole run): 4,461,665
+
+         bytes      blocks  site
+
+     1,326,216          85  <autumn_edge::host::EdgeArtifact>::run
+         2,652          11  <autumn_edge::host::define_wasi_shim::{closure#1} as wasmi::func::into_func::IntoFunc>::into_func::{closure#0}
+           933           3  autumn_edge::wire::to_line
+           877          10  <autumn_edge::wire::GuestFrame as serde_core::de::Deserialize>::deserialize
+           817          19  <autumn_edge::wire::EdgeRequest>::into_host_frame
+           750           2  <http::header::map::HeaderMap>::try_reserve_one
+           655           2  autumn_edge::wire::body_b64::deserialize
+           619           5  autumn_edge::gateway::into_http
+           442           6  <autumn_edge::wire::EdgeOutcome as core::clone::Clone>::clone
+           427          11  <autumn_edge::gateway::EdgeGateway>::handle
+           393           1  <autumn_edge::host::define_wasi_shim::{closure#0} as wasmi::func::into_func::IntoFunc>::into_func::{closure#0}
+           260           7  <http::request::Builder>::and_then
+           181           3  autumn_edge::gateway::with_lane
+            29           0  <http::extensions::Extensions>::insert
+            16           1  <autumn_edge::host::define_wasi_shim::{closure#2} as wasmi::func::into_func::IntoFunc>::into_func::{closure#0}
+             5           0  autumn_edge::wire::opt_body_b64::serialize
+             5           0  <axum_core::body::Body as core::convert::From>::from
+             4           0  <tower::util::map_future::MapFuture as tower_service::Service>::call
+             4           0  <autumn_edge::kv::InMemoryEdgeKv as autumn_edge::kv::EdgeKv>::get
+             2           0  <axum::boxed::MakeErasedHandler as axum::boxed::ErasedIntoRoute>::clone_box

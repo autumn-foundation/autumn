@@ -105,6 +105,19 @@ impl fmt::Display for EdgeHostError {
 
 impl std::error::Error for EdgeHostError {}
 
+/// Stops the guest after its terminal frame. It never leaves
+/// [`EdgeArtifact::run`], which returns the frame.
+#[derive(Debug)]
+struct AnswerComplete;
+
+impl fmt::Display for AnswerComplete {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("the capsule answered")
+    }
+}
+
+impl wasmi::errors::HostError for AnswerComplete {}
+
 /// Fuel budget for one request's guest execution (roughly one unit per
 /// instruction). Host work in `fd_write`, including `kv_get` answers, also
 /// costs fuel.
@@ -725,6 +738,11 @@ fn define_wasi_shim(linker: &mut Shim<'_>) -> Result<(), EdgeHostError> {
                                 // the request falls through.
                                 return Ok(errno::NOSPC);
                             }
+                            if caller.data().terminal.is_some() {
+                                // This instance gets no second request. What
+                                // is left is the guest's own teardown.
+                                return Err(wasmi::Error::host(AnswerComplete));
+                            }
                         }
                         offset = offset.saturating_add(step);
                     }
@@ -1149,6 +1167,38 @@ mod tests {
             5_000_000,
         );
         assert_out_of_fuel(&outcome, "host stdout work");
+    }
+
+    /// The instance stops at its answer. The guest answers and then loops
+    /// forever, on a budget it cannot use up.
+    #[test]
+    fn a_guest_stops_at_its_answer() {
+        let (sender, receiver) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let outcome = run_small_budget(
+                r#"(module
+  (import "wasi_snapshot_preview1" "fd_write"
+    (func $fd_write (param i32 i32 i32 i32) (result i32)))
+  (memory (export "memory") 1)
+  (data (i32.const 0) "{\"op\":\"fallthrough\",\"reason\":\"unknown_route\",\"detail\":\"d\"}\n")
+  (func (export "_start")
+    (i32.store (i32.const 1024) (i32.const 0))
+    (i32.store (i32.const 1028) (i32.const 59))
+    (drop (call $fd_write (i32.const 1) (i32.const 1024) (i32.const 1) (i32.const 1032)))
+    (loop $forever (br $forever))))
+"#,
+                u64::MAX,
+            );
+            let _ = sender.send(outcome);
+        });
+
+        let outcome = receiver
+            .recv_timeout(std::time::Duration::from_secs(30))
+            .expect("the guest still runs after its answer");
+        assert_eq!(
+            outcome,
+            EdgeOutcome::fallthrough(FallthroughReason::UnknownRoute, "d")
+        );
     }
 
     /// Host work in `random_get` costs fuel (#3323). The host makes every byte.
