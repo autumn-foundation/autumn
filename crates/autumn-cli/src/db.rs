@@ -70,6 +70,8 @@ pub enum DbCommand {
 /// host/port and database name, consistent with `autumn doctor --strict`.
 #[derive(Debug)]
 enum DbError {
+    /// A config source exists but cannot be used.
+    ConfigFile(crate::migrate::ConfigError),
     /// No database URL could be resolved from config or environment.
     NoUrl,
     /// The resolved URL could not be parsed or names no database.
@@ -88,6 +90,7 @@ enum DbError {
 impl std::fmt::Display for DbError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
+            Self::ConfigFile(error) => write!(f, "{error}"),
             Self::NoUrl => write!(
                 f,
                 "No database URL found.\n  Set database.primary_url (or database.url) in autumn.toml, \
@@ -121,7 +124,10 @@ pub fn run(command: &DbCommand, profile: Option<&str>) -> Result<(), Exit> {
         DbCommand::Drop { force } => drop(profile, *force),
         DbCommand::Reset { force } => reset(profile, *force),
     };
-    result.map_err(|e| Exit::failure(format!("\u{2717} {e}")))
+    result.map_err(|e| match e {
+        DbError::ConfigFile(error) => error.into(),
+        other => Exit::failure(format!("\u{2717} {other}")),
+    })
 }
 
 /// `autumn db create` — create the configured database, idempotently.
@@ -232,7 +238,7 @@ fn seed_binary_present() -> bool {
 
 /// Resolve the primary/write URL, mapping a missing URL to [`DbError::NoUrl`].
 fn resolve_url(profile: Option<&str>) -> Result<String, DbError> {
-    migrate::resolve_primary_url(profile).ok_or(DbError::NoUrl)
+    migrate::resolve_primary_url(profile)?.ok_or(DbError::NoUrl)
 }
 
 /// Refuse destructive operations against a production profile unless forced.
@@ -380,6 +386,12 @@ pub fn decode_percent(segment: &str) -> String {
         i += 1;
     }
     String::from_utf8_lossy(&out).into_owned()
+}
+
+impl From<crate::migrate::ConfigError> for DbError {
+    fn from(error: crate::migrate::ConfigError) -> Self {
+        Self::ConfigFile(error)
+    }
 }
 
 #[cfg(test)]

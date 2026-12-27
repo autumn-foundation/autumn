@@ -167,6 +167,8 @@ pub struct RestoreArgs {
 /// the `db` command family.
 #[derive(Debug)]
 pub enum BackupError {
+    /// A config source exists but cannot be used.
+    ConfigFile(crate::migrate::ConfigError),
     /// No database URL could be resolved from config or environment.
     NoUrl,
     /// A named shard was requested but not found in the resolved topology.
@@ -226,6 +228,7 @@ pub enum BackupError {
 impl std::fmt::Display for BackupError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
+            Self::ConfigFile(error) => write!(f, "{error}"),
             Self::NoUrl => write!(
                 f,
                 "No database URL found.\n  Set database.primary_url (or database.url) in autumn.toml, \
@@ -1336,6 +1339,7 @@ impl From<BackupError> for Exit {
     fn from(error: BackupError) -> Self {
         match error {
             BackupError::Dotenv(error) => error.into(),
+            BackupError::ConfigFile(error) => error.into(),
             other => Self::failure(format!("\u{2717} {other}")),
         }
     }
@@ -1436,7 +1440,7 @@ fn resolve_targets(
     // Resolve control and shards through the same `.env`-overlaid environment as
     // `autumn migrate` (#1684). A real env var still wins over `.env`.
     let table =
-        migrate::read_autumn_toml_table_with_profile(Some(&migrate::effective_profile(profile)));
+        migrate::read_autumn_toml_table_with_profile(Some(&migrate::effective_profile(profile)))?;
     let env = dotenv_env()?;
     // Config/env wins. Bundled/daemon apps that export no DATABASE_URL fall back to the
     // managed-pg published URL (#1595).
@@ -1444,7 +1448,7 @@ fn resolve_targets(
         migrate::resolve_primary_database_url_from_sources(|k| env.var(k), table.as_ref()),
         managed_pg_fallback_url,
     );
-    let shards = migrate::resolve_shard_database_urls_from_sources(|k| env.var(k), table.as_ref());
+    let shards = migrate::resolve_shard_database_urls_from_sources(|k| env.var(k), table.as_ref())?;
     build_targets(control, shards, selector)
 }
 
@@ -1512,13 +1516,13 @@ fn resolve_targets_for_restore(
     // Resolve exactly as `resolve_targets` does, so restore writes to the databases a
     // backup captured.
     let table =
-        migrate::read_autumn_toml_table_with_profile(Some(&migrate::effective_profile(profile)));
+        migrate::read_autumn_toml_table_with_profile(Some(&migrate::effective_profile(profile)))?;
     let env = dotenv_env()?;
     let control = resolve_control_url(
         migrate::resolve_primary_database_url_from_sources(|k| env.var(k), table.as_ref()),
         managed_pg_fallback_url,
     );
-    let shards = migrate::resolve_shard_database_urls_from_sources(|k| env.var(k), table.as_ref());
+    let shards = migrate::resolve_shard_database_urls_from_sources(|k| env.var(k), table.as_ref())?;
 
     let mut out = Vec::with_capacity(entries.len());
     for entry in entries {
@@ -2146,7 +2150,7 @@ fn auto_upload_probe(profile: &str) -> Result<bool, BackupError> {
     let env = dotenv_env_for_profile(&profile)?;
     // Read from the config dir (AUTUMN_MANIFEST_DIR), not the CWD, as the full loader does:
     // an installed/daemon launch runs from elsewhere.
-    let table = migrate::read_autumn_toml_table_with_profile_from_config_dir(Some(&profile));
+    let table = migrate::read_autumn_toml_table_with_profile_from_config_dir(Some(&profile))?;
     Ok(auto_upload_from_sources(
         |k| env.var(k).ok(),
         table.as_ref(),
@@ -2203,7 +2207,7 @@ fn load_offsite(profile: &str) -> Result<Option<LoadedOffsite>, BackupError> {
     let env = dotenv_env_for_profile(&profile)?;
     // Read from the config dir (AUTUMN_MANIFEST_DIR), not the CWD, as the full loader does:
     // an installed/daemon launch runs from elsewhere.
-    let table = migrate::read_autumn_toml_table_with_profile_from_config_dir(Some(&profile));
+    let table = migrate::read_autumn_toml_table_with_profile_from_config_dir(Some(&profile))?;
     resolve_loaded_offsite(table.as_ref(), &env, &profile)
 }
 
@@ -2933,6 +2937,12 @@ fn resolve_latest_run(
         .ok_or_else(|| BackupError::BadArtifact {
             detail: format!("no complete offsite backups found for profile {profile:?}"),
         })
+}
+
+impl From<crate::migrate::ConfigError> for BackupError {
+    fn from(error: crate::migrate::ConfigError) -> Self {
+        Self::ConfigFile(error)
+    }
 }
 
 #[cfg(test)]
@@ -4303,7 +4313,8 @@ mod tests {
              secret_access_key_env = \"OFFSITE_SECRET\"\n",
         )
         .unwrap();
-        let table = migrate::read_autumn_toml_table_with_profile_in(tmp.path(), Some("dev"));
+        let table = migrate::read_autumn_toml_table_with_profile_in(tmp.path(), Some("dev"))
+            .expect("config");
         assert!(auto_upload_from_sources(|_| None, table.as_ref()));
         let env = autumn_web::config::MockEnv::new();
         let loaded = resolve_loaded_offsite(table.as_ref(), &env, "dev").unwrap();

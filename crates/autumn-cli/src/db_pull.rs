@@ -38,6 +38,8 @@ pub struct PullArgs {
 /// Failure modes for `db pull`. `Display` is credential-safe by construction.
 #[derive(Debug)]
 enum PullError {
+    /// A config source exists but cannot be used.
+    ConfigFile(crate::migrate::ConfigError),
     /// No database URL could be resolved from config or environment.
     NoUrl,
     /// The resolved URL could not be parsed.
@@ -63,6 +65,7 @@ enum PullError {
 impl std::fmt::Display for PullError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
+            Self::ConfigFile(error) => write!(f, "{error}"),
             Self::NoUrl => write!(
                 f,
                 "No database URL found.\n  Set database.primary_url (or database.url) in autumn.toml, \
@@ -93,11 +96,14 @@ impl std::fmt::Display for PullError {
 /// message.
 pub fn run(args: &PullArgs) -> Result<(), Exit> {
     eprintln!("\u{1F342} autumn db pull\n");
-    pull(args).map_err(|e| Exit::failure(format!("\u{2717} {e}")))
+    pull(args).map_err(|e| match e {
+        PullError::ConfigFile(error) => error.into(),
+        other => Exit::failure(format!("\u{2717} {other}")),
+    })
 }
 
 fn pull(args: &PullArgs) -> Result<(), PullError> {
-    let url = migrate::resolve_primary_url(args.profile.as_deref()).ok_or(PullError::NoUrl)?;
+    let url = migrate::resolve_primary_url(args.profile.as_deref())?.ok_or(PullError::NoUrl)?;
     // `PgConnection::establish` accepts key-value DSNs (`host=... dbname=...`)
     // that `url::Url::parse` rejects, so parse only on the error path, for a
     // credential-safe message.
@@ -345,6 +351,12 @@ fn build_table_schema(
         table: table.to_owned(),
         columns,
     })
+}
+
+impl From<crate::migrate::ConfigError> for PullError {
+    fn from(error: crate::migrate::ConfigError) -> Self {
+        Self::ConfigFile(error)
+    }
 }
 
 #[cfg(test)]

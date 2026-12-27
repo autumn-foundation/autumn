@@ -32,7 +32,7 @@ mod error;
 pub mod safety;
 pub mod versions;
 
-pub use error::MigrateError;
+pub use error::{ConfigError, MigrateError};
 
 use std::path::Path;
 use std::process::Command;
@@ -418,11 +418,11 @@ fn resolve_targets(
     // from the same config; env overrides (and `.env`) still win. `effective_profile` picks the
     // profile the app itself would use (`AUTUMN_ENV` first).
     let effective = effective_profile(profile);
-    let config_table = read_autumn_toml_table_with_profile(Some(&effective));
+    let config_table = read_autumn_toml_table_with_profile(Some(&effective))?;
     let control =
         resolve_primary_database_url_from_sources(|key| env.var(key), config_table.as_ref());
     let shards =
-        resolve_shard_database_urls_from_sources(|key| env.var(key), config_table.as_ref());
+        resolve_shard_database_urls_from_sources(|key| env.var(key), config_table.as_ref())?;
     // Fail closed before applying anything: boot rejects SQLite anywhere in a sharded
     // topology, so migrating it would report success for an app that cannot boot (#2058).
     reject_sqlite_sharding_topology(control.as_deref(), &shards).map_err(MigrateError::Topology)?;
@@ -564,9 +564,12 @@ where
     let fleet_in_env = env_var("AUTUMN_DATABASE__FLEET__ROOT").is_ok()
         && env_var("AUTUMN_DATABASE__FLEET__MODE")
             .is_ok_and(|mode| mode.parse::<autumn_web::fleet_layout::FleetMode>().is_ok());
+    // `resolve_targets` has already refused a malformed shard from the same
+    // sources, so an error here cannot happen; it would count as a shard.
     !fleet_in_file
         && !fleet_in_env
-        && resolve_shard_database_urls_from_sources(env_var, table).is_empty()
+        && try_resolve_shard_database_urls_from_sources(env_var, table)
+            .is_ok_and(|shards| shards.is_empty())
 }
 
 /// Whether the control database is the only database of the app.
@@ -1326,9 +1329,6 @@ where
         .ok_or(MigrateError::NoDatabaseUrl)
 }
 
-// Other commands call this and still expect it to end the process. Return
-// an error once they convert.
-#[allow(clippy::exit)]
 pub fn read_autumn_toml_table() -> Option<toml::Table> {
     let config_path = Path::new("autumn.toml");
     if !config_path.exists() {
@@ -1443,7 +1443,13 @@ fn profile_file_lookup_names(profile: &str) -> Vec<String> {
 /// production URLs in an inline `[profile.prod.database]` section or a separate
 /// `autumn-prod.toml` file. With no profile (or no overrides), the base table
 /// is returned unchanged.
-pub fn read_autumn_toml_table_with_profile(profile: Option<&str>) -> Option<toml::Table> {
+///
+/// # Errors
+///
+/// A [`ConfigError`] when a file exists but cannot be read or parsed.
+pub fn read_autumn_toml_table_with_profile(
+    profile: Option<&str>,
+) -> Result<Option<toml::Table>, ConfigError> {
     read_autumn_toml_table_with_profile_in(Path::new("."), profile)
 }
 
@@ -1454,9 +1460,13 @@ pub fn read_autumn_toml_table_with_profile(profile: Option<&str>) -> Option<toml
 /// the manifest/config dir, a different CWD) can therefore resolve offsite
 /// settings that a bare CWD read would miss — matching where the full loader and
 /// the profile-aware dotenv overlay already look (issue #1619 P2 #15).
+///
+/// # Errors
+///
+/// A [`ConfigError`] when a file exists but cannot be read or parsed.
 pub fn read_autumn_toml_table_with_profile_from_config_dir(
     profile: Option<&str>,
-) -> Option<toml::Table> {
+) -> Result<Option<toml::Table>, ConfigError> {
     read_autumn_toml_table_with_profile_in(&autumn_toml_base_dir(), profile)
 }
 
@@ -1482,31 +1492,31 @@ fn autumn_toml_base_dir_from(manifest_dir: Option<&str>) -> std::path::PathBuf {
 /// Directory-parameterized core of [`read_autumn_toml_table_with_profile`],
 /// separated so the overlay-merge behavior is unit-testable without mutating
 /// the process-global current directory.
-// Other commands call this and still expect it to end the process. Return
-// an error once they convert.
-#[allow(clippy::exit)]
+///
+/// # Errors
+///
+/// A [`ConfigError`] when a file exists but cannot be read or parsed.
 pub fn read_autumn_toml_table_with_profile_in(
     dir: &Path,
     profile: Option<&str>,
-) -> Option<toml::Table> {
+) -> Result<Option<toml::Table>, ConfigError> {
     // An absent file falls through to the next layer. One that exists but cannot be read or
     // parsed is a hard error: the runtime rejects it, and ignoring it could resolve a
     // different database than the app.
     read_autumn_toml_table_with_profile_in_using(dir, profile, |path| {
         if !path.exists() {
-            return None;
+            return Ok(None);
         }
-        let contents = std::fs::read_to_string(path).unwrap_or_else(|e| {
-            eprintln!("\u{2717} Failed to read {}: {e}", path.display());
-            std::process::exit(1);
-        });
-        match toml::from_str::<toml::Table>(&contents) {
-            Ok(table) => Some(table),
-            Err(e) => {
-                eprintln!("\u{2717} Failed to parse {}: {e}", path.display());
-                std::process::exit(1);
-            }
-        }
+        let contents = std::fs::read_to_string(path).map_err(|source| ConfigError::Read {
+            path: path.to_path_buf(),
+            source,
+        })?;
+        toml::from_str::<toml::Table>(&contents)
+            .map(Some)
+            .map_err(|source| ConfigError::Parse {
+                path: path.to_path_buf(),
+                source,
+            })
     })
 }
 
@@ -1525,24 +1535,32 @@ pub fn read_optional_toml_table(path: &Path) -> Option<toml::Table> {
 
 /// [`read_autumn_toml_table_with_profile_in`] with a caller-supplied file
 /// reader, so the offline preflights can substitute a tolerant one.
-pub fn read_autumn_toml_table_with_profile_in_using(
+///
+/// # Errors
+///
+/// The first error `read_table` returns.
+pub fn read_autumn_toml_table_with_profile_in_using<E>(
     dir: &Path,
     profile: Option<&str>,
-    read_table: impl Fn(&Path) -> Option<toml::Table>,
-) -> Option<toml::Table> {
-    let base = read_table(&dir.join("autumn.toml"));
+    read_table: impl Fn(&Path) -> Result<Option<toml::Table>, E>,
+) -> Result<Option<toml::Table>, E> {
+    let base = read_table(&dir.join("autumn.toml"))?;
     let Some(profile) = profile.filter(|p| !p.is_empty()) else {
-        return base;
+        return Ok(base);
     };
 
     // Probe alias spellings (`AUTUMN_ENV=production` with `autumn-prod.toml`) and load the
     // first overlay that exists, selected spelling first, as the runtime does.
     let lookup_names = profile_lookup_names(profile);
-    let overlay = profile_file_lookup_names(profile)
-        .iter()
-        .find_map(|name| read_table(&dir.join(format!("autumn-{name}.toml"))));
+    let mut overlay = None;
+    for name in profile_file_lookup_names(profile) {
+        overlay = read_table(&dir.join(format!("autumn-{name}.toml")))?;
+        if overlay.is_some() {
+            break;
+        }
+    }
     if base.is_none() && overlay.is_none() {
-        return None;
+        return Ok(None);
     }
     let mut merged = base.unwrap_or_default();
 
@@ -1564,7 +1582,7 @@ pub fn read_autumn_toml_table_with_profile_in_using(
         deep_merge_toml(&mut merged, overlay);
     }
 
-    Some(merged)
+    Ok(Some(merged))
 }
 
 /// Deep-merge `overlay` into `base`: nested tables are merged recursively,
@@ -1590,40 +1608,60 @@ fn deep_merge_toml(base: &mut toml::Table, overlay: toml::Table) {
 ///
 /// Returns `None` when no URL can be resolved, leaving the caller to decide how
 /// to report the failure (the `autumn db` commands surface their own message).
-/// The real OS environment overlaid with a project-root `.env`, for the
-/// shared resolvers that other commands call. Ends the process when a `.env`
-/// exists but cannot be read or parsed.
-// Other commands call this and still expect it to end the process. Return
-// an error once they convert.
+/// The value, or the error printed and the process ended.
+///
+/// The generators still call the resolvers without a way to return the
+/// error. Remove this once they do.
 #[allow(clippy::exit)]
-fn os_env_with_dotenv_or_exit() -> autumn_web::dotenv::DotenvOsEnv {
-    autumn_web::dotenv::os_env_with_dotenv().unwrap_or_else(|e| {
-        eprintln!("{}", MigrateError::from(e));
+pub fn config_or_exit<T>(result: Result<T, ConfigError>) -> T {
+    result.unwrap_or_else(|error| {
+        eprintln!("{}", error.report_line());
         std::process::exit(1);
     })
 }
 
-/// The migration lock policy for `profile`, resolved as `autumn migrate`
-/// resolves it: env and project `.env`, then `autumn.toml`, then the defaults.
-pub fn resolve_migration_lock_policy(
-    profile: Option<&str>,
-) -> autumn_web::migrate::MigrationLockPolicy {
-    use autumn_web::config::Env as _;
-
-    let effective = effective_profile(profile);
-    let config_table = read_autumn_toml_table_with_profile(Some(&effective));
-    let env = os_env_with_dotenv_or_exit();
-    resolve_migration_lock_policy_from_sources(|key| env.var(key), config_table.as_ref())
+/// The real OS environment overlaid with a project-root `.env`, for the
+/// shared resolvers that other commands call.
+fn os_env_with_dotenv() -> Result<autumn_web::dotenv::DotenvOsEnv, ConfigError> {
+    Ok(autumn_web::dotenv::os_env_with_dotenv()?)
 }
 
-pub fn resolve_primary_url(profile: Option<&str>) -> Option<String> {
+/// The migration lock policy for `profile`, resolved as `autumn migrate`
+/// resolves it: env and project `.env`, then `autumn.toml`, then the defaults.
+///
+/// # Errors
+///
+/// A [`ConfigError`] when `autumn.toml` or `.env` exists but cannot be used.
+pub fn resolve_migration_lock_policy(
+    profile: Option<&str>,
+) -> Result<autumn_web::migrate::MigrationLockPolicy, ConfigError> {
     use autumn_web::config::Env as _;
 
     let effective = effective_profile(profile);
-    let config_table = read_autumn_toml_table_with_profile(Some(&effective));
+    let config_table = read_autumn_toml_table_with_profile(Some(&effective))?;
+    let env = os_env_with_dotenv()?;
+    Ok(resolve_migration_lock_policy_from_sources(
+        |key| env.var(key),
+        config_table.as_ref(),
+    ))
+}
+
+/// The primary database URL for `profile`, or `None` when nothing sets one.
+///
+/// # Errors
+///
+/// A [`ConfigError`] when `autumn.toml` or `.env` exists but cannot be used.
+pub fn resolve_primary_url(profile: Option<&str>) -> Result<Option<String>, ConfigError> {
+    use autumn_web::config::Env as _;
+
+    let effective = effective_profile(profile);
+    let config_table = read_autumn_toml_table_with_profile(Some(&effective))?;
     // Honor a `.env`-provided URL, as `resolve_targets` does; a real env var still wins.
-    let env = os_env_with_dotenv_or_exit();
-    resolve_primary_database_url_from_sources(|key| env.var(key), config_table.as_ref())
+    let env = os_env_with_dotenv()?;
+    Ok(resolve_primary_database_url_from_sources(
+        |key| env.var(key),
+        config_table.as_ref(),
+    ))
 }
 
 pub fn resolve_primary_database_url_from_sources<F>(
@@ -1665,22 +1703,18 @@ where
 /// `AUTUMN_DATABASE__SHARDS__{i}__NAME` / `__PRIMARY_URL` override entry
 /// `i` of the TOML declaration (or append a new entry when both are set
 /// for the next free index); probing stops at the first absent index.
-// Other commands call this and still expect it to end the process. Return
-// an error once they convert.
-#[allow(clippy::exit)]
+///
+/// # Errors
+///
+/// [`ConfigError::Shard`] on a malformed shard.
 pub fn resolve_shard_database_urls_from_sources<F>(
     env_var: F,
     table: Option<&toml::Table>,
-) -> Vec<(String, String)>
+) -> Result<Vec<(String, String)>, ConfigError>
 where
     F: Fn(&str) -> Result<String, std::env::VarError>,
 {
-    // Exits on a malformed shard. Callers that must not exit (`autumn doctor`) use
-    // `try_resolve_shard_database_urls_from_sources`.
-    try_resolve_shard_database_urls_from_sources(env_var, table).unwrap_or_else(|msg| {
-        eprintln!("\u{2717} {msg}");
-        std::process::exit(1);
-    })
+    try_resolve_shard_database_urls_from_sources(env_var, table).map_err(ConfigError::Shard)
 }
 
 /// Fallible core of [`resolve_shard_database_urls_from_sources`].
@@ -1688,10 +1722,8 @@ where
 /// Resolves `(name, primary_url)` for every `[[database.shards]]` entry (TOML +
 /// `AUTUMN_DATABASE__SHARDS__*` env overrides), returning `Err(message)` on a
 /// malformed shard (non-table entry, missing `name`/`primary_url`, or a
-/// duplicate shard name) instead of printing and exiting the process. The
-/// message carries no leading `✗` marker so callers can render it however they
-/// like; the exiting wrapper prepends the marker to keep its stderr output
-/// byte-identical.
+/// duplicate shard name). The message carries no leading `✗` marker so
+/// callers can render it however they like.
 pub fn try_resolve_shard_database_urls_from_sources<F>(
     env_var: F,
     table: Option<&toml::Table>,
@@ -4769,7 +4801,7 @@ replica_url = "postgres://replica:5432/app"
             ],
             || {
                 assert_eq!(
-                    resolve_primary_url(None).as_deref(),
+                    resolve_primary_url(None).expect("config").as_deref(),
                     Some("postgres://primary:5432/app")
                 );
             },
@@ -4786,7 +4818,7 @@ replica_url = "postgres://replica:5432/app"
                 ("DATABASE_URL", None),
             ],
             || {
-                assert!(resolve_primary_url(Some("dev")).is_none());
+                assert!(resolve_primary_url(Some("dev")).expect("config").is_none());
             },
         );
     }
@@ -4972,7 +5004,8 @@ primary_url = "postgres://shard1:5432/app"
         )
         .unwrap();
 
-        let shards = resolve_shard_database_urls_from_sources(no_env, Some(&table));
+        let shards =
+            resolve_shard_database_urls_from_sources(no_env, Some(&table)).expect("config");
 
         assert_eq!(
             shards,
@@ -5006,7 +5039,8 @@ primary_url = "postgres://toml:5432/app"
             }
         };
 
-        let shards = resolve_shard_database_urls_from_sources(env_var, Some(&table));
+        let shards =
+            resolve_shard_database_urls_from_sources(env_var, Some(&table)).expect("config");
 
         assert_eq!(
             shards,
@@ -5019,7 +5053,11 @@ primary_url = "postgres://toml:5432/app"
 
     #[test]
     fn shard_urls_empty_without_shards() {
-        assert!(resolve_shard_database_urls_from_sources(no_env, None).is_empty());
+        assert!(
+            resolve_shard_database_urls_from_sources(no_env, None)
+                .expect("config")
+                .is_empty()
+        );
     }
 
     #[test]
@@ -5138,7 +5176,7 @@ primary_url = "postgres://prod-s0:5432/app"
 
         deep_merge_toml(&mut base, overlay);
 
-        let shards = resolve_shard_database_urls_from_sources(no_env, Some(&base));
+        let shards = resolve_shard_database_urls_from_sources(no_env, Some(&base)).expect("config");
         assert_eq!(
             shards,
             vec![("s0".to_owned(), "postgres://prod-s0:5432/app".to_owned())]
@@ -5173,8 +5211,10 @@ primary_url = "postgres://prod-s0:5432/app"
         )
         .unwrap();
 
-        let with_profile = read_autumn_toml_table_with_profile_in(tmp.path(), Some("prod"));
-        let without_profile = read_autumn_toml_table_with_profile_in(tmp.path(), None);
+        let with_profile =
+            read_autumn_toml_table_with_profile_in(tmp.path(), Some("prod")).expect("config");
+        let without_profile =
+            read_autumn_toml_table_with_profile_in(tmp.path(), None).expect("config");
 
         let merged = with_profile.unwrap();
         assert_eq!(
@@ -5182,7 +5222,7 @@ primary_url = "postgres://prod-s0:5432/app"
             Some("postgres://prod-control:5432/app")
         );
         assert_eq!(
-            resolve_shard_database_urls_from_sources(no_env, Some(&merged)),
+            resolve_shard_database_urls_from_sources(no_env, Some(&merged)).expect("config"),
             vec![("s0".to_owned(), "postgres://prod-s0:5432/app".to_owned())]
         );
 
@@ -5231,6 +5271,7 @@ primary_url = "postgres://prod-s0:5432/app"
         )
         .unwrap();
         let table = read_autumn_toml_table_with_profile_in(tmp.path(), Some("dev"))
+            .expect("config")
             .expect("manifest-dir autumn.toml should read");
         let auto_upload = table
             .get("backup")
@@ -5255,8 +5296,9 @@ primary_url = "postgres://prod-s0:5432/app"
         )
         .unwrap();
 
-        let merged =
-            read_autumn_toml_table_with_profile_in(tmp.path(), Some("production")).unwrap();
+        let merged = read_autumn_toml_table_with_profile_in(tmp.path(), Some("production"))
+            .expect("config")
+            .unwrap();
         assert_eq!(
             resolve_primary_database_url_from_sources(no_env, Some(&merged)).as_deref(),
             Some("postgres://prod:5432/app")
@@ -5288,13 +5330,15 @@ primary_url = "postgres://prod-s0:5432/app"
         )
         .unwrap();
 
-        let merged = read_autumn_toml_table_with_profile_in(tmp.path(), Some("prod")).unwrap();
+        let merged = read_autumn_toml_table_with_profile_in(tmp.path(), Some("prod"))
+            .expect("config")
+            .unwrap();
         assert_eq!(
             resolve_primary_database_url_from_sources(no_env, Some(&merged)).as_deref(),
             Some("postgres://prod-control:5432/app")
         );
         assert_eq!(
-            resolve_shard_database_urls_from_sources(no_env, Some(&merged)),
+            resolve_shard_database_urls_from_sources(no_env, Some(&merged)).expect("config"),
             vec![("s0".to_owned(), "postgres://prod-s0:5432/app".to_owned())]
         );
     }

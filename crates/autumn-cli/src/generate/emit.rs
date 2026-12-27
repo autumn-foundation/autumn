@@ -2408,17 +2408,20 @@ fn migration_applied_status(version: &str, migrations_dir: &Path) -> MigrationSt
     // database configured only in `[profile.prod.database]` or `autumn-prod.toml` must not read as
     // `NotConfigured`.
     let profile = crate::migrate::effective_profile(None);
-    let table = crate::migrate::read_autumn_toml_table_with_profile(Some(&profile));
+    let table = crate::migrate::config_or_exit(
+        crate::migrate::read_autumn_toml_table_with_profile(Some(&profile)),
+    );
     let control_url = crate::migrate::resolve_primary_database_url_from_sources(
         |k| std::env::var(k),
         table.as_ref(),
     );
     // `autumn migrate run --shard <name>` applies user migrations to shards independently, so a
     // shard can record a migration the control database does not.
-    let shard_urls = crate::migrate::resolve_shard_database_urls_from_sources(
-        |k| std::env::var(k),
-        table.as_ref(),
-    );
+    let shard_urls =
+        crate::migrate::config_or_exit(crate::migrate::resolve_shard_database_urls_from_sources(
+            |k| std::env::var(k),
+            table.as_ref(),
+        ));
     let urls: Vec<String> = control_url
         .into_iter()
         .chain(shard_urls.into_iter().map(|(_, url)| url))

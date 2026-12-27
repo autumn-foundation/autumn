@@ -201,27 +201,27 @@ struct LocalFacts {
 pub fn run_doctor(profile: Option<&str>, json: bool) -> Result<(), SchemaError> {
     let project_root = std::env::current_dir()
         .map_err(|e| format!("failed to resolve the current directory: {e}"))?;
-    let local = gather_local_facts(&project_root, profile);
-    let pending = gather_pending(&project_root, profile, &local);
-    let (db_schema, unmanaged) = gather_db_facts(&project_root, profile, &local);
+    // One URL for every check, so the report never mixes two resolutions.
+    let url = crate::migrate::resolve_primary_url(profile)?;
+    let local = gather_local_facts(&project_root, profile, url.as_deref());
+    let pending = gather_pending(&project_root, url.as_deref(), &local);
+    let (db_schema, unmanaged) = gather_db_facts(&project_root, url.as_deref(), &local);
     let checks = compute_checks(&local, &pending, &db_schema, &unmanaged);
     render(&checks, json)?;
     finish(&checks)
 }
 
 /// Gather the non-DB facts (filesystem, snapshot, drift, backends).
-fn gather_local_facts(project_root: &Path, profile: Option<&str>) -> LocalFacts {
+fn gather_local_facts(project_root: &Path, profile: Option<&str>, url: Option<&str>) -> LocalFacts {
     let cargo_toml_present = project_root.join("Cargo.toml").is_file();
     let autumn_dir_present = project_root.join(".autumn").is_dir();
 
     // Both backends below derive from the URL of the requested `--profile`, so the report never
     // mixes that profile's URL with the ambient profile's backend.
-    let url = crate::migrate::resolve_primary_url(profile);
     let url_backend = url
-        .as_deref()
         .and_then(autumn_web::config::DatabaseBackend::detect)
         .map(super::map_detected_backend);
-    let detected_backend = super::backend_for_url(project_root, profile, url.as_deref());
+    let detected_backend = super::backend_for_url(project_root, profile, url);
     let snapshot = probe_snapshot(project_root, detected_backend);
 
     let schema_rs = probe_schema_rs(project_root, detected_backend);
@@ -371,8 +371,8 @@ fn compute_drift(project_root: &Path, backend: Backend, baseline: &[Table]) -> D
 /// Probe pending migrations for the detected backend. Postgres consults the live
 /// `pending_migrations` status API; any other backend (and a build without the
 /// database URL) is skipped with a note. Never references a `SQLite` symbol.
-fn gather_pending(project_root: &Path, profile: Option<&str>, local: &LocalFacts) -> PendingState {
-    let Some(url) = crate::migrate::resolve_primary_url(profile) else {
+fn gather_pending(project_root: &Path, url: Option<&str>, local: &LocalFacts) -> PendingState {
+    let Some(url) = url else {
         return PendingState::NotConfigured;
     };
     if local.detected_backend != Backend::Postgres {
@@ -381,7 +381,7 @@ fn gather_pending(project_root: &Path, profile: Option<&str>, local: &LocalFacts
             local.detected_backend
         ));
     }
-    probe_pending(&url, &project_root.join("migrations"))
+    probe_pending(url, &project_root.join("migrations"))
 }
 
 /// Probe pending migrations against `url` using the project's `migrations_dir`.
@@ -433,20 +433,20 @@ fn probe_pending(url: &str, migrations_dir: &Path) -> PendingState {
 /// doctor must stay runnable offline).
 fn gather_db_facts(
     project_root: &Path,
-    profile: Option<&str>,
+    url: Option<&str>,
     local: &LocalFacts,
 ) -> (DbSchemaState, UnmanagedState) {
-    let Some(url) = crate::migrate::resolve_primary_url(profile) else {
+    let Some(url) = url else {
         return (DbSchemaState::NotConfigured, UnmanagedState::NotConfigured);
     };
     let backend = local.detected_backend;
     match backend {
-        Backend::Postgres => gather_db_facts_with(project_root, &url, backend, |u, schemas| {
+        Backend::Postgres => gather_db_facts_with(project_root, url, backend, |u, schemas| {
             super::introspect::introspect_postgres_in(u, schemas)
         }),
         #[cfg(feature = "sqlite")]
         Backend::Sqlite => {
-            gather_db_facts_with(project_root, &url, backend, |u, _| introspect_sqlite(u))
+            gather_db_facts_with(project_root, url, backend, |u, _| introspect_sqlite(u))
         }
         #[cfg(not(feature = "sqlite"))]
         Backend::Sqlite => {
@@ -1028,7 +1028,7 @@ mod tests {
     #[test]
     fn missing_project_root_is_error() {
         let root = tempfile::tempdir().expect("tempdir"); // no Cargo.toml
-        let local = gather_local_facts(root.path(), None);
+        let local = gather_local_facts(root.path(), None, None);
         let checks = compute_checks(
             &local,
             &PendingState::NotConfigured,
@@ -1043,7 +1043,7 @@ mod tests {
     #[test]
     fn matching_models_report_drift_ok() {
         let root = scaffold(POST_MODEL, Some(&posts_snapshot("Postgres")));
-        let local = gather_local_facts(root.path(), None);
+        let local = gather_local_facts(root.path(), None, None);
         let checks = compute_checks(
             &local,
             &PendingState::NotConfigured,
@@ -1069,7 +1069,7 @@ mod tests {
             }
         "#;
         let root = scaffold(models, Some(&posts_snapshot("Postgres")));
-        let local = gather_local_facts(root.path(), None);
+        let local = gather_local_facts(root.path(), None, None);
         let checks = compute_checks(
             &local,
             &PendingState::NotConfigured,
@@ -1119,7 +1119,7 @@ mod tests {
     fn snapshot_backend_mismatch_is_provider_lock_error() {
         // Sqlite-tagged snapshot but the tempdir project detects Postgres.
         let root = scaffold(POST_MODEL, Some(&posts_snapshot("Sqlite")));
-        let local = gather_local_facts(root.path(), None);
+        let local = gather_local_facts(root.path(), None, None);
         assert_eq!(local.detected_backend, Backend::Postgres);
         let checks = compute_checks(
             &local,
@@ -1135,7 +1135,7 @@ mod tests {
     #[test]
     fn missing_snapshot_is_snapshot_present_error() {
         let root = scaffold(POST_MODEL, None); // .autumn present, no snapshot file
-        let local = gather_local_facts(root.path(), None);
+        let local = gather_local_facts(root.path(), None, None);
         let checks = compute_checks(
             &local,
             &PendingState::NotConfigured,
@@ -1156,7 +1156,7 @@ mod tests {
     #[test]
     fn unreadable_snapshot_is_snapshot_present_error() {
         let root = scaffold(POST_MODEL, Some("{ not valid json"));
-        let local = gather_local_facts(root.path(), None);
+        let local = gather_local_facts(root.path(), None, None);
         let checks = compute_checks(
             &local,
             &PendingState::NotConfigured,
@@ -1233,7 +1233,7 @@ mod tests {
     #[test]
     fn report_ordering_is_filesystem_then_snapshot_then_db() {
         let root = scaffold(POST_MODEL, Some(&posts_snapshot("Postgres")));
-        let local = gather_local_facts(root.path(), None);
+        let local = gather_local_facts(root.path(), None, None);
         let checks = compute_checks(
             &local,
             &PendingState::NotConfigured,
@@ -1290,7 +1290,7 @@ mod tests {
     fn db_schema_drift_never_fails_the_command() {
         // A drifted or unreachable database never fails the report: doctor runs offline.
         let root = scaffold(POST_MODEL, Some(&posts_snapshot("Postgres")));
-        let local = gather_local_facts(root.path(), None);
+        let local = gather_local_facts(root.path(), None, None);
         for state in [
             DbSchemaState::Drifted(5),
             DbSchemaState::Unreachable("connection refused".to_string()),
@@ -1493,7 +1493,7 @@ mod tests {
 ";
 
     fn schema_rs_row(root: &Path) -> Check {
-        let local = gather_local_facts(root, None);
+        let local = gather_local_facts(root, None, None);
         schema_rs_check(&local.schema_rs)
     }
 

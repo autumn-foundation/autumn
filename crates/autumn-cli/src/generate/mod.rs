@@ -373,10 +373,10 @@ pub fn detect_backend_offline(
     use autumn_web::config::DatabaseBackend;
 
     let effective = crate::migrate::effective_profile(profile);
-    let table = crate::migrate::read_autumn_toml_table_with_profile_in_using(
+    let Ok(table) = crate::migrate::read_autumn_toml_table_with_profile_in_using(
         project_root,
         Some(&effective),
-        crate::migrate::read_optional_toml_table,
+        |path| Ok::<_, std::convert::Infallible>(crate::migrate::read_optional_toml_table(path)),
     );
     // Same precedence as `detect_backend_with`: the real environment wins and `.env` only
     // fills keys it does not define. A malformed `.env` is ignored: this is a best-effort
@@ -442,7 +442,9 @@ where
         })
     };
 
-    let table = crate::migrate::read_autumn_toml_table_with_profile_in(project_root, profile);
+    let table = crate::migrate::config_or_exit(
+        crate::migrate::read_autumn_toml_table_with_profile_in(project_root, profile),
+    );
     crate::migrate::resolve_primary_database_url_from_sources(env_with_dotenv, table.as_ref())
         .as_deref()
         .and_then(DatabaseBackend::detect)

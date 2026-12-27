@@ -220,6 +220,9 @@ fn scrub_exit(error: &ScrubError) -> Exit {
     {
         return dotenv.clone().into();
     }
+    if let ScrubError::ConfigFile(config) = error {
+        return Exit::failure(config.report_line());
+    }
     let message = format!("\u{2717} {error}");
     let ScrubError::Unclassified { columns } = error else {
         return Exit::failure(message);

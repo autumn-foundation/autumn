@@ -242,14 +242,16 @@ pub fn run(action: SchemaAction) -> Result<(), SchemaError> {
             backend,
             dry_run,
             schemas,
-        } => run_pull(
-            profile.as_deref(),
-            out.as_deref(),
-            backend,
-            dry_run,
-            &schemas,
-        ),
-        SchemaAction::Migrate { profile } => migrate::run_migrate(profile.as_deref()),
+        } => {
+            return run_pull(
+                profile.as_deref(),
+                out.as_deref(),
+                backend,
+                dry_run,
+                &schemas,
+            );
+        }
+        SchemaAction::Migrate { profile } => return migrate::run_migrate(profile.as_deref()),
         SchemaAction::Doctor { profile, json } => {
             return doctor::run_doctor(profile.as_deref(), json);
         }
@@ -451,7 +453,7 @@ fn run_pull(
     backend: Option<BackendArg>,
     dry_run: bool,
     schemas: &[String],
-) -> Result<(), String> {
+) -> Result<(), SchemaError> {
     let project_root = std::env::current_dir()
         .map_err(|e| format!("failed to resolve the current directory: {e}"))?;
     pull_at(&project_root, profile, out, backend, dry_run, schemas)
@@ -466,12 +468,12 @@ fn pull_at(
     backend: Option<BackendArg>,
     dry_run: bool,
     schemas: &[String],
-) -> Result<(), String> {
+) -> Result<(), SchemaError> {
     crate::generate::ensure_project_root(project_root)
         .map_err(|_| crate::generate::GenerateError::NotInProject.to_string())?;
 
     // Resolve the primary URL exactly as the other schema commands do.
-    let url = crate::migrate::resolve_primary_url(profile).ok_or_else(|| {
+    let url = crate::migrate::resolve_primary_url(profile)?.ok_or_else(|| {
         "no database URL configured — set AUTUMN_DATABASE__URL or DATABASE_URL, or add a \
          [database] primary_url to autumn.toml"
             .to_string()
@@ -502,7 +504,8 @@ fn pull_at(
             existing.backend,
             backend,
             existing.backend
-        ));
+        )
+        .into());
     }
 
     // The SQLite arm compiles only with the `sqlite` feature; without it a SQLite backend fails
@@ -526,7 +529,8 @@ fn pull_at(
                  Postgres only. Rebuild with `--features sqlite` to introspect a SQLite \
                  database (the sqlite backend-flip must never be co-built with the default \
                  Postgres backend). No snapshot was written."
-                    .to_string(),
+                    .to_string()
+                    .into(),
             );
         }
     };

@@ -34,6 +34,7 @@ use diesel_migrations::FileBasedMigrations;
 
 use autumn_web::migrate::{DEFAULT_LOCK_WAIT_TIMEOUT, MigrationResult};
 
+use super::SchemaError;
 use super::snapshot::{SNAPSHOT_DEFAULT_PATH, SnapshotError, load_snapshot};
 
 /// Apply pending migrations against the configured database.
@@ -51,7 +52,7 @@ use super::snapshot::{SNAPSHOT_DEFAULT_PATH, SnapshotError, load_snapshot};
 /// Returns a message when the command is run outside a project, the database URL
 /// cannot be resolved, the snapshot's dialect does not match the detected
 /// backend (provider-lock), or a migration fails to apply.
-pub fn run_migrate(profile: Option<&str>) -> Result<(), String> {
+pub fn run_migrate(profile: Option<&str>) -> Result<(), SchemaError> {
     let project_root = std::env::current_dir()
         .map_err(|e| format!("failed to resolve the current directory: {e}"))?;
     migrate_at(&project_root, profile)
@@ -60,12 +61,12 @@ pub fn run_migrate(profile: Option<&str>) -> Result<(), String> {
 /// The body of [`run_migrate`] taking an explicit `project_root` so the wiring is
 /// testable without mutating the process CWD (mirrors `diff_at` in the parent
 /// module).
-fn migrate_at(project_root: &Path, profile: Option<&str>) -> Result<(), String> {
+fn migrate_at(project_root: &Path, profile: Option<&str>) -> Result<(), SchemaError> {
     crate::generate::ensure_project_root(project_root)
         .map_err(|_| crate::generate::GenerateError::NotInProject.to_string())?;
 
     // Resolve the primary URL exactly as `autumn migrate` does.
-    let url = crate::migrate::resolve_primary_url(profile);
+    let url = crate::migrate::resolve_primary_url(profile)?;
 
     // Derive the backend from the same profile-resolved URL, whose scheme is authoritative, so
     // `--profile` picks the right apply path and provider-lock even when the project's default
@@ -102,7 +103,8 @@ fn migrate_at(project_root: &Path, profile: Option<&str>) -> Result<(), String> 
             return Err(format!(
                 "failed to read migrations directory {}: {e}",
                 migrations_dir.display()
-            ));
+            )
+            .into());
         }
         MigrationsDir::HasMigrations => {}
     }
@@ -110,7 +112,7 @@ fn migrate_at(project_root: &Path, profile: Option<&str>) -> Result<(), String> 
     // Destructive-change guards ran at diff time and the snapshot advanced at
     // `schema diff --write-migration`, so files apply verbatim and nothing is re-snapshotted.
     // Same table-lock policy as `autumn migrate` (#3057).
-    let lock_policy = crate::migrate::resolve_migration_lock_policy(profile);
+    let lock_policy = crate::migrate::resolve_migration_lock_policy(profile)?;
     let result = apply_pending(backend, &url, &migrations_dir, lock_policy)?;
     report_applied(&result);
 
@@ -393,7 +395,7 @@ mod tests {
     fn migrate_outside_project_is_friendly_error() {
         let root = tempfile::tempdir().expect("tempdir");
         // No Cargo.toml.
-        let err = migrate_at(root.path(), None).unwrap_err();
+        let err = migrate_at(root.path(), None).unwrap_err().to_string();
         assert!(
             err.contains("Autumn project"),
             "friendly not-in-project error: {err}"

@@ -6,7 +6,7 @@ use crate::exit::Exit;
 
 /// Why an `autumn schema` command stopped. Every kind exits 1, and `main`
 /// prints it after `error: `.
-#[derive(Debug, PartialEq, Eq, thiserror::Error)]
+#[derive(Debug, thiserror::Error)]
 pub enum SchemaError {
     /// A path that must be a directory is not one.
     #[error("{} is not a directory", .0.display())]
@@ -20,6 +20,9 @@ pub enum SchemaError {
     /// A step failed. The text says which, and why.
     #[error("{0}")]
     Failed(String),
+    /// A config source exists but cannot be used.
+    #[error("{0}")]
+    ConfigFile(#[from] crate::migrate::ConfigError),
 }
 
 /// A failed step's message. Most steps describe their failure in a sentence.
@@ -31,7 +34,10 @@ impl From<String> for SchemaError {
 
 impl From<SchemaError> for Exit {
     fn from(error: SchemaError) -> Self {
-        Self::failure(format!("error: {error}"))
+        match error {
+            SchemaError::ConfigFile(error) => error.into(),
+            other => Self::failure(format!("error: {other}")),
+        }
     }
 }
 

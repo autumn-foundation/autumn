@@ -9,6 +9,8 @@ use super::{SCRUB_CONFIG_FILE, sample};
 /// the `db` command family.
 #[derive(Debug)]
 pub enum ScrubError {
+    /// A config source exists but cannot be used.
+    ConfigFile(crate::migrate::ConfigError),
     /// One or more columns are neither PII-classified nor explicitly declared
     /// safe. The scrub refuses rather than let real data through (AC #3).
     Unclassified {
@@ -343,6 +345,7 @@ impl std::fmt::Display for ScrubError {
     #[allow(clippy::too_many_lines)]
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
+            Self::ConfigFile(error) => write!(f, "{error}"),
             Self::Unclassified { columns } => write!(
                 f,
                 "{} column(s) are neither PII-classified nor declared safe, so the scrub \
@@ -848,4 +851,10 @@ pub(super) fn bullet_list(items: &[String]) -> String {
         .map(|item| format!("    - {item}"))
         .collect::<Vec<_>>()
         .join("\n")
+}
+
+impl From<crate::migrate::ConfigError> for ScrubError {
+    fn from(error: crate::migrate::ConfigError) -> Self {
+        Self::ConfigFile(error)
+    }
 }

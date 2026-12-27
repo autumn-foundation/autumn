@@ -43,7 +43,7 @@ pub fn run(reset: bool, cargo_args: &[String]) -> Result<(), Exit> {
 
     // Resolve under the `test` profile with `autumn migrate`'s precedence, so an
     // `autumn-test.toml` / `[profile.test.database]` overlay applies.
-    let Some(base_url) = migrate::resolve_primary_url(Some("test")) else {
+    let Some(base_url) = migrate::resolve_primary_url(Some("test"))? else {
         return Err(Exit::failure(
             "\u{2717} No test database URL found.\n  \
              Set database.primary_url (or database.url) in autumn.toml (optionally under \

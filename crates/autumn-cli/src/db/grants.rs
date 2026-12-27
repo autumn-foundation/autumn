@@ -84,11 +84,39 @@ pub struct GrantsArgs {
 
 /// Run `autumn db grants`. An error exits 1.
 pub fn run(args: &GrantsArgs) -> Result<(), Exit> {
-    run_inner(args)
-        .map_err(|message| Exit::failure(format!("\u{2717} autumn db grants: {message}")))
+    run_inner(args).map_err(|failure| match failure {
+        Failure::Message(message) => Exit::failure(format!("\u{2717} autumn db grants: {message}")),
+        Failure::ConfigFile(error) => error.into(),
+    })
 }
 
-fn run_inner(args: &GrantsArgs) -> Result<(), String> {
+/// Why `autumn db grants` failed.
+enum Failure {
+    /// A step failed. The text says which, and why.
+    Message(String),
+    /// `autumn.toml` or `.env` exists but cannot be used.
+    ConfigFile(crate::migrate::ConfigError),
+}
+
+impl From<String> for Failure {
+    fn from(message: String) -> Self {
+        Self::Message(message)
+    }
+}
+
+impl From<&str> for Failure {
+    fn from(message: &str) -> Self {
+        Self::Message(message.to_owned())
+    }
+}
+
+impl From<crate::migrate::ConfigError> for Failure {
+    fn from(error: crate::migrate::ConfigError) -> Self {
+        Self::ConfigFile(error)
+    }
+}
+
+fn run_inner(args: &GrantsArgs) -> Result<(), Failure> {
     let mut config = crate::boundaries::load_config(&args.config)?;
     if !config.boundaries.values().any(|b| b.role.is_some()) {
         eprintln!(
@@ -98,7 +126,7 @@ fn run_inner(args: &GrantsArgs) -> Result<(), String> {
         return Ok(());
     }
     add_plugins(&mut config, &args.config);
-    let url = crate::migrate::resolve_primary_url(args.profile.as_deref())
+    let url = crate::migrate::resolve_primary_url(args.profile.as_deref())?
         .ok_or("no database URL; set database.url or AUTUMN_DATABASE__URL")?;
     let plan = pg::block_on(async {
         let client = connect(&url).await?;

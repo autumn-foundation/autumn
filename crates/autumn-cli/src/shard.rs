@@ -277,7 +277,7 @@ fn delete_source_rows_by_id(
 /// live rows from that single database).
 fn resolve_move_urls(args: &MoveSlotArgs) -> Result<(String, String), Exit> {
     let effective = crate::migrate::effective_profile(args.profile.as_deref());
-    let table = crate::migrate::read_autumn_toml_table_with_profile(Some(&effective));
+    let table = crate::migrate::read_autumn_toml_table_with_profile(Some(&effective))?;
     let shards = crate::migrate::try_resolve_shard_database_urls_from_sources(
         |k| std::env::var(k),
         table.as_ref(),
