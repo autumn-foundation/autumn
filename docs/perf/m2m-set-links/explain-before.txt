@@ -1,0 +1,45 @@
+BEGIN;
+EXPLAIN (ANALYZE, BUFFERS, VERBOSE, SETTINGS, WAL)
+DELETE FROM mt_post_tags WHERE post_id = 3;
+                                                                  QUERY PLAN                                                                   
+-----------------------------------------------------------------------------------------------------------------------------------------------
+ Delete on public.mt_post_tags  (cost=0.43..25.91 rows=0 width=0) (actual time=0.083..0.083 rows=0 loops=1)
+   Buffers: shared hit=33
+   WAL: records=25 bytes=1350
+   ->  Index Scan using mt_post_tags_pkey on public.mt_post_tags  (cost=0.43..25.91 rows=9 width=6) (actual time=0.050..0.054 rows=25 loops=1)
+         Output: ctid
+         Index Cond: (mt_post_tags.post_id = 3)
+         Buffers: shared hit=8
+ Query Identifier: -531520441511602576
+ Planning:
+   Buffers: shared hit=79
+ Planning Time: 0.375 ms
+ Execution Time: 0.155 ms
+(12 rows)
+
+ROLLBACK;
+BEGIN;
+SELECT format('INSERT INTO mt_post_tags (post_id, tag_id) VALUES %s ON CONFLICT (post_id, tag_id) DO NOTHING',
+              string_agg(format('(3, %s)', tag_id), ', ' ORDER BY tag_id)) AS insert_links
+FROM mt_post_tags WHERE post_id = 3 
+DELETE FROM mt_post_tags WHERE post_id = 3;
+EXPLAIN (ANALYZE, BUFFERS, VERBOSE, SETTINGS, WAL) INSERT INTO mt_post_tags (post_id, tag_id) VALUES (3, 2), (3, 34), (3, 66), (3, 98), (3, 130), (3, 162), (3, 194), (3, 226), (3, 258), (3, 290), (3, 322), (3, 354), (3, 386), (3, 418), (3, 450), (3, 482), (3, 514), (3, 546), (3, 578), (3, 610), (3, 642), (3, 674), (3, 706), (3, 738), (3, 770) ON CONFLICT (post_id, tag_id) DO NOTHING;
+                                                   QUERY PLAN                                                   
+----------------------------------------------------------------------------------------------------------------
+ Insert on public.mt_post_tags  (cost=0.00..0.31 rows=0 width=0) (actual time=0.343..0.344 rows=0 loops=1)
+   Conflict Resolution: NOTHING
+   Conflict Arbiter Indexes: mt_post_tags_pkey
+   Tuples Inserted: 25
+   Conflicting Tuples: 0
+   Buffers: shared hit=329
+   WAL: records=103 bytes=6531
+   ->  Values Scan on "*VALUES*"  (cost=0.00..0.31 rows=25 width=16) (actual time=0.001..0.007 rows=25 loops=1)
+         Output: "*VALUES*".column1, "*VALUES*".column2
+ Query Identifier: -8063089566381411819
+ Planning Time: 0.037 ms
+ Trigger RI_ConstraintTrigger_c_16653 for constraint mt_post_tags_post_id_fkey: time=0.645 calls=25
+ Trigger RI_ConstraintTrigger_c_16658 for constraint mt_post_tags_tag_id_fkey: time=0.279 calls=25
+ Execution Time: 1.283 ms
+(14 rows)
+
+ROLLBACK;
