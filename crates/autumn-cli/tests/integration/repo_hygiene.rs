@@ -10527,7 +10527,7 @@ fn workspace_members_resolve_raised_dependency_majors() {
         ("lru", (0, 19)),
         ("rustyline", (19, 0)),
         ("sysinfo", (0, 40)),
-        ("serde-saphyr", (2, 0)),
+        ("serde-saphyr", (3, 0)),
         ("postgresql_embedded", (0, 22)),
         ("aws-sdk-s3", (1, 157)),
         ("webauthn-rs", (0, 6)),

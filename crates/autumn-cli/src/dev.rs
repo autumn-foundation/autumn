@@ -18,7 +18,9 @@
 
 pub mod ui;
 
-use notify_debouncer_mini::{DebouncedEventKind, new_debouncer};
+use notify_debouncer_mini::{
+    DebounceEventResult, DebouncedEventBatch, DebouncedEventKind, new_debouncer,
+};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -1134,7 +1136,7 @@ fn sanitize_custom_watch_dirs(config: DevConfig) -> Vec<String> {
 /// Process a single batch of events from the debouncer channel.
 /// Returns false if the channel was closed and the loop should exit.
 fn process_events(
-    rx: &mpsc::Receiver<Result<Vec<notify_debouncer_mini::DebouncedEvent>, notify::Error>>,
+    rx: &mpsc::Receiver<DebounceEventResult>,
     custom_watch_dirs: &[CustomWatchDir],
     package: Option<&str>,
     child: &mut Option<Child>,
@@ -1143,26 +1145,12 @@ fn process_events(
     preview: Option<&mut ui::UiPreview>,
 ) -> Result<bool, Exit> {
     match rx.recv_timeout(Duration::from_millis(SHUTDOWN_CHECK_INTERVAL_MS)) {
-        Ok(Ok(events)) => {
-            // Only a settled event is acted on. Judging an `AnyContinuous` one would use
-            // up its change, and the settled event that follows would read as a read.
-            let events: Vec<_> = events
-                .into_iter()
-                .filter(|event| {
-                    matches!(event.kind, DebouncedEventKind::Any) && is_change(&event.path)
-                })
-                .collect();
-            let plan = plan_changes(&events, custom_watch_dirs);
-            if plan.is_empty() {
+        Ok(Ok(batch)) => {
+            let Some((plan, changed)) = plan_batch(batch, custom_watch_dirs) else {
                 return Ok(true);
-            }
+            };
 
-            let changed = collect_relevant_changes(&events, custom_watch_dirs);
-            if changed.is_empty() {
-                return Ok(true);
-            }
-
-            eprintln!("\n  Changed: {}", changed.join(", "));
+            eprintln!("\n  Changed: {changed}");
             eprintln!("  Action: {}", describe_plan(plan));
 
             match preview {
@@ -1375,6 +1363,38 @@ fn collect_relevant_changes(
         .filter(|e| is_relevant_change(&e.path, e.kind, custom_watch_dirs))
         .map(|e| e.path.display().to_string())
         .collect()
+}
+
+/// The plan for one batch from the debouncer, and what changed for the
+/// terminal. `None` when the batch needs no action.
+fn plan_batch(
+    batch: DebouncedEventBatch,
+    custom_watch_dirs: &[CustomWatchDir],
+) -> Option<(ChangePlan, String)> {
+    match batch {
+        DebouncedEventBatch::Events(events) => {
+            // Only a settled event is acted on. Judging an `AnyContinuous` one would use
+            // up its change, and the settled event that follows would read as a read.
+            let events: Vec<_> = events
+                .into_iter()
+                .filter(|event| {
+                    matches!(event.kind, DebouncedEventKind::Any) && is_change(&event.path)
+                })
+                .collect();
+            let plan = plan_changes(&events, custom_watch_dirs);
+            let changed = collect_relevant_changes(&events, custom_watch_dirs);
+            (!plan.is_empty() && !changed.is_empty()).then(|| (plan, changed.join(", ")))
+        }
+        // The watcher lost events, so any file can have changed: take the
+        // action that covers every kind of change.
+        DebouncedEventBatch::Rescan => {
+            let mut plan = ChangePlan::default();
+            plan.register(ChangeEffect::BuildRestart);
+            let changed = "unknown files (the system dropped file events)".to_owned();
+            Some((plan.finalize(), changed))
+        }
+        _ => None,
+    }
 }
 
 fn plan_changes(
@@ -3951,6 +3971,45 @@ mod tests {
                 reload: ReloadKind::Css,
             }
         );
+    }
+
+    #[test]
+    fn lost_file_events_rebuild_and_restart() {
+        let (plan, changed) =
+            plan_batch(DebouncedEventBatch::Rescan, &[]).expect("lost events need an action");
+        assert_eq!(
+            plan,
+            ChangePlan {
+                build: true,
+                restart: true,
+                tailwind: false,
+                reload: ReloadKind::Full,
+            }
+        );
+        assert!(changed.contains("dropped file events"), "{changed}");
+    }
+
+    #[test]
+    fn a_batch_with_no_relevant_event_needs_no_action() {
+        let batch = |path: &str, kind| {
+            DebouncedEventBatch::Events(vec![notify_debouncer_mini::DebouncedEvent {
+                path: PathBuf::from(path),
+                kind,
+            }])
+        };
+        let source = "src/no_such_file.rs";
+        assert_eq!(
+            plan_batch(batch("notes.txt", DebouncedEventKind::Any), &[]),
+            None
+        );
+        assert_eq!(
+            plan_batch(batch(source, DebouncedEventKind::AnyContinuous), &[]),
+            None
+        );
+        let (plan, changed) = plan_batch(batch(source, DebouncedEventKind::Any), &[])
+            .expect("a source change needs a build");
+        assert!(plan.build);
+        assert_eq!(changed, source);
     }
 
     #[test]
