@@ -9,6 +9,9 @@
 //! `data-density="compact|comfortable|spacious"` scales the `--space-*`
 //! tokens. The set also has type, radius, z-index and breakpoint scales.
 //!
+//! [`table`] holds the same tokens as Rust values, for a renderer with no CSS.
+//! It is the source: `tokens.css` is written from it.
+//!
 //! [`inspect`] reads the tokens the way a browser does, so a test can check
 //! a theme override for contrast.
 //!
@@ -19,11 +22,13 @@
 //! assert!(stylesheet.contains("--bg"));
 //! ```
 
+pub mod table;
+
 /// The design tokens: colors (light and dark), shadow, and the space, type,
 /// radius, z-index and breakpoint scales, plus the `data-theme` and
 /// `data-density` rules.
 ///
-/// Sourced from `tokens.css`, so a stylesheet built with `concat!` can
+/// Sourced from `tokens.css`, which [`table::css`] writes, so a stylesheet built with `concat!` can
 /// include the same file.
 pub const TOKENS_CSS: &str = include_str!("tokens.css");
 
@@ -175,6 +180,7 @@ mod tests {
     use super::inspect::{
         Scheme, contrast, declarations, fallback_block, is_hex6, light_dark, main_block,
     };
+    use super::table::Color;
     use super::*;
 
     /// The tokens ship with LF line ends on every OS (`.gitattributes`). A
@@ -183,33 +189,6 @@ mod tests {
     fn tokens_css_has_lf_line_ends() {
         assert!(!TOKENS_CSS.contains('\r'), "tokens.css has a CR byte");
     }
-
-    /// Every color token. Each must have a light and a dark value.
-    const COLOR_TOKENS: &[&str] = &[
-        "--bg",
-        "--surface",
-        "--surface-muted",
-        "--text",
-        "--text-muted",
-        "--border",
-        "--control-border",
-        "--primary",
-        "--primary-hover",
-        "--primary-light",
-        "--on-primary",
-        "--danger",
-        "--danger-hover",
-        "--danger-light",
-        "--on-danger",
-        "--success",
-        "--success-light",
-        "--success-text",
-        "--warning",
-        "--warning-light",
-        "--warning-text",
-        "--info",
-        "--info-light",
-    ];
 
     #[test]
     fn tokens_defines_expected_vars() {
@@ -235,10 +214,10 @@ mod tests {
     #[test]
     fn every_color_token_defines_a_light_and_a_dark_value() {
         let decls = declarations(main_block());
-        for token in COLOR_TOKENS {
+        for token in Color::ALL.iter().map(|color| color.css_var()) {
             let value = decls
                 .iter()
-                .find(|(name, _)| name == token)
+                .find(|(name, _)| *name == token)
                 .unwrap_or_else(|| panic!("{token} is not defined"))
                 .1;
             let (light, dark) =
@@ -253,7 +232,10 @@ mod tests {
                 .any(|prefix| value.starts_with(prefix));
             assert!(!plain_color, "{name} is a plain color: {value}");
             if value.starts_with("light-dark(") {
-                assert!(COLOR_TOKENS.contains(name), "add {name} to COLOR_TOKENS");
+                assert!(
+                    Color::ALL.iter().any(|color| color.css_var() == *name),
+                    "{name} is not in the table"
+                );
             }
         }
     }
@@ -263,13 +245,13 @@ mod tests {
     fn fallback_block_repeats_every_light_value() {
         let fallback = declarations(fallback_block());
         // Every color token, plus --shadow (its colors use light-dark()).
-        assert_eq!(fallback.len(), COLOR_TOKENS.len() + 1, "{fallback:?}");
+        assert_eq!(fallback.len(), Color::ALL.len() + 1, "{fallback:?}");
         assert!(
             fallback
                 .iter()
                 .any(|(name, value)| *name == "--shadow" && !value.contains("light-dark"))
         );
-        for token in COLOR_TOKENS {
+        for token in Color::ALL.iter().map(|color| color.css_var()) {
             let light = inspect::color(token, Scheme::Light).unwrap();
             assert!(
                 fallback.contains(&(token, light.as_str())),

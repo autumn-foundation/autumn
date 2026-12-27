@@ -19,8 +19,8 @@ gpui = "0.3"
 gpui_platform = { version = "0.3", features = ["x11", "wayland"] }
 # The tree, the action protocol and its bounded JSON decoders.
 autumn-view = { path = "../../../crates/autumn-view", features = ["wire"] }
-# Only `tokens::inspect`, to read colors and sizes from tokens.css: one token
-# source for the web and this client. No maud.
+# Only `tokens::table`, the colors and sizes as Rust values: one token source
+# for the web and this client. No maud.
 autumn-ui = { path = "../../../crates/autumn-ui", default-features = false }
 # A small blocking HTTP client, run on GPUI's background executor. No TLS and
 # no gzip: the client talks to an app on http://.

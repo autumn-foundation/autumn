@@ -1,9 +1,10 @@
-//! Design choices as types, named after the custom properties in autumn-ui's
-//! `tokens.css`.
+//! Design choices as types, named after autumn-ui's design tokens.
 //!
-//! The values stay in `tokens.css` for now. A renderer maps each choice to
-//! its own form: a CSS class on the web, a length or a color natively. ADR 0060
-//! moves the canonical values into Rust in a separate change.
+//! The values belong to the table in `autumn_ui::tokens::table`, which writes
+//! `tokens.css` (ADR 0060, decision 10). This core is std only, so it does not
+//! name autumn-ui: [`Space::rem`] repeats the lengths, and a test here holds
+//! each one to the generated `tokens.css`. A renderer maps a choice to its own
+//! form: a CSS class on the web, a length or a color natively.
 
 /// A gap or padding size.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
@@ -45,7 +46,7 @@ impl Space {
         }
     }
 
-    /// The size in rem at comfortable density, as `tokens.css` declares it.
+    /// The size in rem at comfortable density: the value of [`Self::css_var`].
     #[must_use]
     pub const fn rem(self) -> f32 {
         match self {
@@ -160,19 +161,21 @@ mod tests {
         assert_eq!(names, ["none", "xs", "sm", "md", "lg", "xl"]);
     }
 
+    /// The core may not depend on autumn-ui, so the generated `tokens.css`
+    /// stands in for its table: autumn-ui's tests hold the two equal.
     #[test]
-    fn every_space_var_is_declared_in_tokens_css() {
+    fn every_token_has_the_value_tokens_css_declares() {
         let css = include_str!("../../autumn-ui/src/tokens.css");
         for space in Space::ALL {
-            if let Some(var) = space.css_var() {
-                assert!(
-                    css.contains(&format!("{var}:")),
-                    "{var} is not in tokens.css"
-                );
-            }
+            let Some(var) = space.css_var() else {
+                assert!(space.rem().abs() < f32::EPSILON, "no token, so no gap");
+                continue;
+            };
+            let rule = format!("{var}: calc({}rem * var(--density-scale));", space.rem());
+            assert!(css.contains(&rule), "tokens.css does not declare `{rule}`");
         }
         for tone in [Tone::Default, Tone::Muted] {
-            let var = format!("--{}:", tone.color_token());
+            let var = format!("--{}: light-dark(", tone.color_token());
             assert!(css.contains(&var), "{var} is not in tokens.css");
         }
     }

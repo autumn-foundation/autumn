@@ -1,14 +1,14 @@
-//! Colors and sizes, read from autumn-ui's `tokens.css`.
+//! Colors and sizes, from autumn-ui's design token table.
 //!
-//! The web and this client read the same file, so a token changed there
-//! changes both. A token this client cannot read falls back to the light
-//! value it had when the client was written, and its name is kept in
-//! [`Theme::missing`] so the window can say so.
+//! `autumn_ui::tokens::table` also writes the web's `tokens.css`, so a token
+//! changed there changes both. The values are Rust constants: this client
+//! parses no CSS, and a token it draws with cannot be missing.
 
-use autumn_ui::tokens::inspect::{self, Scheme};
+use autumn_ui::tokens::inspect::Scheme;
+use autumn_ui::tokens::table::{Color, FontFamily, FontSize, Length, Radius};
 
-/// One CSS pixel per rem unit at the browser default, 16px.
-pub const REM_PX: f32 = 16.0;
+/// Pixels per rem: the browser default.
+pub const REM_PX: f32 = Length::ROOT_PX;
 
 /// A space step in pixels.
 #[must_use]
@@ -55,104 +55,41 @@ pub struct Theme {
     pub font_md: f32,
     /// `--font-size-lg`, in pixels: card and empty-state titles.
     pub font_lg: f32,
-    /// `--font-family`, split into its families, in order.
-    pub font_families: Vec<String>,
+    /// The families of `--font-family`, in order.
+    pub font_families: &'static [&'static str],
     /// The font family the window draws with, once [`pick_font`] found one
     /// of [`Self::font_families`] installed. `None` keeps GPUI's default.
     pub font: Option<String>,
-    /// The tokens that were missing or unreadable, so a fallback drew them.
-    pub missing: Vec<&'static str>,
 }
 
 impl Theme {
-    /// The theme for `scheme`, read from autumn-ui's `tokens.css`.
+    /// The theme for `scheme`.
     #[must_use]
-    pub fn load(scheme: Scheme) -> Self {
-        let declarations = inspect::declarations(inspect::main_block());
-        Self::from_lookup(
-            |name| inspect::color(name, scheme),
-            |name| {
-                declarations
-                    .iter()
-                    .find(|(n, _)| *n == name)
-                    .map(|(_, value)| (*value).to_owned())
-            },
-        )
-    }
-
-    /// The theme `color` and `value` give. Each returns a token's value by
-    /// its name, with the leading `--`, or `None`. A color is `#rrggbb`. A
-    /// length is `<n>rem`, `<n>px` or `var(--other)`. `--font-family` is a
-    /// CSS family list.
-    #[must_use]
-    pub fn from_lookup(
-        color: impl Fn(&str) -> Option<String>,
-        value: impl Fn(&str) -> Option<String>,
-    ) -> Self {
-        let length = value;
-        let mut missing = Vec::new();
-        let mut c = |name: &'static str, fallback: u32| {
-            color(name)
-                .as_deref()
-                .and_then(parse_hex)
-                .unwrap_or_else(|| {
-                    missing.push(name);
-                    fallback
-                })
-        };
-        let bg = c("--bg", 0xf9_fa_fb);
-        let surface = c("--surface", 0xff_ff_ff);
-        let surface_muted = c("--surface-muted", 0xf1_f5_f9);
-        let text = c("--text", 0x11_18_27);
-        let text_muted = c("--text-muted", 0x66_6e_7b);
-        let border = c("--border", 0xe5_e7_eb);
-        let control_border = c("--control-border", 0x84_8b_98);
-        let primary = c("--primary", 0x7c_3a_ed);
-        let primary_hover = c("--primary-hover", 0x6d_28_d9);
-        let on_primary = c("--on-primary", 0xff_ff_ff);
-        let danger = c("--danger", 0xdc_26_26);
-        let danger_hover = c("--danger-hover", 0xb9_1c_1c);
-        let danger_light = c("--danger-light", 0xfe_e2_e2);
-        let on_danger = c("--on-danger", 0xff_ff_ff);
-
-        let mut l = |name: &'static str, fallback: f32| {
-            resolve_length(name, &length).unwrap_or_else(|| {
-                missing.push(name);
-                fallback
-            })
-        };
-        let radius = l("--radius", 8.0);
-        let font_sm = l("--font-size-sm", 14.0);
-        let font_md = l("--font-size-md", 16.0);
-        let font_lg = l("--font-size-lg", 18.0);
-        let font_families =
-            length("--font-family").map_or_else(Vec::new, |value| font_families(&value));
-        if font_families.is_empty() {
-            missing.push("--font-family");
+    pub const fn load(scheme: Scheme) -> Self {
+        const fn color(color: Color, scheme: Scheme) -> u32 {
+            color.in_scheme(scheme).to_u32()
         }
-
         Self {
-            bg,
-            surface,
-            surface_muted,
-            text,
-            text_muted,
-            border,
-            control_border,
-            primary,
-            primary_hover,
-            on_primary,
-            danger,
-            danger_hover,
-            danger_light,
-            on_danger,
-            radius,
-            font_sm,
-            font_md,
-            font_lg,
-            font_families,
+            bg: color(Color::Bg, scheme),
+            surface: color(Color::Surface, scheme),
+            surface_muted: color(Color::SurfaceMuted, scheme),
+            text: color(Color::Text, scheme),
+            text_muted: color(Color::TextMuted, scheme),
+            border: color(Color::Border, scheme),
+            control_border: color(Color::ControlBorder, scheme),
+            primary: color(Color::Primary, scheme),
+            primary_hover: color(Color::PrimaryHover, scheme),
+            on_primary: color(Color::OnPrimary, scheme),
+            danger: color(Color::Danger, scheme),
+            danger_hover: color(Color::DangerHover, scheme),
+            danger_light: color(Color::DangerLight, scheme),
+            on_danger: color(Color::OnDanger, scheme),
+            radius: Radius::DEFAULT.value().px(),
+            font_sm: FontSize::Sm.value().px(),
+            font_md: FontSize::Md.value().px(),
+            font_lg: FontSize::Lg.value().px(),
+            font_families: FontFamily::Sans.value().0,
             font: None,
-            missing,
         }
     }
 
@@ -177,23 +114,12 @@ const GENERIC_FAMILIES: &[&str] = &[
     "sans-serif",
 ];
 
-/// The families of a CSS `font-family` value, in order, without quotes.
-#[must_use]
-pub fn font_families(value: &str) -> Vec<String> {
-    value
-        .split(',')
-        .map(|family| family.trim().trim_matches(['"', '\'']).trim())
-        .filter(|family| !family.is_empty())
-        .map(str::to_owned)
-        .collect()
-}
-
 /// The first of `families` that is installed, as `installed` spells it. A
 /// generic family is first turned into a real one by `resolve_generic`; one
 /// it cannot resolve is skipped.
 #[must_use]
 pub fn pick_font(
-    families: &[String],
+    families: &[&str],
     installed: &[String],
     resolve_generic: impl Fn(&str) -> Option<String>,
 ) -> Option<String> {
@@ -204,7 +130,7 @@ pub fn pick_font(
         {
             resolve_generic(family)?
         } else {
-            family.clone()
+            (*family).to_owned()
         };
         installed
             .iter()
@@ -226,144 +152,44 @@ pub fn fontconfig_family(generic: &str) -> Option<String> {
     (output.status.success() && !family.is_empty()).then(|| family.to_owned())
 }
 
-/// `#rrggbb` as `0xrrggbb`. Anything else is `None`: a short `#rgb`, a name,
-/// `rgb()`, or a value with an alpha channel.
-#[must_use]
-pub fn parse_hex(value: &str) -> Option<u32> {
-    let hex = value.trim().strip_prefix('#')?;
-    if hex.len() != 6 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
-        return None;
-    }
-    u32::from_str_radix(hex, 16).ok()
-}
-
-/// A length in pixels: `<n>rem` (at [`REM_PX`]), `<n>px`, or `var(--other)`
-/// followed one step. A chain longer than that, or anything else, is `None`.
-#[must_use]
-pub fn parse_length(value: &str) -> Option<f32> {
-    let value = value.trim();
-    let (number, scale) = match value.strip_suffix("rem") {
-        Some(n) => (n, REM_PX),
-        None => (value.strip_suffix("px")?, 1.0),
-    };
-    let n: f32 = number.trim().parse().ok()?;
-    (n.is_finite() && n >= 0.0).then_some(n * scale)
-}
-
-fn resolve_length(name: &str, lookup: &impl Fn(&str) -> Option<String>) -> Option<f32> {
-    let value = lookup(name)?;
-    if let Some(inner) = value
-        .trim()
-        .strip_prefix("var(")
-        .and_then(|v| v.strip_suffix(')'))
-    {
-        return parse_length(&lookup(inner.trim())?);
-    }
-    parse_length(&value)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use autumn_ui::tokens::table::Space;
 
     #[test]
-    fn hex_colors_parse() {
-        assert_eq!(parse_hex("#7c3aed"), Some(0x7c_3a_ed));
-        assert_eq!(parse_hex(" #FFFFFF "), Some(0xff_ff_ff));
-        assert_eq!(parse_hex("#000000"), Some(0));
-    }
-
-    #[test]
-    fn other_color_forms_are_refused() {
-        for value in [
-            "",
-            "#",
-            "#fff",
-            "#7c3aedff",
-            "7c3aed",
-            "#7c3aeg",
-            "red",
-            "rgb(0 0 0)",
-            "#+12345",
-        ] {
-            assert_eq!(parse_hex(value), None, "{value:?}");
-        }
-    }
-
-    #[test]
-    fn lengths_parse_in_rem_and_px() {
-        assert_eq!(parse_length("0.5rem"), Some(8.0));
-        assert_eq!(parse_length("1.125rem"), Some(18.0));
-        assert_eq!(parse_length("12px"), Some(12.0));
-        for value in [
-            "",
-            "1em",
-            "-1rem",
-            "NaNrem",
-            "infpx",
-            "var(--x)",
-            "calc(1rem)",
-        ] {
-            assert_eq!(parse_length(value), None, "{value:?}");
-        }
-    }
-
-    #[test]
-    fn the_real_tokens_load_with_nothing_missing() {
-        for scheme in Scheme::BOTH {
-            let theme = Theme::load(scheme);
-            assert!(theme.missing.is_empty(), "{scheme:?}: {:?}", theme.missing);
-        }
+    fn the_theme_is_the_token_table() {
         let light = Theme::load(Scheme::Light);
         assert_eq!(light.primary, 0x7c_3a_ed);
         assert_eq!(light.text, 0x11_18_27);
-        // `--radius` is `var(--radius-md)`, which is 0.5rem.
-        assert!((light.radius - 8.0).abs() < f32::EPSILON);
-        assert_ne!(Theme::load(Scheme::Dark).bg, light.bg);
-    }
-
-    #[test]
-    fn a_missing_or_bad_token_falls_back_and_is_named() {
-        let theme = Theme::from_lookup(
-            |name| match name {
-                "--primary" => Some("not a color".to_owned()),
-                "--bg" => None,
-                _ => Some("#123456".to_owned()),
-            },
-            |name| match name {
-                "--radius" => Some("var(--nowhere)".to_owned()),
-                "--nowhere" | "--font-family" => None,
-                _ => Some("1rem".to_owned()),
-            },
-        );
-        assert_eq!(theme.primary, 0x7c_3a_ed);
-        assert_eq!(theme.bg, 0xf9_fa_fb);
-        assert_eq!(theme.text, 0x12_34_56);
-        assert!((theme.radius - 8.0).abs() < f32::EPSILON);
-        assert!((theme.font_sm - 16.0).abs() < f32::EPSILON);
+        assert_eq!(Theme::load(Scheme::Dark).bg, 0x0f_11_17);
+        for (px, expected) in [
+            (light.radius, 8.0),
+            (light.font_sm, 14.0),
+            (light.font_md, 16.0),
+            (light.font_lg, 18.0),
+        ] {
+            assert!((px - expected).abs() < f32::EPSILON, "{px} != {expected}");
+        }
         assert_eq!(
-            theme.missing,
-            ["--bg", "--primary", "--radius", "--font-family"]
-        );
-    }
-
-    #[test]
-    fn font_family_lists_split_and_unquote() {
-        assert_eq!(
-            font_families(r#"system-ui, -apple-system, "Segoe UI", 'Noto Sans', sans-serif"#),
-            [
-                "system-ui",
-                "-apple-system",
-                "Segoe UI",
-                "Noto Sans",
-                "sans-serif"
-            ]
-        );
-        assert!(font_families(" , ").is_empty());
-        assert_eq!(
-            Theme::load(Scheme::Light).font_families,
+            light.font_families,
             ["system-ui", "-apple-system", "sans-serif"]
         );
+    }
+
+    /// autumn-view's core cannot name the table, so it repeats the lengths.
+    #[test]
+    fn a_space_step_is_the_token_it_names() {
+        for step in autumn_view::Space::ALL {
+            let Some(var) = step.css_var() else {
+                continue;
+            };
+            let token = Space::ALL
+                .iter()
+                .find(|token| token.css_var() == var)
+                .unwrap_or_else(|| panic!("{var} is not in the table"));
+            assert!((space(step) - token.value().px()).abs() < f32::EPSILON);
+        }
     }
 
     #[test]
@@ -371,7 +197,7 @@ mod tests {
         let installed: Vec<String> = ["DejaVu Sans", "Inter", "Noto Sans"]
             .map(str::to_owned)
             .to_vec();
-        let families = font_families("Segoe UI, noto sans, Inter");
+        let families = ["Segoe UI", "noto sans", "Inter"];
         assert_eq!(
             pick_font(&families, &installed, |_| None).as_deref(),
             Some("Noto Sans")
@@ -381,7 +207,7 @@ mod tests {
     #[test]
     fn pick_font_resolves_generic_families_and_skips_unresolved_ones() {
         let installed: Vec<String> = vec!["Inter".to_owned()];
-        let families = font_families("system-ui, -apple-system, sans-serif");
+        let families = ["system-ui", "-apple-system", "sans-serif"];
         // Only `sans-serif` resolves, as on a Linux box without a
         // `system-ui` alias.
         let resolve = |g: &str| (g == "sans-serif").then(|| "Inter".to_owned());

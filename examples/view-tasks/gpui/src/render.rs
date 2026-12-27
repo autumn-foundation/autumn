@@ -2,7 +2,7 @@
 //!
 //! Layout follows autumn-ui's `widgets.css` for the same widgets, so the web
 //! and the native window read alike. Every color and size comes from
-//! [`Theme`], which reads `tokens.css`.
+//! [`Theme`], which reads autumn-ui's token table.
 
 use autumn_view::{ActionRef, Item, Key, Level, Space, Tone, Variant, View};
 use gpui::{

@@ -4,8 +4,8 @@
 //! The client knows no app. It asks the server for a screen as JSON, draws
 //! whatever `View` comes back, posts the action a button carries, and applies
 //! the outcome: it replaces the regions the server names and follows a
-//! navigate effect. Colors and sizes come from autumn-ui's `tokens.css`, the
-//! file the web build reads.
+//! navigate effect. Colors and sizes come from autumn-ui's token
+//! table, which also writes the web's `tokens.css`.
 //!
 //! ```text
 //! view-tasks-gpui --url http://127.0.0.1:3000/
@@ -71,7 +71,7 @@ fn main() -> ExitCode {
         // `--font-family` names CSS families; draw with the first one this
         // machine has, as a browser would.
         theme.font = theme::pick_font(
-            &theme.font_families,
+            theme.font_families,
             &cx.text_system().all_font_names(),
             theme::fontconfig_family,
         );
