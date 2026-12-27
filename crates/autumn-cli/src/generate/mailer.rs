@@ -187,7 +187,7 @@ pub fn plan_mailer(
     // ── migrations/<ts>_create_mail_unsubscribes (opt-in, idempotent) ──────
     if list_unsubscribe.is_some() {
         // SQLite and Postgres need different DDL for the suppression table (#1927).
-        let backend = super::detect_backend(project_root);
+        let backend = super::detect_backend(project_root)?;
         plan_unsubscribe_migration(project_root, &mut plan, backend);
     }
 

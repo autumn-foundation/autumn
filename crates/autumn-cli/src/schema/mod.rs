@@ -218,7 +218,7 @@ pub fn run(action: SchemaAction) -> Result<(), SchemaError> {
             out,
             backend,
             stdout,
-        } => run_snapshot(from.as_deref(), out.as_deref(), backend, stdout),
+        } => return run_snapshot(from.as_deref(), out.as_deref(), backend, stdout),
         SchemaAction::Diff {
             from,
             snapshot,
@@ -227,15 +227,17 @@ pub fn run(action: SchemaAction) -> Result<(), SchemaError> {
             name,
             allow_destructive,
             dev_url,
-        } => run_diff(&DiffArgs {
-            from: from.as_deref(),
-            snapshot: snapshot.as_deref(),
-            backend,
-            write_migration,
-            name: name.as_deref(),
-            allow_destructive,
-            dev_url: dev_url.as_deref(),
-        }),
+        } => {
+            return run_diff(&DiffArgs {
+                from: from.as_deref(),
+                snapshot: snapshot.as_deref(),
+                backend,
+                write_migration,
+                name: name.as_deref(),
+                allow_destructive,
+                dev_url: dev_url.as_deref(),
+            });
+        }
         SchemaAction::Pull {
             profile,
             out,
@@ -281,17 +283,17 @@ const fn map_detected_backend(detected: autumn_web::config::DatabaseBackend) -> 
 /// and `schema doctor` so the two commands can never derive the backend
 /// inconsistently for the same profile. With `profile == None` the resolution is
 /// unchanged from the ambient behavior.
-fn backend_for_url(project_root: &Path, profile: Option<&str>, url: Option<&str>) -> Backend {
+fn backend_for_url(
+    project_root: &Path,
+    profile: Option<&str>,
+    url: Option<&str>,
+) -> Result<Backend, crate::migrate::ConfigError> {
     url.and_then(autumn_web::config::DatabaseBackend::detect)
         .map_or_else(
-            || {
-                map_detected_backend(crate::generate::detect_backend_for_profile(
-                    project_root,
-                    profile,
-                ))
-            },
-            map_detected_backend,
+            || crate::generate::detect_backend_for_profile(project_root, profile),
+            Ok,
         )
+        .map(map_detected_backend)
 }
 
 /// Resolve the default models source when `--from` is omitted: the app's
@@ -389,7 +391,7 @@ fn run_snapshot(
     out: Option<&Path>,
     backend: Option<BackendArg>,
     stdout: bool,
-) -> Result<(), String> {
+) -> Result<(), SchemaError> {
     let project_root = std::env::current_dir()
         .map_err(|e| format!("failed to resolve the current directory: {e}"))?;
 
@@ -400,7 +402,7 @@ fn run_snapshot(
     if needs_project_root(from, out, stdout, backend)
         && crate::generate::ensure_project_root(&project_root).is_err()
     {
-        return Err(project_root_required_error(!backend_given));
+        return Err(project_root_required_error(!backend_given).into());
     }
 
     let models_path = match from {
@@ -408,10 +410,10 @@ fn run_snapshot(
         None => resolve_default_models_path(&project_root)?,
     };
 
-    let backend = backend.map_or_else(
-        || map_detected_backend(crate::generate::detect_backend(&project_root)),
-        Backend::from,
-    );
+    let backend = match backend {
+        Some(backend) => Backend::from(backend),
+        None => map_detected_backend(crate::generate::detect_backend(&project_root)?),
+    };
 
     let parsed = parse_models_path(&models_path, backend).map_err(|e| e.to_string())?;
     for diag in &parsed.diagnostics {
@@ -480,10 +482,10 @@ fn pull_at(
     })?;
 
     // Unless `--backend` is given, the profile-resolved URL's scheme is authoritative.
-    let backend: Backend = backend.map_or_else(
-        || backend_for_url(project_root, profile, Some(url.as_str())),
-        Backend::from,
-    );
+    let backend: Backend = match backend {
+        Some(backend) => Backend::from(backend),
+        None => backend_for_url(project_root, profile, Some(url.as_str()))?,
+    };
 
     let out_path = out.map_or_else(
         || project_root.join(SNAPSHOT_DEFAULT_PATH),
@@ -728,7 +730,7 @@ struct DiffArgs<'a> {
     dev_url: Option<&'a str>,
 }
 
-fn run_diff(args: &DiffArgs<'_>) -> Result<(), String> {
+fn run_diff(args: &DiffArgs<'_>) -> Result<(), SchemaError> {
     let project_root = std::env::current_dir()
         .map_err(|e| format!("failed to resolve the current directory: {e}"))?;
     diff_at(&project_root, args)
@@ -737,7 +739,7 @@ fn run_diff(args: &DiffArgs<'_>) -> Result<(), String> {
 /// The body of [`run_diff`], taking an explicit `project_root` (rather than the
 /// process CWD) so the command wiring is testable without mutating the current
 /// directory.
-fn diff_at(project_root: &Path, args: &DiffArgs<'_>) -> Result<(), String> {
+fn diff_at(project_root: &Path, args: &DiffArgs<'_>) -> Result<(), SchemaError> {
     diff_at_with(project_root, args, &write_file_atomic)
 }
 
@@ -762,7 +764,7 @@ fn diff_at_with(
     project_root: &Path,
     args: &DiffArgs<'_>,
     write_schema_rs: &dyn Fn(&Path, &str) -> std::io::Result<()>,
-) -> Result<(), String> {
+) -> Result<(), SchemaError> {
     let DiffArgs {
         from,
         snapshot: snapshot_path,
@@ -777,13 +779,13 @@ fn diff_at_with(
     if (from.is_none() || snapshot_path.is_none() || backend.is_none() || dev_url.is_some())
         && crate::generate::ensure_project_root(project_root).is_err()
     {
-        return Err(project_root_required_error(!backend_given));
+        return Err(project_root_required_error(!backend_given).into());
     }
 
-    let backend: Backend = backend.map_or_else(
-        || map_detected_backend(crate::generate::detect_backend(project_root)),
-        Backend::from,
-    );
+    let backend: Backend = match backend {
+        Some(backend) => Backend::from(backend),
+        None => map_detected_backend(crate::generate::detect_backend(project_root)?),
+    };
 
     // The provider lock runs before any parsing or diffing.
     let snapshot_path = snapshot_path.map_or_else(
@@ -837,7 +839,7 @@ fn diff_at_with(
     }
     diff::guard_plan(&plan, opts).map_err(|e| e.to_string())?;
     if let Some(clash) = relation_clash(&plan, &baseline_tables, &other_relations) {
-        return Err(clash);
+        return Err(clash.into());
     }
 
     // A SQLite table-recreate needs the full desired and baseline tables, and the
@@ -1597,7 +1599,8 @@ mod tests {
                 ..DiffArgs::default()
             },
         )
-        .unwrap_err();
+        .unwrap_err()
+        .to_string();
         assert!(
             err.contains("does not match") && err.to_lowercase().contains("backend"),
             "backend mismatch surfaced: {err}"
@@ -1620,7 +1623,8 @@ mod tests {
                 ..DiffArgs::default()
             },
         )
-        .unwrap_err();
+        .unwrap_err()
+        .to_string();
         assert!(
             err.contains("autumn schema snapshot"),
             "friendly 'run snapshot first' message: {err}"
@@ -1879,7 +1883,8 @@ mod tests {
                 ..DiffArgs::default()
             },
         )
-        .unwrap_err();
+        .unwrap_err()
+        .to_string();
         assert!(!err.contains("autumn schema snapshot"), "{err}");
         assert!(
             err.contains("127.0.0.1") && !err.contains("pw_do_not_leak"),
@@ -2336,7 +2341,7 @@ mod tests {
         // A directory at the path: reading it fails with an error that is
         // not "not found", also as root.
         std::fs::create_dir_all(root.path().join(schema_rs::SCHEMA_RS_PATH)).unwrap();
-        let err = diff_at(root.path(), &write_args()).unwrap_err();
+        let err = diff_at(root.path(), &write_args()).unwrap_err().to_string();
         assert!(err.contains("schema.rs"), "{err}");
         assert!(!root.path().join("migrations").exists());
         assert_eq!(std::fs::read_to_string(&snapshot_path).unwrap(), before);
@@ -2399,7 +2404,8 @@ mod tests {
         let err = diff_at_with(root.path(), &write_args(), &|_, _| {
             Err(std::io::Error::other("disk full"))
         })
-        .unwrap_err();
+        .unwrap_err()
+        .to_string();
         assert!(
             err.contains("schema.rs") && err.contains("disk full"),
             "{err}"
@@ -2532,7 +2538,8 @@ mod tests {
                 ..DiffArgs::default()
             },
         )
-        .unwrap_err();
+        .unwrap_err()
+        .to_string();
         assert!(
             err.contains("--allow-destructive"),
             "refusal names the flag: {err}"
@@ -2701,16 +2708,19 @@ mod tests {
         let root = tempfile::tempdir().expect("tempdir");
         // A configured SQLite URL is authoritative regardless of that default.
         assert_eq!(
-            backend_for_url(root.path(), None, Some("sqlite://app.db")),
+            backend_for_url(root.path(), None, Some("sqlite://app.db")).expect("backend"),
             Backend::Sqlite
         );
         // A configured Postgres URL likewise.
         assert_eq!(
-            backend_for_url(root.path(), None, Some("postgres://u@h/db")),
+            backend_for_url(root.path(), None, Some("postgres://u@h/db")).expect("backend"),
             Backend::Postgres
         );
         // No URL → falls back to the profile-aware project default (Postgres here).
-        assert_eq!(backend_for_url(root.path(), None, None), Backend::Postgres);
+        assert_eq!(
+            backend_for_url(root.path(), None, None).expect("backend"),
+            Backend::Postgres
+        );
     }
 
     #[test]

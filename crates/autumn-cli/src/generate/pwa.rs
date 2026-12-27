@@ -33,7 +33,7 @@ use super::{GenerateError, detect_backend, ensure_project_root, migration_timest
 /// (parameter-free — none of it depends on `src/main.rs`'s current shape),
 /// and the revert descriptors only need paths, not content (they read
 /// `main.rs`/`Cargo.toml` fresh off disk when `Plan::revert` runs them).
-fn plan_pwa_shared(project_root: &Path) -> Plan {
+fn plan_pwa_shared(project_root: &Path) -> Result<Plan, GenerateError> {
     let mut plan = Plan::new(project_root);
 
     // Static assets (served via generated route handlers + participate in fingerprinting)
@@ -81,7 +81,7 @@ fn plan_pwa_shared(project_root: &Path) -> Plan {
     // singleton migration: a re-run (even with `--force`) reuses the existing
     // directory, since a second `CREATE TABLE push_subscriptions` would fail the
     // next `autumn migrate` and make destroy's suffix match ambiguous.
-    let backend = detect_backend(project_root);
+    let backend = detect_backend(project_root)?;
     let migration_dir = existing_push_migration_dir(project_root).unwrap_or_else(|| {
         project_root.join("migrations").join(format!(
             "{}_create_{PUSH_SUBSCRIPTIONS_TABLE}",
@@ -109,7 +109,7 @@ fn plan_pwa_shared(project_root: &Path) -> Plan {
         snake_name: "pwa_smoke".to_owned(),
     });
 
-    plan
+    Ok(plan)
 }
 
 /// Compute the file actions for `autumn generate pwa`.
@@ -144,7 +144,7 @@ pub fn plan_pwa(project_root: &Path) -> Result<Plan, GenerateError> {
         )));
     }
 
-    let mut plan = plan_pwa_shared(project_root);
+    let mut plan = plan_pwa_shared(project_root)?;
 
     let updated_main = inject_pwa_into_main(&main_existing);
     // A silently unmounted router is the worst outcome here: the command exits
@@ -186,7 +186,7 @@ pub fn plan_pwa(project_root: &Path) -> Result<Plan, GenerateError> {
 /// `--force` is needed to use it.
 pub fn plan_pwa_destroy_fallback(project_root: &Path) -> Result<Plan, GenerateError> {
     ensure_project_root(project_root)?;
-    Ok(plan_pwa_shared(project_root))
+    plan_pwa_shared(project_root)
 }
 
 // ── Content renderers ─────────────────────────────────────────────────────────

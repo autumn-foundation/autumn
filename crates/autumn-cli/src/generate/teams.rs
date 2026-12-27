@@ -184,7 +184,7 @@ pub fn plan_teams(
     // Only the DDL is backend-specific (issue #1927). The backend is resolved the way `autumn
     // migrate` resolves the database URL; Postgres when nothing is configured. `#[repository]`
     // binds `RuntimeConnection` and `schema.rs` uses sql-types both diesel backends carry.
-    let backend = super::detect_backend(project_root);
+    let backend = super::detect_backend(project_root)?;
 
     let mut plan = Plan::new(project_root);
 

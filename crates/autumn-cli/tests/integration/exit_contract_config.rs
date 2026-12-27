@@ -200,3 +200,57 @@ fn db_grants_refuses_a_broken_autumn_toml() {
         describe(&output)
     );
 }
+
+#[test]
+fn generate_controller_refuses_a_broken_autumn_toml() {
+    // The controller generator reads no database setting. Its plan still
+    // records the backend, so the run stops on the config.
+    refuses_a_broken_autumn_toml(&["generate", "controller", "pages", "home"]);
+}
+
+#[test]
+fn a_dry_run_refuses_a_broken_autumn_toml() {
+    refuses_a_broken_autumn_toml(&["generate", "controller", "pages", "home", "--dry-run"]);
+}
+
+#[test]
+fn schema_snapshot_refuses_a_broken_autumn_toml() {
+    let dir = project();
+    std::fs::write(dir.path().join("autumn.toml"), BROKEN_TOML).expect("write autumn.toml");
+    std::fs::create_dir_all(dir.path().join("src/models")).expect("mkdir models");
+    std::fs::write(dir.path().join("src/models/mod.rs"), "").expect("write models");
+    let output = autumn(dir.path(), &["schema", "snapshot", "--stdout"]);
+    assert_exit(&output, 1, "\u{2717} Failed to parse ");
+}
+
+#[test]
+fn schema_diff_refuses_a_broken_autumn_toml() {
+    let dir = project();
+    std::fs::write(dir.path().join("autumn.toml"), BROKEN_TOML).expect("write autumn.toml");
+    std::fs::create_dir_all(dir.path().join("src/models")).expect("mkdir models");
+    std::fs::write(dir.path().join("src/models/mod.rs"), "").expect("write models");
+    let output = autumn(dir.path(), &["schema", "diff"]);
+    assert_exit(&output, 1, "\u{2717} Failed to parse ");
+}
+
+#[test]
+fn destroy_migration_refuses_a_malformed_shard() {
+    let dir = project();
+    let generated = autumn(dir.path(), &["generate", "migration", "add_things"]);
+    assert_eq!(generated.status.code(), Some(0), "{}", describe(&generated));
+    // The backend reads only the primary URL, so the shard list is read
+    // first when destroy asks whether the migration was applied.
+    std::fs::write(
+        dir.path().join("autumn.toml"),
+        "[[database.shards]]\nprimary_url = \"postgres://127.0.0.1:1/s\"\n",
+    )
+    .expect("write autumn.toml");
+    let output = autumn(dir.path(), &["destroy", "migration", "add_things"]);
+    assert_exit(&output, 1, "\u{2717} ");
+    assert!(stderr(&output).contains("name"), "{}", describe(&output));
+    assert!(
+        !stderr(&output).contains("Error: "),
+        "{}",
+        describe(&output)
+    );
+}
