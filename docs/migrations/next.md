@@ -82,6 +82,31 @@ Repeat the block below for each breaking change. Keep changes grouped by
 area (routing / config / database / …) so readers can skip to what they
 care about.
 
+### Scheduler: a cron pattern the parser guessed at is now an error
+
+**Why:** `#[scheduled(cron = "...")]` uses `croner` 5.1. Older releases
+accepted patterns that ran at times nobody asked for.
+
+**You are affected if** a cron pattern has one of these forms
+([croner's changelog](https://github.com/Hexagon/croner-rust/blob/main/CHANGELOG.md)
+has the full list):
+
+| Pattern | Before | After |
+| --- | --- | --- |
+| A weekday or month name in another field, such as `0 0 0 * * JAN` | read as its number | error |
+| A name joined to other text, such as `SUN6` or `*/FRI` | read as another number | error |
+| `L` alone in the day-of-week field | dropped | error |
+| An empty list entry, such as `1,,2` | skipped | error |
+| Text after `W` in the day-of-month field, such as `15W5` | dropped | error |
+| `SUN-SUN` in the day-of-week field | every day | Sundays |
+| `L` and `LW` together in the day-of-month field | the last weekday only | both days |
+| A wildcard step in the year field, such as `*/2` | odd years | even years |
+
+Write the time you want in each field. To keep odd years, give a range, such
+as `1971-5000/2`.
+
+**Automation:** `manual`. The scheduler reports a pattern it cannot parse.
+
 ### Tenancy: public tenant fields hold `TenantId`
 
 **Why:** the last stage of [ADR 0057](../adr/0057-typed-tenant-id.md). The

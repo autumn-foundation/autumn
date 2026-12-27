@@ -15,12 +15,11 @@ error[E0599]: no associated function or constant named `start` found for struct 
    = note: the associated function or constant was found for `Machine<order_state::Pending>`
    = help: items from traits can only be used if the trait is implemented and in scope
    = note: the following traits define an item `start`, perhaps you need to implement one of them:
-           candidate #1: `arraydeque::range::RangeArgument`
-           candidate #2: `brotli_decompressor::state::BrotliMetadataCallback`
-           candidate #3: `cluster::transport::PeerTransport`
-           candidate #4: `opentelemetry::trace::tracer::Tracer`
-           candidate #5: `regex_syntax::ast::visitor::Visitor`
-           candidate #6: `regex_syntax::hir::visitor::Visitor`
-           candidate #7: `rustls::crypto::SupportedKxGroup`
-           candidate #8: `rustls::crypto::hash::Hash`
-           candidate #9: `testcontainers::runners::async_runner::AsyncRunner`
+           candidate #1: `brotli_decompressor::state::BrotliMetadataCallback`
+           candidate #2: `cluster::transport::PeerTransport`
+           candidate #3: `opentelemetry::trace::tracer::Tracer`
+           candidate #4: `regex_syntax::ast::visitor::Visitor`
+           candidate #5: `regex_syntax::hir::visitor::Visitor`
+           candidate #6: `rustls::crypto::SupportedKxGroup`
+           candidate #7: `rustls::crypto::hash::Hash`
+           candidate #8: `testcontainers::runners::async_runner::AsyncRunner`

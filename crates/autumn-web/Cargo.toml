@@ -488,8 +488,8 @@ webpki-roots = { version = "1", optional = true }
 tokio-rustls = { version = "0.26", default-features = false, features = ["aws_lc_rs", "logging", "tls12"], optional = true }
 # HTTP/3 (`http3` feature): the h3 protocol, its quinn transport, and quinn.
 # quinn takes `rustls-aws-lc-rs`, the backend of `tls_provider`.
-h3 = { version = "0.0.8", optional = true }
-h3-quinn = { version = "0.0.10", optional = true }
+h3 = { version = "0.0.9", optional = true }
+h3-quinn = { version = "0.0.12", optional = true }
 quinn = { version = "0.11", default-features = false, features = ["runtime-tokio", "rustls-aws-lc-rs", "log"], optional = true }
 # iroh (`iroh` feature). No default features: no portmapper, no metrics.
 # `tls-aws-lc-rs` matches the provider of `tls_provider`, which the endpoint
@@ -570,7 +570,7 @@ rand_chacha = "0.10"
 jiff.workspace = true
 # `serde` is a default feature, named here because `SqliteDecimal` depends on it.
 rust_decimal = { workspace = true, features = ["serde"] }
-croner = { version = "4.0.3", default-features = false }
+croner = { version = "5.0.2", default-features = false }
 testcontainers = { workspace = true, optional = true }
 testcontainers-modules = { workspace = true, optional = true }
 proptest = { version = "1.4", optional = true }
@@ -582,7 +582,7 @@ serde_path_to_error = "0.1"
 # Writes `openapi.yaml` next to `openapi.json`. Safe-Rust YAML (no
 # `unsafe-libyaml`, whose RUSTSEC-2024-0449 unmaintained notice `serde_yaml`
 # carried).
-serde-saphyr = { version = "2", optional = true }
+serde-saphyr = { version = "3", optional = true }
 fd-lock = { version = "4", optional = true }
 pulldown-cmark = { workspace = true, optional = true }
 rhai = { workspace = true, optional = true }
@@ -645,7 +645,7 @@ lettre = { version = "0.11.26", default-features = false, features = ["builder",
 # optional network (`http`/reqwest) and local-file stylesheet fetchers — Autumn
 # only inlines embedded `<style>` blocks, never remote CSS — keeping the added
 # graph to the html5ever/selectors parsing stack. Gated behind the `mail` feature.
-css-inline = { version = "0.25", default-features = false, optional = true }
+css-inline = { version = "0.27", default-features = false, optional = true }
 chromiumoxide = { workspace = true, optional = true }
 image = { workspace = true, optional = true }
 
