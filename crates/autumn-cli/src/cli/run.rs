@@ -1077,7 +1077,7 @@ pub fn run_command(command: Commands) -> Result<(), exit::Exit> {
                 json,
                 strict,
                 online,
-            });
+            })?;
         }
         Commands::ConfigLoad => doctor::run_config_load(),
         Commands::I18n { action } => match action {
