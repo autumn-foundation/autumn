@@ -6,7 +6,7 @@
 //! and the message a user sees, whatever path the result takes inside the
 //! CLI.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::{Command, Output};
 
 /// A binary that prints nothing and exits 0.
