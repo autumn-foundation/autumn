@@ -71,12 +71,8 @@ fn doctor_json_strict_exits_1_with_a_whole_json_report() {
     assert!(output.stderr.is_empty(), "{}", describe(&output));
     let report: serde_json::Value =
         serde_json::from_slice(&output.stdout).expect("doctor --json prints one JSON document");
+    // No `deny.toml` always warns, so `--strict` fails here whatever else the
+    // machine reports (a busy port, say, fails a check of its own).
     let warned = report["summary"]["warned"].as_u64().unwrap_or_default();
     assert!(warned > 0, "{}", describe(&output));
-    assert_eq!(
-        report["summary"]["failed"].as_u64(),
-        Some(0),
-        "{}",
-        describe(&output)
-    );
 }
