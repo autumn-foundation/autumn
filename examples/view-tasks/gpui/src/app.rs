@@ -196,6 +196,15 @@ impl Client {
         self.start(action, false, cx);
     }
 
+    /// Enter in an input of the form keyed `form`.
+    fn enter(&mut self, form: &Key, cx: &mut Context<Self>) {
+        if let Screen::Ready(Loaded { view, .. }) = &self.screen
+            && apply::enter_submits(view, form)
+        {
+            self.submit(form, cx);
+        }
+    }
+
     /// Submit the form keyed `form` with what its inputs hold.
     pub fn submit(&mut self, form: &Key, cx: &mut Context<Self>) {
         let Screen::Ready(Loaded { view, .. }) = &self.screen else {
@@ -254,7 +263,7 @@ impl Client {
                     view.fill(form, name, text);
                 }
             }
-            FieldEvent::Submit => self.submit(form, cx),
+            FieldEvent::Submit => self.enter(form, cx),
         }
     }
 

@@ -73,22 +73,26 @@ pub fn focus(outcome: &ActionOutcome) -> Option<(Key, Key)> {
     }
 }
 
-/// The action a submit of the form keyed `form` runs, with what its inputs
-/// hold now. `None` when the form cannot be sent: it is not on screen, or
-/// its first submit button is disabled, which stops Enter in a browser too.
+/// The action the form keyed `form` runs, with what its inputs hold now.
+/// `None` when that form is not on screen.
 #[must_use]
 pub fn submission(screen: &View, form: &Key) -> Option<ActionRef> {
-    let form = screen.form(form)?;
-    let mut enabled = None;
-    form.walk(&mut |node| {
-        if let View::Submit { disabled, .. } = node {
-            enabled.get_or_insert(!disabled);
-        }
-    });
-    if enabled != Some(true) {
-        return None;
+    screen.form(form)?.submission()?.ok()
+}
+
+/// Whether Enter in an input submits the form keyed `form`. As in a browser,
+/// it presses the first submit button, so a disabled one stops it.
+#[must_use]
+pub fn enter_submits(screen: &View, form: &Key) -> bool {
+    let mut first = None;
+    if let Some(form) = screen.form(form) {
+        form.walk(&mut |node| {
+            if let View::Submit { disabled, .. } = node {
+                first.get_or_insert(!disabled);
+            }
+        });
     }
-    form.submission()?.ok()
+    first == Some(true)
 }
 
 /// Every input of `screen`, with the key of its form.
@@ -230,13 +234,29 @@ mod tests {
     }
 
     #[test]
-    fn a_form_sends_what_its_inputs_hold_unless_its_submit_is_disabled() {
+    fn a_form_sends_what_its_inputs_hold() {
         let mut view = region(k("r"), new_task("a", false));
         assert_eq!(inputs(&view).len(), 1);
         assert!(view.fill(&k("new"), &k("title"), "typed"));
         let sent = submission(&view, &k("new")).expect("sent");
         assert_eq!(sent.get("title"), Some("typed"));
         assert_eq!(submission(&view, &k("other")), None);
-        assert_eq!(submission(&new_task("a", true), &k("new")), None);
+    }
+
+    #[test]
+    fn a_disabled_first_submit_stops_enter_but_not_a_click_on_the_second() {
+        assert!(enter_submits(&new_task("a", false), &k("new")));
+        assert!(!enter_submits(&new_task("a", false), &k("other")));
+
+        let two = form(
+            k("new"),
+            ActionRef::new("add").expect("action"),
+            stack(
+                Space::Sm,
+                [submit("Draft").disabled(true).into(), submit("Add").into()],
+            ),
+        );
+        assert!(!enter_submits(&two, &k("new")));
+        assert!(submission(&two, &k("new")).is_some());
     }
 }
