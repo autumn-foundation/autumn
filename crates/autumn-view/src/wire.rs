@@ -245,6 +245,13 @@ mod tests {
                     ))
                     .footer(link("All", "/all"))
                     .into(),
+                crate::stat("Failed", 2),
+                crate::table(
+                    k("jobs"),
+                    ["Job"],
+                    [crate::table_row(k("1"), [text("sweep")])],
+                    "No jobs.",
+                ),
                 form(
                     k("new-task"),
                     ActionRef::new("task.add").expect("valid action"),

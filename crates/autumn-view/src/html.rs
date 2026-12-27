@@ -29,14 +29,17 @@
 
 use std::fmt;
 
-use autumn_ui::widgets::{ButtonConfig, ButtonVariant, CardConfig, button, card, empty_state};
+use autumn_ui::widgets::{
+    ButtonConfig, ButtonVariant, CardConfig, Column, DataTableConfig, button, card, data_table,
+    empty_state, stat_card,
+};
 use maud::{Markup, PreEscaped, html};
 
 use crate::action::ActionRef;
 use crate::key::{Key, KeyError};
 use crate::outcome::{ActionOutcome, Effect, Pending};
 use crate::token::{Level, Space, Tone, Variant};
-use crate::view::{MAX_INPUT_LEN, View, ViewError};
+use crate::view::{MAX_INPUT_LEN, TableRow, View, ViewError};
 
 /// The form field that holds an action's name.
 pub const ACTION_FIELD: &str = "_action";
@@ -52,13 +55,16 @@ pub const FIELD_PREFIX: &str = "f.";
 /// the new form without htmx and leave the page.
 const SWAP: &str = "none settle:0ms";
 
+/// The class of a table. autumn-ui's `data_table` leaves the look to the page.
+const TABLE_CLASS: &str = "autumn-view-table";
+
 /// Served path of [`VIEW_CSS`].
 pub const VIEW_CSS_PATH: &str = "/static/css/autumn-view.css";
 
 /// The layout rules the rendered markup uses.
 ///
 /// It covers stacks, rows, gaps, muted text, bare lists and where a form's
-/// inputs sit. Colors and sizes
+/// inputs sit, and a plain look for tables. Colors and sizes
 /// come from the custom properties in autumn-ui's `tokens.css`, which
 /// autumn-ui's widget stylesheet declares. Link it after that stylesheet.
 pub const VIEW_CSS: &str = "\
@@ -73,6 +79,9 @@ pub const VIEW_CSS: &str = "\
 .autumn-view-heading,.autumn-view-text{margin:0}
 .autumn-view-muted{color:var(--text-muted)}
 .autumn-view-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:var(--space-2)}
+.autumn-view-table{width:100%;border-collapse:collapse;font-size:var(--font-size-sm)}
+.autumn-view-table th,.autumn-view-table td{padding:var(--space-2);text-align:left;vertical-align:top;border-bottom:1px solid var(--border)}
+.autumn-view-table th{color:var(--text-muted);font-weight:var(--font-weight-medium)}
 .autumn-view-form .autumn-field{margin-bottom:0}
 .autumn-view-form .autumn-field__input{box-sizing:border-box}
 .autumn-view-form .autumn-view-row{align-items:flex-end}
@@ -350,9 +359,49 @@ fn node<'a>(view: &'a View, context: Context<'a>) -> Result<Markup, ViewError> {
                 }
             }
         }
+        View::Table {
+            columns,
+            rows,
+            empty,
+            ..
+        } => table(columns, rows, empty, context)?,
+        View::Stat { label, value } => stat_card(label, value, None),
         View::Empty { title, body } => empty_state(title, body, None),
         View::Raw { html } => PreEscaped(html.clone()),
     })
+}
+
+/// A table through autumn-ui's `data_table`.
+fn table<'a>(
+    columns: &[String],
+    rows: &'a [TableRow],
+    empty: &str,
+    context: Context<'a>,
+) -> Result<Markup, ViewError> {
+    let mut rendered = Vec::with_capacity(rows.len());
+    for row in rows {
+        let cells: Result<Vec<Markup>, ViewError> =
+            row.cells.iter().map(|view| cell(view, context)).collect();
+        rendered.push(cells?);
+    }
+    let columns: Vec<Column<'_, Vec<Markup>>> = columns
+        .iter()
+        .enumerate()
+        .map(|(i, header)| Column::new(header, move |row: &Vec<Markup>| row[i].clone()))
+        .collect();
+    let config = DataTableConfig::new(empty).class(TABLE_CLASS);
+    Ok(data_table(&rendered, &columns, &config))
+}
+
+/// One table cell. Text sits in the cell itself, not in a paragraph.
+fn cell<'a>(view: &'a View, context: Context<'a>) -> Result<Markup, ViewError> {
+    match view {
+        View::Text { text, tone } => Ok(match tone {
+            Tone::Default => html! { (text) },
+            Tone::Muted => html! { span class="autumn-view-muted" { (text) } },
+        }),
+        other => node(other, context),
+    }
 }
 
 /// The button that sends the form around it.
@@ -655,6 +704,70 @@ mod tests {
                 },
             ],
         )
+    }
+
+    /// The widgets below are drawn by hand and through a [`View`]. Both must
+    /// give the same bytes, so a page can move to a `View` and not change.
+    #[test]
+    fn a_stat_is_the_stat_card_widget_byte_for_byte() {
+        let view = crate::stat("Failed <7d>", 1024);
+        assert_eq!(
+            render(&view, &HtmlOptions::default())
+                .expect("renders")
+                .into_string(),
+            stat_card("Failed <7d>", "1024", None).into_string()
+        );
+    }
+
+    #[test]
+    fn a_table_is_the_data_table_widget_byte_for_byte() {
+        struct Job {
+            name: &'static str,
+            started: Option<&'static str>,
+        }
+        let jobs = [
+            Job {
+                name: "send <mail>",
+                started: Some("12:00"),
+            },
+            Job {
+                name: "sweep",
+                started: None,
+            },
+        ];
+        let columns: Vec<Column<'_, Job>> = vec![
+            Column::new("Job", |job: &Job| html! { (job.name) }),
+            Column::new("Started", |job: &Job| {
+                job.started.map_or_else(
+                    || html! { span class="autumn-view-muted" { "-" } },
+                    |at| html! { (at) },
+                )
+            }),
+        ];
+        let config = DataTableConfig::new("No jobs.").class(TABLE_CLASS);
+
+        for jobs in [&jobs[..], &[]] {
+            let view = crate::table(
+                Key::new("jobs").expect("key"),
+                ["Job", "Started"],
+                jobs.iter().enumerate().map(|(i, job)| {
+                    crate::table_row(
+                        Key::new(i.to_string()).expect("key"),
+                        [
+                            crate::text(job.name),
+                            job.started.map_or_else(|| crate::muted("-"), crate::text),
+                        ],
+                    )
+                }),
+                "No jobs.",
+            );
+            assert_eq!(
+                render(&view, &HtmlOptions::default())
+                    .expect("renders")
+                    .into_string(),
+                data_table(jobs, &columns, &config).into_string()
+            );
+        }
     }
 
     #[test]

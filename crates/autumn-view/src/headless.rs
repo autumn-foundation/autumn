@@ -87,7 +87,7 @@ impl Screen {
     }
 
     /// Every piece of text a user reads, in document order: headings, text,
-    /// card titles, labels, empty states, and an input's label, error and
+    /// card titles, labels, column headers, figures, empty states, and an input's label, error and
     /// text. A [`View::Raw`] contributes
     /// nothing; this screen cannot read markup.
     #[must_use]
@@ -109,6 +109,21 @@ impl Screen {
             } => {
                 out.push(label.as_str());
                 out.extend(error.as_deref());
+                out.push(value.as_str());
+            }
+            View::Table {
+                columns,
+                rows,
+                empty,
+                ..
+            } => {
+                out.extend(columns.iter().map(String::as_str));
+                if rows.is_empty() {
+                    out.push(empty.as_str());
+                }
+            }
+            View::Stat { label, value } => {
+                out.push(label.as_str());
                 out.push(value.as_str());
             }
             View::Empty { title, body } => {
@@ -376,6 +391,10 @@ fn outline(node: &View, depth: usize, out: &mut String) {
         ),
         View::Link { label, href } => format!("link {label:?} -> {href}"),
         View::List { key, items } => format!("list {key} ({} items)", items.len()),
+        View::Table {
+            key, columns, rows, ..
+        } => format!("table {key} {columns:?} ({} rows)", rows.len()),
+        View::Stat { label, value } => format!("stat {label:?} = {value:?}"),
         View::Empty { title, .. } => format!("empty {title:?}"),
         View::Raw { html } => format!("raw ({} bytes, web only)", html.len()),
     };
@@ -412,6 +431,41 @@ mod tests {
             ],
         ))
         .expect("valid screen")
+    }
+
+    #[test]
+    fn a_table_and_a_figure_are_read_and_their_buttons_clicked() {
+        let rows = |n: usize| {
+            (0..n).map(|i| {
+                crate::table_row(
+                    k(&i.to_string()),
+                    [
+                        text(format!("job {i}")),
+                        button("Retry", act("retry")).into(),
+                    ],
+                )
+            })
+        };
+        let make = |n| {
+            Screen::new(stack(
+                Space::Md,
+                [
+                    crate::stat("Failed", n),
+                    crate::table(k("failed"), ["Job", "Actions"], rows(n), "No jobs."),
+                ],
+            ))
+            .expect("valid")
+        };
+
+        let mut full = make(1);
+        assert_eq!(
+            full.texts(),
+            ["Failed", "1", "Job", "Actions", "job 0", "Retry"]
+        );
+        assert_eq!(full.click("Retry"), act("retry"));
+        let none = make(0);
+        none.assert_visible("No jobs.");
+        none.assert_absent("Retry");
     }
 
     #[test]

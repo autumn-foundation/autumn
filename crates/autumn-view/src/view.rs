@@ -135,6 +135,24 @@ pub enum View {
         /// The items, in order.
         items: Vec<Item>,
     },
+    /// Rows of cells under column headers.
+    Table {
+        /// The table's key, unique among the tables of the tree.
+        key: Key,
+        /// The header of each column.
+        columns: Vec<String>,
+        /// The rows, in order. Each has one cell for each column.
+        rows: Vec<TableRow>,
+        /// What the table says when it has no rows.
+        empty: String,
+    },
+    /// One figure with its label, such as a count.
+    Stat {
+        /// What the figure counts.
+        label: String,
+        /// The figure, as it reads.
+        value: String,
+    },
     /// What a list or region shows when it has nothing.
     Empty {
         /// A short title.
@@ -163,6 +181,16 @@ pub struct Item {
     pub view: View,
 }
 
+/// One row of a [`View::Table`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "wire", derive(serde::Serialize, serde::Deserialize))]
+pub struct TableRow {
+    /// The row's key, unique within its table.
+    pub key: Key,
+    /// What each column shows, in column order.
+    pub cells: Vec<View>,
+}
+
 /// A rule a tree breaks.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ViewError {
@@ -170,6 +198,24 @@ pub enum ViewError {
     DuplicateRegion(Key),
     /// Two lists share a key.
     DuplicateList(Key),
+    /// Two tables have the same key.
+    DuplicateTable(Key),
+    /// Two rows of one table have the same key.
+    DuplicateRow {
+        /// The table.
+        table: Key,
+        /// The repeated row key.
+        row: Key,
+    },
+    /// A table has no columns.
+    NoColumns(Key),
+    /// A row does not have one cell for each column.
+    CellCount {
+        /// The table.
+        table: Key,
+        /// The row.
+        row: Key,
+    },
     /// Two items of one list share a key.
     DuplicateItem {
         /// The list.
@@ -237,6 +283,15 @@ impl fmt::Display for ViewError {
         match self {
             Self::DuplicateRegion(key) => write!(f, "two regions are keyed {key:?}"),
             Self::DuplicateList(key) => write!(f, "two lists are keyed {key:?}"),
+            Self::DuplicateTable(key) => write!(f, "two tables are keyed {key:?}"),
+            Self::DuplicateRow { table, row } => {
+                write!(f, "table {table:?} has two rows keyed {row:?}")
+            }
+            Self::NoColumns(key) => write!(f, "table {key:?} has no columns"),
+            Self::CellCount { table, row } => write!(
+                f,
+                "row {row:?} of table {table:?} needs one cell for each column"
+            ),
             Self::DuplicateItem { list, item } => {
                 write!(f, "list {list:?} has two items keyed {item:?}")
             }
@@ -331,12 +386,14 @@ impl View {
             Self::Stack { children, .. } | Self::Row { children, .. } => children.iter().collect(),
             Self::Card { body, footer, .. } => body.iter().chain(footer).collect(),
             Self::List { items, .. } => items.iter().map(|item| &item.view).collect(),
+            Self::Table { rows, .. } => rows.iter().flat_map(|row| &row.cells).collect(),
             Self::Heading { .. }
             | Self::Text { .. }
             | Self::Button { .. }
             | Self::Input { .. }
             | Self::Submit { .. }
             | Self::Link { .. }
+            | Self::Stat { .. }
             | Self::Empty { .. }
             | Self::Raw { .. } => Vec::new(),
         }
@@ -350,12 +407,14 @@ impl View {
             }
             Self::Card { body, footer, .. } => body.iter_mut().chain(footer).collect(),
             Self::List { items, .. } => items.iter_mut().map(|item| &mut item.view).collect(),
+            Self::Table { rows, .. } => rows.iter_mut().flat_map(|row| &mut row.cells).collect(),
             Self::Heading { .. }
             | Self::Text { .. }
             | Self::Button { .. }
             | Self::Input { .. }
             | Self::Submit { .. }
             | Self::Link { .. }
+            | Self::Stat { .. }
             | Self::Empty { .. }
             | Self::Raw { .. } => Vec::new(),
         }
@@ -470,6 +529,7 @@ impl View {
 struct Checker<'a> {
     regions: BTreeSet<&'a Key>,
     lists: BTreeSet<&'a Key>,
+    tables: BTreeSet<&'a Key>,
     forms: BTreeSet<&'a Key>,
 }
 
@@ -520,6 +580,40 @@ impl<'a> Checker<'a> {
         Ok(())
     }
 
+    fn table(
+        &mut self,
+        key: &'a Key,
+        columns: &[String],
+        rows: &'a [TableRow],
+        empty: &str,
+    ) -> Result<(), ViewError> {
+        if !self.tables.insert(key) {
+            return Err(ViewError::DuplicateTable(key.clone()));
+        }
+        if columns.is_empty() {
+            return Err(ViewError::NoColumns(key.clone()));
+        }
+        if is_blank(empty) || columns.iter().any(|column| is_blank(column)) {
+            return Err(ViewError::Unlabelled);
+        }
+        let mut seen = BTreeSet::new();
+        for row in rows {
+            if !seen.insert(&row.key) {
+                return Err(ViewError::DuplicateRow {
+                    table: key.clone(),
+                    row: row.key.clone(),
+                });
+            }
+            if row.cells.len() != columns.len() {
+                return Err(ViewError::CellCount {
+                    table: key.clone(),
+                    row: row.key.clone(),
+                });
+            }
+        }
+        Ok(())
+    }
+
     fn node(&mut self, node: &'a View, form: Option<&mut Form<'a>>) -> Result<(), ViewError> {
         match node {
             View::Region { key, .. } => {
@@ -547,8 +641,15 @@ impl<'a> Checker<'a> {
                     }
                 }
             }
+            View::Table {
+                key,
+                columns,
+                rows,
+                empty,
+            } => self.table(key, columns, rows, empty)?,
             View::Button { label, .. }
             | View::Link { label, .. }
+            | View::Stat { label, .. }
             | View::Input { label, .. }
             | View::Submit { label, .. }
             | View::Empty { title: label, .. }
@@ -711,6 +812,40 @@ pub fn item(key: Key, view: impl Into<View>) -> Item {
     Item {
         key,
         view: view.into(),
+    }
+}
+
+/// A table. It shows `empty` when it has no rows.
+#[must_use]
+pub fn table(
+    key: Key,
+    columns: impl IntoIterator<Item = impl Into<String>>,
+    rows: impl IntoIterator<Item = TableRow>,
+    empty: impl Into<String>,
+) -> View {
+    View::Table {
+        key,
+        columns: columns.into_iter().map(Into::into).collect(),
+        rows: rows.into_iter().collect(),
+        empty: empty.into(),
+    }
+}
+
+/// One table row, with a cell for each column.
+#[must_use]
+pub fn table_row(key: Key, cells: impl IntoIterator<Item = View>) -> TableRow {
+    TableRow {
+        key,
+        cells: cells.into_iter().collect(),
+    }
+}
+
+/// One figure with its label.
+#[must_use]
+pub fn stat(label: impl Into<String>, value: impl ToString) -> View {
+    View::Stat {
+        label: label.into(),
+        value: value.to_string(),
     }
 }
 
@@ -984,6 +1119,51 @@ mod tests {
         ] {
             assert!(!is_navigable(bad), "{bad:?} should be refused");
         }
+    }
+
+    #[test]
+    fn a_table_that_does_not_line_up_is_refused() {
+        let make = |columns: &[&str], rows: Vec<TableRow>, empty: &str| {
+            table(k("jobs"), columns.iter().copied(), rows, empty).check()
+        };
+        let line = |key: &str, cells: usize| table_row(k(key), vec![text("x"); cells]);
+
+        assert_eq!(make(&["A", "B"], vec![line("1", 2)], "None."), Ok(()));
+        assert_eq!(make(&["A"], vec![], "None."), Ok(()));
+        assert_eq!(
+            make(&[], vec![], "None."),
+            Err(ViewError::NoColumns(k("jobs")))
+        );
+        assert_eq!(
+            make(&["A", " "], vec![], "None."),
+            Err(ViewError::Unlabelled)
+        );
+        assert_eq!(make(&["A"], vec![], ""), Err(ViewError::Unlabelled));
+        for cells in [1, 3] {
+            assert_eq!(
+                make(&["A", "B"], vec![line("1", cells)], "None."),
+                Err(ViewError::CellCount {
+                    table: k("jobs"),
+                    row: k("1")
+                })
+            );
+        }
+        assert_eq!(
+            make(&["A"], vec![line("1", 1), line("1", 1)], "None."),
+            Err(ViewError::DuplicateRow {
+                table: k("jobs"),
+                row: k("1")
+            })
+        );
+        let twice = stack(
+            Space::Sm,
+            [
+                table(k("jobs"), ["A"], [], "None."),
+                table(k("jobs"), ["A"], [], "None."),
+            ],
+        );
+        assert_eq!(twice.check(), Err(ViewError::DuplicateTable(k("jobs"))));
+        assert_eq!(stat("", 3).check(), Err(ViewError::Unlabelled));
     }
 
     #[test]

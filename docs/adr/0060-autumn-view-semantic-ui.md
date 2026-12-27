@@ -672,3 +672,20 @@ pub enum Pending {
   load, on the web, in headless tests and in the GPUI window.
 - What is left of phase 1 is the vertical slice: two widgets with identical
   HTML, and one real screen. Step 8 is still not built.
+
+## Amendment 6 (2026-12-27): the first two widgets
+
+Status stays Proposed. Step 3 of the slice asks for two existing widgets
+through `View` with identical HTML.
+
+- `View::Stat` is `stat_card`, and `View::Table` is `data_table`. For each, a
+  test draws the same data by hand and through a `View`, and compares the
+  bytes. Both match.
+- Text in a table cell is bare text, as a hand-written cell is, not a
+  paragraph.
+- `View::check` refuses a table with no columns, a blank header, a repeated
+  row key, or a row whose cells do not match the columns.
+- autumn-ui has no rules for a bare table, so `VIEW_CSS` adds plain ones under
+  `autumn-view-table`.
+- A table has no sort links and no caption. They wait for a screen that needs
+  them.

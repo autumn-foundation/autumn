@@ -4,7 +4,7 @@
 //! and the native window read alike. Every color and size comes from
 //! [`Theme`], which reads autumn-ui's token table.
 
-use autumn_view::{Item, Key, Level, Space, Tone, Variant, View};
+use autumn_view::{Item, Key, Level, Space, TableRow, Tone, Variant, View};
 use gpui::{
     AnyElement, ClickEvent, Context, Div, FontWeight, Role, SharedString, div, prelude::*, px, rgb,
 };
@@ -113,6 +113,13 @@ impl<'a, 'b> Painter<'a, 'b> {
             }
             View::Link { label, href } => self.link(label, href, path),
             View::List { key, items } => self.list(key, items, path),
+            View::Table {
+                key,
+                columns,
+                rows,
+                empty,
+            } => self.table(key, columns, rows, empty, path),
+            View::Stat { label, value } => self.stat(label, value),
             View::Empty { title, body } => self.empty(title, body),
             View::Raw { html } => self.raw(html.len(), path),
         }
@@ -431,6 +438,89 @@ impl<'a, 'b> Painter<'a, 'b> {
                     .when(i > 0, |d| d.border_t_1().border_color(rgb(t.border)))
                     .child(self.view(&item.view, &format!("{path}.{}", item.key)))
             }))
+            .into_any_element()
+    }
+
+    /// A table: equal columns under muted headers, a rule below each row.
+    fn table(
+        &self,
+        key: &Key,
+        columns: &[String],
+        rows: &'a [TableRow],
+        empty: &str,
+        path: &str,
+    ) -> AnyElement {
+        let t = self.theme;
+        let line = || {
+            div()
+                .flex()
+                .flex_row()
+                .border_b_1()
+                .border_color(rgb(t.border))
+                .text_size(px(t.font_sm))
+        };
+        let cell = || div().flex_1().min_w_0().p(px(space(Space::Sm)));
+        let id = |part: String| SharedString::from(format!("table-{key}-{part}"));
+        div()
+            .id(SharedString::from(format!("table-{key}")))
+            .role(Role::Table)
+            .flex()
+            .flex_col()
+            .w_full()
+            .child(line().id(id("head".to_owned())).role(Role::Row).children(
+                columns.iter().enumerate().map(|(i, column)| {
+                    cell()
+                        .id(id(format!("head-{i}")))
+                        .role(Role::ColumnHeader)
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(rgb(t.text_muted))
+                        .child(column.clone())
+                }),
+            ))
+            .when(rows.is_empty(), |d| {
+                d.child(line().child(cell().text_color(rgb(t.text)).child(empty.to_owned())))
+            })
+            .children(rows.iter().map(|row| {
+                line()
+                    .id(id(format!("row-{}", row.key)))
+                    .role(Role::Row)
+                    .children(row.cells.iter().enumerate().map(|(i, view)| {
+                        cell()
+                            .id(id(format!("row-{}-{i}", row.key)))
+                            .role(Role::Cell)
+                            .child(self.view(view, &format!("{path}.{}.{i}", row.key)))
+                    }))
+            }))
+            .into_any_element()
+    }
+
+    /// One figure under its label, in a bordered box.
+    fn stat(&self, label: &str, value: &str) -> AnyElement {
+        let t = self.theme;
+        div()
+            .flex_1()
+            .min_w(px(space(Space::Xl) * 4.0))
+            .flex()
+            .flex_col()
+            .gap(px(space(Space::Xs)))
+            .p(px(space(Space::Md)))
+            .bg(rgb(t.surface))
+            .border_1()
+            .border_color(rgb(t.border))
+            .rounded(px(t.radius))
+            .child(
+                div()
+                    .text_size(px(t.font_sm))
+                    .text_color(rgb(t.text_muted))
+                    .child(label.to_owned()),
+            )
+            .child(
+                div()
+                    .text_size(px(t.font_lg))
+                    .font_weight(FontWeight::BOLD)
+                    .text_color(rgb(t.text))
+                    .child(value.to_owned()),
+            )
             .into_any_element()
     }
 

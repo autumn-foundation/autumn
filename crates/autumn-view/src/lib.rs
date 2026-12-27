@@ -70,6 +70,7 @@ pub use key::{Key, KeyError};
 pub use outcome::{ActionOutcome, Effect, Pending, Replaced};
 pub use token::{Level, Space, Tone, Variant};
 pub use view::{
-    Button, Card, Input, Item, MAX_INPUT_LEN, Submit, View, ViewError, button, card, empty, form,
-    heading, input, is_blank, item, link, list, muted, region, row, stack, submit, text,
+    Button, Card, Input, Item, MAX_INPUT_LEN, Submit, TableRow, View, ViewError, button, card,
+    empty, form, heading, input, is_blank, item, link, list, muted, region, row, stack, stat,
+    submit, table, table_row, text,
 };
