@@ -7,9 +7,16 @@
 use std::collections::BTreeSet;
 use std::fmt;
 
-use crate::action::ActionRef;
-use crate::key::Key;
+use crate::action::{ActionRef, MAX_FIELDS, MAX_VALUE_LEN};
+use crate::key::{Key, KeyError};
 use crate::token::{Level, Space, Tone, Variant};
+
+/// The most text a user can type into one input, in UTF-16 code units, the
+/// unit HTML's `maxlength` counts.
+///
+/// One unit is at most three bytes of UTF-8, so typed text always fits
+/// [`MAX_VALUE_LEN`] and a submit never fails on its length.
+pub const MAX_INPUT_LEN: usize = MAX_VALUE_LEN / 3;
 
 /// One node of the tree.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -79,6 +86,41 @@ pub enum View {
         /// Whether the button is shown but cannot be pressed.
         disabled: bool,
     },
+    /// Inputs a user fills in and sends together.
+    ///
+    /// A [`View::Submit`] inside it, or Enter in one of its inputs, runs
+    /// `action` with each input's text added as a field: see
+    /// [`View::submission`]. The form is replaced as a whole, so it holds no
+    /// region and no second form. Text a user typed lasts until an action
+    /// replaces a region around the form.
+    Form {
+        /// The form's key, unique in the tree.
+        key: Key,
+        /// What a submit runs. Its own fields are sent as they are.
+        action: ActionRef,
+        /// The inputs, the submit button and what is around them.
+        child: Box<Self>,
+    },
+    /// One line of text a user types, inside a [`View::Form`].
+    Input {
+        /// The action field the text is sent as, unique in its form.
+        name: Key,
+        /// The visible label, and the accessible name.
+        label: String,
+        /// The text it starts with.
+        value: String,
+        /// Why the last text was refused, shown with the input.
+        error: Option<String>,
+    },
+    /// The button that submits the [`View::Form`] around it.
+    Submit {
+        /// The visible text, and the accessible name.
+        label: String,
+        /// The look.
+        variant: Variant,
+        /// Whether the button is shown but cannot be pressed.
+        disabled: bool,
+    },
     /// A link to another screen.
     Link {
         /// The visible text.
@@ -135,8 +177,51 @@ pub enum ViewError {
         /// The repeated item key.
         item: Key,
     },
-    /// A button, link or empty state has no label, so it has no accessible
-    /// name. A label of only whitespace or zero-width characters counts as
+    /// Two forms share a key.
+    DuplicateForm(Key),
+    /// A form holds another form.
+    NestedForm(Key),
+    /// A form holds a region. A form is replaced as a whole: put the region
+    /// around it.
+    RegionInForm {
+        /// The form.
+        form: Key,
+        /// The region inside it.
+        region: Key,
+    },
+    /// An input or a submit button, named here by its label, is in no form.
+    OutsideForm(String),
+    /// Two inputs of one form share a name, or an input takes the name of a
+    /// field the form's action already has.
+    DuplicateInput {
+        /// The form.
+        form: Key,
+        /// The repeated name.
+        input: Key,
+    },
+    /// A form has no submit button, so a user cannot send it.
+    NoSubmit(Key),
+    /// A form's inputs and its action's own fields are together more than
+    /// [`MAX_FIELDS`].
+    TooManyInputs(Key),
+    /// An input starts with more than [`MAX_VALUE_LEN`] bytes, which it could
+    /// not send back.
+    InputTooLong(Key),
+    /// An input has an error with no text.
+    BlankError(Key),
+    /// A focus effect names an input that no replaced region shows.
+    BadFocus {
+        /// The form.
+        form: Key,
+        /// The input.
+        input: Key,
+    },
+    /// An action stopped with work left, but replaced no region that says so.
+    PendingUnseen,
+    /// An action stopped with work left and also asks for another screen.
+    PendingNavigate,
+    /// A button, input, link or empty state has no label, so it has no
+    /// accessible name. A label of only whitespace or zero-width characters counts as
     /// none: see [`is_blank`].
     Unlabelled,
     /// A link's target is not a path on the same app.
@@ -155,7 +240,42 @@ impl fmt::Display for ViewError {
             Self::DuplicateItem { list, item } => {
                 write!(f, "list {list:?} has two items keyed {item:?}")
             }
-            Self::Unlabelled => f.write_str("a button, link or empty state has a blank label"),
+            Self::DuplicateForm(key) => write!(f, "two forms are keyed {key:?}"),
+            Self::NestedForm(key) => write!(f, "form {key:?} is inside another form"),
+            Self::RegionInForm { form, region } => {
+                write!(
+                    f,
+                    "form {form:?} holds the region {region:?}; put the region around it"
+                )
+            }
+            Self::OutsideForm(label) => write!(f, "{label:?} is an input or submit in no form"),
+            Self::DuplicateInput { form, input } => {
+                write!(f, "form {form:?} sends the field {input:?} twice")
+            }
+            Self::NoSubmit(key) => write!(f, "form {key:?} has no submit button"),
+            Self::TooManyInputs(key) => {
+                write!(f, "form {key:?} sends more than {MAX_FIELDS} fields")
+            }
+            Self::InputTooLong(name) => {
+                write!(
+                    f,
+                    "input {name:?} starts with more than {MAX_VALUE_LEN} bytes"
+                )
+            }
+            Self::BlankError(name) => write!(f, "input {name:?} has a blank error"),
+            Self::BadFocus { form, input } => write!(
+                f,
+                "no replaced region shows the input {input:?} of form {form:?} to focus"
+            ),
+            Self::PendingUnseen => {
+                f.write_str("a pending load replaces no region, so nothing shows it")
+            }
+            Self::PendingNavigate => {
+                f.write_str("a pending load cannot also navigate to another screen")
+            }
+            Self::Unlabelled => {
+                f.write_str("a button, input, link or empty state has a blank label")
+            }
             Self::ExternalHref(href) => write!(f, "link target {href:?} is not a path on this app"),
             Self::BadNavigate(path) => {
                 write!(
@@ -170,24 +290,20 @@ impl fmt::Display for ViewError {
 impl std::error::Error for ViewError {}
 
 impl View {
-    /// Check the rules every renderer relies on: unique region keys, unique
-    /// list keys, unique item keys within a list, a label on every button,
-    /// link and empty state, and same-app link targets.
+    /// Check the rules every renderer relies on:
+    ///
+    /// - region, list and form keys are unique, and item keys within a list;
+    /// - every button, input, link and empty state has a label;
+    /// - a link's target is on the same app;
+    /// - an input or submit button is in a form, and a form holds a submit
+    ///   button, no region, no form and no field twice.
     ///
     /// # Errors
     ///
-    /// The first [`ViewError`] found, in document order.
+    /// The first [`ViewError`] found, in document order. A form's own faults
+    /// come after those of what it holds.
     pub fn check(&self) -> Result<(), ViewError> {
-        let mut regions = BTreeSet::new();
-        let mut lists = BTreeSet::new();
-        let mut result = Ok(());
-        self.walk(&mut |node| {
-            if result.is_err() {
-                return;
-            }
-            result = check_node(node, &mut regions, &mut lists);
-        });
-        result
+        Checker::default().visit(self, None)
     }
 
     /// Whether every node can be drawn by every renderer: the tree holds no
@@ -211,13 +327,15 @@ impl View {
     #[must_use]
     pub fn children(&self) -> Vec<&Self> {
         match self {
-            Self::Region { child, .. } => vec![child],
+            Self::Region { child, .. } | Self::Form { child, .. } => vec![child],
             Self::Stack { children, .. } | Self::Row { children, .. } => children.iter().collect(),
             Self::Card { body, footer, .. } => body.iter().chain(footer).collect(),
             Self::List { items, .. } => items.iter().map(|item| &item.view).collect(),
             Self::Heading { .. }
             | Self::Text { .. }
             | Self::Button { .. }
+            | Self::Input { .. }
+            | Self::Submit { .. }
             | Self::Link { .. }
             | Self::Empty { .. }
             | Self::Raw { .. } => Vec::new(),
@@ -226,7 +344,7 @@ impl View {
 
     fn children_mut(&mut self) -> Vec<&mut Self> {
         match self {
-            Self::Region { child, .. } => vec![child],
+            Self::Region { child, .. } | Self::Form { child, .. } => vec![child],
             Self::Stack { children, .. } | Self::Row { children, .. } => {
                 children.iter_mut().collect()
             }
@@ -235,6 +353,8 @@ impl View {
             Self::Heading { .. }
             | Self::Text { .. }
             | Self::Button { .. }
+            | Self::Input { .. }
+            | Self::Submit { .. }
             | Self::Link { .. }
             | Self::Empty { .. }
             | Self::Raw { .. } => Vec::new(),
@@ -265,6 +385,69 @@ impl View {
         })
     }
 
+    /// The [`View::Form`] keyed `key`.
+    #[must_use]
+    pub fn form(&self, key: &Key) -> Option<&Self> {
+        if matches!(self, Self::Form { key: k, .. } if k == key) {
+            return Some(self);
+        }
+        self.children()
+            .into_iter()
+            .find_map(|child| child.form(key))
+    }
+
+    /// Set the text of the input `name` of the form keyed `form`, as a user
+    /// who types does. Returns whether the input was found.
+    pub fn fill(&mut self, form: &Key, name: &Key, text: &str) -> bool {
+        match self {
+            Self::Form { key, child, .. } if key == form => child.set_input(name, text),
+            _ => self
+                .children_mut()
+                .into_iter()
+                .any(|child| child.fill(form, name, text)),
+        }
+    }
+
+    fn set_input(&mut self, input: &Key, text: &str) -> bool {
+        if let Self::Input { name, value, .. } = self {
+            if name == input {
+                text.clone_into(value);
+                return true;
+            }
+            return false;
+        }
+        self.children_mut()
+            .into_iter()
+            .any(|child| child.set_input(input, text))
+    }
+
+    /// What a submit of this form runs: its action, with the text of each
+    /// input added as a field, in document order. `None` when this node is
+    /// not a [`View::Form`].
+    ///
+    /// Line breaks are dropped from the text, as a browser drops them from a
+    /// one-line input. Every client that does not post an HTML form builds
+    /// its action here, so all of them send what the browser sends.
+    ///
+    /// # Errors
+    ///
+    /// [`KeyError`] when the fields break [`ActionRef::with`]'s rules. It
+    /// does not happen for a form that passes [`View::check`].
+    #[must_use]
+    pub fn submission(&self) -> Option<Result<ActionRef, KeyError>> {
+        let Self::Form { action, child, .. } = self else {
+            return None;
+        };
+        let mut submitted = Ok(action.clone());
+        child.walk(&mut |node| {
+            if let (Self::Input { name, value, .. }, Ok(action)) = (node, &submitted) {
+                let text = value.replace(['\r', '\n'], "");
+                submitted = action.clone().with(name.as_str(), text);
+            }
+        });
+        Some(submitted)
+    }
+
     /// The child of the region keyed `key`, to change in place.
     pub fn region_mut(&mut self, key: &Key) -> Option<&mut Self> {
         if matches!(self, Self::Region { key: k, .. } if k == key) {
@@ -282,38 +465,127 @@ impl View {
     }
 }
 
-fn check_node(
-    node: &View,
-    regions: &mut BTreeSet<Key>,
-    lists: &mut BTreeSet<Key>,
-) -> Result<(), ViewError> {
-    match node {
-        View::Region { key, .. } if !regions.insert(key.clone()) => {
-            Err(ViewError::DuplicateRegion(key.clone()))
-        }
-        View::List { key, items } => {
-            if !lists.insert(key.clone()) {
-                return Err(ViewError::DuplicateList(key.clone()));
+/// The keys [`View::check`] has seen.
+#[derive(Default)]
+struct Checker<'a> {
+    regions: BTreeSet<&'a Key>,
+    lists: BTreeSet<&'a Key>,
+    forms: BTreeSet<&'a Key>,
+}
+
+/// What [`View::check`] has seen of the form it is in.
+struct Form<'a> {
+    key: &'a Key,
+    fields: BTreeSet<&'a str>,
+    submits: bool,
+}
+
+impl<'a> Checker<'a> {
+    fn visit(&mut self, node: &'a View, mut form: Option<&mut Form<'a>>) -> Result<(), ViewError> {
+        if let View::Form { key, action, child } = node {
+            if form.is_some() {
+                return Err(ViewError::NestedForm(key.clone()));
             }
-            let mut seen = BTreeSet::new();
-            for item in items {
-                if !seen.insert(&item.key) {
-                    return Err(ViewError::DuplicateItem {
-                        list: key.clone(),
-                        item: item.key.clone(),
+            return self.form(key, action, child);
+        }
+        self.node(node, form.as_deref_mut())?;
+        for child in node.children() {
+            self.visit(child, form.as_deref_mut())?;
+        }
+        Ok(())
+    }
+
+    fn form(
+        &mut self,
+        key: &'a Key,
+        action: &'a ActionRef,
+        child: &'a View,
+    ) -> Result<(), ViewError> {
+        if !self.forms.insert(key) {
+            return Err(ViewError::DuplicateForm(key.clone()));
+        }
+        let fields = action.fields().iter().map(|(name, _)| name.as_str());
+        let mut form = Form {
+            key,
+            fields: fields.collect(),
+            submits: false,
+        };
+        self.visit(child, Some(&mut form))?;
+        if !form.submits {
+            return Err(ViewError::NoSubmit(key.clone()));
+        }
+        if form.fields.len() > MAX_FIELDS {
+            return Err(ViewError::TooManyInputs(key.clone()));
+        }
+        Ok(())
+    }
+
+    fn node(&mut self, node: &'a View, form: Option<&mut Form<'a>>) -> Result<(), ViewError> {
+        match node {
+            View::Region { key, .. } => {
+                if let Some(form) = form {
+                    return Err(ViewError::RegionInForm {
+                        form: form.key.clone(),
+                        region: key.clone(),
                     });
                 }
+                if !self.regions.insert(key) {
+                    return Err(ViewError::DuplicateRegion(key.clone()));
+                }
             }
-            Ok(())
+            View::List { key, items } => {
+                if !self.lists.insert(key) {
+                    return Err(ViewError::DuplicateList(key.clone()));
+                }
+                let mut seen = BTreeSet::new();
+                for item in items {
+                    if !seen.insert(&item.key) {
+                        return Err(ViewError::DuplicateItem {
+                            list: key.clone(),
+                            item: item.key.clone(),
+                        });
+                    }
+                }
+            }
+            View::Button { label, .. }
+            | View::Link { label, .. }
+            | View::Input { label, .. }
+            | View::Submit { label, .. }
+            | View::Empty { title: label, .. }
+                if is_blank(label) =>
+            {
+                return Err(ViewError::Unlabelled);
+            }
+            View::Link { href, .. } if !is_local_path(href) => {
+                return Err(ViewError::ExternalHref(href.clone()));
+            }
+            View::Input {
+                name,
+                label,
+                value,
+                error,
+            } => {
+                let form = form.ok_or_else(|| ViewError::OutsideForm(label.clone()))?;
+                if !form.fields.insert(name.as_str()) {
+                    return Err(ViewError::DuplicateInput {
+                        form: form.key.clone(),
+                        input: name.clone(),
+                    });
+                }
+                if value.len() > MAX_VALUE_LEN {
+                    return Err(ViewError::InputTooLong(name.clone()));
+                }
+                if error.as_deref().is_some_and(is_blank) {
+                    return Err(ViewError::BlankError(name.clone()));
+                }
+            }
+            View::Submit { label, .. } => {
+                form.ok_or_else(|| ViewError::OutsideForm(label.clone()))?
+                    .submits = true;
+            }
+            _ => {}
         }
-        View::Button { label, .. } | View::Link { label, .. } if is_blank(label) => {
-            Err(ViewError::Unlabelled)
-        }
-        View::Empty { title, .. } if is_blank(title) => Err(ViewError::Unlabelled),
-        View::Link { href, .. } if !is_local_path(href) => {
-            Err(ViewError::ExternalHref(href.clone()))
-        }
-        _ => Ok(()),
+        Ok(())
     }
 }
 
@@ -492,6 +764,119 @@ impl From<Button> for View {
             variant: b.variant,
             action: b.action,
             disabled: b.disabled,
+        }
+    }
+}
+
+/// A form keyed `key` whose submit runs `action` with its inputs' text.
+///
+/// ```
+/// use autumn_view::{ActionRef, Key, Space, form, input, row, submit};
+///
+/// let view = form(
+///     Key::new("new-task")?,
+///     ActionRef::new("task.add")?,
+///     row(Space::Sm, [
+///         input(Key::new("title")?, "New task").value("Water the plants").into(),
+///         submit("Add").into(),
+///     ]),
+/// );
+/// let action = view.submission().expect("a form")?;
+/// assert_eq!(action.get("title"), Some("Water the plants"));
+/// # Ok::<(), autumn_view::KeyError>(())
+/// ```
+#[must_use]
+pub fn form(key: Key, action: ActionRef, child: impl Into<View>) -> View {
+    View::Form {
+        key,
+        action,
+        child: Box::new(child.into()),
+    }
+}
+
+/// An input builder. It becomes a [`View`] through `From`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[must_use]
+pub struct Input {
+    name: Key,
+    label: String,
+    value: String,
+    error: Option<String>,
+}
+
+/// An empty input sent as the action field `name`.
+pub fn input(name: Key, label: impl Into<String>) -> Input {
+    Input {
+        name,
+        label: label.into(),
+        value: String::new(),
+        error: None,
+    }
+}
+
+impl Input {
+    /// Set the text it starts with.
+    pub fn value(mut self, value: impl Into<String>) -> Self {
+        self.value = value.into();
+        self
+    }
+
+    /// Say why the last text was refused.
+    pub fn error(mut self, error: impl Into<String>) -> Self {
+        self.error = Some(error.into());
+        self
+    }
+}
+
+impl From<Input> for View {
+    fn from(i: Input) -> Self {
+        Self::Input {
+            name: i.name,
+            label: i.label,
+            value: i.value,
+            error: i.error,
+        }
+    }
+}
+
+/// A submit button builder. It becomes a [`View`] through `From`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[must_use]
+pub struct Submit {
+    label: String,
+    variant: Variant,
+    disabled: bool,
+}
+
+/// A primary button that submits the form around it.
+pub fn submit(label: impl Into<String>) -> Submit {
+    Submit {
+        label: label.into(),
+        variant: Variant::Primary,
+        disabled: false,
+    }
+}
+
+impl Submit {
+    /// Set the look.
+    pub const fn variant(mut self, variant: Variant) -> Self {
+        self.variant = variant;
+        self
+    }
+
+    /// Show the button, but let nobody press it.
+    pub const fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
+}
+
+impl From<Submit> for View {
+    fn from(s: Submit) -> Self {
+        Self::Submit {
+            label: s.label,
+            variant: s.variant,
+            disabled: s.disabled,
         }
     }
 }
@@ -685,5 +1070,130 @@ mod tests {
             _ => {}
         });
         assert_eq!(seen, ["body", "Go"]);
+    }
+
+    /// A form whose action has one field of its own, and these children.
+    fn task_form(children: impl IntoIterator<Item = View>) -> View {
+        let action = act("add").with("list", "7").expect("valid");
+        form(k("new"), action, stack(Space::Sm, children))
+    }
+
+    #[test]
+    fn a_submission_is_the_action_with_each_input_as_a_field() {
+        let mut page = region(
+            k("r"),
+            task_form([
+                input(k("title"), "Title").value("a\r\nb").into(),
+                input(k("note"), "Note").into(),
+                submit("Add").into(),
+            ]),
+        );
+        assert_eq!(page.check(), Ok(()));
+        assert!(page.fill(&k("new"), &k("note"), "typed"));
+        assert!(!page.fill(&k("new"), &k("missing"), "x"));
+        assert!(!page.fill(&k("missing"), &k("note"), "x"));
+        assert_eq!(page.submission(), None, "a region is not a form");
+
+        let expected = act("add")
+            .with("list", "7")
+            .and_then(|a| a.with("title", "ab"))
+            .and_then(|a| a.with("note", "typed"));
+        let sent = page.form(&k("new")).and_then(View::submission);
+        assert_eq!(sent, Some(expected));
+        assert_eq!(page.form(&k("missing")), None);
+    }
+
+    #[test]
+    fn the_longest_typed_text_fits_one_field() {
+        // U+FFFF is the most bytes one UTF-16 unit takes.
+        let longest = "\u{FFFF}".repeat(MAX_INPUT_LEN);
+        assert_eq!(longest.encode_utf16().count(), MAX_INPUT_LEN);
+        let page = task_form([
+            input(k("title"), "Title").value(longest).into(),
+            submit("Add").into(),
+        ]);
+        assert_eq!(page.check(), Ok(()));
+        assert!(matches!(page.submission(), Some(Ok(_))));
+    }
+
+    #[test]
+    fn a_form_that_cannot_be_sent_is_refused() {
+        let title = || View::from(input(k("title"), "Title"));
+        let add = || View::from(submit("Add"));
+        assert_eq!(task_form([title(), add()]).check(), Ok(()));
+
+        let cases = [
+            (task_form([title()]), ViewError::NoSubmit(k("new"))),
+            (title(), ViewError::OutsideForm("Title".into())),
+            (add(), ViewError::OutsideForm("Add".into())),
+            (
+                task_form([title(), title(), add()]),
+                ViewError::DuplicateInput {
+                    form: k("new"),
+                    input: k("title"),
+                },
+            ),
+            (
+                // The action itself sends `list`.
+                task_form([input(k("list"), "List").into(), add()]),
+                ViewError::DuplicateInput {
+                    form: k("new"),
+                    input: k("list"),
+                },
+            ),
+            (
+                task_form([task_form([add()])]),
+                ViewError::NestedForm(k("new")),
+            ),
+            (
+                task_form([region(k("r"), text("x")), add()]),
+                ViewError::RegionInForm {
+                    form: k("new"),
+                    region: k("r"),
+                },
+            ),
+            (
+                stack(Space::Md, [task_form([add()]), task_form([add()])]),
+                ViewError::DuplicateForm(k("new")),
+            ),
+            (
+                task_form([
+                    input(k("a"), "A")
+                        .value("x".repeat(MAX_VALUE_LEN + 1))
+                        .into(),
+                    add(),
+                ]),
+                ViewError::InputTooLong(k("a")),
+            ),
+            (
+                task_form([input(k("a"), "A").error(" ").into(), add()]),
+                ViewError::BlankError(k("a")),
+            ),
+            (
+                task_form([input(k("a"), "\u{200B}").into(), add()]),
+                ViewError::Unlabelled,
+            ),
+            (task_form([submit(" ").into()]), ViewError::Unlabelled),
+        ];
+        for (view, expected) in cases {
+            assert_eq!(view.check(), Err(expected));
+        }
+    }
+
+    #[test]
+    fn a_form_sends_at_most_max_fields_with_its_actions_own() {
+        let with_inputs = |count: usize| {
+            let inputs = (0..count).map(|i| input(k(&format!("i{i}")), "I").into());
+            task_form(inputs.chain([View::from(submit("Add"))]))
+        };
+        assert_eq!(with_inputs(MAX_FIELDS - 1).check(), Ok(()));
+        assert!(matches!(
+            with_inputs(MAX_FIELDS - 1).submission(),
+            Some(Ok(_))
+        ));
+        assert_eq!(
+            with_inputs(MAX_FIELDS).check(),
+            Err(ViewError::TooManyInputs(k("new")))
+        );
     }
 }

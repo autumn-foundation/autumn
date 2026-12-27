@@ -34,6 +34,7 @@
 pub mod generated;
 
 use std::sync::{Mutex, PoisonError};
+use std::time::Duration;
 
 use autumn_ui::{Document, Unhashed};
 use autumn_view::constela::Refusal;
@@ -45,6 +46,7 @@ use autumn_web::prelude::*;
 use autumn_web::reexports::axum::body::Bytes;
 use autumn_web::reexports::axum::response::{IntoResponse, Response};
 use autumn_web::reexports::http::{HeaderMap, HeaderName, HeaderValue, StatusCode, header};
+use autumn_web::reexports::tokio;
 use autumn_web::security::CsrfToken;
 use autumn_web::ui::WIDGETS_CSS_PATH;
 use autumn_web::{AppState, AutumnError, AutumnResult, Route};
@@ -53,6 +55,10 @@ use view_tasks::{TaskAction, TaskError, Tasks, Viewer, fixtures, handle, page};
 
 /// The path every button posts its action to.
 pub const ACTION_PATH: &str = "/_view/action";
+
+/// How long the slow part of an import takes: the example's stand-in for a
+/// call to another service.
+const IMPORT_TAKES: Duration = Duration::from_millis(600);
 
 /// The request header that names the viewer.
 ///
@@ -200,6 +206,9 @@ async fn action(
     let action = decode_action(content_type, &body)
         .and_then(|action| TaskAction::from_ref(&action).map_err(Refused::Action))
         .map_err(Refused::into_error)?;
+    if action == TaskAction::FinishImport {
+        tokio::time::sleep(IMPORT_TAKES).await;
+    }
     let outcome = store(&state)?
         .with(|tasks| handle(tasks, viewer(&headers), action))
         .map_err(|err| Refused::Task(err).into_error())?;
@@ -292,11 +301,12 @@ pub fn viewer(headers: &HeaderMap) -> Viewer {
     }
 }
 
-/// Disable every button in `view`.
+/// Disable every button in `view`. A form whose submit button is disabled does
+/// not submit on Enter either.
 pub fn inert(view: &mut View) {
     match view {
-        View::Button { disabled, .. } => *disabled = true,
-        View::Region { child, .. } => inert(child),
+        View::Button { disabled, .. } | View::Submit { disabled, .. } => *disabled = true,
+        View::Region { child, .. } | View::Form { child, .. } => inert(child),
         View::Stack { children, .. } | View::Row { children, .. } => {
             children.iter_mut().for_each(inert);
         }
@@ -304,6 +314,7 @@ pub fn inert(view: &mut View) {
         View::List { items, .. } => items.iter_mut().for_each(|item| inert(&mut item.view)),
         View::Heading { .. }
         | View::Text { .. }
+        | View::Input { .. }
         | View::Link { .. }
         | View::Empty { .. }
         | View::Raw { .. } => {}

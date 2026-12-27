@@ -11,6 +11,11 @@
 //! [`outcome_fragments`]: each replaced region as an out-of-band swap, so one
 //! press can update several parts of the page.
 //!
+//! A form posts the same way, with each input named `f.<name>`, so the typed
+//! text arrives as fields of the form's action. An action that is not finished
+//! ([`Pending::Load`]) adds an element that posts the rest of it as soon as
+//! htmx swaps it in. Neither needs a script of its own.
+//!
 //! ```
 //! use autumn_view::html::{HtmlOptions, render};
 //! use autumn_view::{ActionRef, Key, button, region};
@@ -29,9 +34,9 @@ use maud::{Markup, PreEscaped, html};
 
 use crate::action::ActionRef;
 use crate::key::{Key, KeyError};
-use crate::outcome::{ActionOutcome, Effect};
+use crate::outcome::{ActionOutcome, Effect, Pending};
 use crate::token::{Level, Space, Tone, Variant};
-use crate::view::{View, ViewError};
+use crate::view::{MAX_INPUT_LEN, View, ViewError};
 
 /// The form field that holds an action's name.
 pub const ACTION_FIELD: &str = "_action";
@@ -39,12 +44,21 @@ pub const ACTION_FIELD: &str = "_action";
 /// The prefix of the form field that holds one action field, as in `f.id`.
 pub const FIELD_PREFIX: &str = "f.";
 
+/// How each post swaps its answer: the out-of-band regions are all of it, and
+/// they work at once.
+///
+/// htmx wires up what it swaps in after a settle delay, 20 ms by default. A
+/// browser focuses an `autofocus` input before that, so Enter would submit
+/// the new form without htmx and leave the page.
+const SWAP: &str = "none settle:0ms";
+
 /// Served path of [`VIEW_CSS`].
 pub const VIEW_CSS_PATH: &str = "/static/css/autumn-view.css";
 
 /// The layout rules the rendered markup uses.
 ///
-/// It covers stacks, rows, gaps, muted text and bare lists. Colors and sizes
+/// It covers stacks, rows, gaps, muted text, bare lists and where a form's
+/// inputs sit. Colors and sizes
 /// come from the custom properties in autumn-ui's `tokens.css`, which
 /// autumn-ui's widget stylesheet declares. Link it after that stylesheet.
 pub const VIEW_CSS: &str = "\
@@ -59,6 +73,10 @@ pub const VIEW_CSS: &str = "\
 .autumn-view-heading,.autumn-view-text{margin:0}
 .autumn-view-muted{color:var(--text-muted)}
 .autumn-view-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:var(--space-2)}
+.autumn-view-form .autumn-field{margin-bottom:0}
+.autumn-view-form .autumn-field__input{box-sizing:border-box}
+.autumn-view-form .autumn-view-row{align-items:flex-end}
+.autumn-view-row>.autumn-field{flex:1 1 12rem}
 ";
 
 /// Where a rendered page sends its actions.
@@ -84,15 +102,21 @@ impl Default for HtmlOptions<'_> {
 /// The first [`ViewError`] [`View::check`] finds.
 pub fn render(view: &View, opts: &HtmlOptions<'_>) -> Result<Markup, ViewError> {
     view.check()?;
-    node(view, opts)
+    node(view, Context::new(opts))
 }
 
 /// Render an action's replaced regions as htmx out-of-band swaps.
 ///
 /// Each region is written with the id and class [`render`] gives it, plus
 /// `hx-swap-oob="outerHTML"`, so htmx swaps it in place of the region already
-/// on the page. A button posts with `hx-swap="none"`, so these swaps are the
+/// on the page. A button posts with `hx-swap="none settle:0ms"`, so these swaps are the
 /// whole answer.
+///
+/// The input a first [`Effect::Focus`] names gets `autofocus`, which htmx
+/// honors in what it swaps in. A [`Pending::Load`] adds a hidden element to
+/// the last region that posts the rest of the action when it is swapped in.
+/// htmx swaps no error status, so a handler answers a load that failed with
+/// an outcome that says so, or the region keeps its loading text.
 ///
 /// # Errors
 ///
@@ -102,12 +126,22 @@ pub fn outcome_fragments(
     opts: &HtmlOptions<'_>,
 ) -> Result<Markup, ViewError> {
     outcome.check()?;
+    let mut context = Context::new(opts);
+    if let Some(Effect::Focus { form, input }) = outcome.effects.first() {
+        context.focus = Some((form, input));
+    }
     let mut out = String::new();
-    for replaced in &outcome.replaced {
-        let child = node(&replaced.view, opts)?;
+    for (i, replaced) in outcome.replaced.iter().enumerate() {
+        let child = node(&replaced.view, context)?;
+        let last = i + 1 == outcome.replaced.len();
+        let pending = outcome.pending.as_ref().filter(|_| last);
         let fragment = html! {
             div id=(region_id(&replaced.key)) class="autumn-view-region" hx-swap-oob="outerHTML" {
                 (child)
+                @if let Some(Pending::Load { resume }) = pending {
+                    span class="autumn-view-pending" hidden hx-post=(opts.action_path)
+                        hx-trigger="load" hx-swap=(SWAP) hx-vals=(hx_vals(resume)) {}
+                }
             }
         };
         out.push_str(&fragment.into_string());
@@ -117,7 +151,8 @@ pub fn outcome_fragments(
 
 /// The htmx response headers for an outcome's effects.
 ///
-/// [`Effect::Navigate`] becomes `HX-Location`. Only the first effect is
+/// [`Effect::Navigate`] becomes `HX-Location`. [`Effect::Focus`] has no
+/// header: [`outcome_fragments`] writes it. Only the first effect is
 /// mapped: the client stops at the first effect, and a page can go to only
 /// one place. Every value is printable ASCII, so it is a valid header value.
 ///
@@ -130,8 +165,9 @@ pub fn htmx_headers(outcome: &ActionOutcome) -> Result<Vec<(&'static str, String
     Ok(outcome
         .effects
         .first()
-        .map(|effect| match effect {
-            Effect::Navigate { path } => ("HX-Location", path.clone()),
+        .and_then(|effect| match effect {
+            Effect::Navigate { path } => Some(("HX-Location", path.clone())),
+            Effect::Focus { .. } => None,
         })
         .into_iter()
         .collect())
@@ -167,7 +203,7 @@ impl std::error::Error for FormError {
     }
 }
 
-/// Decode the action a rendered button posted, from the form's decoded
+/// Decode the action a rendered button or form posted, from the form's decoded
 /// name and value pairs.
 ///
 /// `_action` holds the name and each `f.<field>` holds a field. Other pairs
@@ -203,18 +239,38 @@ pub fn action_from_form(
     Ok(action)
 }
 
-fn node(view: &View, opts: &HtmlOptions<'_>) -> Result<Markup, ViewError> {
+/// What a node's markup depends on besides the node.
+#[derive(Clone, Copy)]
+struct Context<'a> {
+    opts: &'a HtmlOptions<'a>,
+    /// The form and the name of the input that takes the focus.
+    focus: Option<(&'a Key, &'a Key)>,
+    /// The form around the node.
+    form: Option<&'a Key>,
+}
+
+impl<'a> Context<'a> {
+    const fn new(opts: &'a HtmlOptions<'a>) -> Self {
+        Self {
+            opts,
+            focus: None,
+            form: None,
+        }
+    }
+}
+
+fn node<'a>(view: &'a View, context: Context<'a>) -> Result<Markup, ViewError> {
     Ok(match view {
         View::Region { key, child } => {
-            let child = node(child, opts)?;
+            let child = node(child, context)?;
             html! { div id=(region_id(key)) class="autumn-view-region" { (child) } }
         }
         View::Stack { gap, children } => {
-            let children = nodes(children, opts)?;
+            let children = nodes(children, context)?;
             html! { div class={ "autumn-view-stack " (gap_class(*gap)) } { (children) } }
         }
         View::Row { gap, children } => {
-            let children = nodes(children, opts)?;
+            let children = nodes(children, context)?;
             html! { div class={ "autumn-view-row " (gap_class(*gap)) } { (children) } }
         }
         View::Card {
@@ -227,12 +283,12 @@ fn node(view: &View, opts: &HtmlOptions<'_>) -> Result<Markup, ViewError> {
                 config = config.title(title);
             }
             if !footer.is_empty() {
-                let footer = nodes(footer, opts)?;
+                let footer = nodes(footer, context)?;
                 config = config.footer(html! {
                     div class={ "autumn-view-row " (gap_class(Space::Sm)) } { (footer) }
                 });
             }
-            card(&nodes(body, opts)?, &config)
+            card(&nodes(body, context)?, &config)
         }
         View::Heading { level, text } => match level {
             Level::H1 => html! { h1 class="autumn-view-heading" { (text) } },
@@ -248,12 +304,43 @@ fn node(view: &View, opts: &HtmlOptions<'_>) -> Result<Markup, ViewError> {
             variant,
             action,
             disabled,
-        } => action_button(label, *variant, action, *disabled, opts),
+        } => action_button(label, *variant, action, *disabled, context),
+        View::Form { key, action, child } => {
+            let context = Context {
+                form: Some(key),
+                ..context
+            };
+            let child = node(child, context)?;
+            // `method` keeps typed text out of the URL if htmx never loads.
+            html! {
+                form id={ "view-form-" (key) } class="autumn-view-form" method="post"
+                    hx-post=(context.opts.action_path) hx-swap=(SWAP) hx-vals=(hx_vals(action)) {
+                    (child)
+                }
+            }
+        }
+        View::Input {
+            name,
+            label,
+            value,
+            error,
+        } => {
+            let form = context
+                .form
+                .ok_or_else(|| ViewError::OutsideForm(label.clone()))?;
+            let focus = context.focus == Some((form, name));
+            field(form, name, label, value, error.as_deref(), focus)
+        }
+        View::Submit {
+            label,
+            variant,
+            disabled,
+        } => submit_button(label, *variant, *disabled),
         View::Link { label, href } => html! { a class="autumn-view-link" href=(href) { (label) } },
         View::List { key, items } => {
             let mut rendered = Vec::with_capacity(items.len());
             for item in items {
-                rendered.push((item_id(key, &item.key), node(&item.view, opts)?));
+                rendered.push((item_id(key, &item.key), node(&item.view, context)?));
             }
             html! {
                 ul id={ "view-list-" (key) } class="autumn-view-list" {
@@ -268,34 +355,103 @@ fn node(view: &View, opts: &HtmlOptions<'_>) -> Result<Markup, ViewError> {
     })
 }
 
-fn nodes(views: &[View], opts: &HtmlOptions<'_>) -> Result<Markup, ViewError> {
+/// The button that sends the form around it.
+fn submit_button(label: &str, variant: Variant, disabled: bool) -> Markup {
+    let config = ButtonConfig::new()
+        .variant(button_variant(variant))
+        .submit();
+    if disabled {
+        button(label, &config.disabled())
+    } else {
+        button(label, &config)
+    }
+}
+
+fn nodes<'a>(views: &'a [View], context: Context<'a>) -> Result<Markup, ViewError> {
     let mut out = String::new();
     for view in views {
-        out.push_str(&node(view, opts)?.into_string());
+        out.push_str(&node(view, context)?.into_string());
     }
     Ok(PreEscaped(out))
 }
 
+/// An input with its label and error, in the classes and with the ARIA
+/// attributes of autumn-web's form fields.
+///
+/// The error sits above the input, so the input stays level with a button
+/// beside it.
+fn field(
+    form: &Key,
+    name: &Key,
+    label: &str,
+    value: &str,
+    error: Option<&str>,
+    focus: bool,
+) -> Markup {
+    // Neither key holds `_`, so the id is unique for the pair.
+    let id = format!("view-input-{form}_{name}");
+    let error_id = format!("{id}-error");
+    let class = if error.is_some() {
+        "autumn-field__input autumn-field__input--invalid"
+    } else {
+        "autumn-field__input"
+    };
+    html! {
+        div class="autumn-field" {
+            label for=(id) class="autumn-field__label" { (label) }
+            @if let Some(error) = error {
+                div id=(error_id) role="alert" class="autumn-field__errors" {
+                    p class="autumn-field__error" { (error) }
+                }
+            }
+            input type="text" id=(id) name={ (FIELD_PREFIX) (name) } value=(value)
+                maxlength=(MAX_INPUT_LEN) class=(class) autofocus[focus]
+                aria-invalid=[error.map(|_| "true")]
+                aria-describedby=[error.map(|_| error_id.as_str())];
+        }
+    }
+}
+
 /// A button through autumn-ui's widget. An enabled one posts its action; a
 /// disabled one posts nothing, so it carries no htmx attributes.
+///
+/// htmx adds the inputs of the form around a button to what the button posts,
+/// and lets it inherit the form's `hx-vals`. Inside a form, `hx-params` keeps
+/// the post to the button's own action.
 fn action_button(
     label: &str,
     variant: Variant,
     action: &ActionRef,
     disabled: bool,
-    opts: &HtmlOptions<'_>,
+    context: Context<'_>,
 ) -> Markup {
     let config = ButtonConfig::new().variant(button_variant(variant));
     if disabled {
         return button(label, &config.disabled());
     }
     let vals = hx_vals(action);
-    let attrs = [
-        ("hx-post", opts.action_path),
-        ("hx-swap", "none"),
+    let mut attrs = vec![
+        ("hx-post", context.opts.action_path),
+        ("hx-swap", SWAP),
         ("hx-vals", vals.as_str()),
     ];
+    let params;
+    if context.form.is_some() {
+        params = hx_params(action);
+        attrs.push(("hx-params", &params));
+    }
     button(label, &config.attrs(&attrs))
+}
+
+/// The names of the form fields [`hx_vals`] sends, as `hx-params` lists them.
+fn hx_params(action: &ActionRef) -> String {
+    let mut out = String::from(ACTION_FIELD);
+    for (field, _) in action.fields() {
+        out.push(',');
+        out.push_str(FIELD_PREFIX);
+        out.push_str(field);
+    }
+    out
 }
 
 /// The action as the JSON object htmx sends as form fields.
@@ -369,8 +525,8 @@ fn item_id(list: &Key, item: &Key) -> String {
 mod tests {
     use super::*;
     use crate::view::{
-        button as view_button, card as view_card, empty, heading, item, link, list, muted, region,
-        row, stack, text,
+        button as view_button, card as view_card, empty, form, heading, input, item, link, list,
+        muted, region, row, stack, submit, text,
     };
 
     fn k(s: &str) -> Key {
@@ -450,6 +606,26 @@ mod tests {
         }
     }
 
+    /// A form with a fixed field, an input that has an error, a button that is
+    /// not the submit button, and the submit button.
+    fn new_task(error: &str) -> View {
+        form(
+            k("new"),
+            act("task.add").with("list", "7").expect("valid"),
+            row(
+                Space::Sm,
+                [
+                    input(k("title"), "New <task>")
+                        .value("a \"b\"")
+                        .error(error)
+                        .into(),
+                    view_button("Fill in", act("fill").with("from", "last").expect("valid")).into(),
+                    submit("Add").variant(Variant::Secondary).into(),
+                ],
+            ),
+        )
+    }
+
     fn every_variant() -> View {
         stack(
             Space::Lg,
@@ -472,6 +648,7 @@ mod tests {
                     ))
                     .footer(link("All", "/all"))
                     .into(),
+                new_task("Too short"),
                 empty("Nothing", "Add one."),
                 View::Raw {
                     html: "<b>raw</b>".into(),
@@ -569,7 +746,7 @@ mod tests {
             .expect("renders")
             .into_string();
         assert_eq!(attr(&html, "hx-post"), "/app/act");
-        assert_eq!(attr(&html, "hx-swap"), "none");
+        assert_eq!(attr(&html, "hx-swap"), SWAP);
         assert_eq!(attr(&html, "hx-vals"), r#"{"_action":"go"}"#);
     }
 
@@ -612,7 +789,7 @@ mod tests {
             .variant(ButtonVariant::Destructive)
             .attrs(&[
                 ("hx-post", "/_view/action"),
-                ("hx-swap", "none"),
+                ("hx-swap", SWAP),
                 ("hx-vals", r#"{"_action":"task.delete","f.id":"3"}"#),
             ]);
         assert_eq!(render_str(&view), button("Delete", &config).into_string());
@@ -871,5 +1048,117 @@ mod tests {
                 "{class} has no rule in VIEW_CSS"
             );
         }
+    }
+
+    #[test]
+    fn a_form_posts_its_action_and_names_its_inputs_as_fields() {
+        let html = render_str(&new_task("Too <short>"));
+        let tag = &html[..=html.find('>').expect("tag")];
+        assert!(tag.starts_with(r#"<form id="view-form-new""#), "{tag}");
+        assert_eq!(attr(tag, "method"), "post");
+        assert_eq!(attr(tag, "hx-post"), "/_view/action");
+        assert_eq!(attr(tag, "hx-swap"), SWAP);
+        assert_eq!(
+            attr(tag, "hx-vals"),
+            r#"{"_action":"task.add","f.list":"7"}"#
+        );
+        for needle in [
+            r#"<label for="view-input-new_title" class="autumn-field__label">New &lt;task&gt;</label>"#,
+            r#"<div id="view-input-new_title-error" role="alert" class="autumn-field__errors"><p class="autumn-field__error">Too &lt;short&gt;</p></div>"#,
+            r#"<input type="text" id="view-input-new_title" name="f.title" value="a &quot;b&quot;" maxlength="1365" class="autumn-field__input autumn-field__input--invalid" aria-invalid="true" aria-describedby="view-input-new_title-error">"#,
+            r#"<button type="submit" class="autumn-button autumn-button--secondary"#,
+        ] {
+            assert!(html.contains(needle), "missing {needle} in {html}");
+        }
+
+        // What a browser posts decodes to what the core builds.
+        let mut pairs = parse_object(&attr(tag, "hx-vals"));
+        pairs.push(("f.title".into(), "a \"b\"".into()));
+        assert_eq!(
+            Some(action_from_form(pairs).expect("decodes")),
+            new_task("x").submission().map(|a| a.expect("encodes"))
+        );
+    }
+
+    #[test]
+    fn an_input_with_no_error_is_not_marked_invalid() {
+        let html = render_str(&form(
+            k("f"),
+            act("go"),
+            stack(
+                Space::Sm,
+                [
+                    input(k("a"), "A").into(),
+                    submit("Go").disabled(true).into(),
+                ],
+            ),
+        ));
+        for absent in ["aria-", "invalid", "role=", "autofocus"] {
+            assert!(!html.contains(absent), "{absent} in {html}");
+        }
+        assert!(html.contains(r#"<button type="submit""#), "{html}");
+        assert!(html.contains(" disabled"), "{html}");
+    }
+
+    #[test]
+    fn a_button_in_a_form_posts_only_its_own_action() {
+        let html = render_str(&new_task("x"));
+        let at = html.find(r#"<button type="button""#).expect("the button");
+        assert_eq!(attr(&html[at..], "hx-params"), "_action,f.from");
+        // Outside a form there is nothing to keep out.
+        assert!(!render_str(&view_button("Go", act("go")).into()).contains("hx-params"));
+    }
+
+    #[test]
+    fn a_focus_effect_puts_autofocus_on_its_input_only() {
+        let outcome = ActionOutcome::new()
+            .replace(k("r"), new_task("x"))
+            .effect(Effect::Focus {
+                form: k("new"),
+                input: k("title"),
+            });
+        assert_eq!(htmx_headers(&outcome), Ok(vec![]));
+        let html = outcome_fragments(&outcome, &HtmlOptions::default())
+            .expect("renders")
+            .into_string();
+        assert_eq!(html.matches(" autofocus").count(), 1, "{html}");
+        let at = html.find("<input").expect("the input");
+        assert!(
+            html[at..]
+                .split('>')
+                .next()
+                .is_some_and(|tag| tag.contains(" autofocus"))
+        );
+    }
+
+    #[test]
+    fn a_pending_load_posts_the_rest_from_the_last_region() {
+        let resume = act("report.build").with("id", "3").expect("valid");
+        let outcome = ActionOutcome::new()
+            .replace(k("a"), text("1"))
+            .replace(k("b"), text("Building…"))
+            .load(resume.clone());
+        let html = outcome_fragments(
+            &outcome,
+            &HtmlOptions {
+                action_path: "/act",
+            },
+        )
+        .expect("renders")
+        .into_string();
+        assert_eq!(html.matches("autumn-view-pending").count(), 1, "{html}");
+        let at = html
+            .find("<span class=\"autumn-view-pending\"")
+            .expect("the trigger");
+        assert!(at > html.find("view-region-b").expect("the last region"));
+        let tag = &html[at..];
+        assert!(tag.contains(" hidden"), "{tag}");
+        assert_eq!(attr(tag, "hx-post"), "/act");
+        assert_eq!(attr(tag, "hx-trigger"), "load");
+        assert_eq!(attr(tag, "hx-swap"), SWAP);
+        assert_eq!(
+            action_from_form(parse_object(&attr(tag, "hx-vals"))),
+            Ok(resume)
+        );
     }
 }

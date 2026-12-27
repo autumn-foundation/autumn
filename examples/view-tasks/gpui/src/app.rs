@@ -4,17 +4,19 @@
 //! Network and file I/O run on GPUI's background executor. The UI thread
 //! only applies results, so a slow server never stalls a frame.
 
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use autumn_view::wire::{self, Limits};
-use autumn_view::{ActionOutcome, ActionRef, Space, View};
+use autumn_view::{ActionOutcome, ActionRef, Key, Space, View};
 use gpui::{
-    ClickEvent, Context, FocusHandle, FontWeight, IntoElement, Render, Role, Styled, Window, div,
-    prelude::*, px, rgb,
+    ClickEvent, Context, Entity, FocusHandle, FontWeight, IntoElement, Render, Role, Styled,
+    Subscription, Window, div, prelude::*, px, rgb,
 };
 
-use crate::apply::{Next, apply};
+use crate::apply::{self, Next, apply};
+use crate::field::{Field, FieldEvent};
 use crate::net::{self, NetError, Origin, Request, Session};
 use crate::render::{Painter, error_panel};
 use crate::theme::{Theme, space};
@@ -86,6 +88,17 @@ impl Screen {
     }
 }
 
+/// The text field that draws one input.
+pub struct Slot {
+    /// The field.
+    pub field: Entity<Field>,
+    /// Keeps the window listening to it.
+    _events: Subscription,
+}
+
+/// The text fields on screen, by the key of their form and their name.
+pub type Fields = HashMap<(Key, Key), Slot>;
+
 /// A line above the screen.
 struct Notice {
     error: bool,
@@ -109,6 +122,11 @@ pub struct Client {
     /// dropped.
     generation: u64,
     focus: FocusHandle,
+    fields: Fields,
+    /// The input that takes the focus in the next frame.
+    focus_next: Option<(Key, Key)>,
+    /// Keep an error above the screen while the screen is loaded again.
+    keep_error: bool,
 }
 
 impl Client {
@@ -143,6 +161,9 @@ impl Client {
             acting: false,
             generation: 0,
             focus,
+            fields: Fields::new(),
+            focus_next: None,
+            keep_error: false,
         };
         client.load(path, cx);
         client
@@ -172,6 +193,73 @@ impl Client {
     /// Run `action` on the server and apply its outcome. A click while a
     /// screen loads or another action runs is dropped.
     pub fn run_action(&mut self, action: &ActionRef, cx: &mut Context<Self>) {
+        self.start(action, false, cx);
+    }
+
+    /// Submit the form keyed `form` with what its inputs hold.
+    pub fn submit(&mut self, form: &Key, cx: &mut Context<Self>) {
+        let Screen::Ready(Loaded { view, .. }) = &self.screen else {
+            return;
+        };
+        if let Some(action) = apply::submission(view, form) {
+            self.run_action(&action, cx);
+        }
+    }
+
+    /// Give each input on screen its text field, with the text the tree
+    /// holds, and drop the fields of inputs that are gone. An input that is
+    /// still there keeps its field, and so the focus.
+    fn sync_fields(&mut self, cx: &mut Context<Self>) {
+        let Screen::Ready(Loaded { view, .. }) = &self.screen else {
+            self.fields.clear();
+            return;
+        };
+        let mut old = std::mem::take(&mut self.fields);
+        for (form, input) in apply::inputs(view) {
+            let View::Input {
+                name,
+                label,
+                value,
+                error,
+            } = input
+            else {
+                continue;
+            };
+            let key = (form.clone(), name.clone());
+            let slot = old.remove(&key).unwrap_or_else(|| {
+                let theme = self.theme.clone();
+                let field = cx.new(|cx| Field::new(value, theme, cx));
+                let (form, name) = key.clone();
+                let events = cx.subscribe(&field, move |client, _, event, cx| {
+                    client.field_event(&form, &name, event, cx);
+                });
+                Slot {
+                    field,
+                    _events: events,
+                }
+            });
+            slot.field.update(cx, |field, cx| {
+                field.show(label, error.as_deref(), value, cx);
+            });
+            self.fields.insert(key, slot);
+        }
+    }
+
+    /// Keep the tree equal to what the user typed, so a submit reads the
+    /// tree alone.
+    fn field_event(&mut self, form: &Key, name: &Key, event: &FieldEvent, cx: &mut Context<Self>) {
+        match event {
+            FieldEvent::Changed(text) => {
+                if let Screen::Ready(Loaded { view, .. }) = &mut self.screen {
+                    view.fill(form, name, text);
+                }
+            }
+            FieldEvent::Submit => self.submit(form, cx),
+        }
+    }
+
+    /// Send `action`. `resumed` says it is the rest of one that stopped.
+    fn start(&mut self, action: &ActionRef, resumed: bool, cx: &mut Context<Self>) {
         let (session, agent) = match &self.source {
             Source::File(_) => {
                 eprintln!("action (offline, not sent): {action}");
@@ -212,7 +300,7 @@ impl Client {
         cx.spawn(async move |this, cx| {
             let result = task.await;
             let applied = this.update(cx, |client, cx| {
-                client.action_done(&label, started, result, cx);
+                client.action_done(&label, started, resumed, result, cx);
             });
             if applied.is_err() {
                 eprintln!("the window closed before {label} finished");
@@ -226,6 +314,7 @@ impl Client {
         &mut self,
         label: &str,
         started: u64,
+        resumed: bool,
         result: Result<ActionOutcome, NetError>,
         cx: &mut Context<Self>,
     ) {
@@ -238,6 +327,11 @@ impl Client {
                     error: true,
                     text: format!("{label} failed: {err}"),
                 });
+                if resumed && !self.loading {
+                    // The screen still says that work is under way.
+                    self.keep_error = true;
+                    self.load(self.path.clone(), cx);
+                }
                 cx.notify();
                 return;
             }
@@ -259,8 +353,12 @@ impl Client {
         if matches!(self.notice, Some(Notice { error: true, .. })) {
             self.notice = None;
         }
-        match apply(&outcome, view) {
+        let next = apply(&outcome, view);
+        self.sync_fields(cx);
+        self.focus_next = apply::focus(&outcome);
+        match next {
             Next::Stay => {}
+            Next::Resume(rest) => self.start(&rest, true, cx),
             Next::Navigate(path) => self.load(path, cx),
             Next::Refetch(reason) => {
                 eprintln!("refetching {}: {reason}", self.path);
@@ -326,16 +424,18 @@ impl Client {
             return;
         }
         self.loading = false;
+        let keep_error = std::mem::take(&mut self.keep_error);
         match (result, &self.screen) {
             (Ok(loaded), _) => {
                 self.path = path;
-                if matches!(self.notice, Some(Notice { error: true, .. })) {
+                if !keep_error && matches!(self.notice, Some(Notice { error: true, .. })) {
                     self.notice = None;
                 }
                 if !loaded.view.is_portable() {
                     eprintln!("{}: the screen holds web-only content", self.path);
                 }
                 self.screen = Screen::Ready(loaded);
+                self.sync_fields(cx);
             }
             // A screen is on show: keep it, and say what failed above it.
             (Err(err), Screen::Ready(_)) => {
@@ -478,13 +578,17 @@ impl Client {
                     ),
                 )
                 .into_any_element(),
-            Screen::Ready(shown) => Painter::new(t, cx).view(&shown.view, "0"),
+            Screen::Ready(shown) => Painter::new(t, &self.fields, cx).view(&shown.view, "0"),
         }
     }
 }
 
 impl Render for Client {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if let Some(slot) = self.focus_next.take().and_then(|key| self.fields.get(&key)) {
+            let focus = slot.field.read(cx).focus_handle().clone();
+            window.focus(&focus, cx);
+        }
         let t = &self.theme;
         div()
             .id("root")

@@ -3,7 +3,7 @@
 //! This is the client's half of the action protocol, kept apart from GPUI so
 //! the tests run it on plain trees.
 
-use autumn_view::{ActionOutcome, Effect, View};
+use autumn_view::{ActionOutcome, ActionRef, Effect, Key, Pending, View};
 
 use crate::net::is_local_path;
 
@@ -16,6 +16,8 @@ pub enum Next {
     Refetch(String),
     /// Show the screen at this path.
     Navigate(String),
+    /// Show the screen, then run the rest of the action.
+    Resume(ActionRef),
     /// The server asked for something the client refuses. The screen is
     /// left as the replacements made it.
     Refuse(String),
@@ -28,19 +30,24 @@ pub enum Next {
 /// - The first [`Effect::Navigate`] wins, when its path is on the same app.
 ///   The server stops at its first effect, so a second one is not expected
 ///   and is ignored.
+/// - A focus effect does not end here: see [`focus`].
 /// - Otherwise a region key the screen lacks, or a screen that breaks a
 ///   [`View::check`] rule once patched, means a refetch.
+/// - Otherwise a pending load carries on.
 #[must_use]
 pub fn apply(outcome: &ActionOutcome, screen: &mut View) -> Next {
     let missing = outcome.apply_to(screen);
     if let Some(effect) = outcome.effects.first() {
-        return match effect {
-            Effect::Navigate { path } if is_local_path(path) => Next::Navigate(path.clone()),
-            Effect::Navigate { path } => {
-                Next::Refuse(format!("navigate to {path:?}: not a path on this app"))
+        match effect {
+            Effect::Navigate { path } if is_local_path(path) => {
+                return Next::Navigate(path.clone());
             }
-            other => Next::Refuse(format!("unknown effect {other:?}")),
-        };
+            Effect::Navigate { path } => {
+                return Next::Refuse(format!("navigate to {path:?}: not a path on this app"));
+            }
+            Effect::Focus { .. } => {}
+            other => return Next::Refuse(format!("unknown effect {other:?}")),
+        }
     }
     if !missing.is_empty() {
         let keys: Vec<&str> = missing.iter().map(autumn_view::Key::as_str).collect();
@@ -49,12 +56,60 @@ pub fn apply(outcome: &ActionOutcome, screen: &mut View) -> Next {
     if let Err(err) = screen.check() {
         return Next::Refetch(format!("the patched screen is invalid: {err}"));
     }
-    Next::Stay
+    match &outcome.pending {
+        None => Next::Stay,
+        Some(Pending::Load { resume }) => Next::Resume(resume.clone()),
+        Some(other) => Next::Refuse(format!("unknown pending step {other:?}")),
+    }
+}
+
+/// The form and the input `outcome` moves the focus to, when that is its
+/// first effect.
+#[must_use]
+pub fn focus(outcome: &ActionOutcome) -> Option<(Key, Key)> {
+    match outcome.effects.first() {
+        Some(Effect::Focus { form, input }) => Some((form.clone(), input.clone())),
+        _ => None,
+    }
+}
+
+/// The action a submit of the form keyed `form` runs, with what its inputs
+/// hold now. `None` when the form cannot be sent: it is not on screen, or
+/// its first submit button is disabled, which stops Enter in a browser too.
+#[must_use]
+pub fn submission(screen: &View, form: &Key) -> Option<ActionRef> {
+    let form = screen.form(form)?;
+    let mut enabled = None;
+    form.walk(&mut |node| {
+        if let View::Submit { disabled, .. } = node {
+            enabled.get_or_insert(!disabled);
+        }
+    });
+    if enabled != Some(true) {
+        return None;
+    }
+    form.submission()?.ok()
+}
+
+/// Every input of `screen`, with the key of its form.
+#[must_use]
+pub fn inputs(screen: &View) -> Vec<(&Key, &View)> {
+    let mut found = Vec::new();
+    screen.walk(&mut |node| {
+        if let View::Form { key, child, .. } = node {
+            child.walk(&mut |node| {
+                if matches!(node, View::Input { .. }) {
+                    found.push((key, node));
+                }
+            });
+        }
+    });
+    found
 }
 
 #[cfg(test)]
 mod tests {
-    use autumn_view::{Key, Space, list, region, stack, text};
+    use autumn_view::{Space, form, input, list, region, stack, submit, text};
 
     use super::*;
 
@@ -131,5 +186,57 @@ mod tests {
                 "{path:?}"
             );
         }
+    }
+
+    fn action(name: &str) -> ActionRef {
+        ActionRef::new(name).expect("test action")
+    }
+
+    fn new_task(value: &str, disabled: bool) -> View {
+        form(
+            k("new"),
+            action("add"),
+            stack(
+                Space::Sm,
+                [
+                    input(k("title"), "Title").value(value).into(),
+                    submit("Add").disabled(disabled).into(),
+                ],
+            ),
+        )
+    }
+
+    #[test]
+    fn a_pending_load_carries_on_unless_the_screen_disagrees() {
+        let loading = ActionOutcome::new()
+            .replace(k("tasks"), text("Loading…"))
+            .load(action("rest"));
+        assert_eq!(apply(&loading, &mut screen()), Next::Resume(action("rest")));
+        let missing = loading.replace(k("gone"), text("x"));
+        assert!(matches!(apply(&missing, &mut screen()), Next::Refetch(_)));
+    }
+
+    #[test]
+    fn a_focus_effect_names_its_input_and_the_screen_stays() {
+        let outcome = ActionOutcome::new()
+            .replace(k("tasks"), new_task("", false))
+            .effect(Effect::Focus {
+                form: k("new"),
+                input: k("title"),
+            });
+        assert_eq!(apply(&outcome, &mut screen()), Next::Stay);
+        assert_eq!(focus(&outcome), Some((k("new"), k("title"))));
+        assert_eq!(focus(&ActionOutcome::new()), None);
+    }
+
+    #[test]
+    fn a_form_sends_what_its_inputs_hold_unless_its_submit_is_disabled() {
+        let mut view = region(k("r"), new_task("a", false));
+        assert_eq!(inputs(&view).len(), 1);
+        assert!(view.fill(&k("new"), &k("title"), "typed"));
+        let sent = submission(&view, &k("new")).expect("sent");
+        assert_eq!(sent.get("title"), Some("typed"));
+        assert_eq!(submission(&view, &k("other")), None);
+        assert_eq!(submission(&new_task("a", true), &k("new")), None);
     }
 }

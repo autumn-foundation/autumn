@@ -5227,6 +5227,7 @@ dependencies = [
  "autumn-view",
  "gpui",
  "gpui_platform",
+ "unicode-segmentation",
  "ureq",
 ]
 

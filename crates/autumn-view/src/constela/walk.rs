@@ -524,8 +524,8 @@ impl<A: Action> Walker<'_, '_, A> {
     }
 }
 
-/// Refuse an app host's view that draws a bound action as a button without
-/// the variant or label its offer fixes. The app gave a destructive action
+/// Refuse an app host's view that draws a bound action as a button, or as the
+/// submit button of a form, without the variant or label its offer fixes. The app gave a destructive action
 /// its look and words; a host that drew it as a harmless primary button
 /// labelled by the document would undo that.
 fn offers_kept(
@@ -538,14 +538,23 @@ fn offers_kept(
         return Ok(());
     }
     // Iterative: the app's view is not bounded until `bound` runs.
-    let mut pending = vec![view];
-    while let Some(node) = pending.pop() {
-        if let View::Button {
-            label,
-            variant,
-            action,
-            ..
-        } = node
+    let mut pending = vec![(view, None)];
+    while let Some((node, form)) = pending.pop() {
+        let form = match node {
+            View::Form { action, .. } => Some(action),
+            _ => form,
+        };
+        let drawn = match node {
+            View::Button {
+                label,
+                variant,
+                action,
+                ..
+            } => Some((label, variant, action)),
+            View::Submit { label, variant, .. } => form.map(|action| (label, variant, action)),
+            _ => None,
+        };
+        if let Some((label, variant, action)) = drawn
             && let Some(offer) = fixed.iter().find(|offer| {
                 offer.action() == action
                     && (offer.variant().is_some_and(|fixed| fixed != *variant)
@@ -566,7 +575,7 @@ fn offers_kept(
                 ),
             ));
         }
-        pending.extend(node.children());
+        pending.extend(node.children().into_iter().map(|child| (child, form)));
     }
     Ok(())
 }

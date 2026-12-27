@@ -6,7 +6,8 @@ It is the GPUI step of ADR 0060 (`docs/adr/0060-autumn-view-semantic-ui.md`).
 The client knows no app. It asks the server for a screen as JSON, draws the
 `autumn_view::View` that comes back, posts the action a button carries to the
 path that screen names, and applies the `ActionOutcome`: it replaces the
-regions the server names, and follows a navigate effect. Colors and sizes
+regions the server names, follows a navigate or a focus effect, and posts the
+action that continues a pending load. Colors and sizes
 come from autumn-ui's token table (`autumn_ui::tokens::table`), which also
 writes the web's `tokens.css`.
 
@@ -54,7 +55,13 @@ VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json \
 | Step | Request | Answer |
 |---|---|---|
 | Open a screen | `GET <path>`, `Accept: application/json` | a `View` as JSON, and its action path in the `autumn-view-action` header |
+| Submit a form | the same `POST`, with each input's text as one more field | the same |
+| Finish a load | the same `POST`, with the `resume` action of the outcome's `pending` | the same |
 | Press a button | `POST <action path>`, JSON `{"name":…,"fields":[[k,v],…]}` | an `ActionOutcome` as JSON |
+
+A load is posted after the regions of its outcome are drawn. If it fails, the
+client shows the error and fetches the screen again, so nothing stays at
+"Importing…".
 
 The action path is per screen. `GET /` names `/_view/action`, and
 `GET /generated` names `/generated/action`. A screen whose reply has no
@@ -84,7 +91,9 @@ it in its place.
 ## Limits
 
 - `http://` only. The client is built without TLS.
-- One window, one screen. No text input: `View` has no input node yet.
+- One window, one screen.
+- Text input is one line, with no undo. GPUI has no text field, so this crate
+  has its own: `src/edit.rs` holds the editing rules, `src/field.rs` draws.
 - GPUI is pre-1.0. A new GPUI release can break this crate.
 
 ## CI

@@ -175,6 +175,7 @@ flowchart TD
    a DOM ref) and `Load { … }`. Unlike Constela, the protocol has a resume
    entry point: the client sends the pending effect's id and its result, and
    the action continues. That covers asynchronous loading.
+   (Amendment 5 builds this without an id.)
 6. **The `wire` feature** adds serde derives and a decoder for posted actions
    and received trees. The decoder bounds bytes, depth and node count, in the
    manner of `constela::Limits`. Constela's `dispatch` takes an
@@ -601,3 +602,73 @@ this ADR was written; the table is now.
 - `Level::rem`, the heading size a native renderer uses, is not a token.
   `tokens.css` has no size for 1.75 rem or 1.375 rem, and adding one would
   change the stylesheet. The screen port decides it.
+
+## Amendment 5 (2026-12-27): text input and effect resume
+
+Status stays Proposed. Two parts of decisions 1 and 5 that the proof of
+concept left out are built.
+
+### Text input
+
+- `View::Form { key, action, child }` holds inputs and one or more submits. A
+  submit, or Enter in an input, runs the form's action with the text of each
+  input added as a field. The action stays one typed value, and the app
+  decodes it as it decodes a button's.
+- `View::Input { name, label, value, error }` is one line of text. Each input
+  has a label, and an error is tied to it on the web with `aria-describedby`.
+  Passwords, selects and text areas wait for a screen that needs them.
+- `View::Submit { label, variant, disabled }` sends the form around it.
+- `View::check` refuses a form in a form, an input or a submit outside a form,
+  a region inside a form, a form with no submit, and two inputs with one name.
+  So no renderer has to decide what those mean.
+- An input has no `required` flag. The server is the one place that validates,
+  and it answers with an error on the input.
+- Typed text belongs to the client until an outcome replaces the region around
+  the form. An action elsewhere on the screen does not lose it.
+- `Effect::Focus { form, input }` puts the caret in an input. The input must be
+  in a region that the outcome replaces. On the web this is `autofocus`, so no
+  script is needed.
+- An action body may be 256 KiB, not 16 KiB. The largest action a form can
+  send, percent-encoded, did not fit.
+
+### Effect resume
+
+Decision 5 said that the client sends the id of the pending effect and its
+result. This builds less: **a pending effect carries the action that
+continues it.**
+
+```rust
+pub enum Pending {
+    /// Show what was replaced, then run `resume`.
+    Load { resume: ActionRef },
+}
+```
+
+- An action that needs time answers at once with what to show ("Importing…")
+  and `Pending::Load`. The client draws that, then posts `resume` to the same
+  action route.
+- The server holds no suspended action. There is no id to look up, expire or
+  bind to a session, and a restart between the two requests loses nothing.
+- `resume` is an ordinary action, so the handler decodes and authorizes it
+  again. A client can post it without the first half, or twice. The handler
+  must allow for both, as for every action.
+- A load has no result: that it completed is the result. An effect that has
+  one, such as a confirm or a file, would add it to `resume` as a field, as a
+  form adds its text. That is not built.
+- An outcome with a pending effect replaces at least one region, so the user
+  sees that something is under way. It cannot also navigate, because that
+  would drop the continuation.
+- On the web, the last replaced region holds a hidden element with
+  `hx-trigger="load"`. htmx swaps no error reply, so a load that fails must
+  answer with an outcome that says so. A native client keeps the error on
+  screen and fetches the screen again.
+
+### Consequences
+
+- The GPUI client needs its own text field, because GPUI has none. It is
+  more code than the rest of its drawing. Its editing rules are a pure type with
+  unit tests.
+- `examples/view-tasks` adds a task from a form and imports tasks through a
+  load, on the web, in headless tests and in the GPUI window.
+- What is left of phase 1 is the vertical slice: two widgets with identical
+  HTML, and one real screen. Step 8 is still not built.

@@ -620,3 +620,86 @@ async fn generated_action_refuses_a_read_only_viewer() {
         .assert_selector_count("#view-region-generated button[disabled]", 5);
     assert!(read_only.text().contains("3 of 4 open"), "unchanged");
 }
+
+#[tokio::test]
+async fn the_new_task_form_posts_its_input_and_answers_a_cleared_form() {
+    let client = client();
+    let token = token(&client).await;
+    let page = client.get("/").header("accept", "text/html").send().await;
+    page.assert_attr("#view-form-new-task", "hx-post", "/_view/action")
+        .assert_attr("#view-form-new-task input", "name", "f.title")
+        .assert_selector("#view-form-new-task button[type=submit]");
+
+    let post = |body: &'static str| {
+        client
+            .post("/_view/action")
+            .header("hx-request", "true")
+            .header("x-csrf-token", &token)
+            .form(body)
+    };
+    let added = post("_action=task.add&f.title=Water+the+plants")
+        .send()
+        .await;
+    added
+        .assert_status(200)
+        .assert_attr("#view-region-new-task input", "value", "")
+        .assert_selector("#view-region-new-task input[autofocus]")
+        .assert_text("#view-region-summary p", "4 of 5 open");
+    assert!(added.text().contains("Delete “Water the plants”"));
+
+    // A refused title changes no other region and keeps the text.
+    let refused = post("_action=task.add&f.title=+").send().await;
+    refused
+        .assert_status(200)
+        .assert_selector_count("[hx-swap-oob]", 1)
+        .assert_attr("#view-region-new-task input", "value", " ")
+        .assert_attr("#view-region-new-task input", "aria-invalid", "true")
+        .assert_text("#view-region-new-task [role=alert]", "Enter what to do.");
+}
+
+#[tokio::test]
+async fn an_import_stops_and_the_client_carries_it_on() {
+    let client = client();
+    let token = token(&client).await;
+
+    // Over htmx, the answer holds the element that posts the rest.
+    let started = client
+        .post("/_view/action")
+        .header("hx-request", "true")
+        .header("x-csrf-token", &token)
+        .form("_action=task.import")
+        .send()
+        .await;
+    started
+        .assert_status(200)
+        .assert_attr(
+            "#view-region-import .autumn-view-pending",
+            "hx-trigger",
+            "load",
+        )
+        .assert_attr(
+            "#view-region-import .autumn-view-pending",
+            "hx-vals",
+            r#"{"_action":"task.finish-import"}"#,
+        );
+
+    // Over JSON, the outcome names it, and running it finishes the action.
+    let post = |action: Value| {
+        client
+            .post("/_view/action")
+            .header("accept", "application/json")
+            .header("x-csrf-token", &token)
+            .json(&action)
+    };
+    let started: Value = post(serde_json::json!({ "name": "task.import", "fields": [] }))
+        .send()
+        .await
+        .json();
+    assert_eq!(region_keys(&started), ["import"]);
+    assert_eq!(started["pending"]["kind"], "load");
+    let finished = post(started["pending"]["resume"].clone()).send().await;
+    finished.assert_status(200);
+    let outcome: Value = finished.json();
+    assert_eq!(outcome.get("pending"), None);
+    assert!(finished.text().contains("5 of 6 open"));
+}

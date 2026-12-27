@@ -45,6 +45,11 @@ open count, the list and the "Clear done" button in one round trip.
 list, so its buttons are drawn disabled: a live one would act on a task of the
 shared list, not the one its label names.
 
+Type a title and press Enter to add a task. An empty title comes back with an
+error, and the caret returns to the input. "Import tasks" is an action in two
+halves: the first answers at once with "Importing…", and the client then posts
+`task.finish-import`, which takes 600 ms here and adds the tasks.
+
 ## Routes
 
 | Route | Browser | Native client (`Accept: application/json`) |
@@ -62,7 +67,7 @@ not exist is `404`. A read-only viewer is `403`, and the list is left as it
 was. The example has no sign-in, so a request names its viewer in the
 `X-Demo-Viewer` header (`read-only`, else an editor), a stand-in for the role a
 real app reads from its session. A body that is neither
-JSON nor a form is `415`, and one over 16 KiB is `413`.
+JSON nor a form is `415`, and one over 256 KiB is `413`.
 
 ## The generated page
 
@@ -154,6 +159,19 @@ for:
 
 ```json
 {"replaced":[{"key":"summary","view":{"kind":"text","text":"2 of 4 open","tone":"muted"}}],"effects":[]}
+```
+
+A form sends its action with the text of each input as a field:
+
+```json
+{"name":"task.add","fields":[["title","Water the plants"]]}
+```
+
+An outcome that is only half done says what continues it. The client draws the
+regions, then posts `resume` as it would a button's action:
+
+```json
+{"replaced":[…],"effects":[],"pending":{"kind":"load","resume":{"name":"task.finish-import","fields":[]}}}
 ```
 
 On the web, a button sends the same action as form fields through

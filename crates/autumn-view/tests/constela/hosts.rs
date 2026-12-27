@@ -375,6 +375,28 @@ fn chip(action: &str, payload: Option<Value>) -> Value {
 }
 
 #[test]
+fn an_app_host_cannot_submit_an_offer_without_the_look_the_app_gave_it() {
+    let actions = wipe_and_toggle();
+    let lower = |submit: fn() -> autumn_view::Submit| {
+        Lowering::new(&actions)
+            .host("action-chip", move |host| {
+                let action = host
+                    .action("click")
+                    .cloned()
+                    .ok_or_else(|| HostError::new("bind a click"))?;
+                let key = Key::new("wipe").map_err(|e| HostError::new(e.to_string()))?;
+                Ok(autumn_view::form(key, action, submit()))
+            })
+            .expect("host")
+            .lower(&evaluate(&document(chip("wipe", None))))
+    };
+    let err = lower(|| autumn_view::submit("Refresh")).expect_err("drawn without the look");
+    assert_eq!(err.code(), codes::HOST_OFFER);
+    lower(|| autumn_view::submit("Delete every task").variant(Variant::Destructive))
+        .expect("drawn with the offer's look");
+}
+
+#[test]
 fn an_app_host_cannot_draw_an_offer_without_the_look_the_app_gave_it() {
     let actions = wipe_and_toggle();
     // A host that draws the bound action with the document's label and the

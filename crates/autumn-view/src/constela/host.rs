@@ -159,7 +159,8 @@ impl<'a> Host<'a> {
 /// An action bound on a host element, resolved through the allowlist, with
 /// the look the app's offer gives it.
 ///
-/// Every `View::Button` an app host returns that carries this action must
+/// Every `View::Button` an app host returns that carries this action, and
+/// every submit button of a `View::Form` that does, must
 /// have the offer's variant and label, where the offer fixes them, or the
 /// document is refused with `view.host_offer`. [`Self::button`] draws one
 /// that does.

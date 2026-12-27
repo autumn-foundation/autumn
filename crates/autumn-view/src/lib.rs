@@ -67,9 +67,9 @@ pub mod wire;
 
 pub use action::{Action, ActionError, ActionRef, DEFAULT_ACTION_PATH};
 pub use key::{Key, KeyError};
-pub use outcome::{ActionOutcome, Effect, Replaced};
+pub use outcome::{ActionOutcome, Effect, Pending, Replaced};
 pub use token::{Level, Space, Tone, Variant};
 pub use view::{
-    Button, Card, Item, View, ViewError, button, card, empty, heading, is_blank, item, link, list,
-    muted, region, row, stack, text,
+    Button, Card, Input, Item, MAX_INPUT_LEN, Submit, View, ViewError, button, card, empty, form,
+    heading, input, is_blank, item, link, list, muted, region, row, stack, submit, text,
 };

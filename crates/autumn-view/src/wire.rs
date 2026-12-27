@@ -54,11 +54,14 @@ impl Default for Limits {
 }
 
 impl Limits {
-    /// Bounds for an action a client posts: 16 KiB, depth 8.
+    /// Bounds for an action a client posts: 256 KiB, depth 8.
+    ///
+    /// The bytes leave room for the largest [`ActionRef`]: `MAX_FIELDS`
+    /// values of `MAX_VALUE_LEN` bytes each, percent-encoded as a form.
     #[must_use]
     pub const fn action() -> Self {
         Self {
-            max_bytes: 16 << 10,
+            max_bytes: 256 << 10,
             max_depth: 8,
             max_nodes: 0,
         }
@@ -203,7 +206,8 @@ mod tests {
     use crate::key::Key;
     use crate::token::{Level, Space, Variant};
     use crate::view::{
-        button, card, empty, heading, item, link, list, muted, region, row, stack, text,
+        button, card, empty, form, heading, input, item, link, list, muted, region, row, stack,
+        submit, text,
     };
 
     fn k(s: &str) -> Key {
@@ -241,6 +245,17 @@ mod tests {
                     ))
                     .footer(link("All", "/all"))
                     .into(),
+                form(
+                    k("new-task"),
+                    ActionRef::new("task.add").expect("valid action"),
+                    row(
+                        Space::Sm,
+                        [
+                            input(k("title"), "New task").error("Too short").into(),
+                            submit("Add").into(),
+                        ],
+                    ),
+                ),
                 empty("Done", "Nothing left."),
             ],
         )
@@ -375,5 +390,44 @@ mod tests {
         assert_eq!(crate::DEFAULT_ACTION_PATH, "/_view/action");
         assert!(crate::DEFAULT_ACTION_PATH.starts_with('/'));
         assert!(!crate::DEFAULT_ACTION_PATH.starts_with("//"));
+    }
+
+    #[test]
+    fn a_pending_load_and_a_focus_round_trip_and_a_finished_outcome_omits_pending() {
+        let resume = ActionRef::new("report.build").expect("valid");
+        let loading = ActionOutcome::new()
+            .replace(k("report"), text("Building…"))
+            .load(resume);
+        let json = encode(&loading).expect("encodes");
+        assert!(
+            json.ends_with(
+                r#""pending":{"kind":"load","resume":{"name":"report.build","fields":[]}}}"#
+            ),
+            "{json}"
+        );
+        assert_eq!(
+            decode_outcome(&json, &Limits::default()).expect("decodes"),
+            loading
+        );
+
+        let json = encode(&ActionOutcome::new()).expect("encodes");
+        assert_eq!(json, r#"{"replaced":[],"effects":[]}"#);
+
+        // A focus on an input the outcome does not show is refused.
+        let json = r#"{"replaced":[],"effects":[{"kind":"focus","form":"a","input":"b"}]}"#;
+        assert!(matches!(
+            decode_outcome(json, &Limits::default()),
+            Err(WireError::Invalid(ViewError::BadFocus { .. }))
+        ));
+    }
+
+    #[test]
+    fn the_largest_action_fits_the_action_limits() {
+        // Three bytes per byte is the most percent-encoding writes.
+        let names = "f.=&".len() + crate::key::MAX_KEY_LEN;
+        let form = crate::action::MAX_FIELDS * (3 * crate::action::MAX_VALUE_LEN + names)
+            + "_action=".len()
+            + crate::key::MAX_KEY_LEN;
+        assert!(form <= Limits::action().max_bytes, "{form}");
     }
 }
