@@ -739,6 +739,32 @@ return a view type that does not have the column.
 the hidden columns in `ListQuery::new` calls and in links with `sort=` or
 `filter[`.
 
+### Repositories: the list endpoint keeps a scope inside the tenant
+
+**Why:** the generated `GET <api>` of a `tenant_scoped` repository with
+`scope = ...` returned every row the scope's own query read. A scope that
+shows all rows to an admin gave the admin of one tenant the rows of all
+tenants.
+
+**You are affected if** a repository has `api = ...`, `scope = ...` and
+`tenant_scoped` or `soft_delete`:
+
+- With `tenant_scoped`, the endpoint returns only the current tenant's rows. A
+  request with no tenant gets a `500`, as from the other generated reads.
+- With `tenant_scoped`, the model must have a `tenant_id` field. A model
+  without one no longer compiles.
+- With `soft_delete`, the endpoint no longer returns deleted rows.
+
+If you want a list of every tenant's rows, for example for your own support
+staff, write that handler yourself. `Post::scope(&ctx).load(&mut db)` returns
+exactly what the scope returns.
+
+For the same reason, check each hand-written handler that calls
+`Post::scope(&ctx).load(..)`. The scope must add the tenant filter there
+([authorization guide](../guide/authorization.md#scopes-on-a-tenant-scoped-or-soft-delete-repository)).
+
+**Automation:** `manual` — only you know whether a list must cross tenants.
+
 ### {Area}: {Short description}
 
 **Why:** One or two sentences on the motivation.

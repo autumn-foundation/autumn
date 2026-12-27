@@ -125,6 +125,10 @@ fn compile_fail_tests() {
     // alternative to `policy`.
     #[cfg(feature = "db")]
     t.compile_fail("tests/compile-fail/repository_owner_api_with_scope_but_no_policy.rs");
+    // The generated list endpoint keeps other tenants' rows out by the model's
+    // `tenant_id` field, so a tenant-scoped `scope` needs the field.
+    #[cfg(feature = "db")]
+    t.compile_fail("tests/compile-fail/repository_tenant_scope_api_without_tenant_field.rs");
 
     // Model macro failures (require db feature)
     #[cfg(feature = "db")]

@@ -79,7 +79,7 @@ pub(crate) struct RepoConfig {
     pub(crate) soft_delete: bool,
     /// Enable row-level multi-tenancy: automatically scopes all queries to the
     /// active tenant context.
-    pub(super) tenant_scoped: bool,
+    pub(crate) tenant_scoped: bool,
     pub(crate) no_upsert_trait: bool,
     pub(super) searchable: bool,
     /// Enable automatic record version history. When `true`, every successful
