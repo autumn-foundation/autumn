@@ -508,7 +508,7 @@ pub(super) fn guard_configured_source(
     );
     let mut declared: Vec<(String, Vec<String>)> = Vec::new();
     for profile in candidates {
-        let table = migrate::read_autumn_toml_table_with_profile_in(project_root, Some(&profile));
+        let table = migrate::read_autumn_toml_table_with_profile_in(project_root, Some(&profile))?;
         let control = migrate::resolve_primary_database_url_from_sources(
             |_| Err(std::env::VarError::NotPresent),
             table.as_ref(),

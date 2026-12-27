@@ -62,6 +62,8 @@ pub enum ReplicaCommand {
 /// Failure modes of `autumn db replica`. `Display` is credential-safe.
 #[derive(Debug)]
 pub enum ReplicaError {
+    /// A config source exists but cannot be used.
+    ConfigFile(crate::migrate::ConfigError),
     /// No `[replication]` section is configured.
     NotConfigured,
     /// The section is present but unusable.
@@ -106,6 +108,7 @@ impl From<ReplicaError> for Exit {
     fn from(error: ReplicaError) -> Self {
         match error {
             ReplicaError::Dotenv(error) => error.into(),
+            ReplicaError::ConfigFile(error) => error.into(),
             other => Self::failure(format!("\u{2717} {other}")),
         }
     }
@@ -116,6 +119,7 @@ impl std::error::Error for ReplicaError {}
 impl std::fmt::Display for ReplicaError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
+            Self::ConfigFile(error) => write!(f, "{error}"),
             Self::NotConfigured => write!(
                 f,
                 "No [replication] section is configured.\n  Add one (with [replication.s3] \
@@ -203,7 +207,7 @@ fn load(profile: Option<&str>) -> Result<Loaded, ReplicaError> {
 pub fn load_app_config(profile: Option<&str>) -> Result<(String, AutumnConfig), ReplicaError> {
     let profile = migrate::canonical_profile(&migrate::effective_profile(profile));
     let env = crate::db::backup::dotenv_env_for_profile(&profile)?;
-    let table = migrate::read_autumn_toml_table_with_profile_from_config_dir(Some(&profile));
+    let table = migrate::read_autumn_toml_table_with_profile_from_config_dir(Some(&profile))?;
     let config = resolve_app_config(table.as_ref(), &env)?;
     Ok((profile, config))
 }
@@ -508,6 +512,12 @@ fn run_verify(profile: Option<&str>) -> Result<(), ReplicaError> {
         Err(e) => Err(ReplicaError::Restore {
             detail: e.to_string(),
         }),
+    }
+}
+
+impl From<crate::migrate::ConfigError> for ReplicaError {
+    fn from(error: crate::migrate::ConfigError) -> Self {
+        Self::ConfigFile(error)
     }
 }
 

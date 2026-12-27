@@ -28,6 +28,7 @@ mod edge;
 mod exit_contract_app_dump;
 mod exit_contract_app_modes;
 mod exit_contract_build;
+mod exit_contract_config;
 mod exit_contract_contracts_agents;
 mod exit_contract_data;
 mod exit_contract_db;

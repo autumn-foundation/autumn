@@ -14,13 +14,15 @@ pub fn dns(
     ttl: u32,
     profile: Option<&str>,
 ) -> Result<(), crate::exit::Exit> {
-    let base_url = base_url.or_else(|| {
+    let base_url = if let Some(url) = base_url {
+        Some(url)
+    } else {
         let profile = crate::migrate::effective_profile(profile);
         configured_base_url(
-            crate::migrate::read_autumn_toml_table_with_profile_from_config_dir(Some(&profile))
+            crate::migrate::read_autumn_toml_table_with_profile_from_config_dir(Some(&profile))?
                 .as_ref(),
         )
-    });
+    };
     let zone = render(base_url.as_deref(), mcp_path, ttl)
         .map_err(|err| crate::exit::Exit::failure(format!("error: {err}")))?;
     print!("{zone}");

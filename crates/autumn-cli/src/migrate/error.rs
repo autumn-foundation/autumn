@@ -124,6 +124,60 @@ pub enum MigrateError {
     /// `migrate new` could not create the migration.
     #[error("error: {0}")]
     New(String),
+    /// A config source exists but cannot be used.
+    #[error("{}", .0.report_line())]
+    Config(#[from] ConfigError),
+}
+
+/// A config source that exists but cannot be used: an `autumn.toml` (or
+/// profile overlay) that cannot be read or parsed, a `.env` that does not
+/// parse, or a malformed `[[database.shards]]` entry.
+///
+/// The runtime refuses each of these, so the CLI refuses them too rather
+/// than resolve a different database than the app would.
+#[derive(Debug, thiserror::Error)]
+pub enum ConfigError {
+    /// A config file exists but cannot be read.
+    #[error("Failed to read {}: {source}", path.display())]
+    Read {
+        /// The file.
+        path: PathBuf,
+        /// Why the read failed.
+        #[source]
+        source: std::io::Error,
+    },
+    /// A config file is not valid TOML.
+    #[error("Failed to parse {}: {source}", path.display())]
+    Parse {
+        /// The file.
+        path: PathBuf,
+        /// Why the parse failed.
+        #[source]
+        source: toml::de::Error,
+    },
+    /// A project `.env` exists but cannot be read or parsed.
+    #[error(".env: {0}")]
+    Dotenv(#[from] autumn_web::dotenv::DotenvError),
+    /// A `[[database.shards]]` entry is malformed.
+    #[error("{0}")]
+    Shard(String),
+}
+
+impl ConfigError {
+    /// The line the CLI prints for this error, with its marker.
+    #[must_use]
+    pub fn report_line(&self) -> String {
+        match self {
+            Self::Dotenv(error) => format!("  \u{274C} .env: {error}"),
+            other => format!("\u{2717} {other}"),
+        }
+    }
+}
+
+impl From<ConfigError> for Exit {
+    fn from(error: ConfigError) -> Self {
+        Self::failure(error.report_line())
+    }
 }
 
 impl From<MigrateError> for Exit {
