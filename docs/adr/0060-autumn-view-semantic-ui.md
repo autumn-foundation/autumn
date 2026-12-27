@@ -689,3 +689,54 @@ through `View` with identical HTML.
   `autumn-view-table`.
 - A table has no sort links and no caption. They wait for a screen that needs
   them.
+
+## Amendment 7 (2026-12-27): one real screen
+
+Status stays Proposed. Steps 4 and 5 of the slice port one real screen. The
+port is the admin panel's Jobs page (`jobs_page` in autumn-admin-plugin), in
+`examples/view-tasks/web/src/jobs.rs`, served at `/jobs`. It reads the same
+`JobAdminSnapshot` through the same `JobAdminBackend`. It is a copy: the admin
+panel still serves its own page.
+
+### What works
+
+- One tree draws in the browser, in the headless tests and in the GPUI
+  window, from the same jobs.
+- Retry, Discard and Cancel replace a notice, the counters and the lists the
+  job moved between. The original reloads the page.
+- The page has no `Raw` node. The view code is 256 lines. The maud it copies
+  is 313.
+- The GPUI client sizes table columns from their text, because GPUI has no
+  table layout.
+
+### What the port loses
+
+| The original | The port |
+|---|---|
+| Counters refresh every 2 seconds | They change only after an action. No node asks for a refresh. |
+| A long error opens in place | It is cut at 80 characters. There is no disclosure node. |
+| Bold job names, and a warning color on a blocked job | Plain and muted text. `Tone` has two values. |
+| The total at the right of a card's header | The total is in the card's text. |
+| Numbered page links | Previous and Next. |
+
+Two limits come from the design, not from a missing node:
+
+- A button's label is its accessible name. Five rows each have a "Retry", and
+  a screen reader cannot tell them apart. The original has the same fault.
+  The headless screen refuses to click an ambiguous label.
+- A row key must be a valid `Key`. A job id is the backend's own text, so rows
+  are keyed by position.
+
+### The stop rules
+
+- **Edit loop under 3 s p95:** a markup edit in a crate that depends on the
+  core only took 0.24 s at the median and 0.26 s at most, over 12 edits. That
+  is a build and a render of the fixture page, on 4 cores. It is not the
+  `ui_markup_edit` row, which measures `autumn dev --ui` with a maud crate.
+  The Jobs page is over the limit: 3.3 to 3.7 s over 5 edits, for the build
+  alone. It is in the server's crate, because it reads autumn-web's job types.
+  A screen meets the limit only when it takes plain view models in a crate of
+  its own, as ADR 0054 asks of maud.
+- **`Raw` for much of the area:** none.
+- **Harder to write than maud:** a judgement for a person who writes both. It
+  is open.

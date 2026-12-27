@@ -39,6 +39,7 @@ repository root), then:
 ```sh
 cargo run -- --url http://127.0.0.1:3000/
 cargo run -- --url http://127.0.0.1:3000/generated   # the generated page
+cargo run -- --url http://127.0.0.1:3000/jobs        # a page of tables
 cargo run -- --json-file screen.json     # no server; clicks are logged
 cargo run -- --dark                      # the dark side of the tokens
 ```

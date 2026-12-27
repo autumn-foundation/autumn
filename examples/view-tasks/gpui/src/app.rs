@@ -33,6 +33,8 @@ pub use keys::{FocusNext, FocusPrev};
 
 /// The widest the screen's column grows, in pixels.
 const COLUMN_PX: f32 = 760.0;
+/// The same for a screen with a table, as the web page has it.
+const WIDE_COLUMN_PX: f32 = 1248.0;
 
 /// Where screens come from.
 pub enum Source {
@@ -194,6 +196,19 @@ impl Client {
     /// screen loads or another action runs is dropped.
     pub fn run_action(&mut self, action: &ActionRef, cx: &mut Context<Self>) {
         self.start(action, false, cx);
+    }
+
+    /// How wide the screen's column may grow.
+    fn column_px(&self) -> f32 {
+        let mut width = COLUMN_PX;
+        if let Screen::Ready(Loaded { view, .. }) = &self.screen {
+            view.walk(&mut |node| {
+                if matches!(node, View::Table { .. }) {
+                    width = WIDE_COLUMN_PX;
+                }
+            });
+        }
+        width
     }
 
     /// Enter in an input of the form keyed `form`.
@@ -619,7 +634,7 @@ impl Render for Client {
                             .flex_col()
                             .gap(px(space(Space::Md)))
                             .w_full()
-                            .max_w(px(COLUMN_PX))
+                            .max_w(px(self.column_px()))
                             .p(px(space(Space::Xl)))
                             .children(self.notice(cx))
                             .child(self.body(cx)),

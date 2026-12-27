@@ -17,6 +17,7 @@
 mod app;
 mod apply;
 mod args;
+mod columns;
 mod edit;
 mod field;
 mod net;

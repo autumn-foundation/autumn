@@ -703,3 +703,72 @@ async fn an_import_stops_and_the_client_carries_it_on() {
     assert_eq!(outcome.get("pending"), None);
     assert!(finished.text().contains("5 of 6 open"));
 }
+
+#[tokio::test]
+async fn the_jobs_page_retries_a_job_for_both_clients() {
+    let client = client();
+    let page = client
+        .get("/jobs")
+        .header("accept", "application/json")
+        .send()
+        .await;
+    page.assert_status(200)
+        .assert_header(ACTION_PATH_HEADER, "/jobs/action");
+    let token = csrf_cookie(&page);
+
+    let cookie = format!("autumn-csrf={token}");
+    let json = client
+        .post("/jobs/action")
+        .header("accept", "application/json")
+        .header("content-type", "application/json")
+        .header("cookie", &cookie)
+        .header("x-csrf-token", &token)
+        .body(r#"{"name":"job.retry","fields":[["id","job-5"]]}"#)
+        .send()
+        .await;
+    json.assert_status(200);
+    let outcome: Value = json.json();
+    assert_eq!(
+        region_keys(&outcome),
+        ["notice", "counters", "enqueued", "failed"]
+    );
+
+    let post = |body: &'static str| {
+        client
+            .post("/jobs/action")
+            .header("content-type", "application/x-www-form-urlencoded")
+            .header("cookie", &cookie)
+            .header("x-csrf-token", &token)
+            .body(body)
+    };
+    let html = post("_action=job.cancel&f.id=job-5").send().await;
+    html.assert_status(200)
+        .assert_body_contains("Canceled job job-5.")
+        .assert_body_contains(r#"id="view-region-enqueued""#);
+    // Already canceled, unknown, and not an action of this page.
+    for (body, status) in [
+        ("_action=job.cancel&f.id=job-5", 400),
+        ("_action=job.retry&f.id=nope", 404),
+        ("_action=task.delete&f.id=1", 400),
+    ] {
+        post(body).send().await.assert_status(status);
+    }
+}
+
+#[tokio::test]
+async fn the_jobs_page_follows_its_page_links() {
+    let client = client();
+    client
+        .get("/jobs")
+        .send()
+        .await
+        .assert_status(200)
+        .assert_body_contains("/jobs?failed_page=2&amp;per_page=5");
+    client
+        .get("/jobs?failed_page=2&per_page=5")
+        .send()
+        .await
+        .assert_status(200)
+        .assert_body_contains("Page 2 of 2")
+        .assert_body_contains("job-11");
+}

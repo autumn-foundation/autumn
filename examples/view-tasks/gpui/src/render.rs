@@ -6,10 +6,12 @@
 
 use autumn_view::{Item, Key, Level, Space, TableRow, Tone, Variant, View};
 use gpui::{
-    AnyElement, ClickEvent, Context, Div, FontWeight, Role, SharedString, div, prelude::*, px, rgb,
+    AnyElement, ClickEvent, Context, Div, FontWeight, Role, SharedString, div, prelude::*, px,
+    relative, rgb,
 };
 
 use crate::app::{Client, Fields};
+use crate::columns;
 use crate::theme::{REM_PX, Theme, space};
 
 /// `--space-3`, 0.75 rem: the card header's bottom and the footer's
@@ -211,6 +213,13 @@ impl<'a, 'b> Painter<'a, 'b> {
         let mut parts = Vec::new();
         let mut run = Vec::new();
         let mut after_text = false;
+        // With no control to make room for, text keeps its own width.
+        let shares_line = children.iter().any(|node| {
+            matches!(
+                node,
+                View::Button { .. } | View::Submit { .. } | View::Input { .. }
+            )
+        });
         for (node, element) in children.iter().zip(self.children(children, path)) {
             if matches!(
                 node,
@@ -219,12 +228,17 @@ impl<'a, 'b> Painter<'a, 'b> {
                 push_run(&mut parts, &mut run, gap, after_text);
                 parts.push(
                     div()
-                        .flex_1()
-                        .min_w(px(TEXT_MIN_PX))
+                        .map(|d| {
+                            if shares_line {
+                                d.flex_1().min_w(px(TEXT_MIN_PX))
+                            } else {
+                                d.flex_initial()
+                            }
+                        })
                         .child(element)
                         .into_any_element(),
                 );
-                after_text = true;
+                after_text = shares_line;
             } else {
                 run.push(element);
             }
@@ -317,7 +331,7 @@ impl<'a, 'b> Painter<'a, 'b> {
             .role(Role::Heading)
             .aria_level(number)
             .text_size(px(level.rem() * REM_PX))
-            .line_height(gpui::relative(1.25))
+            .line_height(relative(1.25))
             .font_weight(FontWeight::BOLD)
             .text_color(rgb(self.theme.text))
             .child(text.to_owned())
@@ -328,7 +342,7 @@ impl<'a, 'b> Painter<'a, 'b> {
     fn text(&self, text: &str, tone: Tone) -> AnyElement {
         div()
             .text_size(px(self.theme.font_md))
-            .line_height(gpui::relative(1.5))
+            .line_height(relative(1.5))
             .text_color(rgb(self.theme.tone(tone.color_token())))
             .child(text.to_owned())
             .into_any_element()
@@ -441,7 +455,8 @@ impl<'a, 'b> Painter<'a, 'b> {
             .into_any_element()
     }
 
-    /// A table: equal columns under muted headers, a rule below each row.
+    /// A table: muted headers, a rule below each row, and columns sized by
+    /// [`columns::shares`].
     fn table(
         &self,
         key: &Key,
@@ -459,7 +474,13 @@ impl<'a, 'b> Painter<'a, 'b> {
                 .border_color(rgb(t.border))
                 .text_size(px(t.font_sm))
         };
-        let cell = || div().flex_1().min_w_0().p(px(space(Space::Sm)));
+        let shares = columns::shares(columns, rows);
+        let cell = |i: usize| {
+            div()
+                .w(relative(shares[i]))
+                .min_w_0()
+                .p(px(space(Space::Sm)))
+        };
         let id = |part: String| SharedString::from(format!("table-{key}-{part}"));
         div()
             .id(SharedString::from(format!("table-{key}")))
@@ -469,7 +490,7 @@ impl<'a, 'b> Painter<'a, 'b> {
             .w_full()
             .child(line().id(id("head".to_owned())).role(Role::Row).children(
                 columns.iter().enumerate().map(|(i, column)| {
-                    cell()
+                    cell(i)
                         .id(id(format!("head-{i}")))
                         .role(Role::ColumnHeader)
                         .font_weight(FontWeight::MEDIUM)
@@ -478,14 +499,21 @@ impl<'a, 'b> Painter<'a, 'b> {
                 }),
             ))
             .when(rows.is_empty(), |d| {
-                d.child(line().child(cell().text_color(rgb(t.text)).child(empty.to_owned())))
+                d.child(
+                    line().child(
+                        div()
+                            .p(px(space(Space::Sm)))
+                            .text_color(rgb(t.text))
+                            .child(empty.to_owned()),
+                    ),
+                )
             })
             .children(rows.iter().map(|row| {
                 line()
                     .id(id(format!("row-{}", row.key)))
                     .role(Role::Row)
                     .children(row.cells.iter().enumerate().map(|(i, view)| {
-                        cell()
+                        cell(i)
                             .id(id(format!("row-{}-{i}", row.key)))
                             .role(Role::Cell)
                             .child(self.view(view, &format!("{path}.{}.{i}", row.key)))
@@ -498,8 +526,7 @@ impl<'a, 'b> Painter<'a, 'b> {
     fn stat(&self, label: &str, value: &str) -> AnyElement {
         let t = self.theme;
         div()
-            .flex_1()
-            .min_w(px(space(Space::Xl) * 4.0))
+            .flex_none()
             .flex()
             .flex_col()
             .gap(px(space(Space::Xs)))

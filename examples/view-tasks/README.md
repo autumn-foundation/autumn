@@ -59,6 +59,8 @@ halves: the first answers at once with "Importing…", and the client then posts
 | `POST /_view/action` | htmx posts a form; the answer is out-of-band fragments, one per replaced region | post an `ActionRef` as JSON; the answer is an `ActionOutcome` as JSON |
 | `GET /generated` | the task list as a model wrote it: a Constela document, lowered to a `View`, as HTML | the lowered `View`, as JSON, with `autumn-view-action: /generated/action` |
 | `POST /generated/action` | the generated page's buttons; the answer replaces the `generated` region | the same, as JSON |
+| `GET /jobs` | the admin panel's Jobs page, ported to a `View`, with sample jobs | the same, as JSON, with `autumn-view-action: /jobs/action` |
+| `POST /jobs/action` | retry, discard or cancel a job; the answer replaces the notice, the counters and the lists that changed | the same, as JSON |
 | `GET /static/css/autumn-view.css` | the layout rules the markup uses | - |
 | `GET /static/css/view-tasks.css` | the page frame: background, text color, font and column, from the same tokens the native client reads | - |
 
@@ -68,6 +70,13 @@ was. The example has no sign-in, so a request names its viewer in the
 `X-Demo-Viewer` header (`read-only`, else an editor), a stand-in for the role a
 real app reads from its session. A body that is neither
 JSON nor a form is `415`, and one over 256 KiB is `413`.
+
+## The Jobs page
+
+`/jobs` is a real screen of the framework, the Jobs page of
+autumn-admin-plugin, written as a `View` (`web/src/jobs.rs`). It has five
+tables of nine columns. The jobs are samples held in memory. Amendment 7 of
+ADR 0060 says what the port keeps and what it loses.
 
 ## The generated page
 
