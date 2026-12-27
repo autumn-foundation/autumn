@@ -162,7 +162,7 @@ pub fn plan_job(project_root: &Path, name: &str, fields: &[String]) -> Result<Pl
 
     // ── Cargo.toml: ensure serde (always) plus uuid/decimal if used ──
     // The decimal dep's features are backend-specific (issue #1924).
-    let backend = super::detect_backend(project_root);
+    let backend = super::detect_backend(project_root)?;
     if parsed_fields.iter().any(|f| f.kind.is_decimal()) {
         let existing_cargo_toml = read_or_empty(&project_root.join("Cargo.toml"));
         // Job args need only `serde`, but `generate job` and `generate model` share one

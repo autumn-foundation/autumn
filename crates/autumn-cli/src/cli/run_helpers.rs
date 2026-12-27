@@ -416,14 +416,18 @@ pub fn resolve_cwd() -> Result<std::path::PathBuf, exit::Exit> {
 }
 
 /// Execute or revert `plan` depending on `mode`. A failure exits 1 with
-/// `Error: ...`. Every `generate`/`destroy` subcommand arm ends with this.
+/// `Error: ...`, except a config file that cannot be used, which prints the
+/// reader's own line. Every `generate`/`destroy` subcommand arm ends with this.
 pub fn apply_plan(
     plan: Result<generate::emit::Plan, generate::GenerateError>,
     flags: generate::Flags,
     mode: ApplyMode,
 ) -> Result<(), exit::Exit> {
     plan.and_then(|p| run_plan(p, flags, mode))
-        .map_err(|e| exit::Exit::failure(format!("Error: {e}")))
+        .map_err(|e| match e {
+            generate::GenerateError::ConfigFile(error) => error.into(),
+            other => exit::Exit::failure(format!("Error: {other}")),
+        })
 }
 
 /// Execute or revert `plan`, as the sole resource of this invocation.

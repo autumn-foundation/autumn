@@ -107,6 +107,11 @@ pub enum GenerateError {
         format_anchors(.0)
     )]
     RevertsDropped(Vec<RevertAnchor>),
+
+    /// `autumn.toml`, a profile overlay, `.env` or `[[database.shards]]` could
+    /// not be read. It reports the reader's own line, not the generator's.
+    #[error("{0}")]
+    ConfigFile(#[from] crate::migrate::ConfigError),
 }
 
 fn format_anchors(anchors: &[RevertAnchor]) -> String {
@@ -324,8 +329,13 @@ pub fn read_or_empty(path: &Path) -> String {
 /// with no regression. The emitted DDL / diesel schema is then made
 /// backend-aware so no generator output compiles against Postgres but breaks on
 /// `SQLite` (AC #4).
-#[must_use]
-pub fn detect_backend(project_root: &Path) -> autumn_web::config::DatabaseBackend {
+///
+/// # Errors
+///
+/// Returns why `autumn.toml`, a profile overlay or `.env` cannot be used.
+pub fn detect_backend(
+    project_root: &Path,
+) -> Result<autumn_web::config::DatabaseBackend, crate::migrate::ConfigError> {
     detect_backend_for_profile(project_root, None)
 }
 
@@ -340,11 +350,14 @@ pub fn detect_backend(project_root: &Path) -> autumn_web::config::DatabaseBacken
 /// resolves the effective profile through [`crate::migrate::effective_profile`]
 /// (so `profile == None` reproduces [`detect_backend`] byte-for-byte) and reuses
 /// the same profile-aware config/`.env` resolution as [`detect_backend_with`].
-#[must_use]
+///
+/// # Errors
+///
+/// Returns why `autumn.toml`, a profile overlay or `.env` cannot be used.
 pub fn detect_backend_for_profile(
     project_root: &Path,
     profile: Option<&str>,
-) -> autumn_web::config::DatabaseBackend {
+) -> Result<autumn_web::config::DatabaseBackend, crate::migrate::ConfigError> {
     let effective = crate::migrate::effective_profile(profile);
     detect_backend_with(project_root, Some(&effective), |k| std::env::var(k))
 }
@@ -414,7 +427,7 @@ fn detect_backend_with<F>(
     project_root: &Path,
     profile: Option<&str>,
     env_var: F,
-) -> autumn_web::config::DatabaseBackend
+) -> Result<autumn_web::config::DatabaseBackend, crate::migrate::ConfigError>
 where
     F: Fn(&str) -> Result<String, std::env::VarError>,
 {
@@ -442,13 +455,13 @@ where
         })
     };
 
-    let table = crate::migrate::config_or_exit(
-        crate::migrate::read_autumn_toml_table_with_profile_in(project_root, profile),
-    );
-    crate::migrate::resolve_primary_database_url_from_sources(env_with_dotenv, table.as_ref())
-        .as_deref()
-        .and_then(DatabaseBackend::detect)
-        .unwrap_or(DatabaseBackend::Postgres)
+    let table = crate::migrate::read_autumn_toml_table_with_profile_in(project_root, profile)?;
+    Ok(
+        crate::migrate::resolve_primary_database_url_from_sources(env_with_dotenv, table.as_ref())
+            .as_deref()
+            .and_then(DatabaseBackend::detect)
+            .unwrap_or(DatabaseBackend::Postgres),
+    )
 }
 
 /// Adapter turning an `Fn(&str) -> Result<String, VarError>` env-var lookup into
@@ -975,12 +988,12 @@ mod tests {
         .unwrap();
         // With the prod profile active, the overlay's SQLite URL wins.
         assert_eq!(
-            detect_backend_with(tmp.path(), Some("prod"), no_env),
+            detect_backend_with(tmp.path(), Some("prod"), no_env).expect("backend"),
             DatabaseBackend::Sqlite
         );
         // Without the prod profile, the base Postgres URL is used.
         assert_eq!(
-            detect_backend_with(tmp.path(), Some("dev"), no_env),
+            detect_backend_with(tmp.path(), Some("dev"), no_env).expect("backend"),
             DatabaseBackend::Postgres
         );
     }
@@ -1002,7 +1015,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(
-            detect_backend_with(tmp.path(), Some("prod"), no_env),
+            detect_backend_with(tmp.path(), Some("prod"), no_env).expect("backend"),
             DatabaseBackend::Sqlite
         );
     }
@@ -1018,7 +1031,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(
-            detect_backend_with(tmp.path(), Some("dev"), no_env),
+            detect_backend_with(tmp.path(), Some("dev"), no_env).expect("backend"),
             DatabaseBackend::Postgres
         );
     }
@@ -1030,7 +1043,7 @@ mod tests {
         use autumn_web::config::DatabaseBackend;
         let tmp = tempfile::TempDir::new().unwrap();
         assert_eq!(
-            detect_backend_with(tmp.path(), Some("dev"), no_env),
+            detect_backend_with(tmp.path(), Some("dev"), no_env).expect("backend"),
             DatabaseBackend::Postgres
         );
     }
@@ -1054,7 +1067,7 @@ mod tests {
             }
         };
         assert_eq!(
-            detect_backend_with(tmp.path(), Some("dev"), env),
+            detect_backend_with(tmp.path(), Some("dev"), env).expect("backend"),
             DatabaseBackend::Sqlite
         );
     }
@@ -1071,7 +1084,7 @@ mod tests {
         let tmp = tempfile::TempDir::new().unwrap();
         std::fs::write(tmp.path().join(".env"), "DATABASE_URL=sqlite://app.db\n").unwrap();
         assert_eq!(
-            detect_backend_with(tmp.path(), Some("dev"), no_env),
+            detect_backend_with(tmp.path(), Some("dev"), no_env).expect("backend"),
             DatabaseBackend::Sqlite
         );
     }
@@ -1093,7 +1106,7 @@ mod tests {
             }
         };
         assert_eq!(
-            detect_backend_with(tmp.path(), Some("dev"), env),
+            detect_backend_with(tmp.path(), Some("dev"), env).expect("backend"),
             DatabaseBackend::Postgres
         );
     }
@@ -1112,7 +1125,7 @@ mod tests {
         .unwrap();
         std::fs::write(tmp.path().join(".env"), "DATABASE_URL=sqlite://app.db\n").unwrap();
         assert_eq!(
-            detect_backend_with(tmp.path(), Some("dev"), no_env),
+            detect_backend_with(tmp.path(), Some("dev"), no_env).expect("backend"),
             DatabaseBackend::Sqlite
         );
     }
@@ -1129,7 +1142,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(
-            detect_backend_with(tmp.path(), Some("dev"), no_env),
+            detect_backend_with(tmp.path(), Some("dev"), no_env).expect("backend"),
             DatabaseBackend::Postgres
         );
     }
@@ -1144,7 +1157,7 @@ mod tests {
         let tmp = tempfile::TempDir::new().unwrap();
         std::fs::write(tmp.path().join(".env"), "DATABASE_URL=sqlite://app.db\n").unwrap();
         assert_eq!(
-            detect_backend_with(tmp.path(), Some("prod"), no_env),
+            detect_backend_with(tmp.path(), Some("prod"), no_env).expect("backend"),
             DatabaseBackend::Postgres
         );
     }

@@ -97,7 +97,8 @@ impl std::fmt::Display for PullError {
 pub fn run(args: &PullArgs) -> Result<(), Exit> {
     eprintln!("\u{1F342} autumn db pull\n");
     pull(args).map_err(|e| match e {
-        PullError::ConfigFile(error) => error.into(),
+        PullError::ConfigFile(error)
+        | PullError::Generate(crate::generate::GenerateError::ConfigFile(error)) => error.into(),
         other => Exit::failure(format!("\u{2717} {other}")),
     })
 }

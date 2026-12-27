@@ -183,7 +183,7 @@ fn plan_auth_with_providers_ex_impl(
     // Backend-aware DDL (#1927): SQLite gets `INTEGER PRIMARY KEY AUTOINCREMENT` and
     // `CURRENT_TIMESTAMP` instead of Postgres `BIGSERIAL`/`NOW()`. Generate and destroy read the
     // same config, so a `destroy auth` round-trip recomputes identical migrations.
-    let backend = super::detect_backend(project_root);
+    let backend = super::detect_backend(project_root)?;
 
     let pascal_name = pascal(name);
     let snake_name = snake(name);
@@ -769,7 +769,7 @@ fn plan_auth_options_impl(
     )?;
 
     // Same backend detection as the base plan (#1927).
-    let backend = super::detect_backend(project_root);
+    let backend = super::detect_backend(project_root)?;
     let pascal_name = pascal(name);
     let snake_name = snake(name);
     let user_table = pluralize(&snake_name);

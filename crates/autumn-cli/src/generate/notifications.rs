@@ -58,7 +58,7 @@ pub fn plan_notifications(project_root: &Path) -> Result<Plan, GenerateError> {
 
     // The DDL depends on the backend, resolved as `autumn migrate` resolves the database URL
     // (env vars, then the profile-merged `autumn.toml` / `.env`); Postgres when nothing is set.
-    let backend = detect_backend(project_root);
+    let backend = detect_backend(project_root)?;
 
     let mut plan = Plan::new(project_root);
 

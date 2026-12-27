@@ -71,7 +71,7 @@ fn migrate_at(project_root: &Path, profile: Option<&str>) -> Result<(), SchemaEr
     // Derive the backend from the same profile-resolved URL, whose scheme is authoritative, so
     // `--profile` picks the right apply path and provider-lock even when the project's default
     // backend differs. With no URL, fall back to the profile-aware project default.
-    let backend = super::backend_for_url(project_root, profile, url.as_deref());
+    let backend = super::backend_for_url(project_root, profile, url.as_deref())?;
 
     // Provider lock: an existing snapshot's dialect must match the backend. A missing snapshot is
     // not fatal (the DB may predate snapshots).

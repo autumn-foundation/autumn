@@ -53,7 +53,7 @@ pub(super) fn plan_scaffold_with_options_impl(
 ) -> Result<Plan, GenerateError> {
     ensure_project_root(project_root)?;
     // Picks the SQLite or Postgres field types, dependencies and `autumn-web` features (#1924).
-    let backend = crate::generate::detect_backend(project_root);
+    let backend = crate::generate::detect_backend(project_root)?;
     // The `#[repository]` REST API is hard-coded to `i64` primary keys, so a UUID-keyed
     // scaffold would not compile. `generate model --id uuid` has no such limit.
     if options.model.id_type == IdType::Uuid {

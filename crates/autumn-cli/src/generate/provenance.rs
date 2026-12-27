@@ -265,10 +265,16 @@ pub fn resolved_invocation(root: &Path, parts: &[&str]) -> String {
 /// [`detect_backend`](super::detect_backend), and only the answer changes what
 /// a generator emits. Hashing the sources instead would drop the baseline on
 /// every unrelated config edit.
+///
+/// A config that cannot be read gives `unreadable`. That value is never
+/// recorded: [`Plan::execute`](super::emit::Plan::execute) and
+/// [`Plan::revert`](super::emit::Plan::revert) read the same config first and
+/// stop with its error.
 fn backend_fingerprint(root: &Path) -> &'static str {
     match super::detect_backend(root) {
-        autumn_web::config::DatabaseBackend::Postgres => "postgres",
-        autumn_web::config::DatabaseBackend::Sqlite => "sqlite",
+        Ok(autumn_web::config::DatabaseBackend::Postgres) => "postgres",
+        Ok(autumn_web::config::DatabaseBackend::Sqlite) => "sqlite",
+        Err(_) => "unreadable",
     }
 }
 

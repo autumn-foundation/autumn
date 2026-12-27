@@ -892,6 +892,9 @@ impl Plan {
     /// an existing file and `--force` was not passed; or [`GenerateError::Io`]
     /// for filesystem failures during emission.
     pub fn execute(&self, flags: Flags) -> Result<(), GenerateError> {
+        // The plan's provenance names the database backend, so a config that
+        // cannot be read stops the run here, dry run or not.
+        super::detect_backend(&self.project_root)?;
         if flags.dry_run {
             self.print_warnings();
             self.print_dry_run();
@@ -1107,7 +1110,9 @@ impl Plan {
     /// no longer matches what `generate` would have produced and `--force`
     /// was not given; or [`GenerateError::Io`] for filesystem failures.
     pub fn revert(&self, flags: Flags) -> Result<(), GenerateError> {
-        let plan = self.compute_revert_plan(flags.force);
+        // As in `execute`: the provenance needs the backend.
+        super::detect_backend(&self.project_root)?;
+        let plan = self.compute_revert_plan(flags.force)?;
 
         if flags.dry_run {
             println!("Dry run — no files removed.");
@@ -1323,7 +1328,7 @@ impl Plan {
                   files_to_remove/diverged accumulators — splitting it up would just \
                   move the same state-threading around, not simplify it"
     )]
-    fn compute_revert_plan(&self, force: bool) -> RevertPlan {
+    fn compute_revert_plan(&self, force: bool) -> Result<RevertPlan, GenerateError> {
         let migrations_root = self.project_root.join("migrations");
         // What a matching `generate` recorded writing. A file matching either
         // the current render or this baseline is the generator's own output,
@@ -1449,7 +1454,7 @@ impl Plan {
                 &self.project_root,
                 &files_to_remove,
                 baseline,
-            ) {
+            )? {
                 MigrationOutcome::Remove(real_dir) => migrations_to_remove.push(real_dir),
                 MigrationOutcome::Diverged(path) => diverged.push(path),
                 MigrationOutcome::Applied(real_dir) => warnings.push(format!(
@@ -1550,7 +1555,7 @@ impl Plan {
             }
         }
 
-        RevertPlan {
+        Ok(RevertPlan {
             recorded_keys: files_to_remove
                 .iter()
                 .map(|path| (path.clone(), recorded.keys_for(&self.project_root, path)))
@@ -1563,7 +1568,7 @@ impl Plan {
             warnings,
             swept: sweep.digests,
             stale: sweep.forget,
-        }
+        })
     }
 }
 
@@ -1868,7 +1873,12 @@ fn autumn_web_feature_markers(feature: &str) -> &'static [&'static str] {
 /// last model must not take it out from under a `SQLite` app, so the backend
 /// decides here rather than the generic `owner_dir` rule.
 fn autumn_web_feature_pinned_by_backend(feature: &str, project_root: &Path) -> bool {
-    feature == "sqlite" && super::detect_backend(project_root) == DatabaseBackend::Sqlite
+    // `Plan::revert` has already read this config, so an error here cannot happen.
+    feature == "sqlite"
+        && matches!(
+            super::detect_backend(project_root),
+            Ok(DatabaseBackend::Sqlite)
+        )
 }
 
 fn autumn_web_feature_still_needed_elsewhere(
@@ -2255,14 +2265,14 @@ fn resolve_migration_removal(
     project_root: &Path,
     excluding: &[PathBuf],
     baseline: Baseline<'_>,
-) -> MigrationOutcome {
+) -> Result<MigrationOutcome, crate::migrate::ConfigError> {
     let Some(plan_dir_name) = plan_dir.file_name().and_then(|n| n.to_str()) else {
-        return MigrationOutcome::NotFound;
+        return Ok(MigrationOutcome::NotFound);
     };
     let (_, suffix) = split_migration_dir_name(plan_dir_name);
 
     let Ok(entries) = fs::read_dir(migrations_root) else {
-        return MigrationOutcome::NotFound;
+        return Ok(MigrationOutcome::NotFound);
     };
     let mut candidates: Vec<PathBuf> = entries
         .filter_map(Result::ok)
@@ -2277,7 +2287,7 @@ fn resolve_migration_removal(
     candidates.sort();
 
     let real_dir = match candidates.len() {
-        0 => return MigrationOutcome::NotFound,
+        0 => return Ok(MigrationOutcome::NotFound),
         1 => candidates.into_iter().next().expect("len checked above"),
         _ => {
             // Several directories share this suffix. Pick the one whose content matches exactly;
@@ -2287,7 +2297,7 @@ fn resolve_migration_removal(
                 .filter(|dir| migration_dir_matches_actions(dir, actions))
                 .collect();
             if matching.len() != 1 {
-                return MigrationOutcome::Ambiguous(suffix.to_owned());
+                return Ok(MigrationOutcome::Ambiguous(suffix.to_owned()));
             }
             matching.remove(0)
         }
@@ -2307,7 +2317,7 @@ fn resolve_migration_removal(
         // file — under its own recorded digest too (issue #1835).
         let real_file = real_dir.join(file_name);
         if !is_generator_output(action, &real_file, project_root, baseline) && !force {
-            return MigrationOutcome::Diverged(real_file);
+            return Ok(MigrationOutcome::Diverged(real_file));
         }
     }
 
@@ -2320,7 +2330,7 @@ fn resolve_migration_removal(
                 .iter()
                 .any(|action| action.path().file_name() == Some(name.as_os_str()));
             if !planned {
-                return MigrationOutcome::Diverged(entry.path());
+                return Ok(MigrationOutcome::Diverged(entry.path()));
             }
         }
     }
@@ -2328,14 +2338,14 @@ fn resolve_migration_removal(
     if !force
         && mail_unsubscribes_migration_still_needed_elsewhere(&real_dir, project_root, excluding)
     {
-        return MigrationOutcome::StillNeededElsewhere(real_dir);
+        return Ok(MigrationOutcome::StillNeededElsewhere(real_dir));
     }
 
     // Not gated on `force`: deleting the files of a migration a database recorded as applied leaves
     // that database unable to reconstruct or roll back the step.
     let real_dir_name = real_dir.file_name().and_then(|n| n.to_str()).unwrap_or("");
     let (version, _) = split_migration_dir_name(real_dir_name);
-    match migration_applied_status(version, migrations_root) {
+    Ok(match migration_applied_status(version, migrations_root)? {
         MigrationStatus::Applied | MigrationStatus::Unknown => MigrationOutcome::Applied(real_dir),
         // After the status check: `--force` can remove only an unapplied
         // migration, so only then is it the way out (#2283).
@@ -2352,7 +2362,7 @@ fn resolve_migration_removal(
         MigrationStatus::NotApplied | MigrationStatus::NotConfigured => {
             MigrationOutcome::Remove(real_dir)
         }
-    }
+    })
 }
 
 /// Whether `real_dir` is the `mail_unsubscribes` suppression migration and
@@ -2403,31 +2413,31 @@ enum MigrationStatus {
     Unknown,
 }
 
-fn migration_applied_status(version: &str, migrations_dir: &Path) -> MigrationStatus {
+fn migration_applied_status(
+    version: &str,
+    migrations_dir: &Path,
+) -> Result<MigrationStatus, crate::migrate::ConfigError> {
     // Resolve the profile and overlays `autumn migrate` would (see `migrate::resolve_targets`): a
     // database configured only in `[profile.prod.database]` or `autumn-prod.toml` must not read as
     // `NotConfigured`.
     let profile = crate::migrate::effective_profile(None);
-    let table = crate::migrate::config_or_exit(
-        crate::migrate::read_autumn_toml_table_with_profile(Some(&profile)),
-    );
+    let table = crate::migrate::read_autumn_toml_table_with_profile(Some(&profile))?;
     let control_url = crate::migrate::resolve_primary_database_url_from_sources(
         |k| std::env::var(k),
         table.as_ref(),
     );
     // `autumn migrate run --shard <name>` applies user migrations to shards independently, so a
     // shard can record a migration the control database does not.
-    let shard_urls =
-        crate::migrate::config_or_exit(crate::migrate::resolve_shard_database_urls_from_sources(
-            |k| std::env::var(k),
-            table.as_ref(),
-        ));
+    let shard_urls = crate::migrate::resolve_shard_database_urls_from_sources(
+        |k| std::env::var(k),
+        table.as_ref(),
+    )?;
     let urls: Vec<String> = control_url
         .into_iter()
         .chain(shard_urls.into_iter().map(|(_, url)| url))
         .collect();
     if urls.is_empty() {
-        return MigrationStatus::NotConfigured;
+        return Ok(MigrationStatus::NotConfigured);
     }
     // Applied on any target, control or shard, blocks removal. An unreachable target counts as
     // applied: never delete files destroy cannot confirm are safe on every database.
@@ -2435,16 +2445,16 @@ fn migration_applied_status(version: &str, migrations_dir: &Path) -> MigrationSt
     for url in urls {
         match autumn_web::migrate::applied_user_migrations(&url, migrations_dir) {
             Ok(applied) if applied.iter().any(|m| m.version == version) => {
-                return MigrationStatus::Applied;
+                return Ok(MigrationStatus::Applied);
             }
             Ok(_) => {}
             Err(_) => any_unreachable = true,
         }
     }
     if any_unreachable {
-        MigrationStatus::Unknown
+        Ok(MigrationStatus::Unknown)
     } else {
-        MigrationStatus::NotApplied
+        Ok(MigrationStatus::NotApplied)
     }
 }
 
@@ -4464,7 +4474,10 @@ mod tests {
             || {
                 let (tmp, mut plan) = fixture();
                 let real_dir = adopted_comments_fixture(&tmp, &mut plan);
-                let warnings = plan.compute_revert_plan(false).warnings;
+                let warnings = plan
+                    .compute_revert_plan(false)
+                    .expect("revert plan")
+                    .warnings;
                 assert!(
                     warnings.iter().any(|w| w.contains("appears to be applied")),
                     "{warnings:#?}"
@@ -5066,7 +5079,7 @@ mod tests {
         let (old, _) = generated_v1(&tmp);
         let v2 = renamed_v2(&tmp);
 
-        let plan = v2.compute_revert_plan(false);
+        let plan = v2.compute_revert_plan(false).expect("revert plan");
         assert_eq!(plan.swept.keys().collect::<Vec<_>>(), vec![&old]);
 
         v2.revert(Flags {
@@ -5083,7 +5096,7 @@ mod tests {
         let tmp = tempfile::TempDir::new().unwrap();
         let (old, kept) = generated_v1(&tmp);
         let v2 = renamed_v2(&tmp);
-        let plan = v2.compute_revert_plan(false);
+        let plan = v2.compute_revert_plan(false).expect("revert plan");
         fs::write(&old, "// saved late\n").unwrap();
 
         let mut touched = Vec::new();

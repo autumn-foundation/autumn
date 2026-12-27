@@ -1602,24 +1602,6 @@ fn deep_merge_toml(base: &mut toml::Table, overlay: toml::Table) {
     }
 }
 
-/// Resolve the primary/write database URL for the given profile using the
-/// exact same layering as `autumn migrate` (defaults → `autumn.toml` →
-/// `autumn-{profile}.toml` → `AUTUMN_*` / `DATABASE_URL` / `primary_url`).
-///
-/// Returns `None` when no URL can be resolved, leaving the caller to decide how
-/// to report the failure (the `autumn db` commands surface their own message).
-/// The value, or the error printed and the process ended.
-///
-/// The generators still call the resolvers without a way to return the
-/// error. Remove this once they do.
-#[allow(clippy::exit)]
-pub fn config_or_exit<T>(result: Result<T, ConfigError>) -> T {
-    result.unwrap_or_else(|error| {
-        eprintln!("{}", error.report_line());
-        std::process::exit(1);
-    })
-}
-
 /// The real OS environment overlaid with a project-root `.env`, for the
 /// shared resolvers that other commands call.
 fn os_env_with_dotenv() -> Result<autumn_web::dotenv::DotenvOsEnv, ConfigError> {
@@ -1646,7 +1628,10 @@ pub fn resolve_migration_lock_policy(
     ))
 }
 
-/// The primary database URL for `profile`, or `None` when nothing sets one.
+/// The primary database URL for `profile`, resolved with the layering
+/// `autumn migrate` uses (defaults, `autumn.toml`, `autumn-{profile}.toml`,
+/// then `AUTUMN_*` / `DATABASE_URL` / `primary_url`), or `None` when nothing
+/// sets one. The caller reports a missing URL in its own words.
 ///
 /// # Errors
 ///

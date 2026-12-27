@@ -107,7 +107,7 @@ pub fn plan_migration_with_options(
             ),
         });
     }
-    let backend = detect_backend(project_root);
+    let backend = detect_backend(project_root)?;
 
     // The shape is detected from the PascalCase name: `To` and `From` are only unambiguous at
     // PascalCase chunk boundaries.

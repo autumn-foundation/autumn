@@ -135,7 +135,7 @@ pub(super) fn plan_model_with_options_impl(
     let pascal_name = pascal(name);
     validate_enum_field_collisions(&pascal_name, &fields)?;
     // Read before the metadata: a `--default` literal is rendered per backend (#1924).
-    let backend = detect_backend(project_root);
+    let backend = detect_backend(project_root)?;
     let mut metadata = parse_model_metadata_for(backend, &fields, options)?;
     // `#[commentable(by = …)]` may only name a model that exists, or the generated file does
     // not compile (#1367).
