@@ -15,13 +15,11 @@
 //!    non-zero and prints the underlying error, from the scaffolded binary all
 //!    the way out through this command's exit status.
 
-// This module still calls `process::exit`. Return errors to `main` instead,
-// then remove this line.
-#![allow(clippy::exit)]
-
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+
+use crate::exit::Exit;
 
 /// Errors surfaced by the console runner.
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
@@ -986,16 +984,17 @@ fn playground_destination_problem(project_dir: &Path, playground_rel: &str) -> O
     None
 }
 
-/// Print an error and exit non-zero. `autumn console` never fails silently.
-fn fail(err: &ConsoleError) -> ! {
-    eprintln!("\u{2717} {err}");
-    std::process::exit(1);
+/// Exit 1 with the error. `autumn console` never fails silently.
+fn fail(err: &ConsoleError) -> Exit {
+    Exit::failure(format!("\u{2717} {err}"))
 }
 
-/// Print an I/O failure against `path` and exit non-zero.
-fn fail_io(path: &Path, err: &std::io::Error) -> ! {
-    eprintln!("\u{2717} could not write {}: {err}", path.display());
-    std::process::exit(1);
+/// Exit 1 with an I/O failure against `path`.
+fn fail_io(path: &Path, err: &std::io::Error) -> Exit {
+    Exit::failure(format!(
+        "\u{2717} could not write {}: {err}",
+        path.display()
+    ))
 }
 
 /// Write `contents` to `path` via a temporary file plus a rename, so an
@@ -1075,31 +1074,36 @@ fn commit_staged(staged: &Path, path: &Path) -> std::io::Result<()> {
 /// directory would silently scaffold into — and mutate the manifest of — a
 /// *different* package than the one the user named. (`autumn seed` can afford
 /// that fallback because it only reads afterwards; this command writes.)
-fn resolve_project_dir(package: Option<&str>) -> PathBuf {
+fn resolve_project_dir(package: Option<&str>) -> Result<PathBuf, Exit> {
     let Some(pkg) = package else {
-        return std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+        return Ok(std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
     };
     crate::seed::find_package_dir(pkg)
-        .unwrap_or_else(|| fail(&ConsoleError::UnknownPackage(pkg.to_owned())))
+        .ok_or_else(|| fail(&ConsoleError::UnknownPackage(pkg.to_owned())))
 }
 
 /// Read and parse the project manifest, failing with an actionable error when
 /// this is not an Autumn project. Runs before any write, so a rejected project
 /// is left byte-identical.
-fn load_manifest(manifest_path: &Path, project_dir: &Path) -> (String, toml_edit::DocumentMut) {
+fn load_manifest(
+    manifest_path: &Path,
+    project_dir: &Path,
+) -> Result<(String, toml_edit::DocumentMut), Exit> {
     if !manifest_path.is_file() {
-        fail(&ConsoleError::NotAProject(
+        return Err(fail(&ConsoleError::NotAProject(
             project_dir.display().to_string(),
-        ));
+        )));
     }
-    let manifest = std::fs::read_to_string(manifest_path).unwrap_or_else(|e| {
-        eprintln!("\u{2717} could not read {}: {e}", manifest_path.display());
-        std::process::exit(1);
-    });
+    let manifest = std::fs::read_to_string(manifest_path).map_err(|e| {
+        Exit::failure(format!(
+            "\u{2717} could not read {}: {e}",
+            manifest_path.display()
+        ))
+    })?;
     let doc = manifest
         .parse::<toml_edit::DocumentMut>()
-        .unwrap_or_else(|e| fail(&ConsoleError::ManifestParse(e.to_string())));
-    (manifest, doc)
+        .map_err(|e| fail(&ConsoleError::ManifestParse(e.to_string())))?;
+    Ok((manifest, doc))
 }
 
 /// Write the playground template to `path`, creating its parent directory.
@@ -1107,19 +1111,23 @@ fn load_manifest(manifest_path: &Path, project_dir: &Path) -> (String, toml_edit
 /// `rel` is `path` relative to the package root; the `#[path]` module
 /// declarations are rebased against it so a relocated playground still reaches
 /// `src/`.
-fn stage_playground(path: &Path, rel: &str, project_dir: &Path, manifest: &str) -> PathBuf {
+fn stage_playground(
+    path: &Path,
+    rel: &str,
+    project_dir: &Path,
+    manifest: &str,
+) -> Result<PathBuf, Exit> {
     let project_name = package_name(manifest).unwrap_or_else(|| project_dir.display().to_string());
     let source = render_playground(&project_name, &app_module_decls(project_dir, rel));
     if let Some(parent) = path.parent()
         && let Err(e) = std::fs::create_dir_all(parent)
     {
-        eprintln!("\u{2717} could not create {}: {e}", parent.display());
-        std::process::exit(1);
+        return Err(Exit::failure(format!(
+            "\u{2717} could not create {}: {e}",
+            parent.display()
+        )));
     }
-    match stage_atomic(path, &source) {
-        Ok(staged) => staged,
-        Err(e) => fail_io(path, &e),
-    }
+    stage_atomic(path, &source).map_err(|e| fail_io(path, &e))
 }
 
 /// Report the manifest edits that were applied.
@@ -1154,9 +1162,9 @@ fn commit_playground(
     manifest_path: &Path,
     original_manifest: &str,
     manifest_was_edited: bool,
-) {
+) -> Result<(), Exit> {
     let Err(e) = commit_staged(staged, playground_path) else {
-        return;
+        return Ok(());
     };
     if manifest_was_edited && let Err(restore) = write_atomic(manifest_path, original_manifest) {
         eprintln!(
@@ -1167,7 +1175,7 @@ fn commit_playground(
             playground_path.display()
         );
     }
-    fail_io(playground_path, &e);
+    Err(fail_io(playground_path, &e))
 }
 
 /// The flags of `autumn console`.
@@ -1182,7 +1190,12 @@ pub struct ConsoleFlags {
 }
 
 /// Entry point for `autumn console`.
-pub fn run(profile: &str, package: Option<&str>, flags: ConsoleFlags) {
+///
+/// # Errors
+///
+/// An [`Exit`] when the project is unusable, a write fails, or the
+/// playground exits non-zero (with its code).
+pub fn run(profile: &str, package: Option<&str>, flags: ConsoleFlags) -> Result<(), Exit> {
     let ConsoleFlags {
         force,
         scaffold_only,
@@ -1191,14 +1204,14 @@ pub fn run(profile: &str, package: Option<&str>, flags: ConsoleFlags) {
     eprintln!("\u{1F342} autumn console\n");
     eprintln!("  Profile: {profile}");
 
-    let project_dir = resolve_project_dir(package);
+    let project_dir = resolve_project_dir(package)?;
     let manifest_path = project_dir.join("Cargo.toml");
-    let (manifest, doc) = load_manifest(&manifest_path, &project_dir);
+    let (manifest, doc) = load_manifest(&manifest_path, &project_dir)?;
     let (updated_manifest, changes) = ensure_manifest_wiring(
         &manifest,
         workspace_inherited_edition(&project_dir).as_deref(),
     )
-    .unwrap_or_else(|e| fail(&e));
+    .map_err(|e| fail(&e))?;
 
     // Every rejection happens before the first byte is written, so the destination is validated
     // before the manifest is committed.
@@ -1208,7 +1221,9 @@ pub fn run(profile: &str, package: Option<&str>, flags: ConsoleFlags) {
     let playground_rel =
         declared_playground_path(&doc).unwrap_or_else(|| PLAYGROUND_REL_PATH.to_owned());
     if playground_path_escapes_package(&project_dir, &playground_rel) {
-        fail(&ConsoleError::PlaygroundPathEscapesPackage(playground_rel));
+        return Err(fail(&ConsoleError::PlaygroundPathEscapesPackage(
+            playground_rel,
+        )));
     }
     let playground_path = project_dir.join(&playground_rel);
     let exists = playground_path.is_file();
@@ -1217,18 +1232,17 @@ pub fn run(profile: &str, package: Option<&str>, flags: ConsoleFlags) {
         && force
         && std::fs::symlink_metadata(&playground_path).is_ok_and(|m| m.file_type().is_symlink())
     {
-        eprintln!(
+        return Err(Exit::failure(format!(
             "\u{2717} {playground_rel} is a symlink; refusing to --force through \
              it. Remove the link first if you want a fresh playground."
-        );
-        std::process::exit(1);
+        )));
     }
     // An existing playground we are keeping is left alone, so only a writing run is checked.
     let outcome = scaffold_outcome(exists, force);
     if outcome.writes_file()
         && let Some(problem) = playground_destination_problem(&project_dir, &playground_rel)
     {
-        fail(&ConsoleError::PlaygroundDestinationUnusable(problem));
+        return Err(fail(&ConsoleError::PlaygroundDestinationUnusable(problem)));
     }
 
     // Writing can still fail (read-only `src`, full disk). Do every fallible part of the source
@@ -1239,14 +1253,15 @@ pub fn run(profile: &str, package: Option<&str>, flags: ConsoleFlags) {
     // Source-first would expose an ungated `src/bin/playground.rs` to the default build.
     let staged = outcome
         .writes_file()
-        .then(|| stage_playground(&playground_path, &playground_rel, &project_dir, &manifest));
+        .then(|| stage_playground(&playground_path, &playground_rel, &project_dir, &manifest))
+        .transpose()?;
 
     if changes.any() {
         if let Err(e) = write_atomic(&manifest_path, &updated_manifest) {
             if let Some(staged) = &staged {
                 let _ = std::fs::remove_file(staged);
             }
-            fail_io(&manifest_path, &e);
+            return Err(fail_io(&manifest_path, &e));
         }
         report_manifest_edits(changes);
     }
@@ -1258,7 +1273,7 @@ pub fn run(profile: &str, package: Option<&str>, flags: ConsoleFlags) {
             &manifest_path,
             &manifest,
             changes.any(),
-        );
+        )?;
         eprintln!("  {} {playground_rel}", outcome.verb());
     } else {
         eprintln!(
@@ -1274,13 +1289,10 @@ pub fn run(profile: &str, package: Option<&str>, flags: ConsoleFlags) {
             "autumn console"
         };
         eprintln!("\n\u{2713} Playground ready. Edit {playground_rel}, then run `{next}`.");
-        return;
+        return Ok(());
     }
 
-    let code = run_playground(&project_dir, package, profile, repl);
-    if code != 0 {
-        std::process::exit(code);
-    }
+    Exit::check(run_playground(&project_dir, package, profile, repl))
 }
 
 /// Builds and runs the playground and reports the result. Returns the exit

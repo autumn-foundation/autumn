@@ -20,11 +20,9 @@
 //! Both refuse rather than warn. A plugin that would fail at the operator's
 //! boot should fail at the author's desk.
 
-// This module still calls `process::exit`. Return errors to `main` instead,
-// then remove this line.
-#![allow(clippy::exit)]
-
 use std::path::Path;
+
+use crate::exit::Exit;
 
 use autumn_web::plugin_sandbox::{
     ConsentDelta, MAX_MANIFEST_BYTES, MAX_MODULE_BYTES, SandboxArtifact, SandboxHost,
@@ -504,65 +502,59 @@ fn conformance(manifest: &SandboxManifest) -> PluginCheckReport {
     report
 }
 
-/// Run `autumn plugin package`, printing the consent summary and exiting
-/// non-zero on refusal.
-pub fn run_package(opts: &PackageOptions<'_>) {
+/// Run `autumn plugin package` and print the consent summary.
+///
+/// # Errors
+///
+/// An [`Exit`] (code 1) when the plugin cannot be packaged.
+pub fn run_package(opts: &PackageOptions<'_>) -> Result<(), Exit> {
     eprintln!("\u{1F342} autumn plugin package\n");
-    match package(opts) {
-        Ok(artifact) => {
-            print!("{}", artifact.manifest().consent_summary());
-            println!("\nWrote {}", opts.out.display());
-        }
-        Err(err) => {
-            eprintln!("\u{2717} {err}");
-            std::process::exit(1);
-        }
-    }
+    let artifact = package(opts).map_err(refused)?;
+    print!("{}", artifact.manifest().consent_summary());
+    println!("\nWrote {}", opts.out.display());
+    Ok(())
 }
 
-/// Run `autumn plugin inspect`, printing the consent screen and exiting
-/// non-zero when the artifact is not fit to install.
-pub fn run_inspect(path: &Path, format: &ReportFormat, against: Option<&Path>) {
+/// Exit 1 with `\u{2717} <err>`.
+fn refused(err: impl std::fmt::Display) -> Exit {
+    Exit::failure(format!("\u{2717} {err}"))
+}
+
+/// Run `autumn plugin inspect` and print the consent screen.
+///
+/// # Errors
+///
+/// An [`Exit`] (code 1) when the artifact cannot be read or is not fit to
+/// install.
+pub fn run_inspect(path: &Path, format: &ReportFormat, against: Option<&Path>) -> Result<(), Exit> {
     if matches!(format, ReportFormat::Text) {
         eprintln!("\u{1F342} autumn plugin inspect\n");
     }
-    let artifact = inspect(path).unwrap_or_else(|err| {
-        eprintln!("\u{2717} {err}");
-        std::process::exit(1);
-    });
+    let artifact = inspect(path).map_err(refused)?;
     let mut report = Report::of(&artifact);
     if let Some(previous) = against {
-        let previous = inspect(previous).unwrap_or_else(|err| {
-            eprintln!("\u{2717} {err}");
-            std::process::exit(1);
-        });
+        let previous = inspect(previous).map_err(refused)?;
         // A delta against a different plugin is meaningless: the candidate would
         // inherit the unrelated baseline's authority and could come back "asks
         // for no authority", the verdict an unattended install is gated on.
         let (name, baseline) = (&artifact.manifest().name, &previous.manifest().name);
         if name != baseline {
-            eprintln!(
-                "\u{2717} --against names `{baseline}`, but this artifact is `{name}`; an upgrade \
+            return Err(refused(format_args!(
+                "--against names `{baseline}`, but this artifact is `{name}`; an upgrade \
                  is compared against an earlier build of the same plugin"
-            );
-            std::process::exit(1);
+            )));
         }
         report.upgrade = Some(artifact.manifest().consent_delta_from(previous.manifest()));
         report.upgrade_against = previous.artifact_digest().ok();
     }
     match format {
         ReportFormat::Text => print!("{}", report.to_text()),
-        ReportFormat::Json => match report.to_json() {
-            Ok(json) => println!("{json}"),
-            Err(err) => {
-                eprintln!("\u{2717} {err}");
-                std::process::exit(1);
-            }
-        },
+        ReportFormat::Json => println!("{}", report.to_json().map_err(refused)?),
     }
     if !report.passed() {
-        std::process::exit(1);
+        return Err(Exit::silent(1));
     }
+    Ok(())
 }
 
 #[cfg(test)]
