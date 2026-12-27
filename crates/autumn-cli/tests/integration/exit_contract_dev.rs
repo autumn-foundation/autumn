@@ -63,6 +63,8 @@ impl Project {
             .env_remove("CARGO_BUILD_TARGET")
             .env_remove("AUTUMN_ENV")
             .env_remove("AUTUMN_PROFILE")
+            // Keep a daemon's pidfile, socket and log inside the fixture.
+            .env("AUTUMN_RUNTIME_DIR", self.root.path().join("runtime"))
             .stdin(std::process::Stdio::null());
         command
     }
@@ -161,6 +163,23 @@ fn serve_exits_1_with_a_hint_when_the_package_has_no_binary() {
     assert_exit(&output, 1, NO_BINARY_HINT);
 }
 
+#[cfg(unix)]
+#[test]
+fn serve_daemon_exits_1_with_a_hint_when_the_package_has_no_binary() {
+    let project = Project::app(None);
+    let output = project.run(&["serve", "--daemon"]);
+    assert_exit(&output, 1, NO_BINARY_HINT);
+}
+
+#[test]
+fn serve_runs_the_built_binary_and_returns_its_exit_code() {
+    let project = Project::app(Some(
+        "fn main() { eprintln!(\"fixture app ran\"); std::process::exit(3); }\n",
+    ));
+    let output = project.run(&["serve"]);
+    assert_exit(&output, 3, "fixture app ran");
+}
+
 // ── a running `autumn dev` (unix: it stops on SIGINT) ────────────────
 
 #[cfg(unix)]
@@ -176,8 +195,13 @@ mod running {
     /// Start `autumn dev` and return it once it watches for changes, with
     /// the rest of its stderr.
     fn start(project: &Project) -> (Child, mpsc::Receiver<String>) {
+        start_with(project, &["dev"])
+    }
+
+    /// Start `autumn` with `args` and return it once it watches for changes.
+    fn start_with(project: &Project, args: &[&str]) -> (Child, mpsc::Receiver<String>) {
         let mut child = project
-            .command(&["dev"])
+            .command(args)
             .stdout(Stdio::null())
             .stderr(Stdio::piped())
             .spawn()
@@ -229,6 +253,27 @@ mod running {
     fn dev_exits_0_on_ctrl_c() {
         let project = Project::app(Some(QUIET_MAIN));
         let (mut child, _rx) = start(&project);
+        let status = std::process::Command::new("kill")
+            .args(["-INT", &child.id().to_string()])
+            .status()
+            .expect("run kill");
+        assert!(status.success());
+        assert_eq!(wait_exit(&mut child), Some(0));
+    }
+
+    #[test]
+    fn dev_ui_runs_the_preview_and_exits_0_on_ctrl_c() {
+        let project =
+            Project::with_manifest("[workspace]\nmembers = [\"app-ui\"]\n", Some(QUIET_MAIN));
+        let ui = project.dir.join("app-ui");
+        std::fs::create_dir_all(ui.join("src")).expect("mkdir app-ui");
+        std::fs::write(
+            ui.join("Cargo.toml"),
+            "[package]\nname = \"app-ui\"\nversion = \"0.0.0\"\nedition = \"2021\"\n",
+        )
+        .expect("write app-ui manifest");
+        std::fs::write(ui.join("src/main.rs"), QUIET_MAIN).expect("write app-ui main");
+        let (mut child, _rx) = start_with(&project, &["dev", "--ui"]);
         let status = std::process::Command::new("kill")
             .args(["-INT", &child.id().to_string()])
             .status()
