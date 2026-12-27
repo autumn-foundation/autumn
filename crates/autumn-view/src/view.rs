@@ -842,10 +842,10 @@ pub fn table_row(key: Key, cells: impl IntoIterator<Item = View>) -> TableRow {
 
 /// One figure with its label.
 #[must_use]
-pub fn stat(label: impl Into<String>, value: impl ToString) -> View {
+pub fn stat(label: impl Into<String>, value: impl Into<String>) -> View {
     View::Stat {
         label: label.into(),
-        value: value.to_string(),
+        value: value.into(),
     }
 }
 
@@ -1163,7 +1163,7 @@ mod tests {
             ],
         );
         assert_eq!(twice.check(), Err(ViewError::DuplicateTable(k("jobs"))));
-        assert_eq!(stat("", 3).check(), Err(ViewError::Unlabelled));
+        assert_eq!(stat("", "3").check(), Err(ViewError::Unlabelled));
     }
 
     #[test]

@@ -245,7 +245,7 @@ mod tests {
                     ))
                     .footer(link("All", "/all"))
                     .into(),
-                crate::stat("Failed", 2),
+                crate::stat("Failed", "2"),
                 crate::table(
                     k("jobs"),
                     ["Job"],

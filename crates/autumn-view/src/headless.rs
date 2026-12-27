@@ -446,18 +446,18 @@ mod tests {
                 )
             })
         };
-        let make = |n| {
+        let make = |n: usize| {
             Screen::new(stack(
                 Space::Md,
                 [
-                    crate::stat("Failed", n),
+                    crate::stat("Failed", n.to_string()),
                     crate::table(k("failed"), ["Job", "Actions"], rows(n), "No jobs."),
                 ],
             ))
             .expect("valid")
         };
 
-        let mut full = make(1);
+        let full = make(1);
         assert_eq!(
             full.texts(),
             ["Failed", "1", "Job", "Actions", "job 0", "Retry"]

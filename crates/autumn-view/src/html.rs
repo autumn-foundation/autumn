@@ -710,7 +710,7 @@ mod tests {
     /// give the same bytes, so a page can move to a `View` and not change.
     #[test]
     fn a_stat_is_the_stat_card_widget_byte_for_byte() {
-        let view = crate::stat("Failed <7d>", 1024);
+        let view = crate::stat("Failed <7d>", "1024");
         assert_eq!(
             render(&view, &HtmlOptions::default())
                 .expect("renders")

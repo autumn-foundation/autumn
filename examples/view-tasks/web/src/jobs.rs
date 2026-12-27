@@ -222,11 +222,11 @@ fn counters(jobs: &JobAdminSnapshot) -> View {
     row(
         Space::Md,
         [
-            stat("Enqueued", jobs.enqueued.total),
-            stat("Scheduled", jobs.scheduled.total),
-            stat("Running", jobs.running.total),
-            stat("Completed 24h", jobs.completed.total),
-            stat("Failed 7d", jobs.failed.total),
+            stat("Enqueued", jobs.enqueued.total.to_string()),
+            stat("Scheduled", jobs.scheduled.total.to_string()),
+            stat("Running", jobs.running.total.to_string()),
+            stat("Completed 24h", jobs.completed.total.to_string()),
+            stat("Failed 7d", jobs.failed.total.to_string()),
         ],
     )
 }
