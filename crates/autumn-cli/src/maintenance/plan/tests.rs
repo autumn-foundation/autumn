@@ -25,6 +25,14 @@ fn traffic(days: i64, per_minute: impl Fn(i64) -> usize) -> Vec<String> {
     log
 }
 
+fn request(route: &str, status: u16) -> Request {
+    Request {
+        route: route.to_owned(),
+        status,
+        ms: 1.0,
+    }
+}
+
 fn gate(readonly: bool) -> Gate {
     Gate::new(&AutumnConfig::default(), readonly)
 }
@@ -161,7 +169,7 @@ fn the_windows_do_not_overlap_even_across_midnight() {
 
 #[test]
 fn the_gate_lets_through_what_maintenance_mode_lets_through() {
-    let refused = |readonly, method, route| gate(readonly).refuses(method, route);
+    let refused = |readonly, method, route| gate(readonly).refuses(method, &request(route, 200));
     for route in [
         "/health",
         "/live",
@@ -181,16 +189,26 @@ fn the_gate_lets_through_what_maintenance_mode_lets_through() {
         assert!(!refused(true, Some(method), "/a"), "{method}");
     }
     assert!(refused(true, None, "/a"));
+    // A CONNECT that opened no WebSocket is not one the gate passes.
+    for status in [404, 405, 500] {
+        assert!(gate(true).refuses(Some("CONNECT"), &request("/a", status)));
+    }
 
     let mut config = AutumnConfig::default();
     config.actuator.prefix = "/ops/".to_owned();
     config.health.path = "/up".to_owned();
     let gate = Gate::new(&config, false);
-    assert!(!gate.refuses(None, "/ops/metrics") && !gate.refuses(None, "/up"));
-    assert!(gate.refuses(None, "/actuator") && gate.refuses(None, "/health"));
+    assert!(
+        !gate.refuses(None, &request("/ops/metrics", 200))
+            && !gate.refuses(None, &request("/up", 200))
+    );
+    assert!(
+        gate.refuses(None, &request("/actuator", 200))
+            && gate.refuses(None, &request("/health", 200))
+    );
     config.actuator.prefix = "/".to_owned();
     let gate = Gate::new(&config, false);
-    assert!(!gate.refuses(None, "/") && gate.refuses(None, "/a"));
+    assert!(!gate.refuses(None, &request("/", 200)) && gate.refuses(None, &request("/a", 200)));
 }
 
 #[test]

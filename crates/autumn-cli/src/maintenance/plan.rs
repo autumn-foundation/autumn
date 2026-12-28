@@ -32,7 +32,7 @@ use autumn_web::slo::{PPM, Sli, Slo};
 
 use crate::exit::Exit;
 use crate::log_line::LogLine;
-use crate::slo::check;
+use crate::slo::check::{self, Request};
 
 const DAY: i64 = 24 * 60;
 const WEEK: i64 = 7 * DAY;
@@ -106,9 +106,10 @@ impl Gate {
         }
     }
 
-    /// Whether the gate refuses `method` on `route`. A line without a method
-    /// counts as a write.
-    fn refuses(&self, method: Option<&str>, route: &str) -> bool {
+    /// Whether the gate refuses a request like this one. A line without a
+    /// method counts as a write.
+    fn refuses(&self, method: Option<&str>, request: &Request) -> bool {
+        let route = request.route.as_str();
         let actuator = if self.actuator.is_empty() {
             route == "/"
         } else {
@@ -116,8 +117,13 @@ impl Gate {
                 .strip_prefix(&self.actuator)
                 .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
         };
-        // An HTTP/2 WebSocket upgrade is a CONNECT.
-        let read = matches!(method, Some("GET" | "HEAD" | "OPTIONS" | "CONNECT"));
+        let read = match method {
+            Some("GET" | "HEAD" | "OPTIONS") => true,
+            // The gate passes a CONNECT only when it opens a WebSocket over
+            // HTTP/2. The log does not say so, but such an upgrade gets a 2xx.
+            Some("CONNECT") => (200..300).contains(&request.status),
+            _ => false,
+        };
         !(actuator || self.probes.iter().any(|probe| probe == route) || (self.readonly && read))
     }
 }
@@ -242,7 +248,7 @@ pub fn plan(
             continue;
         };
         requests += 1;
-        let refused = u64::from(gate.refuses(line.field("method"), &request.route));
+        let refused = u64::from(gate.refuses(line.field("method"), &request));
         let minute = minutes
             .entry(at.as_second().div_euclid(60))
             .or_insert_with(|| vec![0; slos.len() + 1]);
