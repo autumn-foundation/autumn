@@ -96,8 +96,11 @@ Reach for it when **all** of these hold:
 - it applies to a specific route (or a few), not the whole app;
 - it is expressible as a tower layer over the whole request/response.
 
-Response caching is the canonical case: `CacheResponseLayer` must return a
-stored response *without* running the handler, which no extractor can do.
+Response caching is the canonical case: a cache layer must return a stored
+response *without* running the handler, which no extractor can do. The built-in
+`CacheResponseLayer` needs a store, so mount it with `AppBuilder::scoped`, not
+`#[intercept]`: see
+[Response caching](fragment-caching.md#response-caching-cache-a-whole-page).
 Per-route auth *shape* (a bearer-token layer on API routes while the browser
 routes keep session cookies) is the second most common.
 
