@@ -50,10 +50,11 @@ Two rules of thumb behind the table:
 
 > **The argument must be a path, not a call.** The route macro parses it as a
 > [`syn::Path`] and uses it directly as a value, so `MyLayer` works and
-> `MyLayer::new(config)` does **not** — the latter fails to parse and the
-> attribute is currently dropped **silently**, mounting no layer at all. Write
-> the layer as a unit struct (or a `const`/`static` path) and have it read
-> whatever it needs from application state at request time.
+> `MyLayer::new(config)` is a compile error. Write the layer as a unit struct,
+> or name a layer with arguments in a `const`:
+> `const REPORTS: MyLayer = MyLayer::new("reports");`, then
+> `#[intercept(REPORTS)]`. Up to 0.12.0 the macro dropped such an argument
+> **without an error** and mounted no layer.
 
 ```rust,ignore
 use autumn_web::prelude::*;
@@ -80,10 +81,10 @@ sees the request first and the response last.
 async fn report(Path(id): Path<i64>) -> Markup { /* … */ }
 ```
 
-Because the argument cannot carry configuration, a layer that needs some has two
-options: read it from `State<AppState>`/an extension inside the service, or use
-`AppBuilder::scoped`, whose layer **is** an ordinary expression and can capture
-anything.
+A `const` holds only what is known at build time. A layer that needs runtime
+configuration has two options: read it from `State<AppState>`/an extension inside
+the service, or use `AppBuilder::scoped`, whose layer **is** an ordinary
+expression and can capture anything.
 
 ### When `#[intercept]` is the right answer
 
@@ -113,10 +114,6 @@ routes keep session cookies) is the second most common.
 
 ### Trade-offs worth knowing before you reach for it
 
-- **A non-path argument is silently ignored.** `#[intercept(MyLayer::new(..))]`
-  compiles and mounts nothing. Verify a new interceptor actually runs (a log
-  line, a test asserting its header) rather than assuming the attribute took —
-  this matters most for a layer whose whole job is to *reject* requests.
 - **`#[intercept]` is incompatible with `#[edge]`.** Interceptor layers are
   origin-only tower middleware; combining the two is a compile error, because
   the edge capsule has no tower stack to host the layer.
