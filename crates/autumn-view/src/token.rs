@@ -106,15 +106,25 @@ pub enum Tone {
     Default,
     /// `--text-muted`, for secondary or finished items.
     Muted,
+    /// `--text` in a semibold weight, for the name of a thing among its
+    /// details.
+    Strong,
+    /// `--warning-text`, for a state that needs a look. The words say what is
+    /// wrong; the color alone does not.
+    Warning,
 }
 
 impl Tone {
+    /// Every tone.
+    pub const ALL: [Self; 4] = [Self::Default, Self::Muted, Self::Strong, Self::Warning];
+
     /// The color token in `tokens.css`, without the leading `--`.
     #[must_use]
     pub const fn color_token(self) -> &'static str {
         match self {
-            Self::Default => "text",
+            Self::Default | Self::Strong => "text",
             Self::Muted => "text-muted",
+            Self::Warning => "warning-text",
         }
     }
 }
@@ -174,7 +184,7 @@ mod tests {
             let rule = format!("{var}: calc({}rem * var(--density-scale));", space.rem());
             assert!(css.contains(&rule), "tokens.css does not declare `{rule}`");
         }
-        for tone in [Tone::Default, Tone::Muted] {
+        for tone in Tone::ALL {
             let var = format!("--{}: light-dark(", tone.color_token());
             assert!(css.contains(&var), "{var} is not in tokens.css");
         }

@@ -6,10 +6,6 @@ use serde_json::{Value, json};
 
 use crate::support::{allow, button, el, evaluate, lit, lowered, refused, text};
 
-const fn is_raw(view: &View) -> bool {
-    matches!(view, View::Raw { .. })
-}
-
 #[test]
 fn blank_text_between_blocks_is_dropped() {
     let view = lowered(el(
@@ -29,20 +25,14 @@ fn blank_text_between_blocks_is_dropped() {
 }
 
 #[test]
-fn h1_to_h3_lower_and_h4_stays_raw() {
+fn h1_to_h3_lower_and_h4_is_refused() {
     for (tag, level) in [("h1", Level::H1), ("h2", Level::H2), ("h3", Level::H3)] {
         assert_eq!(
             lowered(el(tag, json!({ "class": "big" }), vec![text("Hi")])),
             heading(level, "Hi")
         );
     }
-    let h4 = lowered(el("h4", json!({}), vec![text("Hi")]));
-    assert_eq!(
-        h4,
-        View::Raw {
-            html: "<h4>Hi</h4>".into()
-        }
-    );
+    refused(el("h4", json!({}), vec![text("Hi")]), codes::WEB_ONLY);
 }
 
 #[test]
@@ -64,21 +54,18 @@ fn a_text_only_paragraph_lowers_with_its_tone() {
         codes::HOST_PROP,
     );
     // A paragraph with an element inside keeps its meaning only as HTML.
-    let mixed = lowered(el(
-        "p",
-        json!({}),
-        vec![text("a "), el("em", json!({}), vec![text("b")])],
-    ));
-    assert_eq!(
-        mixed,
-        View::Raw {
-            html: "<p>a <em>b</em></p>".into()
-        }
+    refused(
+        el(
+            "p",
+            json!({}),
+            vec![text("a "), el("em", json!({}), vec![text("b")])],
+        ),
+        codes::WEB_ONLY,
     );
 }
 
 #[test]
-fn a_local_link_is_a_link_and_an_external_one_is_raw() {
+fn a_local_link_is_a_link_and_an_external_one_is_refused() {
     assert_eq!(
         lowered(el(
             "a",
@@ -93,8 +80,7 @@ fn a_local_link_is_a_link_and_an_external_one_is_raw() {
         json!({ "href": "/tasks", "target": "_blank" }),
         json!({ "href": "/tasks", "title": "t" }),
     ] {
-        let view = lowered(el("a", props.clone(), vec![text("Out")]));
-        assert!(is_raw(&view), "{props}: {view:?}");
+        refused(el("a", props, vec![text("Out")]), codes::WEB_ONLY);
     }
 }
 
@@ -197,7 +183,7 @@ fn lowering_never_emits_a_region() {
         "div",
         json!({ "data-view": "card", "data-view-title": "T" }),
         vec![
-            el("section", json!({ "id": "region" }), vec![text("raw")]),
+            el("div", json!({ "class": "region" }), vec![text("plain")]),
             button("Clear", "clear", None),
         ],
     ));
@@ -338,12 +324,11 @@ fn a_button_binding_that_cannot_lower_is_refused() {
     ] {
         refused(el("button", props, children), codes::BINDING_UNLOWERED);
     }
-    // A button with no binding is markup.
-    assert!(is_raw(&lowered(el(
-        "button",
-        json!({}),
-        vec![text("Inert")]
-    ))));
+    // A button with no binding does nothing.
+    refused(
+        el("button", json!({}), vec![text("Inert")]),
+        codes::WEB_ONLY,
+    );
 }
 
 #[test]
@@ -391,15 +376,17 @@ fn a_binding_on_any_lowerable_element_but_a_button_is_refused() {
 }
 
 #[test]
-fn an_attribute_with_meaning_makes_a_paragraph_raw() {
-    let view = lowered(el("p", json!({ "aria-label": "Note" }), vec![text("Hi")]));
-    assert!(is_raw(&view), "{view:?}");
+fn an_attribute_with_meaning_refuses_a_paragraph() {
+    refused(
+        el("p", json!({ "aria-label": "Note" }), vec![text("Hi")]),
+        codes::WEB_ONLY,
+    );
     let view = lowered(el("p", json!({ "class": "lead" }), vec![text("Hi")]));
     assert_eq!(view, view_text("Hi"));
 }
 
-/// Lower `view` against `note`, on a page that must draw on every renderer.
-fn portable_with_note(view: Value, note: &Value) -> Result<View, String> {
+/// Lower `view` against `note`.
+fn lower_with_note(view: Value, note: &Value) -> Result<View, String> {
     let state = json!({ "note": { "type": "string", "initial": "" } });
     let document = crate::support::document_with(view, state, &[])?;
     let mut ctx = autumn_constela::RenderContext {
@@ -410,7 +397,6 @@ fn portable_with_note(view: Value, note: &Value) -> Result<View, String> {
     let ui = document.evaluate(&ctx).map_err(|err| err.to_string())?;
     let actions = allow();
     Lowering::new(&actions)
-        .require_portable()
         .lower(&ui)
         .map_err(|err| err.code().to_owned())
 }
@@ -420,7 +406,7 @@ fn note() -> Value {
 }
 
 #[test]
-fn a_blank_value_drops_its_text_element_and_keeps_the_portable_page() {
+fn a_blank_value_drops_its_text_element_and_keeps_the_page() {
     for (tag, props) in [
         ("p", json!({})),
         ("p", json!({ "class": "c", "data-view-tone": "muted" })),
@@ -436,7 +422,7 @@ fn a_blank_value_drops_its_text_element_and_keeps_the_portable_page() {
                 vec![el(tag, props.clone(), vec![note()]), text("after")],
             );
             assert_eq!(
-                portable_with_note(page, &blank),
+                lower_with_note(page, &blank),
                 Ok(view_text("after")),
                 "<{tag}> {props} with {blank}"
             );
@@ -444,7 +430,7 @@ fn a_blank_value_drops_its_text_element_and_keeps_the_portable_page() {
     }
     // The whole page may be the blank element.
     assert_eq!(
-        portable_with_note(el("p", json!({}), vec![note()]), &json!("")),
+        lower_with_note(el("p", json!({}), vec![note()]), &json!("")),
         Ok(stack(Space::Md, []))
     );
 }
@@ -476,7 +462,7 @@ fn a_blank_value_does_not_hide_a_fault_of_the_document() {
     ] {
         for value in ["shown", ""] {
             assert_eq!(
-                portable_with_note(el(tag, props.clone(), vec![note()]), &json!(value)),
+                lower_with_note(el(tag, props.clone(), vec![note()]), &json!(value)),
                 Err(code.to_owned()),
                 "<{tag}> {props} with {value:?}"
             );

@@ -25,6 +25,9 @@ autumn-ui = { path = "../../../crates/autumn-ui", default-features = false }
 # A small blocking HTTP client, run on GPUI's background executor. No TLS and
 # no gzip: the client talks to an app on http://.
 ureq = { version = "3", default-features = false }
+# Where one character ends and the next starts, for the text field's caret.
+# Already in the graph through gpui.
+unicode-segmentation = "1"
 
 # The workspace's lints, restated: this crate is its own workspace root, so it
 # does not inherit them.

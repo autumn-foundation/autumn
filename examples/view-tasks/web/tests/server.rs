@@ -620,3 +620,161 @@ async fn generated_action_refuses_a_read_only_viewer() {
         .assert_selector_count("#view-region-generated button[disabled]", 5);
     assert!(read_only.text().contains("3 of 4 open"), "unchanged");
 }
+
+#[tokio::test]
+async fn the_new_task_form_posts_its_input_and_answers_a_cleared_form() {
+    let client = client();
+    let token = token(&client).await;
+    let page = client.get("/").header("accept", "text/html").send().await;
+    page.assert_attr("#view-form-new-task", "hx-post", "/_view/action")
+        .assert_attr("#view-form-new-task input", "name", "f.title")
+        .assert_selector("#view-form-new-task button[type=submit]");
+
+    let post = |body: &'static str| {
+        client
+            .post("/_view/action")
+            .header("hx-request", "true")
+            .header("x-csrf-token", &token)
+            .form(body)
+    };
+    let added = post("_action=task.add&f.title=Water+the+plants")
+        .send()
+        .await;
+    added
+        .assert_status(200)
+        .assert_attr("#view-region-new-task input", "value", "")
+        .assert_selector("#view-region-new-task input[autofocus]")
+        .assert_text("#view-region-summary p", "4 of 5 open");
+    assert!(added.text().contains("Delete “Water the plants”"));
+
+    // A refused title changes no other region and keeps the text.
+    let refused = post("_action=task.add&f.title=+").send().await;
+    refused
+        .assert_status(200)
+        .assert_selector_count("[hx-swap-oob]", 1)
+        .assert_attr("#view-region-new-task input", "value", " ")
+        .assert_attr("#view-region-new-task input", "aria-invalid", "true")
+        .assert_text("#view-region-new-task [role=alert]", "Enter what to do.");
+}
+
+#[tokio::test]
+async fn an_import_stops_and_the_client_carries_it_on() {
+    let client = client();
+    let token = token(&client).await;
+
+    // Over htmx, the answer holds the element that posts the rest.
+    let started = client
+        .post("/_view/action")
+        .header("hx-request", "true")
+        .header("x-csrf-token", &token)
+        .form("_action=task.import")
+        .send()
+        .await;
+    started
+        .assert_status(200)
+        .assert_attr(
+            "#view-region-import .autumn-view-pending",
+            "hx-trigger",
+            "load",
+        )
+        .assert_attr(
+            "#view-region-import .autumn-view-pending",
+            "hx-vals",
+            r#"{"_action":"task.finish-import"}"#,
+        );
+
+    // Over JSON, the outcome names it, and running it finishes the action.
+    let post = |action: Value| {
+        client
+            .post("/_view/action")
+            .header("accept", "application/json")
+            .header("x-csrf-token", &token)
+            .json(&action)
+    };
+    let started: Value = post(serde_json::json!({ "name": "task.import", "fields": [] }))
+        .send()
+        .await
+        .json();
+    assert_eq!(region_keys(&started), ["import"]);
+    assert_eq!(started["pending"]["kind"], "load");
+    let finished = post(started["pending"]["resume"].clone()).send().await;
+    finished.assert_status(200);
+    let outcome: Value = finished.json();
+    assert_eq!(outcome.get("pending"), None);
+    assert!(finished.text().contains("5 of 6 open"));
+}
+
+#[tokio::test]
+async fn the_jobs_page_retries_a_job_for_both_clients() {
+    let client = client();
+    let page = client
+        .get("/jobs")
+        .header("accept", "application/json")
+        .send()
+        .await;
+    page.assert_status(200)
+        .assert_header(ACTION_PATH_HEADER, "/jobs/action");
+    let token = csrf_cookie(&page);
+
+    let cookie = format!("autumn-csrf={token}");
+    let json = client
+        .post("/jobs/action")
+        .header("accept", "application/json")
+        .header("content-type", "application/json")
+        .header("cookie", &cookie)
+        .header("x-csrf-token", &token)
+        .body(r#"{"name":"job.retry","fields":[["id","job-5"]]}"#)
+        .send()
+        .await;
+    json.assert_status(200);
+    let outcome: Value = json.json();
+    assert_eq!(
+        region_keys(&outcome),
+        ["notice", "counters", "enqueued", "failed"]
+    );
+
+    let post = |body: &'static str| {
+        client
+            .post("/jobs/action")
+            .header("content-type", "application/x-www-form-urlencoded")
+            .header("cookie", &cookie)
+            .header("x-csrf-token", &token)
+            .body(body)
+    };
+    let html = post("_action=job.cancel&f.id=job-5").send().await;
+    html.assert_status(200)
+        .assert_body_contains("Canceled job job-5.")
+        .assert_body_contains(r#"id="view-region-enqueued""#);
+    // The page's own refresh.
+    let html = post("_action=job.counters").send().await;
+    html.assert_status(200)
+        .assert_body_contains(r#"id="view-region-counters""#);
+    assert!(!html.text().contains("view-region-notice"));
+    // Already canceled, unknown, and not an action of this page.
+    for (body, status) in [
+        ("_action=job.cancel&f.id=job-5", 400),
+        ("_action=job.retry&f.id=nope", 404),
+        ("_action=task.delete&f.id=1", 400),
+    ] {
+        post(body).send().await.assert_status(status);
+    }
+}
+
+#[tokio::test]
+async fn the_jobs_page_follows_its_page_links() {
+    let client = client();
+    client
+        .get("/jobs")
+        .send()
+        .await
+        .assert_status(200)
+        .assert_body_contains("/jobs?failed_page=2&amp;per_page=5");
+    client
+        .get("/jobs?failed_page=2&per_page=5")
+        .send()
+        .await
+        .assert_status(200)
+        .assert_body_contains("Page 2 of 2")
+        .assert_body_contains("/jobs?failed_page=1&amp;per_page=5\">1</a>")
+        .assert_body_contains("job-11");
+}

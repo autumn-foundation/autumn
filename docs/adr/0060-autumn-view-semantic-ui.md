@@ -175,6 +175,7 @@ flowchart TD
    a DOM ref) and `Load { … }`. Unlike Constela, the protocol has a resume
    entry point: the client sends the pending effect's id and its result, and
    the action continues. That covers asynchronous loading.
+   (Amendment 5 builds this without an id.)
 6. **The `wire` feature** adds serde derives and a decoder for posted actions
    and received trees. The decoder bounds bytes, depth and node count, in the
    manner of `constela::Limits`. Constela's `dispatch` takes an
@@ -275,7 +276,7 @@ Stop, or narrow the scope, if any of these holds:
    exploration, phase 1 stops after the headless renderer, and Tauri covers
    desktop through the HTML backend. (Answered in amendment 3.)
 2. Must model-written UI render natively or be tested headlessly? If not,
-   phase 2 does not happen.
+   phase 2 does not happen. (Answered in amendment 9.)
 3. How does a native client authenticate an action: the session cookie and
    a CSRF token, as the web does, or a bearer token? (Answered in
    amendment 3.)
@@ -551,7 +552,7 @@ workspace forms a DAG, dev-dependencies included.
   the session cookie and the CSRF layer. (Question 3.)
 - The web path keeps its `hx-target` wiring until a screen needs two
   regions. (Question 5.)
-- Question 2 stays open.
+- Question 2 stays open. (Answered in amendment 9.)
 
 ### Phase 1 step 8
 
@@ -601,3 +602,217 @@ this ADR was written; the table is now.
 - `Level::rem`, the heading size a native renderer uses, is not a token.
   `tokens.css` has no size for 1.75 rem or 1.375 rem, and adding one would
   change the stylesheet. The screen port decides it.
+
+## Amendment 5 (2026-12-27): text input and effect resume
+
+Status stays Proposed. Two parts of decisions 1 and 5 that the proof of
+concept left out are built.
+
+### Text input
+
+- `View::Form { key, action, child }` holds inputs and one or more submits. A
+  submit, or Enter in an input, runs the form's action with the text of each
+  input added as a field. The action stays one typed value, and the app
+  decodes it as it decodes a button's.
+- `View::Input { name, label, value, error }` is one line of text. Each input
+  has a label, and an error is tied to it on the web with `aria-describedby`.
+  Passwords, selects and text areas wait for a screen that needs them.
+- `View::Submit { label, variant, disabled }` sends the form around it.
+- `View::check` refuses a form in a form, an input or a submit outside a form,
+  a region inside a form, a form with no submit, and two inputs with one name.
+  So no renderer has to decide what those mean.
+- An input has no `required` flag. The server is the one place that validates,
+  and it answers with an error on the input.
+- Typed text belongs to the client until an outcome replaces the region around
+  the form. An action elsewhere on the screen does not lose it.
+- `Effect::Focus { form, input }` puts the caret in an input. The input must be
+  in a region that the outcome replaces. On the web this is `autofocus`, so no
+  script is needed.
+- An action body may be 256 KiB, not 16 KiB. The largest action a form can
+  send, percent-encoded, did not fit.
+
+### Effect resume
+
+Decision 5 said that the client sends the id of the pending effect and its
+result. This builds less: **a pending effect carries the action that
+continues it.**
+
+```rust
+pub enum Pending {
+    /// Show what was replaced, then run `resume`.
+    Load { resume: ActionRef },
+}
+```
+
+- An action that needs time answers at once with what to show ("Importing…")
+  and `Pending::Load`. The client draws that, then posts `resume` to the same
+  action route.
+- The server holds no suspended action. There is no id to look up, expire or
+  bind to a session, and a restart between the two requests loses nothing.
+- `resume` is an ordinary action, so the handler decodes and authorizes it
+  again. A client can post it without the first half, or twice. The handler
+  must allow for both, as for every action.
+- A load has no result: that it completed is the result. An effect that has
+  one, such as a confirm or a file, would add it to `resume` as a field, as a
+  form adds its text. That is not built.
+- An outcome with a pending effect replaces at least one region, so the user
+  sees that something is under way. It cannot also navigate, because that
+  would drop the continuation.
+- On the web, the last replaced region holds a hidden element with
+  `hx-trigger="load"`. htmx swaps no error reply, so a load that fails must
+  answer with an outcome that says so. A native client keeps the error on
+  screen and fetches the screen again.
+
+### Consequences
+
+- The GPUI client needs its own text field, because GPUI has none. It is
+  more code than the rest of its drawing. Its editing rules are a pure type with
+  unit tests.
+- `examples/view-tasks` adds a task from a form and imports tasks through a
+  load, on the web, in headless tests and in the GPUI window.
+- What is left of phase 1 is the vertical slice: two widgets with identical
+  HTML, and one real screen. Step 8 is still not built.
+
+## Amendment 6 (2026-12-27): the first two widgets
+
+Status stays Proposed. Step 3 of the slice asks for two existing widgets
+through `View` with identical HTML.
+
+- `View::Stat` is `stat_card`, and `View::Table` is `data_table`. For each, a
+  test draws the same data by hand and through a `View`, and compares the
+  bytes. Both match.
+- Text in a table cell is bare text, as a hand-written cell is, not a
+  paragraph.
+- `View::check` refuses a table with no columns, a blank header, a repeated
+  row key, or a row whose cells do not match the columns.
+- autumn-ui has no rules for a bare table, so `VIEW_CSS` adds plain ones under
+  `autumn-view-table`.
+- A table has no sort links and no caption. They wait for a screen that needs
+  them.
+
+## Amendment 7 (2026-12-27): one real screen
+
+Status stays Proposed. Steps 4 and 5 of the slice port one real screen. The
+port is the admin panel's Jobs page (`jobs_page` in autumn-admin-plugin), in
+`examples/view-tasks/web/src/jobs.rs`, served at `/jobs`. It reads the same
+`JobAdminSnapshot` through the same `JobAdminBackend`. It is a copy: the admin
+panel still serves its own page.
+
+### What works
+
+- One tree draws in the browser, in the headless tests and in the GPUI
+  window, from the same jobs.
+- Retry, Discard and Cancel replace a notice, the counters and the lists the
+  job moved between. The original reloads the page.
+- The page has no `Raw` node. The view code is 256 lines. The maud it copies
+  is 313.
+- The GPUI client sizes table columns from their text, because GPUI has no
+  table layout.
+
+### What the port loses
+
+| The original | The port |
+|---|---|
+| Counters refresh every 2 seconds | They change only after an action. No node asks for a refresh. |
+| A long error opens in place | It is cut at 80 characters. There is no disclosure node. |
+| Bold job names, and a warning color on a blocked job | Plain and muted text. `Tone` has two values. |
+| The total at the right of a card's header | The total is in the card's text. |
+| Numbered page links | Previous and Next. |
+
+Two limits come from the design, not from a missing node:
+
+- A button's label is its accessible name. Five rows each have a "Retry", and
+  a screen reader cannot tell them apart. The original has the same fault.
+  The headless screen refuses to click an ambiguous label.
+- A row key must be a valid `Key`. A job id is the backend's own text, so rows
+  are keyed by position.
+
+### The stop rules
+
+- **Edit loop under 3 s p95:** a markup edit in a crate that depends on the
+  core only took 0.24 s at the median and 0.26 s at most, over 12 edits. That
+  is a build and a render of the fixture page, on 4 cores. It is not the
+  `ui_markup_edit` row, which measures `autumn dev --ui` with a maud crate.
+  The Jobs page is over the limit: 3.3 to 3.7 s over 5 edits, for the build
+  alone. It is in the server's crate, because it reads autumn-web's job types.
+  A screen meets the limit only when it takes plain view models in a crate of
+  its own, as ADR 0054 asks of maud.
+- **`Raw` for much of the area:** none.
+- **Harder to write than maud:** a judgement for a person who writes both. It
+  is open.
+
+## Amendment 8 (2026-12-28): the gaps of the Jobs page
+
+Status stays Proposed. Amendment 7 lists what the port loses. This one fills
+that list, in the core and in every renderer, before a decision on step 8.
+
+| The gap | What fills it |
+|---|---|
+| Counters refresh every 2 seconds | `refresh(seconds, action)`: the client posts the action again and again |
+| A long error opens in place | `details(key, summary, child)`: autumn-ui's `collapsible`, byte for byte |
+| Bold names and a warning color | `Tone::Strong` and `Tone::Warning` |
+| The total at the right of a card's header | `card().note(text)` |
+| Numbered page links | links in the port; no new node |
+| Five buttons named "Retry" | `button().about(text)`: the accessible name is "Retry: send_mail job-5" |
+
+### Refresh
+
+- It is an action like any other, so the app decodes and authorizes it the
+  same way. No person asks for each run, so it must only read.
+- It waits 1 to 3600 seconds. `View::check` refuses other values, so a server
+  cannot make a client post without a pause.
+- One run at a time: a slow answer skips runs, it does not stack them.
+- A form cannot hold one. htmx would send the form's inputs with it.
+- An outcome replaces regions only, so the focus, open details and typed text
+  elsewhere stay. Put a refreshed region around the part that changes.
+- `Effect::Focus` works here as after a click, on every renderer. It takes the
+  caret from a person who did nothing, so an app seldom wants it.
+- The native client drops an answer that a click overtook. A page does not: it
+  can show the older figures until the next run.
+- A failed run leaves the screen as it is. The native client says so in its
+  status bar. The page says nothing, as the original.
+
+### Details
+
+- The client alone knows whether they are open. New content starts closed.
+- They hold no input. Closed, they would hide its error, and `Effect::Focus`
+  could name an input nobody sees.
+- The headless screen reads what they hold, open or not: a user can open them.
+
+### What is still different
+
+- The wait for a concurrency slot has a line of its own. A run of text has one
+  tone.
+- A summary in GPUI has a `+` or `−`, not a chevron.
+- Page links have no accessible name beyond their number.
+- A row key is still the row's position, for the reason amendment 7 gives.
+
+## Amendment 9 (2026-12-28): model-written UI draws natively, always
+
+Status stays Proposed. This answers open question 2: yes. Each page a model
+writes must draw on every renderer, native ones too.
+
+- The lowering refuses markup that has no view (`view.web_only`). Before, it
+  became `View::Raw`, which only the web draws, and `require_portable` was the
+  opt-in to refuse it. That method is gone, and no setting replaces it. This
+  changes amendment 1, steps 3 and 4.
+- An app host may not return `View::Raw` either. The page is one promise, and
+  a host is part of the page.
+- `check` reports each element with no view, and markdown, at its JSON path. A
+  generator then repairs them all in one round.
+- The scan of refused markup stays. It names the sharper fault, such as a
+  binding on a `span`.
+
+The cost: a model has fewer elements. It has no table, markdown, external link
+or `strong` inside a paragraph. An app adds what its pages need as a host built
+from views, for example a table from `table`.
+
+A page an app writes by hand is not bound by this. It may hold `View::Raw`, and
+the native client shows an error panel in its place.
+
+## Amendment 10 (2026-12-28): the action route stays in the example
+
+Status stays Proposed. Phase 1 step 8 is not built now. The typed action route
+stays in `examples/view-tasks/web`, and autumn-web gains no dependency on
+autumn-view. Amendment 3 still says where the route goes if a real app needs
+it. With this, phase 1 has no step left to build.

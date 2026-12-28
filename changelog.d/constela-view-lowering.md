@@ -10,9 +10,8 @@
   fields, decoded by the app's `Action::from_ref` and written back by
   `to_ref`, and `Allowlist::decode` holds the page's action route to the
   same rule. An app host draws a bound action through `Host::offer`, keeping
-  the look and label its offer fixes. Generic elements lower to web-only
-  `Raw` from Constela's own markup; a binding, a form that would submit a
-  request, or a `view-` id or fragment inside one refuses the document. A
+  the look and label its offer fixes. An element with no view refuses the
+  document. A
   lowered tree fits the wire's depth, node and byte limits with room for the
   app's page. `check` reports the static lowering faults at JSON paths for a
   repair prompt, and a `LowerError` answers `422` through `ConstelaError`.

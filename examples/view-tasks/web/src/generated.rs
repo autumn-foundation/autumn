@@ -76,9 +76,8 @@ pub fn document() -> AutumnResult<&'static Document> {
     DOCUMENT.as_ref().map_err(internal)
 }
 
-/// The lowering for one render: the offers, the app's `task-summary` host
-/// showing `tasks`, and generic markup refused, so the result draws on every
-/// renderer.
+/// The lowering for one render: the offers, and the app's `task-summary` host
+/// showing `tasks`.
 ///
 /// # Errors
 ///
@@ -87,9 +86,7 @@ pub fn lowering<'a>(
     actions: &'a Allowlist<TaskAction>,
     tasks: &'a Tasks,
 ) -> Result<Lowering<'a, TaskAction>, ConfigError> {
-    Ok(Lowering::new(actions)
-        .host("task-summary", move |_| Ok(summary(tasks)))?
-        .require_portable())
+    Lowering::new(actions).host("task-summary", move |_| Ok(summary(tasks)))
 }
 
 /// The state the document renders against, built from the app's store.

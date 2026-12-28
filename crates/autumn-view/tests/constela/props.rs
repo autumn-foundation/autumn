@@ -264,6 +264,7 @@ proptest! {
     fn prop_ok_views_pass_check(view in node()) {
         if let Some(Ok(lowered)) = evaluated(view).map(|ui| lower(&ui)) {
             prop_assert_eq!(lowered.check(), Ok(()));
+            prop_assert!(lowered.is_portable());
             let no_region = every(&lowered, |node| !matches!(node, View::Region { .. }));
             prop_assert!(no_region);
         }
@@ -300,33 +301,6 @@ proptest! {
                 }
             });
             prop_assert_eq!(buttons + on_hosts, all);
-        }
-    }
-
-    #[test]
-    fn prop_no_raw_contains_a_constela_binding_attribute(view in node()) {
-        if let Some(Ok(lowered)) = evaluated(view).map(|ui| lower(&ui)) {
-            let held = every(&lowered, |node| match node {
-                View::Raw { html } => !html.contains("data-constela-on-")
-                    && !html.contains("data-constela-payload-")
-                    && !html.contains(" data-view=\""),
-                _ => true,
-            });
-            prop_assert!(held);
-        }
-    }
-
-    #[test]
-    fn prop_every_raw_is_a_substring_of_the_documents_own_render(view in node()) {
-        if let Some(ui) = evaluated(view)
-            && let Ok(lowered) = lower(&ui)
-        {
-                let rendered = ui.to_rendered().body.0;
-                let held = every(&lowered, |node| match node {
-                    View::Raw { html } => rendered.contains(html.as_str()),
-                    _ => true,
-                });
-                prop_assert!(held);
         }
     }
 
@@ -393,17 +367,17 @@ fn the_deepest_lowered_tree_fits_the_wire_depth_bound() {
 }
 
 /// The properties above hold vacuously if the generator never reaches an
-/// `Ok` with a button or a `Raw` in it. Sample it and check it does, and
+/// `Ok` with a button in it. Sample it and check it does, and
 /// that it reaches the main refusals too.
 #[test]
-fn the_generator_reaches_buttons_raw_and_refusals() {
+fn the_generator_reaches_buttons_and_refusals() {
     use proptest::strategy::ValueTree;
     use proptest::test_runner::TestRunner;
     use std::collections::BTreeSet;
 
     let mut runner = TestRunner::deterministic();
     let strategy = node();
-    let (mut buttons, mut raws, mut oks) = (0, 0, 0);
+    let (mut buttons, mut oks) = (0, 0);
     let mut codes = BTreeSet::new();
     for _ in 0..2000 {
         let view = strategy.new_tree(&mut runner).expect("tree").current();
@@ -411,10 +385,8 @@ fn the_generator_reaches_buttons_raw_and_refusals() {
         match lower(&ui) {
             Ok(lowered) => {
                 oks += 1;
-                lowered.walk(&mut |node| match node {
-                    View::Button { .. } => buttons += 1,
-                    View::Raw { .. } => raws += 1,
-                    _ => {}
+                lowered.walk(&mut |node| {
+                    buttons += usize::from(matches!(node, View::Button { .. }));
                 });
             }
             Err(err) => {
@@ -422,10 +394,7 @@ fn the_generator_reaches_buttons_raw_and_refusals() {
             }
         }
     }
-    assert!(
-        oks > 200 && buttons > 20 && raws > 20,
-        "{oks} ok, {buttons} buttons, {raws} raw"
-    );
+    assert!(oks > 200 && buttons > 20, "{oks} ok, {buttons} buttons");
     for code in [
         autumn_view::constela::codes::ACTION_NOT_ALLOWED,
         autumn_view::constela::codes::PAYLOAD,
@@ -434,6 +403,7 @@ fn the_generator_reaches_buttons_raw_and_refusals() {
         autumn_view::constela::codes::HOST_UNKNOWN,
         autumn_view::constela::codes::HOST_PROP,
         autumn_view::constela::codes::ID_NAMESPACE,
+        autumn_view::constela::codes::WEB_ONLY,
     ] {
         assert!(codes.contains(code), "never reached {code}: {codes:?}");
     }

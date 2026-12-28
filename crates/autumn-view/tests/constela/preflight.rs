@@ -210,7 +210,7 @@ fn check_reports_markup_that_would_submit_a_request() {
             ),
             el("form", json!({ "action": "/x" }), vec![]),
             el("button", json!({ "formaction": "/x" }), vec![text("Go")]),
-            // A search box only navigates.
+            // A search box submits nothing, but it has no view.
             el("form", json!({ "method": "get" }), vec![]),
         ],
     ));
@@ -225,6 +225,49 @@ fn check_reports_markup_that_would_submit_a_request() {
             ),
             ("view.children[1].props.action".to_owned(), submit.clone()),
             ("view.children[2].props.formaction".to_owned(), submit),
+            ("view.children[3]".to_owned(), codes::WEB_ONLY.to_owned()),
+        ]
+    );
+}
+
+#[test]
+fn check_reports_every_element_with_no_view_once() {
+    let found = faults(el(
+        "div",
+        json!({}),
+        vec![
+            el(
+                "section",
+                json!({}),
+                vec![el("Strong", json!({}), vec![text("x")]), text("y")],
+            ),
+            json!({ "kind": "markdown", "content": crate::support::lit("**x**") }),
+            // The binding is the sharper fault.
+            el(
+                "span",
+                json!({ "onClick": click("clear", None) }),
+                vec![text("x")],
+            ),
+            // A host and a computed marker are not judged by their tag.
+            el("section", json!({ "data-view": "card" }), vec![]),
+            el(
+                "section",
+                json!({ "data-view": { "expr": "lit", "value": 3 } }),
+                vec![],
+            ),
+        ],
+    ));
+    let web_only = |path: &str| (path.to_owned(), codes::WEB_ONLY.to_owned());
+    assert_eq!(
+        found,
+        [
+            web_only("view.children[0]"),
+            web_only("view.children[0].children[0]"),
+            web_only("view.children[1]"),
+            (
+                "view.children[2].props.onClick".to_owned(),
+                codes::BINDING_UNLOWERED.to_owned()
+            ),
         ]
     );
 }

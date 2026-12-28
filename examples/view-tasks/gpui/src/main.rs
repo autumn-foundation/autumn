@@ -17,6 +17,9 @@
 mod app;
 mod apply;
 mod args;
+mod columns;
+mod edit;
+mod field;
 mod net;
 mod render;
 mod theme;
@@ -79,6 +82,7 @@ fn main() -> ExitCode {
             KeyBinding::new("tab", FocusNext, None),
             KeyBinding::new("shift-tab", FocusPrev, None),
         ]);
+        cx.bind_keys(field::key_bindings());
         let bounds = Bounds::centered(None, size(px(880.0), px(760.0)), cx);
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
