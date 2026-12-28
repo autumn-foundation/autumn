@@ -1,0 +1,12 @@
+A run1: events 21 http500 21 event bytes min 961698 max 1183529 | families 7 counts [3, 3, 3, 3, 3, 3, 3] sites 7 distinct 7 | pass False | stderr/panic 838653 median ms 69.9 | NEW vs A 0
+A run2: events 21 http500 21 event bytes min 961698 max 1183529 | families 7 counts [3, 3, 3, 3, 3, 3, 3] sites 7 distinct 7 | pass False | stderr/panic 838653 median ms 69.8 | NEW vs A 0
+A run3: events 21 http500 21 event bytes min 961698 max 1183529 | families 7 counts [3, 3, 3, 3, 3, 3, 3] sites 7 distinct 7 | pass False | stderr/panic 838653 median ms 69.1 | NEW vs A 0
+S run1: events 21 http500 21 event bytes min 28370 max 33037 | families 5 counts [3, 3, 6, 3, 6] sites 5 distinct 4 | pass False | stderr/panic 838653 median ms 69.3 | NEW vs A 3
+S run2: events 21 http500 21 event bytes min 28370 max 33037 | families 5 counts [3, 3, 6, 3, 6] sites 5 distinct 4 | pass False | stderr/panic 838653 median ms 69.3 | NEW vs A 3
+S run3: events 21 http500 21 event bytes min 28370 max 33037 | families 5 counts [3, 3, 6, 3, 6] sites 5 distinct 4 | pass False | stderr/panic 838653 median ms 69.5 | NEW vs A 3
+M run1: events 21 http500 21 event bytes min 23745 max 32942 | families 6 counts [3, 3, 6, 3, 3, 3] sites 6 distinct 6 | pass False | stderr/panic 838653 median ms 69.5 | NEW vs A 4
+M run2: events 21 http500 21 event bytes min 23745 max 32942 | families 6 counts [3, 3, 6, 3, 3, 3] sites 6 distinct 6 | pass False | stderr/panic 838653 median ms 69.4 | NEW vs A 4
+M run3: events 21 http500 21 event bytes min 23745 max 32942 | families 6 counts [3, 3, 6, 3, 3, 3] sites 6 distinct 6 | pass False | stderr/panic 838653 median ms 69.5 | NEW vs A 4
+H run1: events 21 http500 21 event bytes min 24115 max 32974 | families 7 counts [3, 3, 3, 3, 3, 3, 3] sites 7 distinct 7 | pass True | stderr/panic 838653 median ms 70.4 | NEW vs A 5
+H run2: events 21 http500 21 event bytes min 24115 max 32974 | families 7 counts [3, 3, 3, 3, 3, 3, 3] sites 7 distinct 7 | pass True | stderr/panic 838653 median ms 69.9 | NEW vs A 5
+H run3: events 21 http500 21 event bytes min 24115 max 32974 | families 7 counts [3, 3, 3, 3, 3, 3, 3] sites 7 distinct 7 | pass True | stderr/panic 838653 median ms 70.1 | NEW vs A 5
