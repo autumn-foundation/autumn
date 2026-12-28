@@ -12,12 +12,12 @@
 //! | `button` | one click binding, text only, plain | `Button` through the allowlist |
 //! | `div` | plain | its children: one as itself, several in a `Stack` |
 //! | island | | its children, in place |
-//! | markdown, any other element | | `Raw`, from Constela's own markup |
+//! | markdown, any other element | | refused: no view holds it |
 //!
 //! "Plain" means no event binding, no `ref`, and no attribute but `class`
 //! and `data-view-*` (a button may also carry `type` and `disabled`, a link
-//! `href`). Anything else keeps its meaning only as HTML, so it lowers to
-//! `Raw` with its whole subtree.
+//! `href`). Anything else keeps its meaning only as HTML, so it is refused:
+//! a page a model writes draws on every renderer.
 
 use std::collections::BTreeSet;
 
@@ -32,7 +32,7 @@ use super::allow::bind;
 use super::error::{LowerError, TreePath, codes, excerpt};
 use super::host::{self, BUILTIN, Host, HostAction, MARKER, PROP_PREFIX, RESERVED};
 use super::lowering::Lowering;
-use super::raw;
+use super::web_only;
 
 /// The most levels a lowered tree may nest.
 ///
@@ -204,7 +204,7 @@ impl<A: Action> Walker<'_, '_, A> {
                     self.lower_into(child, &path.child(index), depth.saturating_add(1), out)?;
                 }
             }
-            Node::Markup(_) => out.push(raw::of(node, path, self.lowering)?),
+            Node::Markup(_) => return Err(web_only::refuse(node, path)),
             _ => {
                 return Err(LowerError::one(
                     path.as_str(),
@@ -238,10 +238,12 @@ impl<A: Action> Walker<'_, '_, A> {
                 }),
                 None => None,
             },
-            // A fragment into the `view-` namespace is refused by the Raw
-            // scan.
+            // A fragment into the `view-` namespace is refused by the
+            // web-only scan.
             "a" if plain(element, &["href"])
-                && !element.attribute("href").is_some_and(raw::targets_view_id) =>
+                && !element
+                    .attribute("href")
+                    .is_some_and(web_only::targets_view_id) =>
             {
                 text_only(element)
                     .zip(element.attribute("href"))
@@ -266,7 +268,7 @@ impl<A: Action> Walker<'_, '_, A> {
                 | View::Link { label: text, .. },
             ) if is_blank(&text) => Ok(None),
             Some(view) => Ok(Some(view)),
-            None => raw::of(node, path, self.lowering).map(Some),
+            None => Err(web_only::refuse(node, path)),
         }
     }
 
@@ -452,9 +454,7 @@ impl<A: Action> Walker<'_, '_, A> {
             )
         })?;
         offers_kept(&view, &fixed, name, path)?;
-        if self.lowering.portable {
-            portable_host(&view, name, path)?;
-        }
+        portable_host(&view, name, path)?;
         Ok(view)
     }
 
@@ -581,9 +581,8 @@ fn offers_kept(
     Ok(())
 }
 
-/// Refuse an app host's view that holds `View::Raw` when the lowering must
-/// draw on every renderer: the host's output gets the same rule as the
-/// document's own markup.
+/// Refuse an app host's view that holds `View::Raw`: the host's output gets
+/// the same rule as the document's own markup.
 fn portable_host(view: &View, name: &str, path: &TreePath) -> Result<(), LowerError> {
     // Iterative: the app's view is not bounded until `bound` runs.
     let mut pending = vec![view];

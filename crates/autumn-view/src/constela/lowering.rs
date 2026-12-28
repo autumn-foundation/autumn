@@ -1,5 +1,4 @@
-//! The lowering's settings: the allowlist, the app's hosts, the key prefix,
-//! and whether the result must be portable.
+//! The lowering's settings: the allowlist, the app's hosts and the key prefix.
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -22,7 +21,7 @@ pub const MAX_PREFIX: usize = 16;
 pub type Render<'a> = Box<dyn Fn(Host<'_>) -> Result<View, HostError> + 'a>;
 
 /// How to lower a document: the actions it may offer, the hosts it may name,
-/// and the rules for keys and portability.
+/// and the prefix of its keys.
 ///
 /// Build one per request, so a host closure can borrow request data. The
 /// allowlist it borrows is built once, at startup.
@@ -46,7 +45,6 @@ pub struct Lowering<'a, A> {
     pub(crate) actions: &'a Allowlist<A>,
     pub(crate) hosts: BTreeMap<HostName, Render<'a>>,
     pub(crate) key_prefix: String,
-    pub(crate) portable: bool,
 }
 
 impl<A> fmt::Debug for Lowering<'_, A> {
@@ -58,27 +56,25 @@ impl<A> fmt::Debug for Lowering<'_, A> {
                 &self.hosts.keys().map(HostName::as_str).collect::<Vec<_>>(),
             )
             .field("key_prefix", &self.key_prefix)
-            .field("portable", &self.portable)
             .finish()
     }
 }
 
 impl<'a, A: Action> Lowering<'a, A> {
-    /// A lowering with no app hosts, the key prefix `gen`, and generic
-    /// markup allowed as web-only `Raw`.
+    /// A lowering with no app hosts and the key prefix `gen`.
     #[must_use]
     pub fn new(actions: &'a Allowlist<A>) -> Self {
         Self {
             actions,
             hosts: BTreeMap::new(),
             key_prefix: DEFAULT_PREFIX.to_owned(),
-            portable: false,
         }
     }
 
     /// Register an app host: an element marked `data-view="<name>"` lowers to
     /// what `render` returns. The view `render` returns is the app's own and
-    /// passes through as written.
+    /// passes through as written, but it must draw on every renderer: a
+    /// `View::Raw` in it is a `view.web_only` fault.
     ///
     /// # Errors
     ///
@@ -113,15 +109,6 @@ impl<'a, A: Action> Lowering<'a, A> {
         }
         self.key_prefix = Key::new(prefix).map_err(ConfigError::BadPrefix)?.into();
         Ok(self)
-    }
-
-    /// Refuse generic markup: any part of the document that would lower to
-    /// `View::Raw` is a `view.web_only` fault, so the result draws on every
-    /// renderer.
-    #[must_use]
-    pub const fn require_portable(mut self) -> Self {
-        self.portable = true;
-        self
     }
 
     /// Lower an evaluated document. See [`super::lower`].

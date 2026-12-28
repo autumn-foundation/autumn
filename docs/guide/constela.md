@@ -346,7 +346,7 @@ action to whoever performs them.
 
 ## Rendering through autumn-view
 
-**Experimental** (ADR 0060, amendments 1 to 3). `Document::render` writes
+**Experimental** (ADR 0060, amendments 1 to 3 and 9). `Document::render` writes
 HTML. An app that draws the same screen in a native client, or tests it
 without a browser, renders through [autumn-view](../adr/0060-autumn-view-semantic-ui.md)
 instead: the `constela` feature of the unpublished autumn-view crate lowers
@@ -392,21 +392,21 @@ at `/generated/action`.
 | text | otherwise | `Text` |
 | element with `data-view` | a built-in or registered host | that host's view |
 | `h1`, `h2`, `h3` | text only, plain | `Heading` |
-| `p` | text only, plain | `Text`, toned by `data-view-tone` (`default`, `muted`) |
+| `p` | text only, plain | `Text`, toned by `data-view-tone` (`default`, `muted`, `strong`, `warning`) |
 | `a` | text only, `href` a path on this app, plain | `Link` |
 | `h1` to `h3`, `p`, `a` | as above, but the text is blank | dropped |
 | `button` | one click binding, text only, plain | `Button`, through the allowlist |
 | `div` | plain | its children: one as itself, several in a `Stack` |
 | island | | its children, in place |
-| markdown, any other element | | `Raw`: Constela's own markup, web only |
+| markdown, any other element | | refused (`view.web_only`) |
 
 *Plain* means no event binding, no `ref`, and no attribute but `class` and
 `data-view-*` (a button may also carry `type` and `disabled`, a link `href`).
 Anything else, such as an `aria-label` or an `id`, keeps its meaning only as
-HTML, so the element lowers whole to `Raw`. A `section`, a table, a form
-control and `h4` to `h6` lower to `Raw` too. Call
-`Lowering::require_portable` to refuse `Raw` instead, so the page draws on
-every renderer.
+HTML, so the document is refused. So is a `section`, a table, a form control
+and `h4` to `h6`. A page a model writes always draws on every renderer, and no
+setting turns that off. For something the table lacks, register a host that
+builds it from views.
 
 Text is *blank* when it is empty or holds only whitespace and zero-width
 characters. A blank value in the data, such as a note with no text, removes
@@ -414,8 +414,8 @@ its paragraph, heading or link from the lowered view. It does not refuse the
 page. A button is different: a button with no text is refused, because its
 text is its accessible name.
 
-`Raw` is scanned before it is built, and refused when it holds something that
-would mean more than markup:
+The fault names what to repair first. Inside markup that is refused, these
+come before `view.web_only`:
 
 - an event binding (`view.binding_unlowered`) or a `data-view` marker
   (`view.inside_raw`);
@@ -426,7 +426,7 @@ would mean more than markup:
 - markup that would submit a request (`view.form_submit`): an `action` or
   `formaction`, a form whose method is not `get` or `dialog`, or a field named
   `_action` or `f.*` like the action route's. A search form that only
-  navigates stays.
+  navigates is `view.web_only`.
 
 ### Host components
 
@@ -448,8 +448,8 @@ valid upstream (where the markers are inert) and renders through
 app with `Lowering::host`: a closure that receives a `Host` (the name, its
 props, its children already lowered, and its own bindings already resolved
 through the allowlist) and returns a `View`. The closure is built per request,
-so it can borrow request data. Props are document text: a host that writes one
-into a `View::Raw` chooses to write untrusted text as markup.
+so it can borrow request data. Props are document text, which
+the renderers escape. A host that returns a `View::Raw` refuses the document.
 
 To draw a bound action as a button, take it with `Host::offer("click")` and
 call `HostAction::button(label)`: the button gets the offer's variant and label
@@ -491,15 +491,12 @@ the action does not take), is `422`. The route then accepts exactly the
 actions a lowered page can carry.
 
 That bounds what the page's bindings and its own action route can do. It
-says nothing of other routes: `Raw` may still hold a link to any page of the
-app, or off it. No markup in `Raw` can submit a form (see above), and a
-request to another route meets that route's own handler and Autumn's CSRF
-check. An app that wants no such markup calls `Lowering::require_portable`.
+says nothing of other routes: a page may still link to any page of the app.
+Following a link is a `GET`, which meets that page's own handler.
 
 A binding anywhere it cannot lower refuses the document with
 `view.binding_unlowered`: on an element other than a button or an app host, an
-event other than a click, a second binding on one button, or any binding inside
-`Raw`. It is never stripped. A document's own action steps do not run on this
+event other than a click, or a second binding on one button. It is never stripped. A document's own action steps do not run on this
 path: the offered app action runs instead, through the app's handler.
 
 ### Diagnostics
@@ -509,15 +506,15 @@ namespace (`autumn_view::constela::codes`). `lower` reports the first fault, at
 a tree path such as `ui.body[0].children[2]`. `check(&document, &lowering)`
 reads the parsed document, every branch of every `if` and the body of every
 `each`, and reports at JSON paths such as
-`view.children[1].props.onClick.action` the faults of five rules: an action
+`view.children[1].props.onClick.action` the faults of six rules: an action
 not offered; a binding on an element that can never carry one (neither a
 button with a click nor an app host); a literal `data-view` naming no host; a
-literal attribute that would submit a request; a portal. Call it once per
+literal attribute that would submit a request; an element whose tag has no view, or
+markdown; a portal. Call it once per
 generated document and send the list back to the model, as with validation.
 It does not replace `lower`, which sees the values expressions compute and the
-shape of the tree around each element: a button inside a literal `section`
-passes `check` and is refused by `lower`, since the `section` lowers as
-`Raw`.
+shape of the tree around each element: a `div` inside a paragraph passes
+`check` and is refused by `lower`, since a paragraph holds only text.
 
 `ConstelaError::from(err)` turns a `LowerError` into a `ConstelaError`, which
 Autumn answers with `422` and the repair JSON.
@@ -732,7 +729,7 @@ lowered path renders through autumn-view. Every difference, in one place:
 | Payloads, lowered | any JSON | a flat object of at most 16 scalar fields |
 | `debounce`, `throttle`, lowered | honoured | dropped |
 | Portals, lowered | placed by the runtime | refused |
-| Generic elements and markdown, lowered | rendered | web-only `Raw`, refused when it holds a binding, a host marker, a form that submits, or an id or fragment in the `view-` namespace |
+| Generic elements and markdown, lowered | rendered | refused: a lowered page draws on every renderer |
 | Islands, lowered | hydrated | transparent: their content lowers in place |
 | List keys, lowered | the document's | prefixed with the app's key prefix |
 | Regions, lowered | none | none from a document; the app wraps the lowered view in its own |

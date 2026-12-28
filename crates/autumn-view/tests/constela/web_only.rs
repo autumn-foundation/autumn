@@ -1,50 +1,41 @@
-//! Generic markup: Constela's own serialization, and nothing in it that
-//! would mean more than markup.
+//! Markup that has no view: refused, with the fault to repair first.
 
 use autumn_constela::RenderContext;
 use autumn_view::View;
 use autumn_view::constela::{Lowering, codes};
 use serde_json::{Value, json};
 
-use crate::support::{allow, button, document, el, evaluate, lit, lowered, refused, text};
-
-fn raw_html(view: &View) -> &str {
-    match view {
-        View::Raw { html } => html,
-        other => panic!("not raw: {other:?}"),
-    }
-}
+use crate::support::{allow, button, document, el, lit, lowered, refused, text};
 
 #[test]
-fn a_generic_element_becomes_raw_with_constelas_own_markup() {
-    let view = json!(el(
-        "section",
-        json!({ "class": "note", "title": "a\"<b" }),
-        vec![el("strong", json!({}), vec![text("<script>")])]
-    ));
-    let doc = document(view);
-    let ui = evaluate(&doc);
-    let lowered = Lowering::new(&allow()).lower(&ui).expect("lowers");
-    assert_eq!(raw_html(&lowered), ui.to_rendered().body.0);
-    assert_eq!(
-        raw_html(&lowered),
-        r#"<section class="note" title="a&quot;&lt;b"><strong>&lt;script&gt;</strong></section>"#
+fn an_element_with_no_view_is_refused_with_what_to_use_instead() {
+    let (path, message) = refused(
+        el(
+            "div",
+            json!({ "data-view": "card" }),
+            vec![
+                text("ok"),
+                el("section", json!({ "title": "t" }), vec![text("x")]),
+            ],
+        ),
+        codes::WEB_ONLY,
     );
+    assert_eq!(path, "ui.body[0].children[1]");
+    assert!(message.starts_with("<section>"), "{message}");
+    assert!(message.contains("data-view"), "{message}");
 }
 
 #[test]
-fn markdown_becomes_raw() {
-    let view = lowered(json!({
-        "kind": "markdown",
-        "content": { "expr": "lit", "value": "**bold** <script>x</script>" }
-    }));
-    let html = raw_html(&view);
-    assert!(html.contains("<strong>bold</strong>"), "{html}");
-    assert!(!html.contains("<script"), "{html}");
+fn markdown_is_refused() {
+    let (_, message) = refused(
+        json!({ "kind": "markdown", "content": lit("**bold**") }),
+        codes::WEB_ONLY,
+    );
+    assert!(message.starts_with("markdown"), "{message}");
 }
 
 #[test]
-fn a_binding_inside_raw_is_refused() {
+fn a_binding_inside_markup_is_the_fault() {
     let (path, message) = refused(
         el(
             "section",
@@ -58,7 +49,7 @@ fn a_binding_inside_raw_is_refused() {
 }
 
 #[test]
-fn a_binding_inside_an_island_inside_raw_is_refused() {
+fn a_binding_inside_an_island_inside_markup_is_the_fault() {
     let island = json!({
         "kind": "island", "id": "i",
         "content": el("span", json!({}), vec![button("Clear", "clear", None)])
@@ -71,7 +62,7 @@ fn a_binding_inside_an_island_inside_raw_is_refused() {
 }
 
 #[test]
-fn a_host_marker_inside_raw_is_refused() {
+fn a_host_marker_inside_markup_is_the_fault() {
     refused(
         el(
             "nav",
@@ -106,7 +97,11 @@ fn an_id_in_the_view_namespace_is_refused() {
     let named = el("section", json!({ "id": "list-tasks" }), vec![text("x")]);
     for view in [labelled, anchor, named] {
         // The default prefix keeps every id out of the namespace.
-        assert!(lower_with_prefix(view.clone(), "c-").is_ok(), "{view}");
+        assert_eq!(
+            lower_with_prefix(view.clone(), "c-"),
+            Err(codes::WEB_ONLY.to_owned()),
+            "{view}"
+        );
         assert_eq!(
             lower_with_prefix(view.clone(), "view-"),
             Err(codes::ID_NAMESPACE.to_owned()),
@@ -125,30 +120,19 @@ fn an_id_in_the_view_namespace_is_refused() {
 }
 
 #[test]
-fn require_portable_refuses_raw() {
-    let actions = allow();
-    let lowering = Lowering::new(&actions).require_portable();
-    let ui = evaluate(&document(el("table", json!({}), vec![])));
-    assert_eq!(
-        lowering.lower(&ui).map_err(|e| e.code()),
-        Err(codes::WEB_ONLY)
-    );
-    let ui = evaluate(&document(el("h1", json!({}), vec![text("ok")])));
-    assert!(lowering.lower(&ui).is_ok());
-}
-
-#[test]
-fn class_is_dropped_but_aria_label_makes_an_element_raw() {
+fn class_is_dropped_but_aria_label_refuses_an_element() {
     assert!(matches!(
         lowered(el("h2", json!({ "class": "c" }), vec![text("T")])),
         View::Heading { .. }
     ));
-    let view = lowered(el("h2", json!({ "aria-label": "T" }), vec![text("T")]));
-    assert_eq!(raw_html(&view), r#"<h2 aria-label="T">T</h2>"#);
+    refused(
+        el("h2", json!({ "aria-label": "T" }), vec![text("T")]),
+        codes::WEB_ONLY,
+    );
 }
 
 #[test]
-fn a_deep_raw_subtree_is_scanned_without_recursion() {
+fn a_deep_markup_subtree_is_scanned_without_recursion() {
     // A chain of components, each fifteen spans deep, puts the binding about
     // a thousand elements below the root: far past the default render limit,
     // as an app that raises it gets.
@@ -195,7 +179,7 @@ fn hidden(name: &str, value: &str) -> Value {
 }
 
 #[test]
-fn a_raw_form_posting_in_the_action_route_format_is_refused() {
+fn a_form_posting_in_the_action_route_format_is_refused() {
     // A form that posts `task.delete` to the typed action route, behind a
     // button that looks like an app button and says something harmless.
     let (path, message) = refused(
@@ -260,22 +244,22 @@ fn every_way_markup_could_submit_a_request_is_refused() {
 }
 
 #[test]
-fn a_form_that_only_navigates_stays_raw() {
+fn a_form_that_only_navigates_has_no_view() {
     // A search box: a GET of the page's own URL, which any link can do.
     for method in [None, Some("get"), Some("GET"), Some("dialog")] {
         let mut props = serde_json::Map::new();
         if let Some(method) = method {
             props.insert("method".into(), json!(method));
         }
-        let view = lowered(el(
+        let view = el(
             "form",
             Value::Object(props),
             vec![
                 el("input", json!({ "name": "q" }), vec![]),
                 el("button", json!({ "type": "submit" }), vec![text("Search")]),
             ],
-        ));
-        assert!(matches!(view, View::Raw { .. }), "{method:?}: {view:?}");
+        );
+        refused(view, codes::WEB_ONLY);
     }
 }
 
@@ -292,7 +276,7 @@ fn a_fragment_into_the_view_namespace_is_refused_in_any_url() {
         for view in [
             // A link the lowering would make a `Link`.
             el("a", json!({ "href": href }), vec![text("jump")]),
-            // A link that lowers as `Raw`.
+            // A link that would not lower anyway.
             el(
                 "a",
                 json!({ "href": href, "target": "_blank" }),
@@ -331,10 +315,8 @@ fn a_markdown_link_into_the_view_namespace_is_refused() {
             "{content}"
         );
     }
-    assert!(matches!(
-        lowered(markdown(
-            "[jump](#intro) and a view-region-generated mention"
-        )),
-        View::Raw { .. }
-    ));
+    refused(
+        markdown("[jump](#intro) and a view-region-generated mention"),
+        codes::WEB_ONLY,
+    );
 }

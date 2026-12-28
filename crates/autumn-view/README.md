@@ -105,10 +105,10 @@ autumn-constela crate, not `html`, and never autumn-web.
   `Action::from_ref` and written back by `to_ref`. Payloads are flat objects of
   at most 16 scalar fields. On the page's route, `Allowlist::decode` accepts
   exactly the actions a lowered page can carry.
-- **Raw.** Every other element lowers whole to `View::Raw`, holding
-  Constela's own escaped markup. A binding, a host marker, a form that would
-  submit a request, or an id or URL fragment in the `view-` namespace inside
-  it refuses the document. `require_portable` refuses `Raw` altogether.
+- **No web-only markup.** Every other element, and markdown, refuses the
+  document (`view.web_only`), so each page a model writes draws on every
+  renderer. An app host may not return `View::Raw` either. `check` reports
+  each such element at once, for the repair loop.
 - **Bounds.** A lowered tree stays inside the wire's depth, node and byte
   limits with room for the app's page around it, so a native client decodes
   whatever the lowering accepts.

@@ -276,7 +276,7 @@ Stop, or narrow the scope, if any of these holds:
    exploration, phase 1 stops after the headless renderer, and Tauri covers
    desktop through the HTML backend. (Answered in amendment 3.)
 2. Must model-written UI render natively or be tested headlessly? If not,
-   phase 2 does not happen.
+   phase 2 does not happen. (Answered in amendment 9.)
 3. How does a native client authenticate an action: the session cookie and
    a CSRF token, as the web does, or a bearer token? (Answered in
    amendment 3.)
@@ -552,7 +552,7 @@ workspace forms a DAG, dev-dependencies included.
   the session cookie and the CSRF layer. (Question 3.)
 - The web path keeps its `hx-target` wiring until a screen needs two
   regions. (Question 5.)
-- Question 2 stays open.
+- Question 2 stays open. (Answered in amendment 9.)
 
 ### Phase 1 step 8
 
@@ -784,3 +784,26 @@ that list, in the core and in every renderer, before a decision on step 8.
 - A summary in GPUI has a `+` or `−`, not a chevron.
 - Page links have no accessible name beyond their number.
 - A row key is still the row's position, for the reason amendment 7 gives.
+
+## Amendment 9 (2026-12-28): model-written UI draws natively, always
+
+Status stays Proposed. This answers open question 2: yes. Each page a model
+writes must draw on every renderer, native ones too.
+
+- The lowering refuses markup that has no view (`view.web_only`). Before, it
+  became `View::Raw`, which only the web draws, and `require_portable` was the
+  opt-in to refuse it. That method is gone, and no setting replaces it. This
+  changes amendment 1, steps 3 and 4.
+- An app host may not return `View::Raw` either. The page is one promise, and
+  a host is part of the page.
+- `check` reports each element with no view, and markdown, at its JSON path. A
+  generator then repairs them all in one round.
+- The scan of refused markup stays. It names the sharper fault, such as a
+  binding on a `span`.
+
+The cost: a model has fewer elements. It has no table, markdown, external link
+or `strong` inside a paragraph. An app adds what its pages need as a host built
+from views, for example a table from `table`.
+
+A page an app writes by hand is not bound by this. It may hold `View::Raw`, and
+the native client shows an error panel in its place.

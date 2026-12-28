@@ -24,7 +24,7 @@ pub mod codes {
     pub const ACTION_DECODE: &str = "view.action_decode";
     /// A binding sits where the lowering cannot carry it.
     pub const BINDING_UNLOWERED: &str = "view.binding_unlowered";
-    /// A `data-view` host marker sits inside generic markup.
+    /// A `data-view` host marker sits inside markup that has no view.
     pub const INSIDE_RAW: &str = "view.inside_raw";
     /// `data-view` names no host.
     pub const HOST_UNKNOWN: &str = "view.host_unknown";
@@ -36,13 +36,13 @@ pub mod codes {
     /// The app's host closure drew an action bound on its element without
     /// the variant or label the app's offer gives it.
     pub const HOST_OFFER: &str = "view.host_offer";
-    /// Generic markup would submit a request: a form that posts or names a
+    /// Markup would submit a request: a form that posts or names a
     /// target, a `formaction`, or a field in the action route's format.
     pub const FORM_SUBMIT: &str = "view.form_submit";
-    /// An id in generic markup is in the `view-` namespace autumn-view's HTML
+    /// An id or a link target in markup is in the `view-` namespace autumn-view's HTML
     /// renderer writes.
     pub const ID_NAMESPACE: &str = "view.id_namespace";
-    /// Generic markup in a lowering that must be portable.
+    /// Markup that has no view, so only the web could draw it.
     pub const WEB_ONLY: &str = "view.web_only";
     /// The document has a portal.
     pub const PORTAL: &str = "view.portal";

@@ -72,9 +72,8 @@ impl std::borrow::Borrow<str> for HostName {
 /// What an app's host closure receives: the marked element, its children
 /// already lowered, and its bindings already resolved through the allowlist.
 ///
-/// Props come from the document, so they are untrusted text. A host that puts
-/// one into a `View::Raw` chooses to write document text as markup; nothing
-/// here escapes it for it.
+/// Props come from the document, so they are untrusted text. A renderer escapes
+/// the text of a view. A host may not return a `View::Raw`.
 pub struct Host<'a> {
     name: &'a str,
     element: &'a Element,

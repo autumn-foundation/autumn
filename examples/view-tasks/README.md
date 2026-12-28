@@ -97,7 +97,7 @@ headless tests and a native client all get an ordinary `View`:
   hand-written page offers it.
 - An offered action that does not decode is `422`. The handler's own checks
   still answer: a read-only viewer is `403`, an unknown task `404`.
-- The lowering refuses web-only markup, so the whole page is portable.
+- The lowering always refuses web-only markup, so the whole page is portable.
 
 The generated page's buttons post to `/generated/action`. Its JSON names that
 path in the `autumn-view-action` response header, so the GPUI client posts
