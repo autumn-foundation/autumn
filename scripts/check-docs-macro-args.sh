@@ -1093,6 +1093,36 @@ _CRATE_NAMES = frozenset({"autumn_web", "autumn_macros", "autumn"})
 _SEGMENT = re.compile(r"(?:r#)?[A-Za-z_][A-Za-z0-9_]*")
 
 
+# Attributes whose whole argument is one path. `#[intercept(MyLayer::new(..))]`
+# compiles, but `extract_interceptors` drops an argument that is not a path, so
+# the route runs with no layer and no error.
+PATH_ONLY = {"intercept"}
+_PATH_ARG = re.compile(
+    r"(?:::\s*)?(?:r#)?[A-Za-z_]\w*(?:\s*::\s*(?:r#)?[A-Za-z_]\w*)*"
+)
+
+
+def _is_gated_macro(name):
+    return name in OWNERS or name in PATH_ONLY
+
+
+def _is_path_argument(args):
+    """Whether `args` is one plain path, comments and a generic list aside.
+
+    A generic list (`Tagged::<A>`) is accepted without a look inside: `syn`
+    parses it as a path, and no page writes one that fails.
+    """
+    bare = args
+    for start, end in reversed(_masked_spans(args)):
+        bare = bare[:start] + " " * (end - start) + bare[end:]
+    head, angle, tail = bare.partition("<")
+    if angle:
+        if not tail.rstrip().endswith(">"):
+            return False
+        head = re.sub(r"\s*::\s*$", "", head)
+    return _PATH_ARG.fullmatch(head.strip()) is not None
+
+
 def _macro_path_at(text, i):
     """`(name, start, end)` for a macro path at `i` past trivia, else None."""
     start = _trivia_end(text, i)
@@ -1113,12 +1143,12 @@ def _macro_path_at(text, i):
             return None
         k = _trivia_end(text, after + 2)
         name = _SEGMENT.match(text, k)
-        if name is None or _plain_ident(name.group(0)) not in OWNERS:
+        if name is None or not _is_gated_macro(_plain_ident(name.group(0))):
             return None
         return _plain_ident(name.group(0)), start, name.end()
     # A bare name. Rooted, it is a crate NAMED like the macro (`::secured`),
     # not the macro.
-    if rooted or _plain_ident(first.group(0)) not in OWNERS:
+    if rooted or not _is_gated_macro(_plain_ident(first.group(0))):
         return None
     return _plain_ident(first.group(0)), start, first.end()
 
@@ -1520,6 +1550,11 @@ def judge_fences(rel, fence_lines, accepted, judgeable, waived):
 
     out = []
     for macro, args, offset in find_macro_calls(text):
+        if macro in PATH_ONLY:
+            if not _is_path_argument(args):
+                shown = " ".join(args.split())
+                out.append((macro, shown, f"{rel}:{line_of(offset)}", True))
+            continue
         if macro not in judgeable:
             continue
         for key, is_flag in top_level_keys(args, macro):
@@ -2617,6 +2652,15 @@ def main():
     for macro, key, loc, is_flag in defects:
         grouped[(macro, key, is_flag)].append(loc)
     for (macro, key, is_flag), locs in sorted(grouped.items()):
+        if macro in PATH_ONLY:
+            print(
+                f"\n  #[{macro}({key})] — the argument is not a path, so the "
+                f"macro drops it and mounts nothing",
+                file=sys.stderr,
+            )
+            for loc in locs:
+                print(f"      {loc}", file=sys.stderr)
+            continue
         known = ", ".join(sorted(stats["accepted"][macro])) or "(none)"
         shown = key if is_flag else f"{key} = …"
         print(f"\n  #[{macro}({shown})] — {macro} has no `{key}` key", file=sys.stderr)
@@ -4469,6 +4513,27 @@ def self_test():
         scan_text("```rust\n#[cached(ttl = \"60s\")]\n```\n", ".md"),
         [],
     )
+    # `#[intercept]` takes a path. It drops anything else without an error.
+    for arg, bad in [
+        ("MyLayer", False),
+        ("crate::layers::MyLayer", False),
+        ("Tagged::<Api>", False),
+        ("MyLayer /* one */", False),
+        ("MyLayer::new(store)", True),
+        ("MyLayer { ttl: 5 }", True),
+        ('"MyLayer"', True),
+    ]:
+        check(
+            f"markdown: intercept({arg})",
+            scan_text(f"```rust\n#[intercept({arg})]\n```\n", ".md"),
+            [("intercept", arg)] if bad else [],
+        )
+    check(
+        "rustdoc: a layer built in intercept is caught in an ignore fence",
+        scan_text("//! ```ignore\n//! #[intercept(L::new())]\n//! ```\n", ".rs"),
+        [("intercept", "L::new()")],
+    )
+
     # A waiver beside the passage suppresses exactly its own macro.key.
     check(
         "markdown: waiver suppresses its own key",
@@ -4560,6 +4625,8 @@ one page into four before anybody types it.
 Fix each one where it lives:
   - wrong key       -> use the key the macro parses (the `accepts:` line lists
                        them, read out of the macro's own source)
+  - `#[intercept(..)]` with a call -> mount the layer with `AppBuilder::scoped`,
+                       which takes any expression, or name a unit-struct layer
   - key not shipped -> land the macro change first; this gate reads
                        `crates/autumn-macros/src/`, so a new key needs no snapshot
                        update

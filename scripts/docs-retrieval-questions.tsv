@@ -296,3 +296,12 @@ probe	docs/guide/cloud-native.md
 # generators.md's flag table that gives no version.
 validator	docs/guide/forms.md
 validator dependency	docs/guide/forms.md
+
+# "How do I cache a whole page?" The guide named `CacheResponseLayer` on five
+# pages and showed it on none. The one example, in the layer's rustdoc, passed
+# a call to `#[intercept]`, which drops it: the route ran on every request.
+# "cache a response", "cache a whole page" and "response caching" landed
+# nowhere.
+cache a response	docs/guide/fragment-caching.md
+cache a whole page	docs/guide/fragment-caching.md
+response caching	docs/guide/fragment-caching.md
