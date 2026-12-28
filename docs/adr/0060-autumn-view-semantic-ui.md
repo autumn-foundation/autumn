@@ -807,3 +807,10 @@ from views, for example a table from `table`.
 
 A page an app writes by hand is not bound by this. It may hold `View::Raw`, and
 the native client shows an error panel in its place.
+
+## Amendment 10 (2026-12-28): the action route stays in the example
+
+Status stays Proposed. Phase 1 step 8 is not built now. The typed action route
+stays in `examples/view-tasks/web`, and autumn-web gains no dependency on
+autumn-view. Amendment 3 still says where the route goes if a real app needs
+it. With this, phase 1 has no step left to build.
