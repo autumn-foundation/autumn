@@ -748,7 +748,11 @@ fn build_handler_expr(
     interceptors: &[syn::Path],
     include_replay_layer: bool,
 ) -> TokenStream {
-    let mut expr = quote! { ::autumn_web::reexports::axum::routing::#routing_fn(#handler_name) };
+    let mut expr = quote! {
+        ::autumn_web::reexports::axum::routing::#routing_fn(
+            ::autumn_web::__private::one_handler(#handler_name)
+        )
+    };
     if include_replay_layer {
         expr = quote! {
             ::autumn_web::reexports::axum::routing::MethodRouter::<
