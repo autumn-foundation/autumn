@@ -196,12 +196,21 @@ non-zero with a human-readable diff:
 🍂 autumn calibrate --check
 
   host              linux/x86_64 8 vCPU (committed: linux/x86_64 8 vCPU)
+  concurrency       64 (the contract's saturation point)
   sustained req/s   4210.5 → 2940.1  (-30.2%, tolerance -15.0%)
   P99 latency (ms)  18.42 → 19.03    (+3.3%, tolerance +25.0%)
 
 ✗ this build no longer meets the committed capacity.lock:
     - sustained throughput regressed 30.2% (4210.5 → 2940.1 req/s), beyond the 15.0% tolerance
 ```
+
+Both numbers are read at the contract's `saturation_concurrency`, even when the
+rebuild's own ladder marks another rung as its saturation point. That point
+moves easily: where throughput is almost flat, a few percent of noise shifts it
+by several rungs, and P99 grows with concurrency, so comparing one build's P99
+at 4 with its P99 at 32 looks like a 500% regression. `--check` adds that rung
+to the ladder if `--concurrency` leaves it out. It also fails when more than 1%
+of the requests at that rung fail.
 
 Tolerances default to **20% for throughput** and **25% for P99**, adjustable
 with `--tolerance-rps` / `--tolerance-p99`. They are sized to sit between
