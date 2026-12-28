@@ -286,6 +286,15 @@ probe	docs/guide/cloud-native.md
 # owned by `health-indicators.md` as much as by this page, and it gets its own
 # change on its own evidence.
 
+# "How do I cache a whole page?" The guide named `CacheResponseLayer` on five
+# pages and showed it on none. The one example, in the layer's rustdoc, passed
+# a call to `#[intercept]`, which drops it: the route ran on every request.
+# "cache a response", "cache a whole page" and "response caching" landed
+# nowhere.
+cache a response	docs/guide/fragment-caching.md
+cache a whole page	docs/guide/fragment-caching.md
+response caching	docs/guide/fragment-caching.md
+
 # A form fence copied into an `autumn new` app fails with `E0432: unresolved
 # import validator`: the scaffold does not depend on the crate, and the
 # re-exports do not satisfy the derive's `::validator` paths. Nine
@@ -296,12 +305,3 @@ probe	docs/guide/cloud-native.md
 # generators.md's flag table that gives no version.
 validator	docs/guide/forms.md
 validator dependency	docs/guide/forms.md
-
-# "How do I cache a whole page?" The guide named `CacheResponseLayer` on five
-# pages and showed it on none. The one example, in the layer's rustdoc, passed
-# a call to `#[intercept]`, which drops it: the route ran on every request.
-# "cache a response", "cache a whole page" and "response caching" landed
-# nowhere.
-cache a response	docs/guide/fragment-caching.md
-cache a whole page	docs/guide/fragment-caching.md
-response caching	docs/guide/fragment-caching.md
