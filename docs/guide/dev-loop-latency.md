@@ -480,6 +480,25 @@ it (issue #983).
 rebuild p95 grows ≤ 2× from N=1 to N=100 routes **and** stays under 8 s
 absolute on the reference runner.
 
+### Keep a large app's rebuild short
+
+rustc expands every macro in a crate again on each build, so a one-line edit
+costs more as the crate gains models and repositories. If your app reaches
+dozens of models, move the schema, the models and the repositories to a library
+crate of the same workspace, and keep the handlers in the app crate. An edit to
+a handler then does not compile the models.
+
+Measured on 4 cores with Rust 1.99, one line changed in one handler, median of
+3 to 5 builds:
+
+| App | Rebuild |
+|---|---:|
+| 1 model and repository, one crate | 2.1 s |
+| 100 models and repositories, one crate | 14.2 s |
+| 100 models and repositories, in their own crate | 2.6 s |
+
+An edit to a model still compiles that library again.
+
 ### Regression allowance
 
 Any release that **exceeds the absolute 8 s ceiling at any size**, or
@@ -520,6 +539,10 @@ only; the binary is never started.
    b. Time `cargo build` end-to-end.
 4. Compute p50/p95/max over the `--runs` samples.
 5. Move on to the next N.
+
+The driver removes `CARGO_INCREMENTAL` from the environment of these builds.
+The `dtolnay/rust-toolchain` action exports it as `0`, and with it every timed
+build compiles the whole app, not the edited file.
 
 The **slope** is `p95@N_max / p95@N_min` (last vs first size in the sweep).
 
