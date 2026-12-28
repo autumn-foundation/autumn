@@ -1,0 +1,38 @@
+# Bolt profile: autumn-web/sandboxed_plugin
+# unit: per iteration (N-iteration run minus zero-iteration run, divided by N)
+# tool: valgrind --tool=callgrind, self cost by function
+
+              Ir   share  function
+
+       1,116,421   70.8%  __memset_avx2_unaligned_erms
+          62,792    4.0%  wasmi::engine::executor::handler::dispatch::backend::execute_until_done
+          45,845    2.9%  __memcpy_avx_unaligned_erms
+          21,331    1.4%  <wasmi::engine::executor::handler::dispatch::backend::Executor>::call_internal
+          18,726    1.2%  <wasmi::store::inner::StoreInner>::alloc_func
+          13,608    0.9%  <wasmi::engine::executor::handler::dispatch::backend::Executor>::u32_load_mem0_offset16_rs_s
+          12,200    0.8%  <wasmi::store::inner::StoreInner>::initialize_instance
+          11,412    0.7%  <wasmi::instance::entity::InstanceEntity>::warmup
+          11,286    0.7%  <autumn_web::plugin_sandbox::host::define_wasi_shim::{closure#0} as wasmi::func::into_func::IntoFunc>::into_func::{closure#0}
+          10,828    0.7%  <wasmi::linker::Linker>::instantiate_and_start
+           8,954    0.6%  _int_free
+           8,232    0.5%  <wasmi::engine::executor::handler::dispatch::backend::Executor>::consume_fuel
+           8,206    0.5%  <wasmi::instance::builder::InstanceEntityBuilder>::push_func
+           7,103    0.5%  _int_malloc
+           6,973    0.4%  <wasmi::engine::Engine>::resolve_func
+           6,613    0.4%  <wasmi::module::InternalFuncsIter as core::iter::traits::iterator::Iterator>::next
+           6,571    0.4%  malloc
+           6,381    0.4%  <wasmi::engine::executor::handler::dispatch::backend::Executor>::i32_add_rs_si
+           6,315    0.4%  <wasmi::engine::executor::handler::dispatch::backend::Executor>::return
+           6,166    0.4%  <wasmi::engine::executor::handler::dispatch::backend::Executor>::u32_store_mem0_offset16_sr
+           5,048    0.3%  <autumn_web::plugin_sandbox::host::SandboxHost>::run_with
+           5,025    0.3%  free
+           4,603    0.3%  <serde_json::ser::Compound as serde_core::ser::SerializeMap>::serialize_entry
+           3,846    0.2%  <wasmi::engine::executor::handler::dispatch::backend::Executor>::u32_load_extend8_mem0_offset16_rs_r
+           3,700    0.2%  <wasmi::engine::executor::handler::dispatch::backend::Executor>::i32_add_rsi
+           3,592    0.2%  <wasmi::engine::executor::handler::dispatch::backend::Executor>::u32_load_mem0_offset16_rs
+           3,552    0.2%  serde_json::ser::format_escaped_str_contents
+           3,533    0.2%  <wasmi::engine::executor::handler::dispatch::backend::Executor>::i32_add_rs_ss
+           2,910    0.2%  <wasmi::engine::executor::handler::dispatch::backend::Executor>::u32_load_mem0_offset16_rr
+           2,618    0.2%  <wasmi::engine::executor::handler::dispatch::backend::Executor>::u64_copy_ss
+
+       1,576,193  100.0%  TOTAL

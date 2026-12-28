@@ -884,6 +884,13 @@ name = "mail_smtp"
 harness = false
 required-features = ["mail"]
 
+# Sandboxed-plugin workload for profilers: requests that a wasm guest answers,
+# through the router the plugin mounts. See the file header.
+[[bench]]
+name = "sandboxed_plugin"
+harness = false
+required-features = ["plugin-sandbox"]
+
 # Social sign-in workload for profilers: finishes OAuth2/OIDC logins against an
 # in-process identity provider. See the file header.
 [[bench]]
@@ -1142,6 +1149,12 @@ path = "tests/sandbox_stderr_alloc_gate.rs"
 [[test]]
 name = "sandbox_response_alloc_gate"
 path = "tests/sandbox_response_alloc_gate.rs"
+
+# Allocation gate for a sandboxed request: the host functions are defined at
+# load, not per request. Own binary for the same reason as the gates above.
+[[test]]
+name = "sandbox_instance_alloc_gate"
+path = "tests/sandbox_instance_alloc_gate.rs"
 
 # Allocation gate for `SandboxArtifact::seal`: a hand-built manifest refusable
 # from its own fields must not be rendered to TOML on the way to being rejected.
