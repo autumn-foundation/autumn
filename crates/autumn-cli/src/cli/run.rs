@@ -293,6 +293,12 @@ pub fn run_command(command: Commands) -> Result<(), exit::Exit> {
             MaintenanceCommands::Off => {
                 maintenance::run_off(None)?;
             }
+            MaintenanceCommands::Plan {
+                log,
+                window,
+                readonly,
+                top,
+            } => maintenance::plan::run(&log, window, readonly, top)?,
         },
         Commands::Canary(cmd) => match cmd {
             CanaryCommands::Rollback { reason, by } => {
