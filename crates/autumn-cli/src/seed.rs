@@ -721,7 +721,7 @@ mod tests {
         const RIGHT: &str = "[database]\nurl = \"postgres://right/db\"\n";
         let inline =
             format!("{BASE}[profile.production.database]\nurl = \"postgres://right/db\"\n");
-        let projects: [(&str, &str, Vec<(&str, &str)>); 5] = [
+        let projects = [
             (
                 "override file",
                 "prod",
