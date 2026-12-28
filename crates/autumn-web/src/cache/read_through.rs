@@ -667,10 +667,16 @@ static BACKGROUND_REFRESH_LIMIT: LazyLock<Semaphore> =
 /// refresh limit is already saturated, also drop `fill` unrun rather than
 /// spawn an unbounded task: the stale value was already returned to this
 /// caller, and the next stale read will retry the refresh.
+///
+/// `served_fresh_until` is the deadline of the stale envelope that the caller
+/// read. Another refresh can write a newer envelope between that read and
+/// winning leadership. Then `fill` does not run: it would repeat that refresh
+/// and overwrite its value.
 fn spawn_background_refresh<V, E, F, Fut>(
     cache: Arc<dyn Cache>,
     key: String,
     options: GetOrComputeOptions,
+    served_fresh_until: u64,
     fill: F,
 ) where
     V: Clone + serde::Serialize + serde::de::DeserializeOwned + Send + Sync + 'static,
@@ -686,6 +692,13 @@ fn spawn_background_refresh<V, E, F, Fut>(
             };
             let refresh = async move {
                 let _permit = permit;
+                if let Some(envelope) = get_cached::<SwrEnvelope<V>>(cache.as_ref(), &key)
+                    && envelope.fresh_until_unix_ms != served_fresh_until
+                {
+                    let _ = tx.send(FillState::Done(Arc::new(envelope.value)));
+                    drop(guard);
+                    return;
+                }
                 let _result = run_leader_fill(&cache, &key, &options, fill, tx).await;
                 drop(guard);
             };
@@ -844,7 +857,13 @@ where
                 read_through_metrics()
                     .stale_serves
                     .fetch_add(1, Ordering::Relaxed);
-                spawn_background_refresh(cache.clone(), key.to_owned(), options.clone(), fill);
+                spawn_background_refresh(
+                    cache.clone(),
+                    key.to_owned(),
+                    options.clone(),
+                    envelope.fresh_until_unix_ms,
+                    fill,
+                );
                 return Ok(envelope.value.clone());
             }
             // Past `ttl + grace`: fall through to the cold-miss path instead of serving it forever.
@@ -1078,6 +1097,82 @@ mod tests {
             "fill must not run when another replica already wrote the value"
         );
         assert!(matches!(*rx.borrow_and_update(), FillState::Done(_)));
+    }
+
+    /// A cache where another refresh publishes `newer` right after the first read.
+    #[cfg(feature = "cache-moka")]
+    struct Overtaken {
+        inner: super::super::MokaCache,
+        newer: std::sync::Mutex<Option<SwrEnvelope<String>>>,
+    }
+
+    #[cfg(feature = "cache-moka")]
+    impl Cache for Overtaken {
+        fn get_value(&self, key: &str) -> Option<Arc<dyn std::any::Any + Send + Sync>> {
+            let read = self.inner.get_value(key);
+            let newer = self.newer.lock().unwrap().take();
+            if let Some(newer) = newer {
+                insert_cached(&self.inner, key, newer, None);
+            }
+            read
+        }
+        fn insert_value(&self, key: &str, value: Arc<dyn std::any::Any + Send + Sync>) {
+            self.inner.insert_value(key, value);
+        }
+        fn invalidate(&self, key: &str) {
+            self.inner.invalidate(key);
+        }
+        fn clear(&self) {
+            self.inner.clear();
+        }
+    }
+
+    /// The newer value is stale again by the time the reader leads, as on a
+    /// slow host. Its refresh still ran, so the reader must not repeat it.
+    #[cfg(feature = "cache-moka")]
+    #[tokio::test]
+    async fn stale_read_does_not_overwrite_a_refresh_that_finished_first() {
+        let key = "stale_read_does_not_overwrite_a_refresh_that_finished_first";
+        let options = GetOrComputeOptions::new()
+            .ttl(Duration::from_secs(1))
+            .stale_while_revalidate(Duration::from_secs(60));
+        let now = now_unix_ms(options.clock.as_ref());
+        let envelope = |value: &str, fresh_until_unix_ms| SwrEnvelope {
+            value: value.to_string(),
+            fresh_until_unix_ms,
+        };
+        let inner = super::super::MokaCache::new(10, None);
+        insert_cached(&inner, key, envelope("v1", now - 2_000), None);
+        let cache: Arc<dyn Cache> = Arc::new(Overtaken {
+            inner,
+            newer: std::sync::Mutex::new(Some(envelope("v2", now - 1_000))),
+        });
+
+        let fills = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let counted = fills.clone();
+        let served: String = get_or_compute_with(&cache, key, options, move || async move {
+            counted.fetch_add(1, Ordering::Relaxed);
+            Ok::<String, String>("v3".to_string())
+        })
+        .await
+        .unwrap();
+        assert_eq!(served, "v1");
+
+        // The refresh task ends its leadership when it is done.
+        tokio::time::timeout(Duration::from_secs(30), async {
+            loop {
+                if let Role::Leader(_tx, guard) = claim_role(&cache, key) {
+                    drop(guard);
+                    break;
+                }
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("the refresh task must end");
+        assert_eq!(fills.load(Ordering::Relaxed), 0, "the refresh ran twice");
+        let kept = get_cached::<SwrEnvelope<String>>(cache.as_ref(), key).unwrap();
+        assert_eq!(kept.value, "v2");
     }
 
     #[test]
