@@ -14,6 +14,7 @@ fn the_button(view: &View) -> (&str, Variant, &ActionRef, bool) {
             variant,
             action,
             disabled,
+            ..
         } => (label, *variant, action, *disabled),
         other => panic!("not a button: {other:?}"),
     }

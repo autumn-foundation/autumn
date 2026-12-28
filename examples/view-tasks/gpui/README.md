@@ -58,11 +58,16 @@ VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json \
 | Open a screen | `GET <path>`, `Accept: application/json` | a `View` as JSON, and its action path in the `autumn-view-action` header |
 | Submit a form | the same `POST`, with each input's text as one more field | the same |
 | Finish a load | the same `POST`, with the `resume` action of the outcome's `pending` | the same |
+| Refresh | the same `POST`, every few seconds while a `Refresh` node is on screen | the same |
 | Press a button | `POST <action path>`, JSON `{"name":…,"fields":[[k,v],…]}` | an `ActionOutcome` as JSON |
 
 A load is posted after the regions of its outcome are drawn. If it fails, the
 client shows the error and fetches the screen again, so nothing stays at
 "Importing…".
+
+A refresh never holds back a click. It waits while a click or a load is in
+flight, and its answer is dropped when a click overtook it. When one fails,
+the status bar says "Not updating. Trying again." until one works.
 
 The action path is per screen. `GET /` names `/_view/action`, and
 `GET /generated` names `/generated/action`. A screen whose reply has no

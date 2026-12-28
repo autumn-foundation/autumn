@@ -3,6 +3,8 @@
 //! This is the client's half of the action protocol, kept apart from GPUI so
 //! the tests run it on plain trees.
 
+use std::collections::HashSet;
+
 use autumn_view::{ActionOutcome, ActionRef, Effect, Key, Pending, View};
 
 use crate::net::is_local_path;
@@ -95,6 +97,37 @@ pub fn enter_submits(screen: &View, form: &Key) -> bool {
     first == Some(true)
 }
 
+/// What `screen` runs by itself: the seconds between two runs, and the action.
+#[must_use]
+pub fn refreshes(screen: &View) -> Vec<(u16, ActionRef)> {
+    let mut found = Vec::new();
+    screen.walk(&mut |node| {
+        if let View::Refresh { seconds, action } = node {
+            found.push((*seconds, action.clone()));
+        }
+    });
+    found
+}
+
+/// The details that stay open once `outcome` is applied and `screen` is what
+/// it left. As in a browser, new content starts closed.
+pub fn keep_open(open: &mut HashSet<Key>, outcome: &ActionOutcome, screen: &View) {
+    let mut kept = HashSet::new();
+    screen.walk(&mut |node| {
+        if let View::Details { key, .. } = node {
+            kept.insert(key);
+        }
+    });
+    for replaced in &outcome.replaced {
+        replaced.view.walk(&mut |node| {
+            if let View::Details { key, .. } = node {
+                kept.remove(key);
+            }
+        });
+    }
+    open.retain(|key| kept.contains(key));
+}
+
 /// Every input of `screen`, with the key of its form.
 #[must_use]
 pub fn inputs(screen: &View) -> Vec<(&Key, &View)> {
@@ -113,7 +146,7 @@ pub fn inputs(screen: &View) -> Vec<(&Key, &View)> {
 
 #[cfg(test)]
 mod tests {
-    use autumn_view::{Space, form, input, list, region, stack, submit, text};
+    use autumn_view::{Space, details, form, input, list, refresh, region, stack, submit, text};
 
     use super::*;
 
@@ -129,6 +162,34 @@ mod tests {
                 region(k("tasks"), text("…")),
             ],
         )
+    }
+
+    #[test]
+    fn a_screen_lists_what_it_runs_by_itself() {
+        let count = ActionRef::new("count").expect("a name");
+        assert!(refreshes(&screen()).is_empty());
+        let view = stack(Space::Md, [screen(), refresh(2, count.clone())]);
+        assert_eq!(refreshes(&view), [(2, count)]);
+    }
+
+    #[test]
+    fn details_stay_open_unless_an_outcome_replaces_or_drops_them() {
+        let one = |key: &str| details(k(key), "Why", text("no relay"));
+        let mut view = stack(
+            Space::Md,
+            [
+                region(k("a"), one("first")),
+                region(k("b"), one("second")),
+                region(k("c"), one("third")),
+            ],
+        );
+        let mut open: HashSet<Key> = ["first", "second", "third"].map(k).into();
+        let outcome = ActionOutcome::new()
+            .replace(k("b"), one("second"))
+            .replace(k("c"), text("gone"));
+        assert_eq!(apply(&outcome, &mut view), Next::Stay);
+        keep_open(&mut open, &outcome, &view);
+        assert_eq!(open, [k("first")].into());
     }
 
     #[test]

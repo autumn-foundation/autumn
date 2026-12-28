@@ -434,6 +434,7 @@ fn an_app_host_cannot_draw_an_offer_without_the_look_the_app_gave_it() {
         careful.lower(&evaluate(&document(chip("wipe", None)))),
         Ok(View::Button {
             label: "Delete every task".into(),
+            about: None,
             variant: Variant::Destructive,
             action: Act::Clear.to_ref(),
             disabled: false,
@@ -468,6 +469,7 @@ fn an_offer_with_no_look_of_its_own_leaves_the_host_free() {
         )))),
         Ok(View::Button {
             label: "Refresh".into(),
+            about: None,
             variant: Variant::Ghost,
             action: Act::Toggle(4).to_ref(),
             disabled: false,

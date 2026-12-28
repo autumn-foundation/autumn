@@ -6,11 +6,13 @@
 //! real screen a `View` can say. [`page`] is the port. [`SampleJobs`] is a
 //! backend with fixed jobs, so every client draws the same data.
 
+use std::collections::BTreeSet;
 use std::sync::{Mutex, PoisonError};
 
 use autumn_view::{
     ActionError, ActionOutcome, ActionRef, Key, KeyError, Level, Space, TableRow, Variant, View,
-    button, card, heading, link, muted, region, row, stack, stat, table, table_row, text,
+    button, card, details, heading, link, muted, refresh, region, row, stack, stat, strong, table,
+    table_row, text, warning,
 };
 use autumn_web::error::AutumnError;
 use autumn_web::job::{
@@ -23,7 +25,9 @@ pub const PATH: &str = "/jobs";
 /// Where its buttons post.
 pub const ACTION_PATH: &str = "/jobs/action";
 
-/// The longest error a row shows.
+/// How often the counters are read again, in seconds.
+const REFRESH_SECONDS: u16 = 2;
+/// The most of an error a row shows before the reader opens it.
 const ERROR_CHARS: usize = 80;
 /// The columns of every job table.
 const COLUMNS: [&str; 9] = [
@@ -38,7 +42,7 @@ const COLUMNS: [&str; 9] = [
     "Actions",
 ];
 
-/// What a button on the page asks for.
+/// What the page asks for: a press of a button, or its own refresh.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum JobAction {
     /// Run a failed job again.
@@ -47,14 +51,17 @@ pub enum JobAction {
     Discard(JobId),
     /// Drop a job that has not started.
     Cancel(JobId),
+    /// Read the counters again.
+    Counters,
 }
 
 impl JobAction {
-    const fn parts(&self) -> (&'static str, &JobId) {
+    const fn parts(&self) -> (&'static str, Option<&JobId>) {
         match self {
-            Self::Retry(id) => ("job.retry", id),
-            Self::Discard(id) => ("job.discard", id),
-            Self::Cancel(id) => ("job.cancel", id),
+            Self::Retry(id) => ("job.retry", Some(id)),
+            Self::Discard(id) => ("job.discard", Some(id)),
+            Self::Cancel(id) => ("job.cancel", Some(id)),
+            Self::Counters => ("job.counters", None),
         }
     }
 
@@ -64,14 +71,17 @@ impl JobAction {
             Self::Retry(_) => &[List::Enqueued, List::Failed],
             Self::Discard(_) => &[List::Failed],
             Self::Cancel(_) => &[List::Enqueued, List::Scheduled],
+            Self::Counters => &[],
         }
     }
 
-    fn done(&self) -> String {
+    /// What the page says once it is done. A refresh says nothing.
+    fn done(&self) -> Option<String> {
         match self {
-            Self::Retry(id) => format!("Retried job {id}."),
-            Self::Discard(id) => format!("Discarded job {id}."),
-            Self::Cancel(id) => format!("Canceled job {id}."),
+            Self::Retry(id) => Some(format!("Retried job {id}.")),
+            Self::Discard(id) => Some(format!("Discarded job {id}.")),
+            Self::Cancel(id) => Some(format!("Canceled job {id}.")),
+            Self::Counters => None,
         }
     }
 
@@ -82,7 +92,11 @@ impl JobAction {
     /// [`KeyError`] when the job id is too long for an action field.
     fn encode(&self) -> Result<ActionRef, KeyError> {
         let (name, id) = self.parts();
-        ActionRef::new(name)?.with("id", id.as_str())
+        let action = ActionRef::new(name)?;
+        match id {
+            Some(id) => action.with("id", id.as_str()),
+            None => Ok(action),
+        }
     }
 
     /// Read a posted action.
@@ -96,6 +110,7 @@ impl JobAction {
             "job.retry" => Ok(Self::Retry(id()?)),
             "job.discard" => Ok(Self::Discard(id()?)),
             "job.cancel" => Ok(Self::Cancel(id()?)),
+            "job.counters" => Ok(Self::Counters),
             _ => Err(ActionError::unknown(action)),
         }
     }
@@ -110,6 +125,7 @@ impl JobAction {
             Self::Retry(id) => backend.retry(id).await,
             Self::Discard(id) => backend.discard(id).await,
             Self::Cancel(id) => backend.cancel(id).await,
+            Self::Counters => Ok(()),
         }
     }
 }
@@ -189,6 +205,7 @@ pub fn page(jobs: &JobAdminSnapshot) -> Result<View, KeyError> {
         heading(Level::H1, "Jobs"),
         region(Key::new("notice")?, stack(Space::None, [])),
         region(Key::new("counters")?, counters(jobs)),
+        refresh(REFRESH_SECONDS, JobAction::Counters.encode()?),
     ];
     for list in List::ALL {
         sections.push(region(Key::new(list.key())?, list_card(list, jobs)?));
@@ -203,15 +220,17 @@ pub fn page(jobs: &JobAdminSnapshot) -> Result<View, KeyError> {
 }
 
 /// What `action` changed: a notice, the counters, and the lists it moved a
-/// job between.
+/// job between. A refresh changes the counters alone.
 ///
 /// # Errors
 ///
 /// As [`page`].
 pub fn outcome(action: &JobAction, jobs: &JobAdminSnapshot) -> Result<ActionOutcome, KeyError> {
-    let mut outcome = ActionOutcome::new()
-        .replace(Key::new("notice")?, text(action.done()))
-        .replace(Key::new("counters")?, counters(jobs));
+    let mut outcome = ActionOutcome::new();
+    if let Some(done) = action.done() {
+        outcome = outcome.replace(Key::new("notice")?, text(done));
+    }
+    outcome = outcome.replace(Key::new("counters")?, counters(jobs));
     for &list in action.changes() {
         outcome = outcome.replace(Key::new(list.key())?, list_card(list, jobs)?);
     }
@@ -237,11 +256,8 @@ fn list_card(list: List, jobs: &JobAdminSnapshot) -> Result<View, KeyError> {
         page.records.iter().enumerate().map(job_row).collect();
     let mut card = card()
         .title(list.title())
-        .child(muted(format!(
-            "{} total. {}",
-            page.total,
-            list.description()
-        )))
+        .note(format!("{} total", page.total))
+        .child(muted(list.description()))
         .child(table(Key::new(list.key())?, COLUMNS, rows?, "No jobs."));
     if page.total_pages() > 1 {
         card = card.footer(pager(list, page));
@@ -259,36 +275,57 @@ fn job_row((position, job): (usize, &JobAdminRecord)) -> Result<TableRow, KeyErr
     Ok(table_row(
         Key::new(position.to_string())?,
         [
-            stack(Space::Xs, [text(&job.name), muted(details(job))]),
+            job_name(job),
             optional(job.enqueued_at.as_deref()),
             optional(job.started_at.as_deref()),
             optional(job.finished_at.as_deref()),
             text(format!("{}/{}", job.attempt, job.max_attempts)),
             optional(principal),
             optional(job.correlation_id.as_deref()),
-            optional(job.last_error.as_deref().map(shorten).as_deref()),
+            error(position, job)?,
             actions(job)?,
         ],
     ))
 }
 
-fn details(job: &JobAdminRecord) -> String {
-    let mut parts = vec![job.status.label().to_owned()];
-    if job.blocked_on_concurrency {
-        parts.push("waiting on a concurrency slot".to_owned());
-    }
-    parts.push(format!("queue {}", job.queue));
-    parts.push(job.id.to_string());
+/// The job's name over its state.
+fn job_name(job: &JobAdminRecord) -> View {
+    let mut state = format!("{} · queue {} · {}", job.status.label(), job.queue, job.id);
     if let Some(due) = &job.scheduled_for {
-        parts.push(format!("due {due}"));
+        state.push_str(" · due ");
+        state.push_str(due);
     }
-    parts.join(" · ")
+    let mut lines = vec![strong(&job.name)];
+    if job.blocked_on_concurrency {
+        lines.push(warning("waiting on a concurrency slot"));
+    }
+    lines.push(muted(state));
+    stack(Space::Xs, lines)
+}
+
+/// The job's last error. A failed job's long one opens to all of it.
+fn error(position: usize, job: &JobAdminRecord) -> Result<View, KeyError> {
+    let full = job.last_error.as_deref().unwrap_or_default().trim();
+    let short = shorten(full);
+    if job.status != JobAdminStatus::Failed || short == full {
+        return Ok(optional(Some(&short)));
+    }
+    Ok(details(
+        Key::new(format!("error-{position}"))?,
+        short,
+        text(full),
+    ))
 }
 
 fn actions(job: &JobAdminRecord) -> Result<View, KeyError> {
     let id = || job.id.clone();
+    // Every row has the same labels, so each button also names its job.
+    let about = format!("{} {}", job.name, job.id);
     let offer = |label: &str, variant, action: &JobAction| -> Result<View, KeyError> {
-        Ok(button(label, action.encode()?).variant(variant).into())
+        Ok(button(label, action.encode()?)
+            .about(&about)
+            .variant(variant)
+            .into())
     };
     Ok(match job.status {
         JobAdminStatus::Failed => row(
@@ -324,10 +361,30 @@ fn pager(list: List, page: &JobAdminPage) -> View {
     if page.page > 1 {
         parts.push(to("Previous", page.page - 1));
     }
+    let mut previous = 0;
+    for number in shown_pages(page.page, page.total_pages()) {
+        if number > previous + 1 {
+            parts.push(muted("…"));
+        }
+        parts.push(if number == page.page {
+            strong(number.to_string())
+        } else {
+            to(&number.to_string(), number)
+        });
+        previous = number;
+    }
     if page.page < page.total_pages() {
         parts.push(to("Next", page.page + 1));
     }
     row(Space::Md, parts)
+}
+
+/// The pages a pager names: the first, the last, and those next to `page`.
+fn shown_pages(page: u64, total: u64) -> BTreeSet<u64> {
+    let near = page.saturating_sub(1)..=page.saturating_add(1);
+    near.chain([1, total])
+        .filter(|number| (1..=total).contains(number))
+        .collect()
 }
 
 fn schedules(schedules: &[JobScheduleSummary]) -> Result<View, KeyError> {
@@ -363,9 +420,12 @@ fn optional(value: Option<&str>) -> View {
         .map_or_else(|| muted("—"), text)
 }
 
+/// The first line of `error`, which starts with no space, cut at [`ERROR_CHARS`].
 fn shorten(error: &str) -> String {
-    match error.char_indices().nth(ERROR_CHARS) {
-        Some((end, _)) => format!("{}…", &error[..end]),
+    let line = error.lines().next().unwrap_or_default();
+    match line.char_indices().nth(ERROR_CHARS) {
+        Some((end, _)) => format!("{}…", &line[..end]),
+        None if line.len() < error.len() => format!("{line}…"),
         None => error.to_owned(),
     }
 }
@@ -552,13 +612,7 @@ mod tests {
         let backend = SampleJobs::default();
         let mut screen = Screen::new(page(&read(&backend).await).expect("builds")).expect("valid");
 
-        // Every failed row has a "Retry", so find the first by what it runs.
-        let pressed = screen
-            .controls()
-            .into_iter()
-            .map(|control| control.action)
-            .find(|action| action.name() == "job.retry")
-            .expect("a retry button");
+        let pressed = screen.click("Retry: send_mail job-5");
         let action = JobAction::decode(&pressed).expect("decodes");
         assert_eq!(action, JobAction::Retry(JobId::new("job-5")));
         action.run(&backend).await.expect("runs");
@@ -579,12 +633,69 @@ mod tests {
         assert_eq!(again.status(), 400);
     }
 
+    #[tokio::test]
+    async fn a_refresh_reads_the_counters_and_leaves_the_rest_alone() {
+        let backend = SampleJobs::default();
+        let mut screen = Screen::new(page(&read(&backend).await).expect("builds")).expect("valid");
+        let discard = JobAction::Discard(JobId::new("job-5"));
+        discard.run(&backend).await.expect("runs");
+
+        let posted = screen.refreshes()[0].clone();
+        let action = JobAction::decode(&posted).expect("decodes");
+        assert_eq!(action, JobAction::Counters);
+        action.run(&backend).await.expect("runs");
+        let outcome = outcome(&action, &read(&backend).await).expect("builds");
+        let keys: Vec<&str> = outcome.replaced.iter().map(|r| r.key.as_str()).collect();
+        assert_eq!(keys, ["counters"]);
+        screen.apply(&outcome).expect("applies");
+        let texts = screen.texts();
+        let failed = texts.iter().position(|text| *text == "Failed 7d");
+        assert_eq!(texts[failed.expect("a counter") + 1], "6");
+        assert_eq!(screen.refreshes().len(), 1, "it runs again");
+    }
+
+    #[test]
+    fn a_long_or_many_line_error_opens_and_a_short_one_does_not() {
+        let job = |status, error: &str| JobAdminRecord {
+            status,
+            last_error: Some(error.to_owned()),
+            ..JobAdminRecord::default()
+        };
+        let long = "x".repeat(ERROR_CHARS + 1);
+        for error_text in [long.as_str(), "panicked\n at main.rs:1"] {
+            let view = error(3, &job(JobAdminStatus::Failed, error_text)).expect("builds");
+            assert_eq!(view.check(), Ok(()));
+            let View::Details { summary, child, .. } = view else {
+                panic!("{error_text:?} does not open");
+            };
+            assert!(summary.ends_with('…'), "{summary}");
+            assert_eq!(*child, text(error_text));
+        }
+        let shown = |status, error_text| error(3, &job(status, error_text)).expect("builds");
+        assert_eq!(shown(JobAdminStatus::Failed, "refused"), text("refused"));
+        assert_eq!(shown(JobAdminStatus::Failed, " \n "), muted("—"));
+        assert!(matches!(
+            shown(JobAdminStatus::Running, &long),
+            View::Text { .. }
+        ));
+    }
+
+    #[test]
+    fn a_pager_names_the_pages_around_this_one_and_both_ends() {
+        let pages = |page, total| shown_pages(page, total).into_iter().collect::<Vec<_>>();
+        assert_eq!(pages(1, 2), [1, 2]);
+        assert_eq!(pages(5, 9), [1, 4, 5, 6, 9]);
+        assert_eq!(pages(9, 9), [1, 8, 9]);
+        assert_eq!(pages(12, 9), [1, 9], "past the end");
+    }
+
     #[test]
     fn an_action_round_trips_and_an_unknown_one_is_refused() {
         for action in [
             JobAction::Retry(JobId::new("autumn:job:7f")),
             JobAction::Discard(JobId::new("9")),
             JobAction::Cancel(JobId::new("9")),
+            JobAction::Counters,
         ] {
             let sent = action.encode().expect("encodes");
             assert_eq!(JobAction::decode(&sent), Ok(action));

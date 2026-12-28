@@ -9,6 +9,8 @@ use autumn_view::{TableRow, View};
 const MIN: usize = 5;
 /// The most, so one long cell wraps and leaves room for the rest.
 const MAX: usize = 32;
+/// What a cell's own padding is worth.
+const PADDING: usize = 5;
 /// What a button's padding is worth.
 const BUTTON: usize = 5;
 
@@ -22,7 +24,7 @@ pub fn shares(columns: &[String], rows: &[TableRow]) -> Vec<f32> {
             let cells = rows.iter().filter_map(|row| row.cells.get(i)).map(width);
             let widest = cells.max().unwrap_or(0).max(header.chars().count());
             // The bounds keep it far below `u16::MAX`.
-            u16::try_from(widest.clamp(MIN, MAX) + 1).unwrap_or(u16::MAX)
+            u16::try_from(widest.clamp(MIN, MAX) + PADDING).unwrap_or(u16::MAX)
         })
         .collect();
     let total: f32 = weights.iter().map(|weight| f32::from(*weight)).sum();
@@ -36,7 +38,7 @@ pub fn shares(columns: &[String], rows: &[TableRow]) -> Vec<f32> {
 fn width(view: &View) -> usize {
     match view {
         View::Text { text, .. } | View::Heading { text, .. } => text.chars().count(),
-        View::Link { label, .. } => label.chars().count(),
+        View::Link { label, .. } | View::Details { summary: label, .. } => label.chars().count(),
         View::Button { label, .. } | View::Submit { label, .. } => label.chars().count() + BUTTON,
         View::Row { children, .. } => children.iter().map(width).sum(),
         other => other.children().into_iter().map(width).max().unwrap_or(0),

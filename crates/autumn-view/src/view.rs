@@ -18,6 +18,9 @@ use crate::token::{Level, Space, Tone, Variant};
 /// [`MAX_VALUE_LEN`] and a submit never fails on its length.
 pub const MAX_INPUT_LEN: usize = MAX_VALUE_LEN / 3;
 
+/// The longest a [`View::Refresh`] waits, one hour.
+pub const MAX_REFRESH_SECONDS: u16 = 3600;
+
 /// One node of the tree.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(
@@ -56,6 +59,12 @@ pub enum View {
     Card {
         /// The title.
         title: Option<String>,
+        /// A short remark at the end of the title's line, such as a count.
+        #[cfg_attr(
+            feature = "wire",
+            serde(default, skip_serializing_if = "Option::is_none")
+        )]
+        note: Option<String>,
         /// The body, top to bottom.
         body: Vec<Self>,
         /// The footer, left to right.
@@ -77,8 +86,16 @@ pub enum View {
     },
     /// A button that runs an action.
     Button {
-        /// The visible text, and the accessible name.
+        /// The visible text.
         label: String,
+        /// What the button acts on, when the label alone does not say: ten
+        /// rows may each have a "Retry". It is not drawn. It is part of the
+        /// accessible name: see [`accessible_name`].
+        #[cfg_attr(
+            feature = "wire",
+            serde(default, skip_serializing_if = "Option::is_none")
+        )]
+        about: Option<String>,
         /// The look.
         variant: Variant,
         /// What a press runs.
@@ -152,6 +169,30 @@ pub enum View {
         label: String,
         /// The figure, as it reads.
         value: String,
+    },
+    /// Content that is closed until the user opens it.
+    ///
+    /// Only the client knows whether it is open. An action that replaces a
+    /// region around it closes it.
+    Details {
+        /// The key, unique among the details of the tree.
+        key: Key,
+        /// What shows while it is closed, and opens it.
+        summary: String,
+        /// What it holds.
+        child: Box<Self>,
+    },
+    /// An action the client runs by itself, again and again, while this node
+    /// is on screen. It draws nothing.
+    ///
+    /// No person asks for each run, so the action must only read. It can be
+    /// posted like every other action, and the app authorizes it the same way.
+    /// An outcome that replaces a region around this node without it stops it.
+    Refresh {
+        /// The seconds between two runs, 1 to [`MAX_REFRESH_SECONDS`].
+        seconds: u16,
+        /// What each run posts.
+        action: ActionRef,
     },
     /// What a list or region shows when it has nothing.
     Empty {
@@ -262,6 +303,17 @@ pub enum ViewError {
         /// The input.
         input: Key,
     },
+    /// An input with this label is inside details. Closed, it would hide its
+    /// error, and an effect could focus an input nobody sees.
+    InputInDetails(String),
+    /// Two details have the same key.
+    DuplicateDetails(Key),
+    /// A refresh waits less than a second or longer than
+    /// [`MAX_REFRESH_SECONDS`].
+    BadRefresh(u16),
+    /// A refresh is inside this form. On the web it would send the form's
+    /// inputs.
+    RefreshInForm(Key),
     /// An action stopped with work left, but replaced no region that says so.
     PendingUnseen,
     /// An action stopped with work left and also asks for another screen.
@@ -322,6 +374,13 @@ impl fmt::Display for ViewError {
                 f,
                 "no replaced region shows the input {input:?} of form {form:?} to focus"
             ),
+            Self::InputInDetails(label) => write!(f, "the input {label:?} is inside details"),
+            Self::DuplicateDetails(key) => write!(f, "two details are keyed {key:?}"),
+            Self::BadRefresh(seconds) => write!(
+                f,
+                "a refresh every {seconds} s is not between 1 and {MAX_REFRESH_SECONDS} s"
+            ),
+            Self::RefreshInForm(key) => write!(f, "form {key:?} holds a refresh"),
             Self::PendingUnseen => {
                 f.write_str("a pending load replaces no region, so nothing shows it")
             }
@@ -348,7 +407,9 @@ impl View {
     /// Check the rules every renderer relies on:
     ///
     /// - region, list and form keys are unique, and item keys within a list;
-    /// - every button, input, link and empty state has a label;
+    /// - every button, input, link, summary and empty state has a label;
+    /// - a refresh waits 1 to [`MAX_REFRESH_SECONDS`] seconds and is in no form,
+    ///   and details hold no input;
     /// - a link's target is on the same app;
     /// - an input or submit button is in a form, and a form holds a submit
     ///   button, no region, no form and no field twice.
@@ -382,7 +443,9 @@ impl View {
     #[must_use]
     pub fn children(&self) -> Vec<&Self> {
         match self {
-            Self::Region { child, .. } | Self::Form { child, .. } => vec![child],
+            Self::Region { child, .. } | Self::Form { child, .. } | Self::Details { child, .. } => {
+                vec![child]
+            }
             Self::Stack { children, .. } | Self::Row { children, .. } => children.iter().collect(),
             Self::Card { body, footer, .. } => body.iter().chain(footer).collect(),
             Self::List { items, .. } => items.iter().map(|item| &item.view).collect(),
@@ -394,6 +457,7 @@ impl View {
             | Self::Submit { .. }
             | Self::Link { .. }
             | Self::Stat { .. }
+            | Self::Refresh { .. }
             | Self::Empty { .. }
             | Self::Raw { .. } => Vec::new(),
         }
@@ -401,7 +465,9 @@ impl View {
 
     fn children_mut(&mut self) -> Vec<&mut Self> {
         match self {
-            Self::Region { child, .. } | Self::Form { child, .. } => vec![child],
+            Self::Region { child, .. } | Self::Form { child, .. } | Self::Details { child, .. } => {
+                vec![child]
+            }
             Self::Stack { children, .. } | Self::Row { children, .. } => {
                 children.iter_mut().collect()
             }
@@ -415,6 +481,7 @@ impl View {
             | Self::Submit { .. }
             | Self::Link { .. }
             | Self::Stat { .. }
+            | Self::Refresh { .. }
             | Self::Empty { .. }
             | Self::Raw { .. } => Vec::new(),
         }
@@ -530,6 +597,9 @@ struct Checker<'a> {
     regions: BTreeSet<&'a Key>,
     lists: BTreeSet<&'a Key>,
     tables: BTreeSet<&'a Key>,
+    details: BTreeSet<&'a Key>,
+    /// Whether the node is inside [`View::Details`].
+    in_details: bool,
     forms: BTreeSet<&'a Key>,
 }
 
@@ -549,9 +619,12 @@ impl<'a> Checker<'a> {
             return self.form(key, action, child);
         }
         self.node(node, form.as_deref_mut())?;
+        let outside = self.in_details;
+        self.in_details |= matches!(node, View::Details { .. });
         for child in node.children() {
             self.visit(child, form.as_deref_mut())?;
         }
+        self.in_details = outside;
         Ok(())
     }
 
@@ -647,7 +720,27 @@ impl<'a> Checker<'a> {
                 rows,
                 empty,
             } => self.table(key, columns, rows, empty)?,
+            View::Details { key, .. } if !self.details.insert(key) => {
+                return Err(ViewError::DuplicateDetails(key.clone()));
+            }
+            View::Input { label, .. } if self.in_details => {
+                return Err(ViewError::InputInDetails(label.clone()));
+            }
+            View::Refresh { seconds, .. } => {
+                if let Some(form) = form {
+                    return Err(ViewError::RefreshInForm(form.key.clone()));
+                }
+                if !(1..=MAX_REFRESH_SECONDS).contains(seconds) {
+                    return Err(ViewError::BadRefresh(*seconds));
+                }
+            }
+            View::Button {
+                about: Some(about), ..
+            } if is_blank(about) => {
+                return Err(ViewError::Unlabelled);
+            }
             View::Button { label, .. }
+            | View::Details { summary: label, .. }
             | View::Link { label, .. }
             | View::Stat { label, .. }
             | View::Input { label, .. }
@@ -779,6 +872,47 @@ pub fn muted(text: impl Into<String>) -> View {
     }
 }
 
+/// Text that stands out: see [`Tone::Strong`].
+#[must_use]
+pub fn strong(text: impl Into<String>) -> View {
+    View::Text {
+        text: text.into(),
+        tone: Tone::Strong,
+    }
+}
+
+/// Text about a state that needs a look: see [`Tone::Warning`].
+#[must_use]
+pub fn warning(text: impl Into<String>) -> View {
+    View::Text {
+        text: text.into(),
+        tone: Tone::Warning,
+    }
+}
+
+/// Content behind a `summary` that opens it.
+#[must_use]
+pub fn details(key: Key, summary: impl Into<String>, child: impl Into<View>) -> View {
+    View::Details {
+        key,
+        summary: summary.into(),
+        child: Box::new(child.into()),
+    }
+}
+
+/// Run `action`, which only reads, every `seconds` seconds.
+#[must_use]
+pub const fn refresh(seconds: u16, action: ActionRef) -> View {
+    View::Refresh { seconds, action }
+}
+
+/// The accessible name of a button: its label, then what it acts on. It
+/// starts with the visible label, so a user can say what they see.
+#[must_use]
+pub fn accessible_name(label: &str, about: Option<&str>) -> String {
+    about.map_or_else(|| label.to_owned(), |about| format!("{label}: {about}"))
+}
+
 /// A link to a path on the same app.
 #[must_use]
 pub fn link(label: impl Into<String>, href: impl Into<String>) -> View {
@@ -863,6 +997,7 @@ pub fn stat(label: impl Into<String>, value: impl Into<String>) -> View {
 #[must_use]
 pub struct Button {
     label: String,
+    about: Option<String>,
     variant: Variant,
     action: ActionRef,
     disabled: bool,
@@ -872,6 +1007,7 @@ pub struct Button {
 pub fn button(label: impl Into<String>, action: ActionRef) -> Button {
     Button {
         label: label.into(),
+        about: None,
         variant: Variant::Primary,
         action,
         disabled: false,
@@ -879,6 +1015,12 @@ pub fn button(label: impl Into<String>, action: ActionRef) -> Button {
 }
 
 impl Button {
+    /// Say what the button acts on, for the accessible name.
+    pub fn about(mut self, about: impl Into<String>) -> Self {
+        self.about = Some(about.into());
+        self
+    }
+
     /// Set the look.
     pub const fn variant(mut self, variant: Variant) -> Self {
         self.variant = variant;
@@ -896,6 +1038,7 @@ impl From<Button> for View {
     fn from(b: Button) -> Self {
         Self::Button {
             label: b.label,
+            about: b.about,
             variant: b.variant,
             action: b.action,
             disabled: b.disabled,
@@ -1021,6 +1164,7 @@ impl From<Submit> for View {
 #[must_use]
 pub struct Card {
     title: Option<String>,
+    note: Option<String>,
     body: Vec<View>,
     footer: Vec<View>,
 }
@@ -1034,6 +1178,12 @@ impl Card {
     /// Set the title.
     pub fn title(mut self, title: impl Into<String>) -> Self {
         self.title = Some(title.into());
+        self
+    }
+
+    /// Put a short remark, such as a count, at the end of the title's line.
+    pub fn note(mut self, note: impl Into<String>) -> Self {
+        self.note = Some(note.into());
         self
     }
 
@@ -1054,6 +1204,7 @@ impl From<Card> for View {
     fn from(c: Card) -> Self {
         Self::Card {
             title: c.title,
+            note: c.note,
             body: c.body,
             footer: c.footer,
         }
@@ -1070,6 +1221,64 @@ mod tests {
 
     fn act(name: &str) -> ActionRef {
         ActionRef::new(name).expect("test action")
+    }
+
+    #[test]
+    fn details_have_their_own_keys_a_summary_and_no_input() {
+        let one = |key: &str| details(k(key), "Why", text("The relay did not answer."));
+        assert_eq!(row(Space::Sm, [one("a"), one("b")]).check(), Ok(()));
+        assert_eq!(
+            row(Space::Sm, [one("a"), one("a")]).check(),
+            Err(ViewError::DuplicateDetails(k("a")))
+        );
+        assert_eq!(
+            details(k("a"), " ", text("x")).check(),
+            Err(ViewError::Unlabelled)
+        );
+        let fields = |hidden: View| {
+            form(
+                k("f"),
+                act("go"),
+                stack(Space::Sm, [hidden, submit("Go").into()]),
+            )
+        };
+        let title = || View::from(input(k("title"), "Title"));
+        assert_eq!(
+            fields(details(k("a"), "More", title())).check(),
+            Err(ViewError::InputInDetails("Title".to_owned()))
+        );
+        // An input after the details is outside them.
+        let after = stack(Space::Sm, [one("a"), title()]);
+        assert_eq!(fields(after).check(), Ok(()));
+    }
+
+    #[test]
+    fn a_refresh_waits_within_bounds_and_is_in_no_form() {
+        let every = |seconds| refresh(seconds, act("jobs.counters"));
+        for good in [1, 2, MAX_REFRESH_SECONDS] {
+            assert_eq!(every(good).check(), Ok(()));
+        }
+        for bad in [0, MAX_REFRESH_SECONDS + 1, u16::MAX] {
+            assert_eq!(every(bad).check(), Err(ViewError::BadRefresh(bad)));
+        }
+        let inside = form(
+            k("f"),
+            act("go"),
+            stack(Space::Sm, [every(2), submit("Go").into()]),
+        );
+        assert_eq!(inside.check(), Err(ViewError::RefreshInForm(k("f"))));
+    }
+
+    #[test]
+    fn a_button_says_what_it_acts_on() {
+        let retry = |about: &str| View::from(button("Retry", act("retry")).about(about));
+        assert_eq!(retry("send_mail").check(), Ok(()));
+        assert_eq!(retry(" ").check(), Err(ViewError::Unlabelled));
+        assert_eq!(
+            accessible_name("Retry", Some("send_mail")),
+            "Retry: send_mail"
+        );
+        assert_eq!(accessible_name("Retry", None), "Retry");
     }
 
     #[test]

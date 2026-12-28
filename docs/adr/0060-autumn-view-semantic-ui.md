@@ -740,3 +740,47 @@ Two limits come from the design, not from a missing node:
 - **`Raw` for much of the area:** none.
 - **Harder to write than maud:** a judgement for a person who writes both. It
   is open.
+
+## Amendment 8 (2026-12-28): the gaps of the Jobs page
+
+Status stays Proposed. Amendment 7 lists what the port loses. This one fills
+that list, in the core and in every renderer, before a decision on step 8.
+
+| The gap | What fills it |
+|---|---|
+| Counters refresh every 2 seconds | `refresh(seconds, action)`: the client posts the action again and again |
+| A long error opens in place | `details(key, summary, child)`: autumn-ui's `collapsible`, byte for byte |
+| Bold names and a warning color | `Tone::Strong` and `Tone::Warning` |
+| The total at the right of a card's header | `card().note(text)` |
+| Numbered page links | links in the port; no new node |
+| Five buttons named "Retry" | `button().about(text)`: the accessible name is "Retry: send_mail job-5" |
+
+### Refresh
+
+- It is an action like any other, so the app decodes and authorizes it the
+  same way. No person asks for each run, so it must only read.
+- It waits 1 to 3600 seconds. `View::check` refuses other values, so a server
+  cannot make a client post without a pause.
+- One run at a time: a slow answer skips runs, it does not stack them.
+- A form cannot hold one. htmx would send the form's inputs with it.
+- An outcome replaces regions only, so the focus, open details and typed text
+  elsewhere stay. Put a refreshed region around the part that changes.
+- The native client drops an answer that a click overtook. A page does not: it
+  can show the older figures until the next run.
+- A failed run leaves the screen as it is. The native client says so in its
+  status bar. The page says nothing, as the original.
+
+### Details
+
+- The client alone knows whether they are open. New content starts closed.
+- They hold no input. Closed, they would hide its error, and `Effect::Focus`
+  could name an input nobody sees.
+- The headless screen reads what they hold, open or not: a user can open them.
+
+### What is still different
+
+- The wait for a concurrency slot has a line of its own. A run of text has one
+  tone.
+- A summary in GPUI has a `+` or `−`, not a chevron.
+- Page links have no accessible name beyond their number.
+- A row key is still the row's position, for the reason amendment 7 gives.

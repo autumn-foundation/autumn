@@ -30,8 +30,8 @@
 use std::fmt;
 
 use autumn_ui::widgets::{
-    ButtonConfig, ButtonVariant, CardConfig, Column, DataTableConfig, button, card, data_table,
-    empty_state, stat_card,
+    ButtonConfig, ButtonVariant, CardConfig, CollapsibleConfig, Column, DataTableConfig, button,
+    card, collapsible_with, data_table, empty_state, stat_card,
 };
 use maud::{Markup, PreEscaped, html};
 
@@ -39,7 +39,7 @@ use crate::action::ActionRef;
 use crate::key::{Key, KeyError};
 use crate::outcome::{ActionOutcome, Effect, Pending};
 use crate::token::{Level, Space, Tone, Variant};
-use crate::view::{MAX_INPUT_LEN, TableRow, View, ViewError};
+use crate::view::{MAX_INPUT_LEN, TableRow, View, ViewError, accessible_name};
 
 /// The form field that holds an action's name.
 pub const ACTION_FIELD: &str = "_action";
@@ -63,8 +63,8 @@ pub const VIEW_CSS_PATH: &str = "/static/css/autumn-view.css";
 
 /// The layout rules the rendered markup uses.
 ///
-/// It covers stacks, rows, gaps, muted text, bare lists and where a form's
-/// inputs sit, and a plain look for tables. Colors and sizes
+/// It covers stacks, rows, gaps, text tones, bare lists, where a form's inputs
+/// sit, and a plain look for tables and the details in them. Colors and sizes
 /// come from the custom properties in autumn-ui's `tokens.css`, which
 /// autumn-ui's widget stylesheet declares. Link it after that stylesheet.
 pub const VIEW_CSS: &str = "\
@@ -78,6 +78,15 @@ pub const VIEW_CSS: &str = "\
 .autumn-view-gap-xl{gap:var(--space-8)}
 .autumn-view-heading,.autumn-view-text{margin:0}
 .autumn-view-muted{color:var(--text-muted)}
+.autumn-view-note{flex:none;color:var(--text-muted);font-size:var(--font-size-sm)}
+.autumn-view-strong{font-weight:var(--font-weight-semibold)}
+.autumn-view-warning{color:var(--warning-text)}
+.autumn-view-details .autumn-collapsible__body{overflow-wrap:anywhere}
+.autumn-view-details .autumn-collapsible__body>.autumn-view-text{white-space:pre-wrap}
+.autumn-view-table .autumn-view-details{border:0;background:none;overflow:visible}
+.autumn-view-table .autumn-view-details .autumn-collapsible__summary{padding:0;font-weight:inherit}
+.autumn-view-table .autumn-view-details .autumn-collapsible__summary:focus-visible{outline-offset:2px}
+.autumn-view-table .autumn-view-details .autumn-collapsible__body{padding:var(--space-2) 0 0}
 .autumn-view-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:var(--space-2)}
 .autumn-view-table{width:100%;border-collapse:collapse;font-size:var(--font-size-sm)}
 .autumn-view-table th,.autumn-view-table td{padding:var(--space-2);text-align:left;vertical-align:top;border-bottom:1px solid var(--border)}
@@ -284,36 +293,26 @@ fn node<'a>(view: &'a View, context: Context<'a>) -> Result<Markup, ViewError> {
         }
         View::Card {
             title,
+            note,
             body,
             footer,
-        } => {
-            let mut config = CardConfig::new();
-            if let Some(title) = title {
-                config = config.title(title);
-            }
-            if !footer.is_empty() {
-                let footer = nodes(footer, context)?;
-                config = config.footer(html! {
-                    div class={ "autumn-view-row " (gap_class(Space::Sm)) } { (footer) }
-                });
-            }
-            card(&nodes(body, context)?, &config)
-        }
-        View::Heading { level, text } => match level {
-            Level::H1 => html! { h1 class="autumn-view-heading" { (text) } },
-            Level::H2 => html! { h2 class="autumn-view-heading" { (text) } },
-            Level::H3 => html! { h3 class="autumn-view-heading" { (text) } },
-        },
-        View::Text { text, tone } => match tone {
-            Tone::Default => html! { p class="autumn-view-text" { (text) } },
-            Tone::Muted => html! { p class="autumn-view-text autumn-view-muted" { (text) } },
-        },
+        } => titled_card(title.as_deref(), note.as_deref(), body, footer, context)?,
+        View::Heading { level, text } => heading(*level, text),
+        View::Text { text, tone } => paragraph(text, *tone),
         View::Button {
             label,
+            about,
             variant,
             action,
             disabled,
-        } => action_button(label, *variant, action, *disabled, context),
+        } => action_button(
+            label,
+            about.as_deref(),
+            *variant,
+            action,
+            *disabled,
+            context,
+        ),
         View::Form { key, action, child } => {
             let context = Context {
                 form: Some(key),
@@ -366,9 +365,86 @@ fn node<'a>(view: &'a View, context: Context<'a>) -> Result<Markup, ViewError> {
             ..
         } => table(columns, rows, empty, context)?,
         View::Stat { label, value } => stat_card(label, value, None),
+        View::Details {
+            key,
+            summary,
+            child,
+        } => details(key, summary, &node(child, context)?),
+        View::Refresh { seconds, action } => refresh(*seconds, action, context),
         View::Empty { title, body } => empty_state(title, body, None),
         View::Raw { html } => PreEscaped(html.clone()),
     })
+}
+
+/// A card through autumn-ui's widget. The footer is a row.
+fn titled_card<'a>(
+    title: Option<&str>,
+    note: Option<&str>,
+    body: &'a [View],
+    footer: &'a [View],
+    context: Context<'a>,
+) -> Result<Markup, ViewError> {
+    let mut config = CardConfig::new();
+    if let Some(title) = title {
+        config = config.title(title);
+    }
+    if let Some(note) = note {
+        config = config.header_action(html! { span class="autumn-view-note" { (note) } });
+    }
+    if !footer.is_empty() {
+        let footer = nodes(footer, context)?;
+        config = config.footer(html! {
+            div class={ "autumn-view-row " (gap_class(Space::Sm)) } { (footer) }
+        });
+    }
+    Ok(card(&nodes(body, context)?, &config))
+}
+
+fn heading(level: Level, text: &str) -> Markup {
+    match level {
+        Level::H1 => html! { h1 class="autumn-view-heading" { (text) } },
+        Level::H2 => html! { h2 class="autumn-view-heading" { (text) } },
+        Level::H3 => html! { h3 class="autumn-view-heading" { (text) } },
+    }
+}
+
+fn paragraph(text: &str, tone: Tone) -> Markup {
+    let class = tone_class(tone).map_or_else(
+        || "autumn-view-text".to_owned(),
+        |tone| format!("autumn-view-text {tone}"),
+    );
+    html! { p class=(class) { (text) } }
+}
+
+/// The class of a tone, or `None` for plain text.
+const fn tone_class(tone: Tone) -> Option<&'static str> {
+    match tone {
+        Tone::Default => None,
+        Tone::Muted => Some("autumn-view-muted"),
+        Tone::Strong => Some("autumn-view-strong"),
+        Tone::Warning => Some("autumn-view-warning"),
+    }
+}
+
+/// A closed disclosure through autumn-ui's `collapsible`.
+fn details(key: &Key, summary: &str, body: &Markup) -> Markup {
+    let id = format!("view-details-{key}");
+    let attrs = [("id", id.as_str())];
+    let config = CollapsibleConfig::new()
+        .class("autumn-view-details")
+        .attrs(&attrs);
+    collapsible_with(summary, body, &config)
+}
+
+/// A hidden element that posts `action` every `seconds` seconds, until a swap
+/// takes it off the page. A run that comes while the last one is in flight is
+/// skipped, so a slow server gets one at a time.
+fn refresh(seconds: u16, action: &ActionRef, context: Context<'_>) -> Markup {
+    html! {
+        span class="autumn-view-refresh" hidden hx-post=(context.opts.action_path)
+            hx-trigger={ "every " (seconds) "s" } hx-sync="this:drop" hx-swap=(SWAP)
+            hx-vals=(hx_vals(action)) {}
+    }
 }
 
 /// A table through autumn-ui's `data_table`.
@@ -396,10 +472,10 @@ fn table<'a>(
 /// One table cell. Text sits in the cell itself, not in a paragraph.
 fn cell<'a>(view: &'a View, context: Context<'a>) -> Result<Markup, ViewError> {
     match view {
-        View::Text { text, tone } => Ok(match tone {
-            Tone::Default => html! { (text) },
-            Tone::Muted => html! { span class="autumn-view-muted" { (text) } },
-        }),
+        View::Text { text, tone } => Ok(tone_class(*tone).map_or_else(
+            || html! { (text) },
+            |tone| html! { span class=(tone) { (text) } },
+        )),
         other => node(other, context),
     }
 }
@@ -469,21 +545,27 @@ fn field(
 /// the post to the button's own action.
 fn action_button(
     label: &str,
+    about: Option<&str>,
     variant: Variant,
     action: &ActionRef,
     disabled: bool,
     context: Context<'_>,
 ) -> Markup {
     let config = ButtonConfig::new().variant(button_variant(variant));
+    let name = accessible_name(label, about);
+    let mut attrs = Vec::new();
+    if about.is_some() {
+        attrs.push(("aria-label", name.as_str()));
+    }
     if disabled {
-        return button(label, &config.disabled());
+        return button(label, &config.attrs(&attrs).disabled());
     }
     let vals = hx_vals(action);
-    let mut attrs = vec![
+    attrs.extend([
         ("hx-post", context.opts.action_path),
         ("hx-swap", SWAP),
         ("hx-vals", vals.as_str()),
-    ];
+    ]);
     let params;
     if context.form.is_some() {
         params = hx_params(action);
@@ -708,6 +790,78 @@ mod tests {
 
     /// The widgets below are drawn by hand and through a [`View`]. Both must
     /// give the same bytes, so a page can move to a `View` and not change.
+    fn html(view: &View) -> String {
+        render(view, &HtmlOptions::default())
+            .expect("renders")
+            .into_string()
+    }
+
+    #[test]
+    fn details_are_the_collapsible_widget_byte_for_byte() {
+        let view = crate::details(
+            Key::new("why").expect("key"),
+            "refused <1>",
+            crate::text("no relay"),
+        );
+        let config = CollapsibleConfig::new()
+            .class("autumn-view-details")
+            .attrs(&[("id", "view-details-why")]);
+        let body = html! { p class="autumn-view-text" { "no relay" } };
+        assert_eq!(
+            html(&view),
+            collapsible_with("refused <1>", &body, &config).into_string()
+        );
+    }
+
+    #[test]
+    fn a_refresh_posts_its_action_on_a_timer_one_at_a_time() {
+        let action = ActionRef::new("job.counters").expect("name");
+        assert_eq!(
+            html(&crate::refresh(2, action)),
+            "<span class=\"autumn-view-refresh\" hidden hx-post=\"/_view/action\" \
+             hx-trigger=\"every 2s\" hx-sync=\"this:drop\" hx-swap=\"none settle:0ms\" \
+             hx-vals=\"{&quot;_action&quot;:&quot;job.counters&quot;}\"></span>"
+        );
+    }
+
+    #[test]
+    fn each_tone_has_a_class_the_stylesheet_styles() {
+        for (tone, class) in [
+            (crate::strong("x"), "autumn-view-strong"),
+            (crate::warning("x"), "autumn-view-warning"),
+            (crate::muted("x"), "autumn-view-muted"),
+        ] {
+            assert!(html(&tone).contains(&format!("autumn-view-text {class}")));
+            assert!(VIEW_CSS.contains(&format!(".{class}")), "{class}");
+            let table = crate::table(
+                Key::new("t").expect("key"),
+                ["A"],
+                [crate::table_row(Key::new("1").expect("key"), [tone])],
+                "None",
+            );
+            assert!(html(&table).contains(&format!("<span class=\"{class}\">x</span>")));
+        }
+    }
+
+    #[test]
+    fn a_card_note_and_what_a_button_acts_on_reach_the_page() {
+        let retry = |disabled| {
+            crate::button("Retry", ActionRef::new("retry").expect("name"))
+                .about("send_mail")
+                .disabled(disabled)
+        };
+        let view = crate::card()
+            .title("Failed")
+            .note("7 total")
+            .child(retry(false))
+            .child(retry(true))
+            .into();
+        let out = html(&view);
+        assert!(out.contains("</h2><span class=\"autumn-view-note\">7 total</span></div>"));
+        assert_eq!(out.matches("aria-label=\"Retry: send_mail\"").count(), 2);
+        assert_eq!(out.matches("hx-post").count(), 1, "{out}");
+    }
+
     #[test]
     fn a_stat_is_the_stat_card_widget_byte_for_byte() {
         let view = crate::stat("Failed <7d>", "1024");

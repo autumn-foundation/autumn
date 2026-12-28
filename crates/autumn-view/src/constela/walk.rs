@@ -335,6 +335,7 @@ impl<A: Action> Walker<'_, '_, A> {
         };
         Ok(View::Button {
             label,
+            about: None,
             variant,
             action: bound.action,
             disabled: element.attribute("disabled").is_some(),
@@ -726,15 +727,17 @@ fn gap(element: &Element, path: &TreePath) -> Result<Space, LowerError> {
         })
 }
 
-/// `data-view-tone` on a paragraph: `default` or `muted`.
+/// `data-view-tone` on a paragraph: `default`, `muted`, `strong` or `warning`.
 fn tone(element: &Element, path: &TreePath) -> Result<Tone, LowerError> {
     match host::prop(element, "tone") {
         None | Some("default") => Ok(Tone::Default),
         Some("muted") => Ok(Tone::Muted),
+        Some("strong") => Ok(Tone::Strong),
+        Some("warning") => Ok(Tone::Warning),
         Some(other) => Err(prop_fault(
             path,
             &format!(
-                "data-view-tone={:?} is not default or muted",
+                "data-view-tone={:?} is not default, muted, strong or warning",
                 excerpt(other)
             ),
         )),

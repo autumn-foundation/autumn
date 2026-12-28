@@ -60,7 +60,7 @@ halves: the first answers at once with "Importing…", and the client then posts
 | `GET /generated` | the task list as a model wrote it: a Constela document, lowered to a `View`, as HTML | the lowered `View`, as JSON, with `autumn-view-action: /generated/action` |
 | `POST /generated/action` | the generated page's buttons; the answer replaces the `generated` region | the same, as JSON |
 | `GET /jobs` | the admin panel's Jobs page, ported to a `View`, with sample jobs | the same, as JSON, with `autumn-view-action: /jobs/action` |
-| `POST /jobs/action` | retry, discard or cancel a job; the answer replaces the notice, the counters and the lists that changed | the same, as JSON |
+| `POST /jobs/action` | retry, discard or cancel a job; the answer replaces the notice, the counters and the lists that changed. The page itself posts `job.counters` every 2 seconds, which replaces the counters | the same, as JSON |
 | `GET /static/css/autumn-view.css` | the layout rules the markup uses | - |
 | `GET /static/css/view-tasks.css` | the page frame: background, text color, font and column, from the same tokens the native client reads | - |
 
@@ -75,8 +75,9 @@ JSON nor a form is `415`, and one over 256 KiB is `413`.
 
 `/jobs` is a real screen of the framework, the Jobs page of
 autumn-admin-plugin, written as a `View` (`web/src/jobs.rs`). It has five
-tables of nine columns. The jobs are samples held in memory. Amendment 7 of
-ADR 0060 says what the port keeps and what it loses.
+tables of nine columns. The jobs are samples held in memory. The
+counters update every 2 seconds, and a long error opens in place. Amendments 7
+and 8 of ADR 0060 say what the port keeps and what it loses.
 
 ## The generated page
 

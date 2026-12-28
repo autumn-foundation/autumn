@@ -225,6 +225,7 @@ mod tests {
                 region(k("summary"), muted("1 open")),
                 card()
                     .title("Today")
+                    .note("1 total")
                     .child(region(
                         k("tasks"),
                         list(
@@ -246,6 +247,11 @@ mod tests {
                     .footer(link("All", "/all"))
                     .into(),
                 crate::stat("Failed", "2"),
+                crate::details(k("why"), "Why", crate::warning("No relay")),
+                crate::refresh(2, ActionRef::new("count").expect("valid action")),
+                button("Retry", ActionRef::new("retry").expect("valid action"))
+                    .about("sweep")
+                    .into(),
                 crate::table(
                     k("jobs"),
                     ["Job"],

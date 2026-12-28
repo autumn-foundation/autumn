@@ -10,7 +10,7 @@
 //! | `GET /generated` | the task list a model wrote as a Constela document, lowered to the same kind of tree, as HTML | the lowered tree as JSON |
 //! | `POST /generated/action` | the generated page's buttons; only the actions its allowlist offers | the same, as JSON |
 //! | `GET /jobs` | the admin panel's Jobs page, ported to a `View` | the same, as JSON |
-//! | `POST /jobs/action` | retry, discard or cancel a job | the same, as JSON |
+//! | `POST /jobs/action` | retry, discard or cancel a job, or read the counters | the same, as JSON |
 //!
 //! A JSON screen names the path its buttons post to in the
 //! [`ACTION_PATH_HEADER`] response header: `/_view/action` for `/` and the
@@ -348,7 +348,7 @@ async fn jobs_page(
     )
 }
 
-/// Retry, discard or cancel a job, and answer with the counters and the lists
+/// Retry, discard or cancel a job, or read the counters again, and answer with the counters and the lists
 /// that changed. As in the original, the lists go back to their first page.
 #[post("/jobs/action")]
 #[public]
@@ -412,7 +412,9 @@ pub fn viewer(headers: &HeaderMap) -> Viewer {
 pub fn inert(view: &mut View) {
     match view {
         View::Button { disabled, .. } | View::Submit { disabled, .. } => *disabled = true,
-        View::Region { child, .. } | View::Form { child, .. } => inert(child),
+        View::Region { child, .. } | View::Form { child, .. } | View::Details { child, .. } => {
+            inert(child);
+        }
         View::Stack { children, .. } | View::Row { children, .. } => {
             children.iter_mut().for_each(inert);
         }
@@ -427,6 +429,8 @@ pub fn inert(view: &mut View) {
         | View::Stat { .. }
         | View::Input { .. }
         | View::Link { .. }
+        // It only reads.
+        | View::Refresh { .. }
         | View::Empty { .. }
         | View::Raw { .. } => {}
     }

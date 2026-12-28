@@ -209,6 +209,7 @@ impl<'a> HostAction<'a> {
     pub fn button(&self, label: impl Into<String>) -> View {
         View::Button {
             label: self.label.map_or_else(|| label.into(), str::to_owned),
+            about: None,
             variant: self.variant.unwrap_or(Variant::Primary),
             action: self.action.clone(),
             disabled: false,

@@ -4,7 +4,9 @@
 //! and the native window read alike. Every color and size comes from
 //! [`Theme`], which reads autumn-ui's token table.
 
-use autumn_view::{Item, Key, Level, Space, TableRow, Tone, Variant, View};
+use std::collections::HashSet;
+
+use autumn_view::{Item, Key, Level, Space, TableRow, Tone, Variant, View, accessible_name};
 use gpui::{
     AnyElement, ClickEvent, Context, Div, FontWeight, Role, SharedString, div, prelude::*, px,
     relative, rgb,
@@ -41,6 +43,11 @@ fn push_run(parts: &mut Vec<AnyElement>, run: &mut Vec<AnyElement>, gap: f32, af
     );
 }
 
+/// Whether `node` shows anything. One that does not takes no gap.
+const fn is_drawn(node: &View) -> bool {
+    !matches!(node, View::Refresh { .. })
+}
+
 /// Draws one tree. It holds the theme and the context its click handlers
 /// call back into.
 #[derive(Clone, Copy)]
@@ -48,6 +55,10 @@ pub struct Painter<'a, 'b> {
     theme: &'a Theme,
     /// The text fields, one for each input of the tree.
     fields: &'a Fields,
+    /// The details that are open.
+    open: &'a HashSet<Key>,
+    /// Whether the nodes being drawn are in a table cell.
+    in_cell: bool,
     /// The form around the nodes being drawn.
     form: Option<&'a Key>,
     cx: &'a Context<'b, Client>,
@@ -55,10 +66,17 @@ pub struct Painter<'a, 'b> {
 
 impl<'a, 'b> Painter<'a, 'b> {
     /// A painter for `client`'s window.
-    pub const fn new(theme: &'a Theme, fields: &'a Fields, cx: &'a Context<'b, Client>) -> Self {
+    pub const fn new(
+        theme: &'a Theme,
+        fields: &'a Fields,
+        open: &'a HashSet<Key>,
+        cx: &'a Context<'b, Client>,
+    ) -> Self {
         Self {
             theme,
             fields,
+            open,
+            in_cell: false,
             form: None,
             cx,
         }
@@ -75,19 +93,22 @@ impl<'a, 'b> Painter<'a, 'b> {
             View::Row { gap, children } => self.row(*gap, children, path),
             View::Card {
                 title,
+                note,
                 body,
                 footer,
-            } => self.card(title.as_deref(), body, footer, path),
+            } => self.card(title.as_deref(), note.as_deref(), body, footer, path),
             View::Heading { level, text } => self.heading(*level, text, path),
             View::Text { text, tone } => self.text(text, *tone),
             View::Button {
                 label,
+                about,
                 variant,
                 action,
                 disabled,
             } => {
                 let action = action.clone();
-                self.button(label, *variant, *disabled, path, move |client, cx| {
+                let name = accessible_name(label, about.as_deref());
+                self.button(label, name, *variant, *disabled, path, move |client, cx| {
                     client.run_action(&action, cx);
                 })
             }
@@ -107,11 +128,18 @@ impl<'a, 'b> Painter<'a, 'b> {
                 disabled,
             } => {
                 let form = self.form.cloned();
-                self.button(label, *variant, *disabled, path, move |client, cx| {
-                    if let Some(form) = &form {
-                        client.submit(form, cx);
-                    }
-                })
+                self.button(
+                    label,
+                    label.clone(),
+                    *variant,
+                    *disabled,
+                    path,
+                    move |client, cx| {
+                        if let Some(form) = &form {
+                            client.submit(form, cx);
+                        }
+                    },
+                )
             }
             View::Link { label, href } => self.link(label, href, path),
             View::List { key, items } => self.list(key, items, path),
@@ -122,6 +150,12 @@ impl<'a, 'b> Painter<'a, 'b> {
                 empty,
             } => self.table(key, columns, rows, empty, path),
             View::Stat { label, value } => self.stat(label, value),
+            View::Details {
+                key,
+                summary,
+                child,
+            } => self.details(key, summary, child, path),
+            View::Refresh { .. } => div().into_any_element(),
             View::Empty { title, body } => self.empty(title, body),
             View::Raw { html } => self.raw(html.len(), path),
         }
@@ -131,6 +165,7 @@ impl<'a, 'b> Painter<'a, 'b> {
         nodes
             .into_iter()
             .enumerate()
+            .filter(|(_, node)| is_drawn(node))
             .map(|(i, node)| self.view(node, &format!("{path}.{i}")))
             .collect()
     }
@@ -220,10 +255,17 @@ impl<'a, 'b> Painter<'a, 'b> {
                 View::Button { .. } | View::Submit { .. } | View::Input { .. }
             )
         });
-        for (node, element) in children.iter().zip(self.children(children, path)) {
+        for (node, element) in children
+            .iter()
+            .filter(|node| is_drawn(node))
+            .zip(self.children(children, path))
+        {
             if matches!(
                 node,
-                View::Text { .. } | View::Heading { .. } | View::Input { .. }
+                View::Text { .. }
+                    | View::Heading { .. }
+                    | View::Input { .. }
+                    | View::Details { .. }
             ) {
                 push_run(&mut parts, &mut run, gap, after_text);
                 parts.push(
@@ -267,26 +309,44 @@ impl<'a, 'b> Painter<'a, 'b> {
     fn card(
         &self,
         title: Option<&str>,
+        note: Option<&str>,
         body: &'a [View],
         footer: &'a [View],
         path: &str,
     ) -> AnyElement {
         let t = self.theme;
         let pad_x = px(space(Space::Lg));
-        let header = title.map(|title| {
+        let title = title.map(|title| {
             div()
                 .id(SharedString::from(format!("title-{path}")))
                 .role(Role::Heading)
                 .aria_level(2)
+                .text_size(px(t.font_lg))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(rgb(t.text))
+                .child(title.to_owned())
+        });
+        let note = note.map(|note| {
+            div()
+                .flex_none()
+                .text_size(px(t.font_sm))
+                .text_color(rgb(t.text_muted))
+                .child(note.to_owned())
+        });
+        let header = (title.is_some() || note.is_some()).then(|| {
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .justify_between()
+                .gap(px(space(Space::Md)))
                 .px(pad_x)
                 .pt(px(space(Space::Md)))
                 .pb(px(SPACE_3))
                 .border_b_1()
                 .border_color(rgb(t.border))
-                .text_size(px(t.font_lg))
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(rgb(t.text))
-                .child(title.to_owned())
+                .children(title)
+                .children(note)
         });
         let footer = (!footer.is_empty()).then(|| {
             self.line(space(Space::Sm), footer, &format!("{path}.f"))
@@ -338,21 +398,95 @@ impl<'a, 'b> Painter<'a, 'b> {
             .into_any_element()
     }
 
-    /// A run of text in its tone's color.
+    /// A run of text in its tone's color and weight.
     fn text(&self, text: &str, tone: Tone) -> AnyElement {
         div()
             .text_size(px(self.theme.font_md))
             .line_height(relative(1.5))
             .text_color(rgb(self.theme.tone(tone.color_token())))
+            .when(tone == Tone::Strong, |d| {
+                d.font_weight(FontWeight::SEMIBOLD)
+            })
             .child(text.to_owned())
             .into_any_element()
     }
 
-    /// A button, colored as `.autumn-button--<variant>`. A press runs
-    /// `press`. A disabled button is dimmed and has no handler.
+    /// Content under a summary that opens and closes it: a bordered box, or
+    /// in a table cell plain text, as the web page has it.
+    fn details(&self, key: &Key, summary: &str, child: &'a View, path: &str) -> AnyElement {
+        let t = self.theme;
+        let open = self.open.contains(key);
+        let boxed = !self.in_cell;
+        let ring = t.primary;
+        let toggled = key.clone();
+        let head = div()
+            .id(SharedString::from(format!("summary-{key}")))
+            .role(Role::Button)
+            .aria_label(summary.to_owned())
+            .aria_expanded(open)
+            .focusable()
+            .tab_stop(true)
+            .flex()
+            .flex_row()
+            .items_center()
+            .justify_between()
+            .gap(px(SPACE_3))
+            .border_1()
+            .border_color(gpui::transparent_black())
+            .rounded(px(t.radius))
+            .when(boxed, |d| {
+                d.px(px(space(Space::Md)))
+                    .py(px(SPACE_3))
+                    .font_weight(FontWeight::MEDIUM)
+            })
+            .text_size(px(t.font_md))
+            .line_height(relative(1.5))
+            .text_color(rgb(t.text))
+            .cursor_pointer()
+            .hover(|s| s.bg(rgb(t.surface_muted)))
+            .focus_visible(move |s| s.border_color(rgb(ring)))
+            .on_click(self.cx.listener(move |client, _: &ClickEvent, _, cx| {
+                client.toggle(&toggled, cx);
+            }))
+            .child(div().flex_1().min_w_0().child(summary.to_owned()))
+            .child(
+                div()
+                    .flex_none()
+                    .text_color(rgb(t.text_muted))
+                    .child(if open { "−" } else { "+" }),
+            );
+        div()
+            .flex()
+            .flex_col()
+            .when(boxed, |d| {
+                d.bg(rgb(t.surface))
+                    .border_1()
+                    .border_color(rgb(t.border))
+                    .rounded(px(t.radius))
+            })
+            .child(head)
+            .when(open, |d| {
+                d.child(
+                    div()
+                        .map(|d| {
+                            if boxed {
+                                d.px(px(space(Space::Md))).pb(px(space(Space::Md)))
+                            } else {
+                                d.pt(px(space(Space::Sm)))
+                            }
+                        })
+                        .child(self.view(child, &format!("{path}.0"))),
+                )
+            })
+            .into_any_element()
+    }
+
+    /// A button, colored as `.autumn-button--<variant>`, that a screen reader
+    /// calls `name`. A press runs `press`. A disabled button is dimmed and has no handler.
     fn button(
         &self,
         label: &str,
+        name: String,
         variant: Variant,
         disabled: bool,
         path: &str,
@@ -373,7 +507,7 @@ impl<'a, 'b> Painter<'a, 'b> {
         let base = div()
             .id(SharedString::from(format!("button-{path}")))
             .role(Role::Button)
-            .aria_label(label.to_owned())
+            .aria_label(name)
             .flex()
             .flex_none()
             .items_center()
@@ -475,6 +609,10 @@ impl<'a, 'b> Painter<'a, 'b> {
                 .text_size(px(t.font_sm))
         };
         let shares = columns::shares(columns, rows);
+        let inside = Self {
+            in_cell: true,
+            ..*self
+        };
         let cell = |i: usize| {
             div()
                 .w(relative(shares[i]))
@@ -493,6 +631,7 @@ impl<'a, 'b> Painter<'a, 'b> {
                     cell(i)
                         .id(id(format!("head-{i}")))
                         .role(Role::ColumnHeader)
+                        .whitespace_nowrap()
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(rgb(t.text_muted))
                         .child(column.clone())
@@ -516,7 +655,7 @@ impl<'a, 'b> Painter<'a, 'b> {
                         cell(i)
                             .id(id(format!("row-{}-{i}", row.key)))
                             .role(Role::Cell)
-                            .child(self.view(view, &format!("{path}.{}.{i}", row.key)))
+                            .child(inside.view(view, &format!("{path}.{}.{i}", row.key)))
                     }))
             }))
             .into_any_element()

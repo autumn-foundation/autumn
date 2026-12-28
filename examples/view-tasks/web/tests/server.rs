@@ -745,6 +745,11 @@ async fn the_jobs_page_retries_a_job_for_both_clients() {
     html.assert_status(200)
         .assert_body_contains("Canceled job job-5.")
         .assert_body_contains(r#"id="view-region-enqueued""#);
+    // The page's own refresh.
+    let html = post("_action=job.counters").send().await;
+    html.assert_status(200)
+        .assert_body_contains(r#"id="view-region-counters""#);
+    assert!(!html.text().contains("view-region-notice"));
     // Already canceled, unknown, and not an action of this page.
     for (body, status) in [
         ("_action=job.cancel&f.id=job-5", 400),
@@ -770,5 +775,6 @@ async fn the_jobs_page_follows_its_page_links() {
         .await
         .assert_status(200)
         .assert_body_contains("Page 2 of 2")
+        .assert_body_contains("/jobs?failed_page=1&amp;per_page=5\">1</a>")
         .assert_body_contains("job-11");
 }
