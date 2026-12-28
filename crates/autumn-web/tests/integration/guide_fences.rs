@@ -73,6 +73,68 @@ fn i18n_localize_errors_is_the_compiled_one() {
     );
 }
 
+#[test]
+fn page_cache_layer_is_the_compiled_one() {
+    assert_fence_is_pinned(
+        "docs/guide/fragment-caching.md",
+        include_str!("../../../../docs/guide/fragment-caching.md"),
+        "## Response caching: cache a whole page",
+        "fn product_pages()",
+        "page-cache",
+    );
+}
+
+#[cfg(feature = "cache-moka")]
+mod page_cache {
+    // guide:begin page-cache
+    use std::time::Duration;
+
+    use autumn_web::cache::{CacheResponseLayer, MokaCache};
+
+    fn product_pages() -> CacheResponseLayer {
+        // At most 1,000 pages, each for five minutes.
+        CacheResponseLayer::from_cache(MokaCache::new(1_000, Some(Duration::from_secs(300))))
+    }
+    // guide:end page-cache
+
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use autumn_web::extract::{Path, State};
+    use autumn_web::test::{TestApp, TestClient};
+    use autumn_web::{AppState, get, routes};
+
+    /// Handler runs, counted per app so tests do not share it.
+    #[derive(Default)]
+    struct Runs(AtomicUsize);
+
+    fn next_run(state: &AppState) -> usize {
+        let runs = state.extension::<Runs>().expect("the test installs Runs");
+        runs.0.fetch_add(1, Ordering::SeqCst) + 1
+    }
+
+    #[get("/{id}")]
+    async fn product(State(state): State<AppState>, Path(id): Path<i64>) -> String {
+        format!("product {id} run {}", next_run(&state))
+    }
+
+    async fn body(client: &TestClient, path: &str) -> String {
+        client.get(path).send().await.assert_ok().text()
+    }
+
+    #[tokio::test]
+    async fn scoped_answers_a_repeat_request_from_the_cache() {
+        let client = TestApp::new()
+            .scoped("/products", product_pages(), routes![product])
+            .build();
+        client.state().insert_extension(Runs::default());
+
+        assert_eq!(body(&client, "/products/1").await, "product 1 run 1");
+        assert_eq!(body(&client, "/products/1").await, "product 1 run 1");
+        assert_eq!(body(&client, "/products/2").await, "product 2 run 2");
+        assert_eq!(body(&client, "/products/1?a=b").await, "product 1 run 3");
+    }
+}
+
 #[cfg(feature = "maud")]
 mod bot_protection {
     // guide:begin bot-protection

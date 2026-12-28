@@ -96,9 +96,9 @@ async fn expensive() -> &'static str {
 ```
 
 > The attribute argument is parsed as a path and used as a value, so the layer
-> must be nameable as one — a unit struct, or a `const`/`static`. `Layer::new(..)`
-> does not parse and is currently dropped **silently**. See the
-> [middleware guide](./middleware.md) for the full constraint.
+> must be nameable as one: a unit struct, or a `const`. `Layer::new(..)` in the
+> attribute is a compile error. See the [middleware guide](./middleware.md) for
+> the full constraint.
 
 ### When tier 2 is the right answer
 
@@ -110,9 +110,10 @@ async fn expensive() -> &'static str {
 ### Tier-2 examples
 
 - **Caching** — a response-cache layer is the
-  intentional path for response caching. The `Cache` trait isn't a tier-1
-  install because there is no single "framework cache" — different routes
-  benefit from different cache configurations.
+  intentional path for response caching. The built-in one mounts with `scoped`:
+  see [Response caching](fragment-caching.md#response-caching-cache-a-whole-page).
+  The `Cache` trait isn't a tier-1 install because there is no single "framework
+  cache" — different routes benefit from different cache configurations.
 - **Custom tracing** — wrap a route with `#[intercept(TracingLayer)]` to
   emit additional spans without touching the global subscriber.
 - **Auth shape variants** — apply `#[intercept(BearerAuthLayer)]` to API

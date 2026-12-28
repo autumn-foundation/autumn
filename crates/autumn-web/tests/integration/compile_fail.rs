@@ -64,6 +64,10 @@ fn compile_fail_tests() {
     t.compile_fail("tests/compile-fail/static_get_seo_unknown_key.rs");
     t.compile_fail("tests/compile-fail/static_get_content_type_empty.rs");
 
+    // An `#[intercept]` argument the macro cannot mount is an error. Dropping it
+    // would leave the route without its layer.
+    t.compile_fail("tests/compile-fail/intercept_not_a_path.rs");
+
     // Edge-lane refusals (#1790). Always available: `#[edge]` is re-exported
     // unconditionally (a route can be *marked* without the `edge` feature), and
     // each of these is rejected inside the route macro before any code is

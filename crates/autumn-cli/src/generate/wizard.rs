@@ -200,6 +200,7 @@ fn render_wizard_file(
 
 use autumn_web::prelude::*;
 use autumn_web::form::ChangesetForm;
+use autumn_web::widgets::{{ConfirmActionConfig, confirm_action}};
 use autumn_web::wizard::{{WizardContext, wizard_progress}};
 use serde::{{Deserialize, Serialize}};
 
@@ -217,6 +218,8 @@ pub fn wizard_context(session: Session) -> WizardContext {{
 }}
 
 {page_fn}
+
+{exits_fn}
 
 // ── Step structs ───────────────────────────────────────────────────
 
@@ -237,6 +240,7 @@ pub fn wizard_context(session: Session) -> WizardContext {{
         step_structs = step_structs,
         handlers = handlers,
         page_fn = page_fn,
+        exits_fn = render_exits_fn(snake_name),
     )
 }
 
@@ -285,6 +289,8 @@ fn wizard_page(title: &str, _path: &str, content: Markup) -> Markup {{
                 meta name="viewport" content="width=device-width, initial-scale=1";
                 title {{ (title) " - " (WIZARD_TITLE) }}
                 link rel="stylesheet" href=(autumn_web::ui::WIDGETS_CSS_PATH);
+                // Opens the Cancel dialog in browsers without the `command` attribute.
+                script src=(autumn_web::htmx::AUTUMN_WIDGETS_JS_PATH) defer {{}}
             }}
             body {{
                 main {{
@@ -297,6 +303,47 @@ fn wizard_page(title: &str, _path: &str, content: Markup) -> Markup {{
 }}"#
         )
     }
+}
+
+/// The `wizard_exits` helper every generated page shows under its form.
+///
+/// Without it the `cancel` route has no control that posts to it, and a user
+/// who sees a mistake on the review page has no link to the step that holds
+/// it. Cancel throws the answers away, so it asks first. It uses
+/// `confirm_action` because the default CSP blocks an inline `onclick`.
+fn render_exits_fn(snake_name: &str) -> String {
+    format!(
+        r#"/// The ways out of a page: a link to the previous step, and Cancel.
+///
+/// `back` is the URL and the name of the previous step; the first step has
+/// none. Saved answers stay when the user goes back. Cancel asks first, then
+/// posts to `cancel`, which clears them.
+fn wizard_exits(back: Option<(&str, &str)>, csrf_field: &str, csrf_token: &str) -> Markup {{
+    let config = ConfirmActionConfig::new()
+        .title("Discard your answers?")
+        .confirm_label("Discard answers")
+        .cancel_label("Keep going")
+        .trigger_class("autumn-button autumn-button--link")
+        .csrf_field(csrf_field);
+    html! {{
+        @if let Some((href, step)) = back {{
+            p {{ a class="autumn-button autumn-button--link" href=(href) {{ "Back to " (step) }} }}
+        }}
+        (confirm_action("cancel-wizard", "Cancel", "/{snake_name}/cancel", "POST", csrf_token, &config))
+    }}
+}}"#
+    )
+}
+
+/// The `back` argument of `wizard_exits` for a page that follows `previous`.
+fn render_back_arg(snake_name: &str, previous: Option<&str>) -> String {
+    previous.map_or_else(
+        || "None".to_owned(),
+        |step| {
+            let label = humanize_label(step);
+            format!("Some((\"/{snake_name}/{step}\", \"{label}\"))")
+        },
+    )
 }
 
 fn render_route_list_comment(snake_name: &str, steps: &[String]) -> String {
@@ -339,9 +386,11 @@ fn render_single_step_handler(
     pascal_step: &str,
     snake_name: &str,
     base_path: &str,
+    previous: Option<&str>,
     next_path: &str,
 ) -> String {
     let label = humanize_label(s);
+    let back = render_back_arg(snake_name, previous);
     format!(
         r#"/// Show the `{s}` step form.
 #[get("/{snake_name}/{s}")]
@@ -355,8 +404,9 @@ pub async fn show_{s}(
         return Redirect::to(&redirect_url).into_response();
     }}
     let data: {pascal_step}Form = wizard.step_data("{s}").await.unwrap_or_default();
-    let form = ChangesetForm::blank(data, csrf.as_ref().map_or("", |t| t.token()))
-        .with_csrf_field(csrf_field.map_or_else(|| "_csrf".to_string(), |f| f.0));
+    let csrf_field = csrf_field.as_ref().map_or("_csrf", |f| f.0.as_str());
+    let csrf_token = csrf.as_ref().map_or("", |t| t.token());
+    let form = ChangesetForm::blank(data, csrf_token).with_csrf_field(csrf_field);
     wizard_page("{label}", "/{snake_name}/{s}", html! {{
         (wizard_progress(&wizard, "{s}").await)
         (form.form_tag("/{snake_name}/{s}", "post", html! {{
@@ -364,13 +414,18 @@ pub async fn show_{s}(
             // (form.text_input("field_name", "Field Label"))
             (form.submit_button("Continue"))
         }}))
+        (wizard_exits({back}, csrf_field, csrf_token))
     }})
     .into_response()
 }}
 
 /// Handle `{s}` step submission.
 #[post("/{snake_name}/{s}")]
-pub async fn submit_{s}(session: Session, form: ChangesetForm<{pascal_step}Form>) -> impl IntoResponse {{
+pub async fn submit_{s}(
+    session: Session,
+    csrf_field: Option<CsrfFormField>,
+    form: ChangesetForm<{pascal_step}Form>,
+) -> impl IntoResponse {{
     let wizard = wizard_context(session.clone());
     if let Err(redirect_url) = wizard.guard_step("{s}", "{base_path}").await {{
         return Redirect::to(&redirect_url).into_response();
@@ -382,17 +437,22 @@ pub async fn submit_{s}(session: Session, form: ChangesetForm<{pascal_step}Form>
             }}
             Redirect::to("{next_path}").into_response()
         }}
-        Err(form) => (
-            StatusCode::UNPROCESSABLE_ENTITY,
-            wizard_page("{label}", "/{snake_name}/{s}", html! {{
-                (wizard_progress(&wizard, "{s}").await)
-                (form.form_tag("/{snake_name}/{s}", "post", html! {{
-                    // TODO: render form fields
-                    (form.submit_button("Continue"))
-                }}))
-            }}),
-        )
-            .into_response(),
+        Err(form) => {{
+            let csrf_field = csrf_field.as_ref().map_or("_csrf", |f| f.0.as_str());
+            let csrf_token = form.csrf_token().unwrap_or_default();
+            (
+                StatusCode::UNPROCESSABLE_ENTITY,
+                wizard_page("{label}", "/{snake_name}/{s}", html! {{
+                    (wizard_progress(&wizard, "{s}").await)
+                    (form.form_tag("/{snake_name}/{s}", "post", html! {{
+                        // TODO: render form fields
+                        (form.submit_button("Continue"))
+                    }}))
+                    (wizard_exits({back}, csrf_field, csrf_token))
+                }}),
+            )
+                .into_response()
+        }}
     }}
 }}
 "#
@@ -403,6 +463,7 @@ fn render_step_handlers(snake_name: &str, _pascal_name: &str, steps: &[String]) 
     let mut out = Vec::new();
     let base_path = format!("/{snake_name}");
 
+    let mut previous: Option<String> = None;
     for (i, step) in steps.iter().enumerate() {
         let s = snake(step);
         let pascal_step = pascal(step);
@@ -416,9 +477,12 @@ fn render_step_handlers(snake_name: &str, _pascal_name: &str, steps: &[String]) 
             &pascal_step,
             snake_name,
             &base_path,
+            previous.as_deref(),
             &next_path,
         ));
+        previous = Some(s);
     }
+    let confirm_back = render_back_arg(snake_name, previous.as_deref());
 
     // Confirm (GET) + Commit (POST) + Cancel handlers
     let load_steps = steps
@@ -458,6 +522,7 @@ pub async fn show_confirm(
             input type="hidden" name=(csrf_field_name) value=(csrf_token_value) {{}}
             button type="submit" {{ "Confirm and Submit" }}
         }}
+        (wizard_exits({confirm_back}, csrf_field_name, csrf_token_value))
     }})
     .into_response()
 }}
@@ -736,11 +801,62 @@ mod tests {
             "title { (title) \" - \" (WIZARD_TITLE) }",
             "meta name=\"viewport\"",
             "link rel=\"stylesheet\" href=(autumn_web::ui::WIDGETS_CSS_PATH);",
+            "script src=(autumn_web::htmx::AUTUMN_WIDGETS_JS_PATH) defer {}",
             "main {",
             "h1 { (WIZARD_TITLE) }",
         ] {
             assert!(content.contains(needle), "fallback document lacks {needle}");
         }
+    }
+
+    /// Every page, the 422 re-render included, shows `wizard_exits`. The first
+    /// step has no Back link; the others name the step before them.
+    #[test]
+    fn every_page_offers_cancel_and_a_link_to_the_previous_step() {
+        for shared_layout in [true, false] {
+            let content = render_wizard_file("checkout", "Checkout", &steps3(), shared_layout);
+            for (back, pages) in [
+                ("None", 2),
+                (r#"Some(("/checkout/shipping", "Shipping"))"#, 2),
+                (r#"Some(("/checkout/payment", "Payment"))"#, 2),
+                (r#"Some(("/checkout/review", "Review"))"#, 1),
+            ] {
+                assert_eq!(
+                    content
+                        .matches(&format!("(wizard_exits({back}, csrf"))
+                        .count(),
+                    pages,
+                    "pages whose previous step is {back}"
+                );
+            }
+            assert_eq!(
+                content.matches("wizard_page(\"").count(),
+                content.matches("(wizard_exits(").count(),
+                "a page without a way back or out"
+            );
+        }
+    }
+
+    /// Cancel discards the answers, so it asks first, and it carries the CSRF
+    /// field the app configured.
+    #[test]
+    fn cancel_asks_first_and_posts_to_the_cancel_route() {
+        let content = render_wizard_file("checkout", "Checkout", &steps3(), true);
+        assert!(content.contains(
+            r#"(confirm_action("cancel-wizard", "Cancel", "/checkout/cancel", "POST", csrf_token, &config))"#
+        ));
+        assert!(content.contains(".csrf_field(csrf_field)"));
+        assert!(content.contains("#[post(\"/checkout/cancel\")]"));
+    }
+
+    #[test]
+    fn back_link_humanizes_and_normalizes_the_step_name() {
+        let steps = vec!["ShippingAddress".to_owned(), "payment".to_owned()];
+        let content = render_wizard_file("checkout", "Checkout", &steps, true);
+        assert!(
+            content.contains(r#"Some(("/checkout/shipping_address", "Shipping Address"))"#),
+            "{content}"
+        );
     }
 
     #[test]

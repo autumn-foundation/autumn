@@ -785,7 +785,7 @@ helpers, each idempotent:
 ```rust
 repo.add_tag(post_id, tag_id).await?;    // ON CONFLICT DO NOTHING
 repo.remove_tag(post_id, tag_id).await?; // no-op if unlinked
-repo.set_tags(post_id, &tag_ids).await?; // replace-all, one transaction
+repo.set_tags(post_id, &tag_ids).await?; // replace-all, one transaction; links that stay keep their row
 ```
 
 See `examples/reddit-clone` (`Post` ↔ `Tag` via `post_tags`) for a full
@@ -4195,6 +4195,7 @@ autumn config list
 autumn flags list
 autumn experiments list
 autumn experiments plan checkout_v2 --baseline 4% --detect 10%   # actors and days an A/B test needs
+autumn maintenance plan --log access.log --for 20m   # the quietest time (UTC) for a window, and the SLO budget it spends
 autumn maintenance on --message "Migrating database"
 autumn canary rollback --reason "p99 latency exceeded"
 autumn canary status

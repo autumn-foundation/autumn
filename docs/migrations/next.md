@@ -765,6 +765,42 @@ For the same reason, check each hand-written handler that calls
 
 **Automation:** `manual` — only you know whether a list must cross tenants.
 
+### Routing: an `#[intercept]` argument that is not a path is an error
+
+**Why:** `#[intercept]` takes one path to a layer. It dropped any other
+argument without an error, so `#[intercept(ApiKeyLayer::new(KEY))]` compiled
+and mounted no layer. If that layer refused requests, the route was open.
+
+**You are affected if** your build stops at an `#[intercept]` with "takes one
+path to a layer". The layer on that route has never run. If it was a guard,
+check who has reached the route.
+
+**Before:**
+
+```rust
+#[get("/partners")]
+#[intercept(ApiKeyLayer::new("reports"))]
+async fn partners() -> &'static str { "partners only" }
+```
+
+**After:** name the layer in a `const`.
+
+```rust
+const PARTNERS: ApiKeyLayer = ApiKeyLayer::new("reports");
+
+#[get("/partners")]
+#[intercept(PARTNERS)]
+async fn partners() -> &'static str { "partners only" }
+```
+
+If the layer needs a value that is known only at run time, mount the route with
+`AppBuilder::scoped`, which takes any layer. Write `#[intercept(A, B)]` as two
+attributes. The first one is the outermost layer.
+
+Test the route after the change: the layer now runs for the first time.
+
+**Automation:** `manual`. The compiler reports each place.
+
 ### {Area}: {Short description}
 
 **Why:** One or two sentences on the motivation.

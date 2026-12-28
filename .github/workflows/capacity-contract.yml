@@ -141,11 +141,17 @@ jobs:
           # below IS the scheduled probe's sample size — it must stay equal to
           # the `workflow_dispatch` default ("20") for `noop_rebuilds`.
           N="${{ inputs.noop_rebuilds || '20' }}"
+          PKG="$(basename "${{ inputs.example || 'examples/hello' }}")"
+          # Run all of them even after a failure: the rate tells a gate that
+          # fails now and then from one that cannot pass.
+          failed=0
           for i in $(seq 1 "$N"); do
             echo "── no-op rebuild $i/$N ──"
-            PKG="$(basename "${{ inputs.example || 'examples/hello' }}")"
-            ./target/debug/autumn calibrate -p "$PKG" --contract capacity.lock --check
+            ./target/debug/autumn calibrate -p "$PKG" --contract capacity.lock --check \
+              || failed=$((failed + 1))
           done
+          echo "No-op rebuilds failed: $failed/$N" | tee -a "$GITHUB_STEP_SUMMARY"
+          [ "$failed" -eq 0 ]
 
       - name: Upload the contract
         if: always()

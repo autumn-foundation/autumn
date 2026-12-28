@@ -232,8 +232,9 @@ introducing a parallel system:
   unconditionally, and the `Model` bound is what keeps method resolution
   unambiguous when a model has more than one `through =` association, or two
   models' mutation traits are both in scope. `add_*` is idempotent via
-  `ON CONFLICT DO NOTHING` on the join table's composite key; `set_*` wraps
-  delete-then-insert in one transaction.
+  `ON CONFLICT DO NOTHING` on the join table's composite key; `set_*` locks
+  the parent's links, then deletes and inserts only the ones that differ, in
+  one transaction. A link that stays keeps its row.
 - **Scoping**: preload reads apply the target's existing tenant/soft-delete
   scoping via a new per-row `__autumn_preload_keep` (the row-at-a-time
   sibling of the batch `__autumn_preload_retain` this ADR introduced —
