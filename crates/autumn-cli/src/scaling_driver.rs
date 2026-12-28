@@ -46,11 +46,11 @@ fn scaffold_app(app: &GeneratedApp, project_dir: &Path, autumn_web: &Path) -> Re
 /// `cargo build` for the synthetic app in `project_dir`, with that app's own
 /// target directory.
 ///
-/// `CARGO_INCREMENTAL` is removed: `dtolnay/rust-toolchain` exports it as `0`
-/// in CI, and then every timed build compiles the whole app crate, so the
-/// report shows a full rebuild and not the warm incremental one. Without the
-/// variable Cargo uses the default of the dev profile, incremental on, as
-/// `autumn dev` does on a developer's machine.
+/// `CARGO_INCREMENTAL` is set to `1`. In CI it is off for two reasons:
+/// `dtolnay/rust-toolchain` exports `0`, and Cargo itself turns incremental
+/// builds off when `CI` is set and the variable is not. Then every timed build
+/// compiles the whole app crate, and the report shows a full rebuild and not
+/// the warm incremental one that `autumn dev` does on a developer's machine.
 fn cargo_build_command(project_dir: &Path) -> Command {
     let mut cmd = Command::new("cargo");
     cmd.args(["build", "--target-dir"])
@@ -60,7 +60,7 @@ fn cargo_build_command(project_dir: &Path) -> Command {
         .env_remove("CARGO_TARGET_DIR")
         .env_remove("CARGO_BUILD_TARGET_DIR")
         .env_remove("CARGO_BUILD_TARGET")
-        .env_remove("CARGO_INCREMENTAL");
+        .env("CARGO_INCREMENTAL", "1");
     cmd
 }
 
@@ -239,13 +239,19 @@ pub fn run_scaling(
 mod tests {
     use super::*;
 
-    /// CI exports `CARGO_INCREMENTAL=0`. A timed build that inherits it
-    /// compiles the whole app, whatever the edit.
+    /// CI turns incremental builds off, by `CARGO_INCREMENTAL=0` or by `CI`
+    /// alone. A timed build without them compiles the whole app, whatever the
+    /// edit, so removing the variable is not enough.
     #[test]
-    fn the_timed_build_does_not_inherit_the_incremental_setting() {
+    fn the_timed_build_is_incremental_in_ci() {
         let cmd = cargo_build_command(Path::new("/tmp/scaling-app"));
+        assert!(
+            cmd.get_envs().any(|(key, value)| {
+                key == "CARGO_INCREMENTAL" && value == Some(std::ffi::OsStr::new("1"))
+            }),
+            "the build must set CARGO_INCREMENTAL=1"
+        );
         for name in [
-            "CARGO_INCREMENTAL",
             "CARGO_TARGET_DIR",
             "CARGO_BUILD_TARGET_DIR",
             "CARGO_BUILD_TARGET",

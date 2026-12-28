@@ -102,10 +102,10 @@ schedule. The run of 2026-12-21:
 
 ### 💡 Mechanism
 
-`dtolnay/rust-toolchain` exports `CARGO_INCREMENTAL=0` to the job. The driver
-passed its environment on to `cargo build`, so there was no incremental cache
-and each sample compiled the whole app. A developer who runs `autumn dev` has
-incremental builds on. The same app and edit with Cargo's default:
+Two settings turn incremental builds off in the job, and each is enough alone.
+`dtolnay/rust-toolchain` exports `CARGO_INCREMENTAL=0`. Without that variable,
+Cargo 1.99 still turns incremental off when `CI` is set. So each sample compiled
+the whole app. A developer who runs `autumn dev` has incremental builds on. The same app and edit with Cargo's default:
 
 | App, 4-core box, Rust 1.99 | Rebuild, median | Against N=1 |
 | --- | --- | --- |
@@ -114,8 +114,10 @@ incremental builds on. The same app and edit with Cargo's default:
 | N=100 | 14.2 s | 6.8× |
 | N=100, models and repositories in a library crate | **2.6 s** | **1.2×** |
 
-The gate itself ran on this branch with the fix (workflow run 52326695955). Its
-numbers are in the PR.
+A first fix only removed `CARGO_INCREMENTAL`. It worked on that box, which has no
+`CI` variable, and not on the runner: run 52326695955 still took 124.1 s at
+N=100. The driver now sets the variable to `1`. The numbers of the gate's run
+with that are in the PR.
 
 What is left at N=100 has no single cause. rustc keeps no cache for macro
 expansion, so it expands, resolves and lowers the generated code of every
@@ -125,7 +127,7 @@ row shows that the cost is the size of the crate that holds the edit.
 
 ### 🔧 Decision
 
-- **In this PR:** the driver removes `CARGO_INCREMENTAL` from the build. A
+- **In this PR:** the driver sets `CARGO_INCREMENTAL=1` for the build. A
   unit test holds it. Reversal: one line.
 - **In this PR:** `docs/guide/dev-loop-latency.md` tells an app with dozens of
   models to put them in a library crate, with the numbers above. It needs no
@@ -185,6 +187,9 @@ tr '\0' '\n' < /proc/$(pgrep -f 'crate-name integration_tests')/cmdline > rustc.
 
 # §2
 autumn dev-loop-bench --scaling --sizes 1,25,100 --runs 3
+# Cargo's own rule, in any small crate: prints 0, then 1
+CI=true cargo build -v 2>&1 | grep -c 'C incremental'; cargo clean
+CI=true CARGO_INCREMENTAL=1 cargo build -v 2>&1 | grep -c 'C incremental'
 
 # §3: see 2026-12-21-keystone-decision-review.md
 ```

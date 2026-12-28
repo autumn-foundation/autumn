@@ -540,9 +540,9 @@ only; the binary is never started.
 4. Compute p50/p95/max over the `--runs` samples.
 5. Move on to the next N.
 
-The driver removes `CARGO_INCREMENTAL` from the environment of these builds.
-The `dtolnay/rust-toolchain` action exports it as `0`, and with it every timed
-build compiles the whole app, not the edited file.
+The driver sets `CARGO_INCREMENTAL=1` for these builds. Cargo turns incremental
+builds off when `CI` is set, and the `dtolnay/rust-toolchain` action exports the
+variable as `0`. With either, every timed build compiles the whole app crate.
 
 The **slope** is `p95@N_max / p95@N_min` (last vs first size in the sweep).
 
