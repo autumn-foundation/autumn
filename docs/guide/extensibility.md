@@ -110,9 +110,10 @@ async fn expensive() -> &'static str {
 ### Tier-2 examples
 
 - **Caching** — a response-cache layer is the
-  intentional path for response caching. The `Cache` trait isn't a tier-1
-  install because there is no single "framework cache" — different routes
-  benefit from different cache configurations.
+  intentional path for response caching. The built-in one mounts with `scoped`:
+  see [Response caching](fragment-caching.md#response-caching-cache-a-whole-page).
+  The `Cache` trait isn't a tier-1 install because there is no single "framework
+  cache" — different routes benefit from different cache configurations.
 - **Custom tracing** — wrap a route with `#[intercept(TracingLayer)]` to
   emit additional spans without touching the global subscriber.
 - **Auth shape variants** — apply `#[intercept(BearerAuthLayer)]` to API

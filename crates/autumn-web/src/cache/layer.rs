@@ -5,19 +5,36 @@
 //!
 //! # Usage
 //!
-//! ```rust,ignore
-//! use autumn_web::prelude::*;
+//! Mount the layer on a group of routes with
+//! [`AppBuilder::scoped`](crate::app::AppBuilder::scoped):
+//!
+//! ```rust,no_run
+//! use std::time::Duration;
+//!
 //! use autumn_web::cache::{CacheResponseLayer, MokaCache};
+//! use autumn_web::prelude::*;
 //!
-//! let store = MokaCache::builder()
-//!     .max_capacity(1000)
-//!     .ttl(std::time::Duration::from_secs(300))
-//!     .build();
+//! #[get("/{id}")]
+//! async fn product(Path(id): Path<i64>) -> String {
+//!     format!("product {id}")
+//! }
 //!
-//! #[get("/users/{id}")]
-//! #[intercept(CacheResponseLayer::from_cache(store))]
-//! async fn get_user(Path(id): Path<i32>) -> Json<User> { ... }
+//! #[autumn_web::main]
+//! async fn main() {
+//!     let pages = MokaCache::builder()
+//!         .max_capacity(1_000)
+//!         .ttl(Duration::from_secs(300))
+//!         .build();
+//!
+//!     autumn_web::app()
+//!         .scoped("/products", CacheResponseLayer::from_cache(pages), routes![product])
+//!         .run()
+//!         .await;
+//! }
 //! ```
+//!
+//! Do not build the layer inside `#[intercept(...)]`. That attribute takes a
+//! path. It drops a call without an error, and the route runs uncached.
 
 use std::convert::Infallible;
 use std::sync::Arc;
@@ -81,13 +98,16 @@ fn cached_response_into_response(cached: CachedResponse) -> Option<axum::respons
 
 /// Tower layer that caches HTTP GET responses.
 ///
-/// Wrap around a handler via `#[intercept(CacheResponseLayer::from_cache(store))]`
-/// or construct manually and apply with `.layer()`.
+/// Mount it on a group of routes with
+/// [`AppBuilder::scoped`](crate::app::AppBuilder::scoped).
 ///
 /// Caching rules:
 /// - Only `GET` requests are cached.
 /// - Only `200 OK` responses are cached.
-/// - The cache key is the request URI path + query string.
+/// - The cache key is the request URI path + query string. In a `scoped`
+///   group the path does not include the group's prefix, so give each group
+///   its own store.
+/// - The layer sets no time to live. Entries expire only if the store does it.
 ///
 /// # Only wrap responses that are the same for every visitor
 ///
