@@ -1150,6 +1150,12 @@ path = "tests/sandbox_stderr_alloc_gate.rs"
 name = "sandbox_response_alloc_gate"
 path = "tests/sandbox_response_alloc_gate.rs"
 
+# Allocation gate for a sandboxed request: the host functions are defined at
+# load, not per request. Own binary for the same reason as the gates above.
+[[test]]
+name = "sandbox_instance_alloc_gate"
+path = "tests/sandbox_instance_alloc_gate.rs"
+
 # Allocation gate for `SandboxArtifact::seal`: a hand-built manifest refusable
 # from its own fields must not be rendered to TOML on the way to being rejected.
 # The verdict is identical either way, so allocation is the observable.

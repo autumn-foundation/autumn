@@ -2,15 +2,13 @@
 # unit: per iteration (N-iteration run minus zero-iteration run, divided by N)
 # tool: valgrind --tool=dhat, by first workspace frame
 
-bytes allocated: 1,183,164
-blocks allocated: 320
-peak live bytes (whole run): 2,081,529
+bytes allocated: 1,167,589
+blocks allocated: 146
+peak live bytes (whole run): 2,081,617
 
          bytes      blocks  site
 
      1,156,933          37  <autumn_web::plugin_sandbox::host::SandboxHost>::run_with
-        10,351         132  autumn_web::plugin_sandbox::host::deny
-         5,224          42  autumn_web::plugin_sandbox::host::define_wasi_shim
          2,808           1  <axum::handler::service::HandlerService as tower_service::Service>::call
          1,176          17  autumn_web::plugin_sandbox::plugin::serve_inner::{closure#0}
            983          10  autumn_web::plugin_sandbox::plugin::build_response
@@ -28,3 +26,5 @@ peak live bytes (whole run): 2,081,529
            152           2  axum::routing::url_params::insert_url_params
            152           1  <tower::util::map_future::MapFuture as tower::util::boxed_clone_sync::CloneService>::clone_box
            152           1  <<axum::boxed::BoxedIntoRoute>::from_handler::{closure#0} as core::ops::function::FnOnce>::call_once
+           128           1  <http_body_util::collected::Collected>::push_frame
+            95           4  <autumn_web::plugin_sandbox::host::GuestAnswer as core::clone::Clone>::clone

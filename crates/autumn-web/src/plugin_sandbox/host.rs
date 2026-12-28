@@ -1177,6 +1177,11 @@ pub struct SandboxRenderOutcome {
 pub struct SandboxHost {
     engine: Engine,
     module: Module,
+    /// The host functions a guest may import, defined once at load.
+    ///
+    /// It holds no request state: every shim function reaches its request
+    /// through the [`HostState`] of the store that calls it.
+    linker: Shim,
     /// One permit per concurrently-executing request.
     ///
     /// `SandboxedPlugin::serve` has a semaphore of its own, which it holds
@@ -1386,9 +1391,13 @@ impl SandboxHost {
 
         refuse_unrunnable_shape(&shape, initial_bytes)?;
 
+        let mut linker = Shim::new(&engine);
+        define_wasi_shim(&mut linker)?;
+
         Ok(Self {
             engine,
             module,
+            linker,
             permits: Semaphore::new(manifest.limits.max_concurrency),
             artifact_sha256: None,
             instantiation_fuel: instantiation,
@@ -1729,15 +1738,7 @@ impl SandboxHost {
             );
         }
 
-        let mut linker = <Linker<HostState>>::new(&self.engine);
-        if let Err(err) = define_wasi_shim(&mut linker) {
-            return Execution::Refused(
-                SandboxFailure::Instantiation(guest_text(&err.to_string())),
-                0,
-            );
-        }
-
-        let started = linker.instantiate_and_start(&mut store, &self.module);
+        let started = self.linker.instantiate_and_start(&mut store, &self.module);
         let instance = match started {
             Ok(instance) => instance,
             Err(err) => {
