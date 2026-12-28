@@ -1156,6 +1156,58 @@ mod tests {
     }
 
     #[test]
+    fn route_macro_refuses_an_intercept_argument_it_cannot_mount() {
+        for argument in [
+            quote! { #[intercept(ApiKeyLayer::new("key"))] },
+            quote! { #[intercept(ApiKeyLayer { key: "key" })] },
+            quote! { #[intercept(FirstLayer, SecondLayer)] },
+            quote! { #[intercept()] },
+            quote! { #[intercept] },
+            quote! { #[intercept = "ApiKeyLayer"] },
+        ] {
+            let generated = route_macro(
+                "GET",
+                "get",
+                quote! { "/partners" },
+                quote! {
+                    #argument
+                    async fn partners() -> &'static str { "partners only" }
+                },
+            )
+            .to_string();
+
+            assert!(
+                generated.contains("compile_error"),
+                "{argument} mounts no layer, so it must not compile: {generated}"
+            );
+            assert!(
+                generated.contains("fn partners")
+                    && generated.contains("fn __autumn_route_info_partners"),
+                "the handler and its companion must survive, or the build reports \
+                 more errors than this one: {generated}"
+            );
+        }
+    }
+
+    #[test]
+    fn route_macro_reports_every_bad_intercept_argument() {
+        let generated = route_macro(
+            "GET",
+            "get",
+            quote! { "/partners" },
+            quote! {
+                #[intercept(FirstLayer::new())]
+                #[intercept(GOOD_LAYER)]
+                #[intercept(SecondLayer::new())]
+                async fn partners() -> &'static str { "partners only" }
+            },
+        )
+        .to_string();
+
+        assert_eq!(generated.matches("compile_error").count(), 2, "{generated}");
+    }
+
+    #[test]
     fn route_macro_attr_parse_error_strips_api_doc_marker() {
         // Codex review, PR #2798, second round: `#[api_doc(...)]` *is* a real
         // registered attribute macro, but a caller who wrote
