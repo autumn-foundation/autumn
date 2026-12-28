@@ -133,8 +133,9 @@ pub struct Candidate {
     pub most: u64,
     /// The refused requests of all of them.
     pub total: u64,
-    /// The most refused requests in the same length of time right after.
-    pub overrun: u64,
+    /// The most refused requests in the same length of time right after, or
+    /// `None` when the log never holds all of that time.
+    pub overrun: Option<u64>,
     /// The most bad events, for each of [`Plan::slos`].
     pub bad: Vec<u64>,
 }
@@ -280,8 +281,10 @@ pub fn plan(
     candidates.sort_by(|a, b| {
         // `a.total / a.seen` against `b.total / b.seen`, exactly.
         let average = |x: &Candidate, y: &Candidate| u128::from(x.total) * u128::from(y.seen);
-        (a.most, a.overrun)
-            .cmp(&(b.most, b.overrun))
+        // An overrun the log does not show ranks after every one it does.
+        let rank = |c: &Candidate| (c.most, c.overrun.is_none(), c.overrun);
+        rank(a)
+            .cmp(&rank(b))
             .then_with(|| average(a, b).cmp(&average(b, a)))
             .then_with(|| a.start.cmp(&b.start))
     });
@@ -346,7 +349,7 @@ impl Sums {
         }
     }
 
-    /// The counts from minute `from` up to minute `to`, cut to the log.
+    /// The counts from minute `from` up to minute `to`, both in the log.
     fn between(&self, from: i64, to: i64) -> impl Iterator<Item = u64> + '_ {
         let row = |minute: i64| {
             let index = minute.clamp(self.first, self.end) - self.first;
@@ -362,17 +365,16 @@ fn candidates(sums: &Sums, window: i64, period: i64) -> Vec<Candidate> {
     let mut at = sums.first + (-sums.first).rem_euclid(STEP_MINUTES);
     while at + window <= sums.end {
         let counts: Vec<u64> = sums.between(at, at + window).collect();
-        let overrun = sums
-            .between(at + window, at + 2 * window)
-            .next()
-            .unwrap_or(0);
+        let overrun = (at + 2 * window <= sums.end)
+            .then(|| sums.between(at + window, at + 2 * window).next())
+            .flatten();
         let start = at.rem_euclid(period);
         let candidate = by_start.entry(start).or_insert_with(|| Candidate {
             start,
             seen: 0,
             most: 0,
             total: 0,
-            overrun: 0,
+            overrun: None,
             bad: vec![0; counts.len() - 1],
         });
         candidate.seen += 1;
@@ -478,14 +480,16 @@ pub fn render(plan: &Plan, gate: &Gate, source: &str) -> String {
 fn render_candidate(out: &mut String, candidate: &Candidate, plan: &Plan, window: &str) {
     #[allow(clippy::cast_precision_loss, reason = "a display ratio")]
     let average = candidate.total as f64 / candidate.seen as f64;
+    let overrun = candidate.overrun.map_or_else(
+        || format!("the log does not show the next {window}"),
+        |overrun| format!("up to {overrun} more in the next {window}"),
+    );
     let _ = writeln!(
         out,
-        "   {}  up to {} refused, {average:.1} on average over {} window(s); \
-         up to {} more in the next {window}",
+        "   {}  up to {} refused, {average:.1} on average over {} window(s); {overrun}",
         label(candidate.start, plan),
         candidate.most,
         candidate.seen,
-        candidate.overrun,
     );
     for (slo, &bad) in plan.slos.iter().zip(&candidate.bad) {
         let _ = writeln!(

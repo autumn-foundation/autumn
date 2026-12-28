@@ -70,7 +70,7 @@ fn the_quietest_time_of_day_wins() {
     let best = &plan.best[0];
     assert_eq!(
         (best.seen, best.most, best.total, best.overrun),
-        (2, 20, 40, 40)
+        (2, 20, 40, Some(40))
     );
     assert_eq!(plan.busiest.most, 60);
 }
@@ -120,7 +120,29 @@ fn a_tie_goes_to_the_time_with_room_to_run_over() {
     });
     let plan = planned(&log, 10, 2);
     assert_eq!(labels(&plan), ["04:00 to 04:10", "02:00 to 02:10"]);
-    assert_eq!((plan.best[0].overrun, plan.best[1].overrun), (10, 50));
+    assert_eq!(
+        (plan.best[0].overrun, plan.best[1].overrun),
+        (Some(10), Some(50))
+    );
+}
+
+#[test]
+fn an_overrun_past_the_end_of_the_log_is_unknown_not_quiet() {
+    // One request a minute all day: 23:40 has no known overrun, so it does
+    // not beat the other times.
+    let plan = planned(&traffic(1, |_| 1), 20, 1);
+    assert_eq!(labels(&plan), ["00:00 to 00:20"]);
+    assert_eq!(plan.best[0].overrun, Some(20));
+
+    // With the least traffic it still wins, and the report says so.
+    let plan = planned(&traffic(1, |m| 1 + usize::from(m < DAY - 20)), 20, 1);
+    assert_eq!(labels(&plan), ["23:40 to 00:00"]);
+    assert_eq!(plan.best[0].overrun, None);
+    let report = render(&plan, &gate(false), "a.log");
+    assert!(
+        report.contains("; the log does not show the next 20m\n"),
+        "{report}"
+    );
 }
 
 #[test]
@@ -242,7 +264,7 @@ fn a_window_is_judged_only_where_the_log_covers_all_of_it() {
     // 10:02 to 10:31: the only whole 20-minute windows start at 05 and 10.
     let log: Vec<String> = (602..632).map(|m| line(m, "GET", "/a")).collect();
     let plan = planned(&log, 20, 9);
-    assert_eq!(labels(&plan), ["10:10 to 10:30"]);
+    assert_eq!(labels(&plan), ["10:05 to 10:25"]);
     assert_eq!(plan.busiest.start, 605);
     let report = render(&plan, &gate(false), "a.log");
     assert!(report.contains("The log covers only 30m."), "{report}");
