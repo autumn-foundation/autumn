@@ -7,8 +7,8 @@
 //! `ImportMode::DryRun` unless the submit explicitly confirms a commit, and
 //! renders a per-row error report drawn from `ImportReport`. A confirmed
 //! commit writes the valid rows through the repository's
-//! `save_many_skip_invalid` — a batch insert inside a transaction that falls
-//! back to row-by-row on a constraint violation, so no row is dropped
+//! `save_many_skip_invalid` — a batch insert inside a transaction that is
+//! split down to the bad rows on a constraint violation, so no row is dropped
 //! silently.
 //!
 //! The import reuses the SAME `CsvSchema` impl the export emits (one column map
