@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 use clap::Subcommand;
 
-use crate::{logs_triage, slo};
+use crate::{logs_triage, maintenance, slo};
 
 /// Subcommands for `autumn maintenance`.
 #[derive(Subcommand)]
@@ -41,6 +41,34 @@ pub enum MaintenanceCommands {
     ///
     /// Exits 0 on success (or when maintenance was already off).
     Off,
+    /// Find the quietest time for a maintenance window in the access log.
+    ///
+    /// Counts, per minute, the requests maintenance mode would have refused,
+    /// and prints the start times (UTC) whose busiest window refused the
+    /// fewest. A log of 14 days or more tells the days of the week apart. For
+    /// each availability SLO in autumn.toml, prints how much of its 30-day
+    /// error budget the window would spend. Changes nothing. Exit 1 when the
+    /// config or the log cannot be read.
+    ///
+    /// # Examples
+    ///
+    ///   autumn maintenance plan --log access.log --for 20m
+    ///   autumn maintenance plan --log access.log --for 1h30m --readonly
+    #[command(verbatim_doc_comment)]
+    Plan {
+        /// The access log of every replica. `-` reads standard input.
+        #[arg(long, value_name = "FILE")]
+        log: PathBuf,
+        /// How long the window lasts, from 1m to 12h.
+        #[arg(long = "for", value_name = "DURATION", value_parser = maintenance::plan::parse_window)]
+        window: i64,
+        /// Plan for `maintenance on --readonly`, which refuses only writes.
+        #[arg(long)]
+        readonly: bool,
+        /// How many windows to show.
+        #[arg(long, value_name = "N", default_value_t = maintenance::plan::DEFAULT_TOP)]
+        top: usize,
+    },
 }
 
 /// Subcommands for `autumn canary`.

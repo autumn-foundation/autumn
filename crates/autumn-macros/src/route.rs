@@ -51,7 +51,13 @@ pub fn route_macro(
     }
 
     // Extract #[intercept(LayerType)] attributes from the handler.
-    let interceptors = parse::extract_interceptors(&mut input_fn.attrs);
+    let interceptors = match parse::extract_interceptors(&mut input_fn.attrs) {
+        Ok(interceptors) => interceptors,
+        Err(err) => {
+            let handler = quote! { #leading_items #input_fn };
+            return emit_with_attr_parse_error(&handler, &err.to_compile_error());
+        }
+    };
 
     // Extract #[api_doc(...)] overrides before emitting the function, so
     // the attribute doesn't leak onto the emitted fn definition and
@@ -415,7 +421,7 @@ fn emit_with_attr_parse_error(item: &TokenStream, err: &TokenStream) -> TokenStr
     let Ok((leading_items, mut input_fn)) = parse::split_leading_items_and_fn(item) else {
         return quote! { #item #err };
     };
-    parse::extract_interceptors(&mut input_fn.attrs);
+    let _ = parse::extract_interceptors(&mut input_fn.attrs);
     let _ = api_doc::extract(&mut input_fn.attrs);
     let edge = crate::edge::detect(&input_fn);
     let vis = &input_fn.vis;
@@ -1153,6 +1159,58 @@ mod tests {
             generated.contains("fn index") && generated.contains("fn __autumn_route_info_index"),
             "the handler and its companion must still survive: {generated}"
         );
+    }
+
+    #[test]
+    fn route_macro_refuses_an_intercept_argument_it_cannot_mount() {
+        for argument in [
+            quote! { #[intercept(ApiKeyLayer::new("key"))] },
+            quote! { #[intercept(ApiKeyLayer { key: "key" })] },
+            quote! { #[intercept(FirstLayer, SecondLayer)] },
+            quote! { #[intercept()] },
+            quote! { #[intercept] },
+            quote! { #[intercept = "ApiKeyLayer"] },
+        ] {
+            let generated = route_macro(
+                "GET",
+                "get",
+                quote! { "/partners" },
+                quote! {
+                    #argument
+                    async fn partners() -> &'static str { "partners only" }
+                },
+            )
+            .to_string();
+
+            assert!(
+                generated.contains("compile_error"),
+                "{argument} mounts no layer, so it must not compile: {generated}"
+            );
+            assert!(
+                generated.contains("fn partners")
+                    && generated.contains("fn __autumn_route_info_partners"),
+                "the handler and its companion must survive, or the build reports \
+                 more errors than this one: {generated}"
+            );
+        }
+    }
+
+    #[test]
+    fn route_macro_reports_every_bad_intercept_argument() {
+        let generated = route_macro(
+            "GET",
+            "get",
+            quote! { "/partners" },
+            quote! {
+                #[intercept(FirstLayer::new())]
+                #[intercept(GOOD_LAYER)]
+                #[intercept(SecondLayer::new())]
+                async fn partners() -> &'static str { "partners only" }
+            },
+        )
+        .to_string();
+
+        assert_eq!(generated.matches("compile_error").count(), 2, "{generated}");
     }
 
     #[test]

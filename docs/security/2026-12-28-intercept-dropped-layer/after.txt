@@ -1,0 +1,9 @@
+$ cargo test -p autumn-macros route_macro_re
+test route::tests::route_macro_refuses_an_intercept_argument_it_cannot_mount ... ok
+test route::tests::route_macro_reports_every_bad_intercept_argument ... ok
+test result: ok. 21 passed; 0 failed; 0 ignored; 0 measured; 913 filtered out; finished in 0.01s
+
+$ trybuild
+test tests/compile-pass/intercept_basic.rs [should pass] ... ok
+test tests/compile-fail/intercept_not_a_path.rs [should fail to compile] ... ok
+test tests/compile-fail/edge_with_intercept.rs [should fail to compile] ... ok

@@ -19,7 +19,9 @@
 //!
 //! # Why `--check` is narrow on purpose
 //!
-//! The gate compares two numbers, and only on a matching host class. It never
+//! The gate compares two numbers, and only on a matching host class. Both are
+//! read at the concurrency the contract's numbers were measured at, never at
+//! the rebuild's own knee: see [`check_rebuild`]. It never
 //! compares timestamps, git provenance, or the contract digest, because a
 //! no-op rebuild changes all three — and a capacity gate that cries wolf gets
 //! turned off, which is strictly worse than not having one.
@@ -161,6 +163,27 @@ pub fn median_rung(repeats: &[RungStats]) -> Option<RungStats> {
     sorted.get(sorted.len() / 2).map(|stats| (*stats).clone())
 }
 
+/// Ascending, deduplicated, zero-free concurrency ladder.
+///
+/// A rung of `0` spawns no workers and measures nothing, which
+/// `find_saturation` would have to reject anyway; dropping it here keeps the
+/// ladder meaningful instead.
+#[must_use]
+pub fn normalized_ladder(requested: &[usize]) -> Vec<usize> {
+    let mut ladder: Vec<usize> = requested.iter().copied().filter(|&n| n > 0).collect();
+    ladder.sort_unstable();
+    ladder.dedup();
+    ladder
+}
+
+/// `ladder` with `rung` added, in the order [`normalized_ladder`] gives.
+#[must_use]
+pub fn ladder_with(ladder: &[usize], rung: usize) -> Vec<usize> {
+    let mut rungs = ladder.to_vec();
+    rungs.push(rung);
+    normalized_ladder(&rungs)
+}
+
 /// Knobs for the saturation rule.
 #[derive(Debug, Clone, Copy)]
 pub struct SaturationOptions {
@@ -297,15 +320,65 @@ pub struct CheckReport {
     /// Never fail the gate: a route graph change is a reason to *read* the
     /// diff, not to block a build that still meets its envelope.
     pub notes: Vec<String>,
+    /// Concurrency both envelopes were read at.
+    pub concurrency: usize,
     /// Host class the committed contract was measured on.
     pub host_committed: String,
     /// Host class this rebuild was measured on.
     pub host_candidate: String,
 }
 
-/// Compare a freshly measured contract against the committed one.
+/// Judge a rebuild's ladder against the committed contract.
+///
+/// The rebuild is read at the contract's own `saturation_concurrency`, not at
+/// the knee this ladder happens to have. The knee is a threshold rule on a
+/// noisy curve: where throughput is flat, a few percent of noise moves it by
+/// several rungs. In a closed loop latency grows with concurrency, so P99 at
+/// concurrency 32 is about six times P99 at 4 for the same binary. Comparing
+/// the two knees would report that as a regression.
+///
+/// `candidate` carries the rebuild's host and routes. Its envelope is replaced
+/// by the judged rung.
 #[must_use]
-pub fn check_contract(
+pub fn check_rebuild(
+    committed: &CapacityContract,
+    mut candidate: CapacityContract,
+    rungs: &[RungStats],
+    tolerances: &Tolerances,
+) -> CheckReport {
+    let concurrency = committed.envelope.saturation_concurrency;
+    let rung = rungs.iter().find(|rung| rung.concurrency == concurrency);
+    if let Some(rung) = rung {
+        candidate.envelope.sustained_rps = rung.rps;
+        candidate.envelope.p99_latency_ms = rung.p99_ms;
+        candidate.envelope.saturation_concurrency = rung.concurrency;
+    }
+
+    let mut report = check_contract(committed, &candidate, tolerances);
+    let judged = matches!(report.outcome, CheckOutcome::Pass | CheckOutcome::Regressed);
+    match rung {
+        // The contract names a concurrency nobody can drive (a hand-edited 0).
+        None if judged => report.outcome = CheckOutcome::Unusable,
+        // Dropped requests carry no latency sample, so the two numbers alone
+        // can look healthy.
+        Some(rung) if judged && rung.error_rate > SaturationOptions::default().max_error_rate => {
+            report.regressions.push(format!(
+                "{:.1}% of requests failed at concurrency {concurrency}",
+                rung.error_rate * 100.0
+            ));
+            report.outcome = CheckOutcome::Regressed;
+        }
+        _ => {}
+    }
+    report
+}
+
+/// Compare a freshly measured contract against the committed one.
+///
+/// Both envelopes must come from the same concurrency; [`check_rebuild`] sees
+/// to that.
+#[must_use]
+fn check_contract(
     committed: &CapacityContract,
     candidate: &CapacityContract,
     tolerances: &Tolerances,
@@ -326,6 +399,7 @@ pub fn check_contract(
         tolerances: *tolerances,
         regressions: Vec::new(),
         notes: Vec::new(),
+        concurrency: committed.envelope.saturation_concurrency,
         host_committed: committed.host.summary(),
         host_candidate: candidate.host.summary(),
     };
@@ -451,6 +525,11 @@ pub fn render_check_report(report: &CheckReport) -> String {
     );
     let _ = writeln!(
         out,
+        "  concurrency       {} (the contract's saturation point)",
+        report.concurrency
+    );
+    let _ = writeln!(
+        out,
         "  sustained req/s   {:.1} \u{2192} {:.1}  ({}{:.1}%, tolerance -{:.1}%)",
         report.rps.committed,
         report.rps.candidate,
@@ -493,8 +572,8 @@ pub fn render_check_report(report: &CheckReport) -> String {
         CheckOutcome::Unusable => {
             out.push_str(
                 "\u{2717} the committed capacity.lock does not record a usable envelope \
-                 (its sustained\n  throughput or P99 latency is zero, negative, or not a \
-                 number), so there is nothing\n  to gate against. Re-run `autumn calibrate` \
+                 (its sustained\n  throughput, P99 latency or saturation concurrency is zero, \
+                 negative, or not a\n  number), so there is nothing to gate against. Re-run `autumn calibrate` \
                  to record a real one.\n",
             );
         }
@@ -948,6 +1027,139 @@ mod tests {
             check_contract(&slow, &blown, &Tolerances::default()).outcome,
             CheckOutcome::Regressed
         );
+    }
+
+    /// `(req/s, P99 ms)` at concurrency 1, 2, 4, 8, 16, 32 and 64.
+    type Ladder = [(f64, f64); 7];
+
+    fn ladder(measured: &Ladder) -> Vec<RungStats> {
+        measured
+            .iter()
+            .zip([1, 2, 4, 8, 16, 32, 64])
+            .map(|(&(rps, p99_ms), concurrency)| stats(concurrency, rps, p99_ms))
+            .collect()
+    }
+
+    /// The contract `autumn calibrate` would write from this ladder.
+    fn contract_from(rungs: &[RungStats]) -> CapacityContract {
+        let knee = find_saturation(rungs, &SaturationOptions::default()).expect("a knee");
+        let mut contract = contract(knee.rps, knee.p99_ms, one_route());
+        contract.envelope.saturation_concurrency = knee.concurrency;
+        contract
+    }
+
+    /// Two ladders of one binary on one `ubuntu-latest` runner. The first
+    /// plateaus from 4 to 8, the second gains 10% there, so the knee moves from
+    /// 4 to 32.
+    const CALIBRATED: Ladder = [
+        (2639.5, 0.49),
+        (3592.5, 0.70),
+        (4626.5, 1.01),
+        (4747.5, 1.89),
+        (5604.0, 3.15),
+        (6383.5, 5.65),
+        (6541.5, 11.48),
+    ];
+    const REBUILT: Ladder = [
+        (2566.5, 0.53),
+        (3412.0, 0.73),
+        (4384.5, 1.18),
+        (4836.0, 2.33),
+        (5694.5, 3.62),
+        (6554.0, 6.04),
+        (6610.5, 12.58),
+    ];
+
+    #[test]
+    fn a_knee_that_moved_between_two_runs_of_one_build_is_not_a_regression() {
+        for (before, after) in [(CALIBRATED, REBUILT), (REBUILT, CALIBRATED)] {
+            let committed = contract_from(&ladder(&before));
+            let rebuilt = ladder(&after);
+            let candidate = contract_from(&rebuilt);
+            assert_ne!(
+                committed.envelope.saturation_concurrency,
+                candidate.envelope.saturation_concurrency,
+                "the two ladders must have different knees"
+            );
+
+            let report = check_rebuild(&committed, candidate, &rebuilt, &Tolerances::default());
+            assert_eq!(
+                report.outcome,
+                CheckOutcome::Pass,
+                "{:?}",
+                report.regressions
+            );
+        }
+    }
+
+    #[test]
+    fn a_rebuild_slower_at_the_contracts_concurrency_fails_wherever_its_knee_is() {
+        // 30% less throughput and 1/0.7 of the latency at every rung. The knee
+        // at 32 still sustains 4588 req/s, within 1% of the contract's 4626 at 4.
+        let committed = contract_from(&ladder(&CALIBRATED));
+        let slower = ladder(&REBUILT.map(|(rps, p99)| (rps * 0.7, p99 / 0.7)));
+        let candidate = contract_from(&slower);
+        assert_eq!(candidate.envelope.saturation_concurrency, 32);
+
+        let report = check_rebuild(&committed, candidate, &slower, &Tolerances::default());
+        assert_eq!(report.outcome, CheckOutcome::Regressed);
+        assert!(
+            report.regressions.iter().any(|r| r.contains("throughput")),
+            "{:?}",
+            report.regressions
+        );
+        assert!(render_check_report(&report).contains("concurrency       4 "));
+    }
+
+    #[test]
+    fn a_rebuild_that_fails_requests_at_the_contracts_concurrency_fails() {
+        // The successful half is as fast as before, so only the errors show it.
+        let committed = contract_from(&ladder(&CALIBRATED));
+        let mut rebuilt = ladder(&CALIBRATED);
+        rebuilt[2].error_rate = 0.05;
+        let candidate = contract_from(&rebuilt);
+
+        let report = check_rebuild(&committed, candidate, &rebuilt, &Tolerances::default());
+        assert_eq!(report.outcome, CheckOutcome::Regressed);
+        assert_eq!(
+            report.regressions,
+            ["5.0% of requests failed at concurrency 4"]
+        );
+    }
+
+    #[test]
+    fn a_contract_without_a_measurable_concurrency_is_unusable() {
+        let rebuilt = ladder(&REBUILT);
+        let mut committed = contract_from(&ladder(&CALIBRATED));
+        committed.envelope.saturation_concurrency = 0;
+
+        let report = check_rebuild(
+            &committed,
+            contract_from(&rebuilt),
+            &rebuilt,
+            &Tolerances::default(),
+        );
+        assert_eq!(report.outcome, CheckOutcome::Unusable);
+    }
+
+    #[test]
+    fn a_checked_ladder_always_holds_the_contracts_rung() {
+        assert_eq!(ladder_with(&[1, 64], 4), [1, 4, 64]);
+        assert_eq!(ladder_with(&[1, 4, 64], 4), [1, 4, 64]);
+        assert_eq!(ladder_with(&[1, 64], 0), [1, 64]);
+    }
+
+    #[test]
+    fn a_host_mismatch_outranks_a_failing_rung() {
+        let committed = contract_from(&ladder(&CALIBRATED));
+        let mut rebuilt = ladder(&REBUILT);
+        rebuilt[2].error_rate = 0.5;
+        let mut candidate = contract_from(&rebuilt);
+        candidate.host.logical_cpus = 2;
+
+        let report = check_rebuild(&committed, candidate, &rebuilt, &Tolerances::default());
+        assert_eq!(report.outcome, CheckOutcome::HostMismatch);
+        assert!(report.regressions.is_empty());
     }
 
     #[test]

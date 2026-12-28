@@ -551,6 +551,13 @@ const DB_IGNORED: &[Run] = &[
         "cargo llvm-cov --no-report -p autumn-cli --bin autumn -- exit:: task::tests:: graph::tests:: openapi::tests:: build::tests:: routes_audit::tests:: db::backup::tests::a_backup_error_ db::backup::tests::a_dotenv_error_ tests::routes_with_an_unknown_format canary::tests:: maintenance::tests:: schema_org::audit::tests::run_ webhook::tests::",
         "cli exit",
     ),
+    // Same gap for `autumn maintenance plan` (`maintenance::plan::`, plus its
+    // clap parse test): the counting, the ranking, the report and the exit
+    // codes. Check the count.
+    ran(
+        "cargo llvm-cov --no-report -p autumn-cli --bin autumn -- maintenance::plan:: parse_maintenance_plan",
+        "cli maintenance plan",
+    ),
     // The `exit_contract_` tests run the real binary for each failure a
     // converted command returns to `main`. Check the count.
     ran(
@@ -606,10 +613,10 @@ const DB_IGNORED: &[Run] = &[
         "cli plugin check",
     ),
     // Issue #2795: same gap for `dev_loop_bench::`, the budget and report
-    // half of the latency gates, and for the `autumn calibrate` argument
-    // tests. Check the count.
+    // half of the latency gates, and for `capacity::` and the argument tests of
+    // `autumn calibrate`. Check the count.
     ran(
-        "cargo llvm-cov --no-report -p autumn-cli --bin autumn -- dev_loop_bench:: parse_calibrate",
+        "cargo llvm-cov --no-report -p autumn-cli --bin autumn -- dev_loop_bench:: capacity:: parse_calibrate",
         "cli dev loop bench",
     ),
     // Same gap for `dev_loop_scaling::` (the macro-scaling report), `pg::`

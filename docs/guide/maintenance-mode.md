@@ -125,6 +125,9 @@ autumn maintenance on --message "Down for scheduled maintenance. Back in 10 minu
 # Exit maintenance
 autumn maintenance off
 
+# Find the quietest 20 minutes in the access log
+autumn maintenance plan --log access.log --for 20m
+
 # Check current status (also surfaced by `autumn doctor`)
 autumn doctor
 
@@ -173,6 +176,66 @@ autumn maintenance off
 
 Deletes the flag file. If the file is not present (maintenance was not active),
 the command prints a warning but exits successfully.
+
+### `autumn maintenance plan`
+
+```
+autumn maintenance plan --log <FILE> --for <DURATION> [OPTIONS]
+```
+
+| Flag | Type | Description |
+|---|---|---|
+| `--log <FILE>` | path | The access log. `-` reads standard input. |
+| `--for <DURATION>` | duration | How long the window lasts, from `1m` to `12h`. |
+| `--readonly` | flag | Plan for `maintenance on --readonly`, which refuses only writes. |
+| `--top <N>` | number | How many windows to show. Default `3`. |
+
+Changes nothing. See [Pick a quiet time](#pick-a-quiet-time).
+
+---
+
+## Pick a quiet time
+
+`autumn maintenance plan` reads the [access log](slo.md) and finds the times
+when a window turns away the fewest requests:
+
+```bash
+autumn maintenance plan --log access.log --for 20m
+```
+
+```text
+🍂 Maintenance plan: access.log (412608 request(s) over 28d)
+
+   The quietest 20m (UTC), by the requests `maintenance on` would refuse:
+
+   Sun 03:40 to 04:00  up to 12 refused, 9.5 on average over 4 window(s); up to 14 more in the next 20m
+       SLO availability: 2.7% of its 30-day error budget
+   Mon 04:05 to 04:25  up to 15 refused, 11.0 on average over 4 window(s); up to 22 more in the next 20m
+       SLO availability: 3.4% of its 30-day error budget
+
+   The busiest, to compare: Tue 14:05 to 14:25, up to 911 refused.
+```
+
+- **Give it every replica's log.** The numbers count the lines in the file, so
+  the log of one replica shows only its share of the traffic.
+- **Times are UTC**, as in the log.
+- **A log of 14 days or more tells the days of the week apart.** A shorter one
+  compares times of day. A log of less than a day is judged only for the times
+  it covers.
+- **A time is judged by the busiest window the log holds there**, not by the
+  average. One night with an outage or a missing log does not make a busy time
+  look quiet. With equal counts, the time with less traffic right after it
+  wins, because a window can run over.
+- **The error budget.** The metrics count a maintenance `503` as a failed
+  request, so a window spends the budget of every availability
+  [SLO](slo.md) and can fire its page alert. The share shown is for the busiest
+  window. Silence the alert for the planned window.
+- Requests to the probe and actuator paths are not counted, because
+  maintenance mode lets them through. The command does not know your
+  `--allow-ips` and `--bypass-header`, so their requests are counted.
+
+Scheduled tasks and background jobs run during maintenance mode, and the
+access log does not show them. Check them before you choose a time.
 
 ---
 
@@ -450,6 +513,7 @@ Confirm you have:
   volume that all replicas read from).
 - The `AUTUMN_DATABASE__PRIMARY_URL` environment variable set to the write
   connection string.
+- A quiet time for it: see [Pick a quiet time](#pick-a-quiet-time).
 
 ### Step 1 — Enter maintenance
 

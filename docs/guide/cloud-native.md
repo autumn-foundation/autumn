@@ -814,9 +814,9 @@ autumn_web::app()
 autumn-cache-redis = "0.12"
 ```
 
-`CacheResponseLayer::from_app(&state)` returns `Some(layer)` wired to the
-configured Redis backend when one has been registered, or `None` when running
-with the default per-function Moka caches.
+The plugin does not cache whole responses. For that, mount
+`CacheResponseLayer` with its own `RedisCache`: see
+[Response caching](fragment-caching.md#response-caching-cache-a-whole-page).
 
 The `memory` default produces a startup warning in the `prod` profile — the
 same pattern as sessions and file storage.

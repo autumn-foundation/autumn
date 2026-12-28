@@ -24,6 +24,7 @@ use std::fmt::{self, Write as _};
 use std::io::BufRead;
 use std::path::Path;
 
+use autumn_web::config::AutumnConfig;
 use autumn_web::slo::{LATENCY_BUCKETS_MS, PPM, Sli, Slo, format_decimal};
 
 use crate::log_line::LogLine;
@@ -377,13 +378,21 @@ pub fn run(log: &Path) -> i32 {
 /// error is printed.
 #[must_use]
 pub fn load_slos() -> Option<Vec<Slo>> {
-    let config = match autumn_web::config::AutumnConfig::load_lenient_unknown_roots() {
-        Ok(config) => config,
-        Err(e) => {
-            eprintln!("Error: failed to load configuration: {e}");
-            return None;
-        }
-    };
+    declared(&load_config()?)
+}
+
+/// The app's configuration, or `None` after the error is printed.
+#[must_use]
+pub fn load_config() -> Option<AutumnConfig> {
+    AutumnConfig::load_lenient_unknown_roots()
+        .inspect_err(|e| eprintln!("Error: failed to load configuration: {e}"))
+        .ok()
+}
+
+/// The validated `[[slo]]` tables of `config`, or `None` after the error is
+/// printed.
+#[must_use]
+pub fn declared(config: &AutumnConfig) -> Option<Vec<Slo>> {
     match autumn_web::slo::validate(&config.slo) {
         Ok(slos) => Some(slos),
         Err(e) => {

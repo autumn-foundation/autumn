@@ -1,0 +1,51 @@
+$ cargo test -p autumn-macros route_macro_re   (trunk-dev 2aa7835 + the new tests)
+running 21 tests
+test route::tests::route_macro_records_all_bindings_for_stacked_authorize_attributes ... ok
+test route::tests::route_macro_recognizes_sharded_database_extractors ... ok
+test route::tests::route_macro_records_authorize_binding_from_expanded_marker ... ok
+test route::tests::route_macro_records_no_pools_for_a_compute_only_handler ... ok
+test route::tests::route_macro_records_authorize_binding_when_attribute_present ... ok
+test route::tests::route_macro_records_each_distinct_pool_once_and_in_order ... ok
+test route::tests::route_macro_rejects_a_blank_group ... ok
+test route::tests::route_macro_records_the_database_pool_from_a_db_extractor ... ok
+test route::tests::route_macro_rejects_a_non_bool_idempotent ... ok
+test route::tests::route_macro_refuses_an_intercept_argument_it_cannot_mount ... FAILED
+test route::tests::route_macro_rejects_an_unknown_criticality ... ok
+test route::tests::route_macro_rejects_a_zero_timeout_ms ... ok
+test route::tests::route_macro_rejects_duplicate_seo_key ... ok
+test route::tests::route_macro_rejects_empty_seo_group ... ok
+test route::tests::route_macro_rejects_repeated_seo_argument ... ok
+test route::tests::route_macro_rejects_non_string_seo_value ... ok
+test route::tests::route_macro_rejects_seo_keys_without_separating_comma ... ok
+test route::tests::route_macro_rejects_seo_without_parentheses ... ok
+test route::tests::route_macro_rejects_unknown_seo_key ... ok
+test route::tests::route_macro_reports_every_bad_intercept_argument ... FAILED
+test route::tests::route_macro_records_authorize_binding_under_secured_wrapper ... ok
+
+failures:
+
+---- route::tests::route_macro_refuses_an_intercept_argument_it_cannot_mount stdout ----
+
+thread 'route::tests::route_macro_refuses_an_intercept_argument_it_cannot_mount' panicked at crates/autumn-macros/src/route.rs:1179:13:
+# [intercept (ApiKeyLayer :: new ("key"))] mounts no layer, so it must not compile: async fn partners () -> & 'static str { "partners only" } # [doc (hidden)] fn __autumn_route_info_partners () -> :: autumn_web :: Route { :: autumn_web :: Route { method : :: autumn_web :: reexports :: http :: Method :: GET , path : "/partners" , handler : :: autumn_web :: reexports :: axum :: routing :: MethodRout
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- route::tests::route_macro_reports_every_bad_intercept_argument stdout ----
+
+thread 'route::tests::route_macro_reports_every_bad_intercept_argument' panicked at crates/autumn-macros/src/route.rs:1207:9:
+assertion `left == right` failed: async fn partners () -> & 'static str { "partners only" } # [doc (hidden)] fn __autumn_route_info_partners () -> :: autumn_web :: Route { :: autumn_web :: Route { method : :: autumn_web :: reexports :: http :: Method :: GET , path : "/partners" , handler : :: autumn_web :: reexports :: axum :: routing :: MethodRouter :: < :: autumn_web :: AppState , :: core :: con
+  left: 0
+ right: 2
+
+
+failures:
+    route::tests::route_macro_refuses_an_intercept_argument_it_cannot_mount
+    route::tests::route_macro_reports_every_bad_intercept_argument
+
+test result: FAILED. 19 passed; 2 failed; 0 ignored; 0 measured; 913 filtered out; finished in 0.01s
+
+error: test failed, to rerun pass `-p autumn-macros --lib`
+
+The same guard layer on two routes, over HTTP through TestApp, no x-api-key header:
+  #[intercept(ApiKey::new("k"))]   GET /call   200 OK            partner secret
+  #[intercept(PARTNER)]            GET /path   401 Unauthorized

@@ -462,23 +462,44 @@ pub fn parse_async_handler_with_leading_items(
     Ok((leading_items, input_fn))
 }
 
+/// Compile error for an `#[intercept]` argument that is not one path.
+const INTERCEPT_ARGUMENT_ERROR: &str = "`#[intercept(...)]` takes one path to a layer, such as \
+                                        `#[intercept(MY_LAYER)]`. For a layer with arguments, \
+                                        declare `const MY_LAYER: MyLayer = MyLayer::new(...);` \
+                                        and name the const, or mount the route with \
+                                        `AppBuilder::scoped`, which takes any layer. For two \
+                                        layers, write the attribute twice";
+
 /// Extract `#[intercept(LayerType)]` attributes from a function's attribute
 /// list, removing them so they don't appear on the emitted function.
 ///
-/// Returns the type paths in the order they appeared.
-pub fn extract_interceptors(attrs: &mut Vec<Attribute>) -> Vec<syn::Path> {
+/// Returns the type paths in the order they appeared. An argument that is not
+/// a path is an error: without one, the route would be served without its
+/// layer. The attributes are removed in that case too.
+pub fn extract_interceptors(attrs: &mut Vec<Attribute>) -> syn::Result<Vec<syn::Path>> {
     let mut interceptors = Vec::new();
+    let mut errors: Option<syn::Error> = None;
     attrs.retain(|attr| {
-        if attr.path().is_ident("intercept") {
-            if let Ok(path) = attr.parse_args::<syn::Path>() {
-                interceptors.push(path);
-            }
-            false // remove from the attribute list
-        } else {
-            true // keep
+        if !attr.path().is_ident("intercept") {
+            return true; // keep
         }
+        if let Ok(path) = attr.parse_args::<syn::Path>() {
+            interceptors.push(path);
+        } else {
+            let error = match &attr.meta {
+                syn::Meta::List(list) if !list.tokens.is_empty() => {
+                    syn::Error::new_spanned(&list.tokens, INTERCEPT_ARGUMENT_ERROR)
+                }
+                _ => syn::Error::new_spanned(attr, INTERCEPT_ARGUMENT_ERROR),
+            };
+            match &mut errors {
+                Some(errors) => errors.combine(error),
+                None => errors = Some(error),
+            }
+        }
+        false // remove from the attribute list
     });
-    interceptors
+    errors.map_or(Ok(interceptors), Err)
 }
 
 pub use autumn_macros_support::parse::arm_pat_and_guard;
