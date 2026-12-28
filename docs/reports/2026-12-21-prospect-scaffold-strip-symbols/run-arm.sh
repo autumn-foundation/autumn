@@ -4,8 +4,8 @@
 # Starts the binary with JSON logs and RUST_BACKTRACE=1, panics each scratch
 # route three times, stops it, and runs `autumn logs triage` on the log.
 set -u
-BIN=$1; AUTUMN=$2; OUT=$3; RUN=$4
-mkdir -p "$OUT"
+BIN=$(realpath "$1"); AUTUMN=$(realpath "$2"); RUN=$4
+mkdir -p "$3"; OUT=$(realpath "$3")
 PORT=$((18080 + RUN))
 LOG="$OUT/run$RUN.log"
 cd "$(mktemp -d)"
