@@ -5147,6 +5147,28 @@ fn parse_destroy_notifications() {
 // ── autumn maintenance tests ───────────────────────────────────────────────
 
 #[test]
+fn parse_maintenance_plan_reads_the_window_as_minutes() {
+    let parse = |extra: &[&str]| {
+        let args = ["autumn", "maintenance", "plan", "--log", "access.log"];
+        Cli::try_parse_from(args.iter().chain(extra))
+    };
+    let cli = parse(&["--for", "1h30m", "--readonly"]).unwrap();
+    let Commands::Maintenance(MaintenanceCommands::Plan {
+        log,
+        window,
+        readonly,
+        top,
+    }) = cli.command
+    else {
+        panic!("expected maintenance plan");
+    };
+    assert_eq!(log, PathBuf::from("access.log"));
+    assert_eq!((window, readonly, top), (90, true, 3));
+    assert!(parse(&[]).is_err());
+    assert!(parse(&["--for", "13h"]).is_err());
+}
+
+#[test]
 fn parse_maintenance_on_defaults() {
     let cli = Cli::try_parse_from(["autumn", "maintenance", "on"]).unwrap();
     let Commands::Maintenance(MaintenanceCommands::On {

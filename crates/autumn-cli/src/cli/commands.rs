@@ -1213,7 +1213,7 @@ pub enum Commands {
     #[command(subcommand, verbatim_doc_comment)]
     Credentials(CredentialsCommands),
 
-    /// Enable or disable maintenance mode without restarting the process.
+    /// Enable, disable or plan maintenance mode without restarting the process.
     ///
     /// Writes (or removes) a JSON flag file that the running app polls every
     /// 500 ms. Within one second every replica responds 503 to non-bypassed
@@ -1230,6 +1230,7 @@ pub enum Commands {
     ///   autumn maintenance on --readonly
     ///   autumn maintenance on --allow-ips 10.0.0.0/8
     ///   autumn maintenance off
+    ///   autumn maintenance plan --log access.log --for 20m
     #[command(subcommand, verbatim_doc_comment)]
     Maintenance(MaintenanceCommands),
 
