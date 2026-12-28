@@ -884,6 +884,13 @@ name = "mail_smtp"
 harness = false
 required-features = ["mail"]
 
+# Sandboxed-plugin workload for profilers: requests that a wasm guest answers,
+# through the router the plugin mounts. See the file header.
+[[bench]]
+name = "sandboxed_plugin"
+harness = false
+required-features = ["plugin-sandbox"]
+
 # Social sign-in workload for profilers: finishes OAuth2/OIDC logins against an
 # in-process identity provider. See the file header.
 [[bench]]
