@@ -21,7 +21,7 @@ serde = { version = "1", features = ["derive"] }
 # Test only: no part of the framework or the CLI depends on protobuf.
 [dev-dependencies]
 buffa = { version = "0.9.2", features = ["json"] }
-buffa-codegen = "0.9.2"
+buffa-codegen = "0.10.0"
 buffa-descriptor = "0.9.2"
 prost = "0.14"
 protox = "0.10"
