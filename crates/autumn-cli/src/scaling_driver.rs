@@ -43,20 +43,33 @@ fn scaffold_app(app: &GeneratedApp, project_dir: &Path, autumn_web: &Path) -> Re
     Ok(())
 }
 
+/// `cargo build` for the synthetic app in `project_dir`, with that app's own
+/// target directory.
+///
+/// `CARGO_INCREMENTAL` is removed: `dtolnay/rust-toolchain` exports it as `0`
+/// in CI, and then every timed build compiles the whole app crate, so the
+/// report shows a full rebuild and not the warm incremental one. Without the
+/// variable Cargo uses the default of the dev profile, incremental on, as
+/// `autumn dev` does on a developer's machine.
+fn cargo_build_command(project_dir: &Path) -> Command {
+    let mut cmd = Command::new("cargo");
+    cmd.args(["build", "--target-dir"])
+        .arg(project_dir.join("target"))
+        .current_dir(project_dir)
+        // Keep this project's warm cache in its own target dir, whatever the parent set.
+        .env_remove("CARGO_TARGET_DIR")
+        .env_remove("CARGO_BUILD_TARGET_DIR")
+        .env_remove("CARGO_BUILD_TARGET")
+        .env_remove("CARGO_INCREMENTAL");
+    cmd
+}
+
 /// Run `cargo build` in `project_dir`, capturing stderr for diagnostics.
 ///
 /// Pass `timed = true` to wrap the call in an `Instant` and return elapsed ms;
 /// `timed = false` returns `0` (warm-up build that is not measured).
 fn run_cargo_build(project_dir: &Path, timed: bool) -> Result<u64, String> {
-    let target_dir = project_dir.join("target");
-    let mut cmd = Command::new("cargo");
-    cmd.args(["build", "--target-dir"])
-        .arg(&target_dir)
-        .current_dir(project_dir)
-        // Keep this project's warm cache in its own target dir, whatever the parent set.
-        .env_remove("CARGO_TARGET_DIR")
-        .env_remove("CARGO_BUILD_TARGET_DIR")
-        .env_remove("CARGO_BUILD_TARGET");
+    let mut cmd = cargo_build_command(project_dir);
 
     // Captured, not inherited: the benchmark's stderr stays clean, and a failed build still
     // reports the compiler's diagnostics.
@@ -225,6 +238,25 @@ pub fn run_scaling(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// CI exports `CARGO_INCREMENTAL=0`. A timed build that inherits it
+    /// compiles the whole app, whatever the edit.
+    #[test]
+    fn the_timed_build_does_not_inherit_the_incremental_setting() {
+        let cmd = cargo_build_command(Path::new("/tmp/scaling-app"));
+        for name in [
+            "CARGO_INCREMENTAL",
+            "CARGO_TARGET_DIR",
+            "CARGO_BUILD_TARGET_DIR",
+            "CARGO_BUILD_TARGET",
+        ] {
+            assert!(
+                cmd.get_envs()
+                    .any(|(key, value)| key == name && value.is_none()),
+                "the build must remove {name}"
+            );
+        }
+    }
 
     #[test]
     fn scaffold_app_writes_cargo_toml_and_sources() {

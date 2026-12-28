@@ -16,7 +16,8 @@
 #   BUCKET, ENDPOINT, REGION   the S3 remote; ENDPOINT empty means AWS
 #   PROBE_KEY, PROBE_SECRET    the key kache will use in this job
 #   GITHUB_STEP_SUMMARY        optional; where the summary line goes
-# Exit status: always 0. Prints `kache-s3-probe=<ok|rejected|unreachable>`.
+# Exit status: always 0. Prints
+# `kache-s3-probe=<ok|rejected|error|unreachable>`.
 
 set -uo pipefail
 
@@ -55,6 +56,12 @@ case "$code" in
     echo "::warning title=kache S3 remote unreachable::The S3 remote did not answer in 20 s. This job's build may run without the shared cache."
     summary "⚠️ kache S3 remote unreachable: this job may build without the shared cache."
     echo "kache-s3-probe=unreachable"
+    ;;
+  5??)
+    # The store failed, not the key: no advice to rotate it.
+    echo "::warning title=kache S3 remote error::The S3 remote answered HTTP ${code}${reason:+ (${reason})}. The key may be fine. This job's build may run without the shared cache."
+    summary "⚠️ kache S3 remote error: HTTP ${code}${reason:+ ${reason}}. This job may build without the shared cache."
+    echo "kache-s3-probe=error"
     ;;
   *)
     echo "::warning title=kache S3 key rejected::The S3 remote answered HTTP ${code}${reason:+ (${reason})} to this job's key. kache will download and upload nothing, so the build compiles from scratch. Rotate AUTUMN_KACHE_S3_READ_* / AUTUMN_KACHE_S3_WRITE_* in the repository secrets."
