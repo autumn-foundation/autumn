@@ -381,6 +381,27 @@ pub trait Policy<R: Send + Sync + 'static>: Send + Sync + 'static {
         Box::pin(async { false })
     }
 
+    /// Decide whether the current user may make the proposed change to the
+    /// resource. Use it for a rule on the new values, such as "nobody gives
+    /// this record to another user". [`Policy::can_update`] sees the stored
+    /// record only.
+    ///
+    /// This is a second check, not a replacement: it runs only after the
+    /// `"update"` action is allowed. The default adds no rule.
+    ///
+    /// `payload` is the request's JSON as the client sent it, before the
+    /// model's validation. It holds only the fields that the client wants to
+    /// change, by their JSON names. If a field has a `#[serde(alias)]`, check
+    /// that name too.
+    fn can_update_payload<'a>(
+        &'a self,
+        _ctx: &'a PolicyContext,
+        _resource: &'a R,
+        _payload: &'a serde_json::Value,
+    ) -> BoxFuture<'a, bool> {
+        Box::pin(async { true })
+    }
+
     /// Decide whether the current user may *delete* the resource.
     fn can_delete<'a>(&'a self, _ctx: &'a PolicyContext, _resource: &'a R) -> BoxFuture<'a, bool> {
         Box::pin(async { false })
