@@ -765,6 +765,8 @@ that list, in the core and in every renderer, before a decision on step 8.
 - A form cannot hold one. htmx would send the form's inputs with it.
 - An outcome replaces regions only, so the focus, open details and typed text
   elsewhere stay. Put a refreshed region around the part that changes.
+- `Effect::Focus` works here as after a click, on every renderer. It takes the
+  caret from a person who did nothing, so an app seldom wants it.
 - The native client drops an answer that a click overtook. A page does not: it
   can show the older figures until the next run.
 - A failed run leaves the screen as it is. The native client says so in its

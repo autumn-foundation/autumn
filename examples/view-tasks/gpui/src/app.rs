@@ -310,12 +310,13 @@ impl Client {
     }
 
     /// Bring what hangs on the screen in line with it, once `outcome` patched
-    /// it.
+    /// it. An action and a refresh both end here, so both can move the focus.
     fn patched(&mut self, outcome: &ActionOutcome, cx: &mut Context<Self>) {
         if let Screen::Ready(Loaded { view, .. }) = &self.screen {
             apply::keep_open(&mut self.open, outcome, view);
         }
         self.sync_fields(cx);
+        self.focus_next = apply::focus(outcome);
         self.sync_refreshes(cx);
     }
 
@@ -529,7 +530,6 @@ impl Client {
         }
         let next = apply(&outcome, view);
         self.patched(&outcome, cx);
-        self.focus_next = apply::focus(&outcome);
         match next {
             Next::Stay => {}
             Next::Resume(rest) => self.start(&rest, true, cx),
