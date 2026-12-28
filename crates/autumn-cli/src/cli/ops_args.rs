@@ -187,7 +187,8 @@ pub enum CanaryCommands {
     ///
     /// # Examples
     ///
-    ///   kubectl logs -f deploy/shop-canary | \
+    ///   kubectl logs -f -l app=shop,track=canary --tail=-1 \
+    ///       --max-log-requests=20 | \
     ///       autumn canary watch --baseline stable.log --candidate -
     ///   autumn canary watch --baseline stable.log --candidate canary.log \
     ///       --max-requests 5000 --warmup 50 --slow-quantile 0.99
@@ -247,7 +248,7 @@ pub enum LogsCommands {
     /// # Examples
     ///
     ///   autumn logs triage --log app.log
-    ///   kubectl logs deploy/shop | autumn logs triage --log -
+    ///   kubectl logs -l app=shop --tail=-1 | autumn logs triage --log -
     ///   autumn logs triage --log canary.log --baseline stable.log
     #[command(verbatim_doc_comment)]
     Triage {
@@ -314,7 +315,7 @@ pub enum SloCommands {
     /// # Examples
     ///
     ///   autumn slo check --log access.log
-    ///   kubectl logs deploy/shop | autumn slo check --log -
+    ///   kubectl logs -l app=shop --tail=-1 | autumn slo check --log -
     #[command(verbatim_doc_comment)]
     Check {
         /// The request log. `-` reads standard input.
@@ -333,7 +334,8 @@ pub enum SloCommands {
     /// # Examples
     ///
     ///   autumn slo replay --log incident.log
-    ///   kubectl logs deploy/shop --since=24h | autumn slo replay --log -
+    ///   kubectl logs -l app=shop --tail=-1 --since=24h | \
+    ///       autumn slo replay --log -
     #[command(verbatim_doc_comment)]
     Replay {
         /// The request log. `-` reads standard input.
@@ -352,7 +354,8 @@ pub enum SloCommands {
     /// # Examples
     ///
     ///   autumn slo suggest --log access.log
-    ///   kubectl logs deploy/shop | autumn slo suggest --log - >> autumn.toml
+    ///   kubectl logs -l app=shop --tail=-1 | \
+    ///       autumn slo suggest --log - >> autumn.toml
     #[command(verbatim_doc_comment)]
     Suggest {
         /// The request log. `-` reads standard input.

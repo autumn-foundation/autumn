@@ -14,6 +14,8 @@
 //!   the framework builds against.
 //! - [`default_features`]: where the docs state `autumn-web`'s default
 //!   feature set, it is the set `Cargo.toml` turns on.
+//! - [`kubectl_logs`]: every `kubectl logs` command in the docs and the CLI's
+//!   help reads the whole log of every replica.
 //!
 //! A ported gate replaces its script only once it gives the same result on
 //! the tree, with the script's self-test carried over as `#[test]`s. See
@@ -25,6 +27,7 @@ pub mod crate_imports;
 pub mod default_features;
 pub mod dep_pins;
 pub mod guide_index;
+pub mod kubectl_logs;
 pub mod links;
 pub mod markdown;
 pub mod paths;
@@ -141,6 +144,13 @@ pub const GATES: &[Gate] = &[
         run: |root, mut out| default_features::run(root, &mut out),
         corpus: Some(crate_imports::sorted_corpus),
         list: Some(default_features::surface),
+    },
+    Gate {
+        name: "docs-kubectl-logs",
+        about: "Kubernetes log gate: every `kubectl logs` command in the reader-facing docs and the CLI's help reads the whole log of every replica.",
+        run: |root, mut out| kubectl_logs::run(root, &mut out),
+        corpus: Some(kubectl_logs::corpus),
+        list: None,
     },
 ];
 

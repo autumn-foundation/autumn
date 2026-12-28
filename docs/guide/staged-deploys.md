@@ -509,7 +509,7 @@ false alarm: given enough looks, a healthy canary is rolled back by chance.
 the line where the canary is shown worse:
 
 ```bash
-kubectl logs -f deploy/shop-canary | \
+kubectl logs -f -l app=shop,track=canary --tail=-1 --max-log-requests=20 | \
     autumn canary watch --baseline stable.log --candidate -
 if [ "${PIPESTATUS[1]}" -eq 2 ]; then
     kubectl exec deploy/shop-canary -- \
@@ -517,13 +517,17 @@ if [ "${PIPESTATUS[1]}" -eq 2 ]; then
 fi
 ```
 
+On Kubernetes, select the pods by label. `kubectl logs` on a Deployment reads
+one pod, so a canary that fails on another pod passes. See
+[Read the log of every replica](kubernetes.md#read-the-log-of-every-replica).
+
 The stable log does not have to be on disk. It is read once, so it can come
 from a command too, with process substitution, a named pipe, or standard
 input when the canary is a file:
 
 ```bash
-kubectl logs -f deploy/shop-canary | \
-    autumn canary watch --baseline <(kubectl logs deploy/shop-stable --since=1h) \
+kubectl logs -f -l app=shop,track=canary --tail=-1 --max-log-requests=20 | \
+    autumn canary watch --baseline <(kubectl logs -l app=shop,track=stable --tail=-1 --since=1h) \
         --candidate -
 zcat stable.log.gz | autumn canary watch --baseline - --candidate canary.log
 ```
@@ -640,7 +644,8 @@ The command exits `2` when a baseline is given and the log has a new family,
 `--max-templates` (default `10000`) distinct templates; past that, events are
 counted but not grouped, a family may be missing on either side, and a
 baseline comparison reports itself incomplete and exits `1`. Without `--baseline` it is a
-quick read of any log: `kubectl logs deploy/shop | autumn logs triage --log -`.
+quick read of any log:
+`kubectl logs -l app=shop --tail=-1 | autumn logs triage --log -`.
 `--top` (default `20`) bounds the families printed.
 
 #### Does the canary log errors stable does not?
@@ -738,8 +743,8 @@ a log with a hundred one-off warnings does not hide the one family that
 matters. The latency, `--errors` and family tests each get an equal share of
 `--significance`. The exit codes are as above (`2` when any test fails), and
 `--rollback` names each louder family. Each log is read once, so
-`--candidate <(kubectl logs deploy/shop-canary)` works. A log with more than
-`10000` distinct warning and error templates cannot be matched and exits `1`.
+`--candidate <(kubectl logs -l app=shop,track=canary --tail=-1)` works. A log
+with more than `10000` distinct warning and error templates cannot be matched and exits `1`.
 `--log-families` judges the whole log, so it does not combine with
 `--by-route`.
 

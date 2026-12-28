@@ -147,6 +147,18 @@ fn docs_default_features() -> Step {
 /// `cargo xtask check docs-default-features`.
 const DOCS_DEFAULT_FEATURES: &str = "cargo xtask check docs-default-features";
 
+/// The Kubernetes log docs gate, shared by the lint and pre-push lanes.
+fn docs_kubectl_logs() -> Step {
+    Step::cmd(
+        "docs-kubectl-logs",
+        "`kubectl logs` commands in the docs and --help read every replica's whole log",
+        DOCS_KUBECTL_LOGS,
+    )
+}
+
+/// `cargo xtask check docs-kubectl-logs`.
+const DOCS_KUBECTL_LOGS: &str = "cargo xtask check docs-kubectl-logs";
+
 impl Step {
     /// A step from a command line written as one string.
     ///
@@ -322,6 +334,10 @@ pub fn lint() -> Lane {
             // feature it misses from a `default-features = false` build. No
             // build. See xtask/src/docs/default_features.rs.
             docs_default_features().in_shard(GATES),
+            // `kubectl logs deploy/x` reads one pod, and a selector ten lines
+            // of each, both with exit 0, so the log command it feeds judges a
+            // part as the whole. No build. See xtask/src/docs/kubectl_logs.rs.
+            docs_kubectl_logs().in_shard(GATES),
             Step::cmd("clippy-workspace", "Clippy", CLIPPY_WORKSPACE).in_shard("clippy-workspace"),
             Step::cmd(
                 "clippy-gated",
@@ -439,6 +455,7 @@ pub fn pre_push() -> Lane {
             docs_crate_imports(),
             docs_dep_pins(),
             docs_default_features(),
+            docs_kubectl_logs(),
             // A note written into CHANGELOG.md instead of `changelog.d/` is
             // cheapest to fix before the push.
             Step::script(
