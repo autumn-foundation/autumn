@@ -57,6 +57,14 @@ names the step (`Shipping - Checkout`), so the browser tab and a screen
 reader say where the user is. A project without that layout gets a small
 document of its own in `wizard_page` instead; replace it with your layout.
 
+Every page also ends with `wizard_exits(back, csrf_field, csrf_token)`: a
+link to the previous step (`Back to Shipping`; the first step has none) and a
+Cancel button. Going back keeps the saved answers, so a user who sees a
+mistake on the confirm page can fix it. Cancel opens a dialog,
+`Discard your answers?`, before it posts to the `cancel` handler. The dialog
+uses `autumn-widgets.js` in browsers without the `command` attribute, so keep
+that script in your layout.
+
 ## The generated file layout
 
 ```
@@ -64,6 +72,7 @@ WIZARD_NAME   = "checkout"
 STEPS         = ["shipping", "payment", "review"]
 wizard_context(session) -> WizardContext
 wizard_page(title, path, content) -> Markup   (heading + app layout)
+wizard_exits(back, csrf_field, csrf_token) -> Markup   (Back link + Cancel)
 
 ShippingForm  { /* fill in */ }
 PaymentForm   { /* fill in */ }
@@ -217,7 +226,8 @@ field rather than panicking.
 
 The generated `show_confirm` handler renders the hidden CSRF input manually
 (not via `ChangesetForm`) because the confirm page has two forms — commit and
-cancel — each needing the token.
+cancel — each needing the token. On every page, `wizard_exits` puts the token
+in the Cancel form.
 
 ## Long-lived drafts (TurboTax-style persistence)
 
@@ -359,15 +369,20 @@ match form.into_valid() {
         wizard.save_step("shipping", &data).await?;
         Redirect::to("/checkout/payment").into_response()
     }
-    Err(form) => (
-        StatusCode::UNPROCESSABLE_ENTITY,
-        wizard_page("Shipping", "/checkout/shipping", html! {
-            (wizard_progress(&wizard, "shipping").await)
-            (form.form_tag("/checkout/shipping", "post", html! {
-                // same fields as the GET handler
-            }))
-        }),
-    ).into_response(),
+    Err(form) => {
+        let csrf_field = csrf_field.as_ref().map_or("_csrf", |f| f.0.as_str());
+        let csrf_token = form.csrf_token().unwrap_or_default();
+        (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            wizard_page("Shipping", "/checkout/shipping", html! {
+                (wizard_progress(&wizard, "shipping").await)
+                (form.form_tag("/checkout/shipping", "post", html! {
+                    // same fields as the GET handler
+                }))
+                (wizard_exits(None, csrf_field, csrf_token))
+            }),
+        ).into_response()
+    }
 }
 ```
 
