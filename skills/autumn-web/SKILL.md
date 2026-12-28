@@ -3829,8 +3829,9 @@ is named instead of averaged away; `--min-requests` (default 30) and
 Add `--errors` to give each route its own 5xx test as well, so a burst of
 server errors on one quiet route is named instead of diluted by the rest.
 
-**Watch** — `kubectl logs -f deploy/shop-canary | autumn canary watch
---baseline stable.log --candidate -` stops a bad canary at the line where it
+**Watch** — `kubectl logs -f -l app=shop,track=canary --tail=-1
+--max-log-requests=20 | autumn canary watch --baseline stable.log
+--candidate -` stops a bad canary at the line where it
 is shown slower (more requests above stable's `--slow-quantile`, default p95)
 or failing more (`5xx`). The tests are anytime-valid: a healthy canary raises
 the alarm with chance at most `--significance` however long the stream. Exits
@@ -3838,8 +3839,10 @@ the alarm with chance at most `--significance` however long the stream. Exits
 `autumn canary rollback` inside the canary (`kubectl exec`); `--rollback`
 writes the flag only in the directory the watch runs in.
 The stable log is read once, so it can come from a command
-(`--baseline <(kubectl logs deploy/shop-stable)`, or `--baseline -` when the
-canary is a file); only one side can be `-`.
+(`--baseline <(kubectl logs -l app=shop,track=stable --tail=-1)`, or
+`--baseline -` when the canary is a file); only one side can be `-`.
+Every log command judges only the log it gets: `kubectl logs` on a Deployment
+reads one pod, and a selector without `--tail=-1` reads ten lines a pod.
 
 **Dropped routes** — `autumn routes usage --log prod.log` on the new code
 joins its route table with the running release's access log (JSON or text,
