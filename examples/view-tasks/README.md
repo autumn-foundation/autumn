@@ -90,8 +90,11 @@ headless tests and a native client all get an ordinary `View`:
 - `data-view` attributes in the document name the layout: a `card`, a `list`
   of `item`s, `row`s, two `stat` figures, a `table` inside `details`, and
   `task-summary`, a host the app registers to show its own open count.
-- The document's `toggle` and `clearDone` actions are offered as
-  `task.toggle` and `task.clear-done`. It also declares `delete`, which is not
+- Its form adds a task. The offer says that a person types the title, so the
+  document cannot write one. A refused title comes back in the form with the
+  reason.
+- The document's `toggle`, `clearDone` and `add` actions are offered as
+  `task.toggle`, `task.clear-done` and `task.add`. It also declares `delete`, which is not
   offered: a document that binds it does not lower (`422`), and
   `POST /generated/action` refuses `task.delete` with `403` even though the
   hand-written page offers it.
@@ -104,7 +107,7 @@ path in the `autumn-view-action` response header, so the GPUI client posts
 its actions there too.
 
 The allowlist holds on `/generated/action` only. `/_view/action` decodes the
-app's whole action set, which includes `task.toggle` and `task.clear-done`,
+app's whole action set, which includes the three the page offers,
 so a generated action posted there still runs and answers with the
 hand-written page's regions. The header tells a client where to post; it is
 not a check on the server.

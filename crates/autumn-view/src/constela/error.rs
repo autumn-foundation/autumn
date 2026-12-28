@@ -179,6 +179,12 @@ pub enum ConfigError {
     /// name.
     #[error("offer {0:?} has a blank label")]
     BlankLabel(String),
+    /// An offer's input whose name is not a key, or whose sample is too long.
+    #[error("offer input is invalid: {0}")]
+    BadInput(KeyError),
+    /// An offer names one input twice.
+    #[error("the input {0:?} is offered twice")]
+    DuplicateInput(String),
     /// A key prefix that is not a key of at most 16 bytes.
     #[error("key prefix is invalid: {0}")]
     BadPrefix(KeyError),

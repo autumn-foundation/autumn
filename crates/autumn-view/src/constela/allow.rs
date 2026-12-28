@@ -27,7 +27,7 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::marker::PhantomData;
 
-use crate::{Action, ActionError, ActionRef, Variant};
+use crate::{Action, ActionError, ActionRef, Key, Variant};
 use autumn_constela::EventBinding;
 use http::StatusCode;
 
@@ -58,6 +58,8 @@ pub struct Offer<A> {
     app_action: String,
     variant: Option<Variant>,
     label: Option<String>,
+    /// Each field a person types, with a sample the decoder accepts.
+    inputs: Vec<(Key, String)>,
     action: PhantomData<fn() -> A>,
 }
 
@@ -68,6 +70,7 @@ impl<A> fmt::Debug for Offer<A> {
             .field("app_action", &self.app_action)
             .field("variant", &self.variant)
             .field("label", &self.label)
+            .field("inputs", &self.inputs)
             .finish()
     }
 }
@@ -93,8 +96,51 @@ impl<A: Action> Offer<A> {
             app_action: app_action.to_owned(),
             variant: None,
             label: None,
+            inputs: Vec::new(),
             action: PhantomData,
         })
+    }
+
+    /// The field `name` is text a person types. The offer then lowers only on
+    /// a form, which must hold an input for each such field and no other. The
+    /// document cannot write the field itself.
+    ///
+    /// The lowering decodes the form's action before anybody types, so it
+    /// puts `sample` in the field. Give a value the app's decoder accepts. It
+    /// is never shown or sent.
+    ///
+    /// On the route, [`Allowlist::decode`] accepts typed text that the app
+    /// writes back another way, such as trimmed text. A value that does not
+    /// decode is a `422`, which a page does not show. So decode typed text
+    /// into a `String`, and let the handler answer a bad value with an error
+    /// on the input.
+    ///
+    /// # Errors
+    ///
+    /// [`ConfigError::BadInput`] when `name` is not a [`Key`] or `sample` is
+    /// too long for a field, and [`ConfigError::DuplicateInput`] when the
+    /// offer has the input already.
+    pub fn input(mut self, name: &str, sample: impl Into<String>) -> Result<Self, ConfigError> {
+        let key = Key::new(name).map_err(ConfigError::BadInput)?;
+        let sample = sample.into();
+        ActionRef::new(self.app_action.as_str())
+            .and_then(|action| action.with(name, sample.as_str()))
+            .map_err(ConfigError::BadInput)?;
+        if self.takes(name) {
+            return Err(ConfigError::DuplicateInput(name.to_owned()));
+        }
+        self.inputs.push((key, sample));
+        Ok(self)
+    }
+
+    /// Whether a person types the field `name`.
+    fn takes(&self, name: &str) -> bool {
+        self.inputs.iter().any(|(input, _)| input.as_str() == name)
+    }
+
+    /// Whether the offer needs a form.
+    pub(crate) const fn needs_form(&self) -> bool {
+        !self.inputs.is_empty()
     }
 
     /// The look of the offer's buttons. The app picks it, so a document cannot
@@ -193,7 +239,8 @@ impl<A: Action> Allowlist<A> {
     /// through `A::from_ref` into an action this list offers, written back
     /// by `to_ref` with the same name and fields: the check the lowering
     /// makes of every button. The route then accepts exactly the actions a
-    /// lowered page can carry. Authorization (may this viewer touch this
+    /// lowered page can carry. Text a person typed ([`Offer::input`]) only
+    /// has to decode. Authorization (may this viewer touch this
     /// task?) is still the handler's.
     ///
     /// # Errors
@@ -210,7 +257,11 @@ impl<A: Action> Allowlist<A> {
             return Err(Refusal::NotOffered(encoded.name().to_owned()));
         }
         let problem = if encoded.name() == action.name() {
-            non_canonical(action, &encoded)
+            non_canonical(action, &encoded, |field| {
+                self.offers
+                    .values()
+                    .any(|offer| offer.app_action == action.name() && offer.takes(field))
+            })
         } else {
             Some(format!("it decodes to the action {:?}", encoded.name()))
         };
@@ -289,6 +340,17 @@ pub struct Bound<'o> {
     pub variant: Option<Variant>,
     /// The label the app chose, if any.
     pub label: Option<&'o str>,
+    /// The fields a person types. `action` does not hold them.
+    pub inputs: Vec<&'o Key>,
+}
+
+/// What carries a binding.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Carrier {
+    /// A button or an app host: the document writes every field.
+    Button,
+    /// A form: its inputs add the fields a person types.
+    Form,
 }
 
 /// Resolve a binding to the canonical app action it runs.
@@ -297,6 +359,7 @@ pub struct Bound<'o> {
 pub fn bind<'o, A: Action>(
     allowlist: &'o Allowlist<A>,
     binding: &EventBinding,
+    carrier: Carrier,
 ) -> Result<Bound<'o>, (&'static str, String)> {
     let name = binding.action();
     let offer = allowlist.get(name).ok_or_else(|| {
@@ -309,18 +372,37 @@ pub fn bind<'o, A: Action>(
             ),
         )
     })?;
+    if carrier == Carrier::Button && offer.needs_form() {
+        return Err((codes::BINDING_UNLOWERED, needs_form(name)));
+    }
     let fields = payload::parse(binding.payload_json())
         .map_err(|err| (codes::PAYLOAD, format!("the payload of {name:?}: {err}")))?;
 
     let mut built = ActionRef::new(offer.app_action.as_str())
         .map_err(|err| (codes::ACTION_DECODE, format!("app action name: {err}")))?;
     for (field, value) in &fields {
+        if offer.takes(field) {
+            return Err((
+                codes::PAYLOAD,
+                format!(
+                    "the payload of {name:?}: a person types the field {:?}; leave it out, and \
+                     give the form an input for it",
+                    excerpt(field)
+                ),
+            ));
+        }
         built = built.with(field.as_str(), value.as_str()).map_err(|err| {
             (
                 codes::PAYLOAD,
                 format!("the payload of {name:?}: field {:?}: {err}", excerpt(field)),
             )
         })?;
+    }
+
+    for (field, sample) in &offer.inputs {
+        built = built
+            .with(field.as_str(), sample.as_str())
+            .map_err(|err| (codes::PAYLOAD, format!("the inputs of {name:?}: {err}")))?;
     }
 
     let typed = A::from_ref(&built).map_err(|err| {
@@ -340,22 +422,63 @@ pub fn bind<'o, A: Action>(
             ),
         ));
     }
-    if let Some(problem) = non_canonical(&built, &canonical) {
+    if let Some(problem) = non_canonical(&built, &canonical, |field| offer.takes(field)) {
         return Err((
             codes::ACTION_DECODE,
             format!("the payload of {name:?}: {problem}"),
         ));
     }
+    // The samples were only for the decoder. The inputs add the real text.
+    let action = if offer.needs_form() {
+        without_inputs(&canonical, offer)?
+    } else {
+        canonical
+    };
     Ok(Bound {
-        action: canonical,
+        action,
         variant: offer.variant,
         label: offer.label.as_deref(),
+        inputs: offer.inputs.iter().map(|(name, _)| name).collect(),
     })
 }
 
+/// Why a binding to an offer with inputs lowers only on a form.
+pub fn needs_form(name: &str) -> String {
+    format!(
+        "a person types a field of {:?}, so only a form carries it; bind its submit on \
+         data-view=\"form\", with an input for that field",
+        excerpt(name)
+    )
+}
+
+/// `canonical` without the fields a person types.
+fn without_inputs<A: Action>(
+    canonical: &ActionRef,
+    offer: &Offer<A>,
+) -> Result<ActionRef, (&'static str, String)> {
+    canonical
+        .fields()
+        .iter()
+        .filter(|(field, _)| !offer.takes(field))
+        .try_fold(
+            ActionRef::new(canonical.name())
+                .map_err(|err| (codes::ACTION_DECODE, err.to_string()))?,
+            |action, (field, value)| {
+                action
+                    .with(field.as_str(), value.as_str())
+                    .map_err(|err| (codes::ACTION_DECODE, err.to_string()))
+            },
+        )
+}
+
 /// How `built` differs from its canonical form, comparing fields without
-/// regard to order. `None` when they hold the same fields and values.
-fn non_canonical(built: &ActionRef, canonical: &ActionRef) -> Option<String> {
+/// regard to order. `None` when they hold the same fields and values. A field
+/// that a person types (`typed`) may have another value.
+fn non_canonical(
+    built: &ActionRef,
+    canonical: &ActionRef,
+    typed: impl Fn(&str) -> bool,
+) -> Option<String> {
     for (field, value) in built.fields() {
         match canonical.get(field) {
             None => {
@@ -364,7 +487,7 @@ fn non_canonical(built: &ActionRef, canonical: &ActionRef) -> Option<String> {
                     excerpt(field)
                 ));
             }
-            Some(written) if written != value => {
+            Some(written) if written != value && !typed(field) => {
                 return Some(format!(
                     "value {:?} of field {:?} is not canonical; the app writes it {:?}",
                     excerpt(value),
@@ -407,19 +530,31 @@ mod tests {
                 })
                 .expect("valid")
         };
-        assert_eq!(non_canonical(&a(&[("id", "3")]), &a(&[("id", "3")])), None);
         assert_eq!(
-            non_canonical(&a(&[("b", "2"), ("a", "1")]), &a(&[("a", "1"), ("b", "2")])),
+            non_canonical(&a(&[("id", "3")]), &a(&[("id", "3")]), |_| false),
+            None
+        );
+        assert_eq!(
+            non_canonical(
+                &a(&[("b", "2"), ("a", "1")]),
+                &a(&[("a", "1"), ("b", "2")]),
+                |_| false
+            ),
             None
         );
         assert!(
-            non_canonical(&a(&[("id", "03")]), &a(&[("id", "3")]))
+            non_canonical(&a(&[("id", "03")]), &a(&[("id", "3")]), |_| false)
                 .is_some_and(|m| m.contains("not canonical"))
         );
         assert!(
-            non_canonical(&a(&[("id", "3"), ("x", "1")]), &a(&[("id", "3")]))
-                .is_some_and(|m| m.contains("not one this action takes"))
+            non_canonical(&a(&[("id", "3"), ("x", "1")]), &a(&[("id", "3")]), |_| {
+                false
+            })
+            .is_some_and(|m| m.contains("not one this action takes"))
         );
-        assert!(non_canonical(&a(&[]), &a(&[("id", "3")])).is_some_and(|m| m.contains("missing")));
+        assert!(
+            non_canonical(&a(&[]), &a(&[("id", "3")]), |_| false)
+                .is_some_and(|m| m.contains("missing"))
+        );
     }
 }

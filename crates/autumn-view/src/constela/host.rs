@@ -9,7 +9,7 @@
 //!
 //! The built-in vocabulary covers the layout autumn-view has (`stack`, `row`,
 //! `card`, `list`, `item`, `empty`) and what a page reports with (`table`,
-//! `stat`, `details`). An app adds its own names with
+//! `stat`, `details`), and a `form` with each `input` in it. An app adds its own names with
 //! [`Lowering::host`](super::Lowering::host): a closure that gets the lowered
 //! children and the element's allowlisted actions, and returns a `View`.
 
@@ -28,7 +28,7 @@ pub const PROP_PREFIX: &str = "data-view-";
 
 /// The built-in host names.
 pub const BUILTIN: &[&str] = &[
-    "stack", "row", "card", "list", "item", "empty", "table", "stat", "details",
+    "stack", "row", "card", "list", "item", "empty", "table", "stat", "details", "form", "input",
 ];
 
 /// Names kept for later built-ins. A document that uses one is refused, and

@@ -30,9 +30,21 @@
     "doneCount": {
       "type": "number",
       "initial": 0
+    },
+    "newTitle": {
+      "type": "string",
+      "initial": ""
+    },
+    "newTitleError": {
+      "type": "string",
+      "initial": ""
     }
   },
   "actions": [
+    {
+      "name": "add",
+      "steps": []
+    },
     {
       "name": "toggle",
       "steps": []
@@ -134,6 +146,98 @@
             "children": []
           }
         ]
+      },
+      {
+        "kind": "if",
+        "condition": {
+          "expr": "not",
+          "operand": {
+            "expr": "state",
+            "name": "readOnly"
+          }
+        },
+        "then": {
+          "kind": "element",
+          "tag": "form",
+          "props": {
+            "data-view": {
+              "expr": "lit",
+              "value": "form"
+            },
+            "data-view-key": {
+              "expr": "lit",
+              "value": "new-task"
+            },
+            "onSubmit": {
+              "event": "submit",
+              "action": "add"
+            }
+          },
+          "children": [
+            {
+              "kind": "element",
+              "tag": "div",
+              "props": {
+                "data-view": {
+                  "expr": "lit",
+                  "value": "row"
+                },
+                "data-view-gap": {
+                  "expr": "lit",
+                  "value": "sm"
+                }
+              },
+              "children": [
+                {
+                  "kind": "element",
+                  "tag": "input",
+                  "props": {
+                    "data-view": {
+                      "expr": "lit",
+                      "value": "input"
+                    },
+                    "data-view-name": {
+                      "expr": "lit",
+                      "value": "title"
+                    },
+                    "data-view-label": {
+                      "expr": "lit",
+                      "value": "New task"
+                    },
+                    "data-view-value": {
+                      "expr": "state",
+                      "name": "newTitle"
+                    },
+                    "data-view-error": {
+                      "expr": "state",
+                      "name": "newTitleError"
+                    }
+                  },
+                  "children": []
+                },
+                {
+                  "kind": "element",
+                  "tag": "button",
+                  "props": {
+                    "type": {
+                      "expr": "lit",
+                      "value": "submit"
+                    }
+                  },
+                  "children": [
+                    {
+                      "kind": "text",
+                      "value": {
+                        "expr": "lit",
+                        "value": "Add task"
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
       },
       {
         "kind": "element",

@@ -9,11 +9,13 @@
 //!
 //! - a handler whose action the allowlist does not offer;
 //! - a handler on an element that can never carry one: neither a `button`
-//!   (whose event must then be a click) nor an app host;
+//!   (whose event must then be a click), nor a form host (a submit), nor an
+//!   app host; or on one that is not a form, for an offer with inputs;
 //! - a literal `data-view` that names no host;
 //! - a literal attribute that would submit a request (an `action`, a
 //!   `formaction`, a form method other than `get` or `dialog`, a field named
-//!   like the action route's) on an element with no `data-view`;
+//!   like the action route's) on an element with no `data-view`, or on a form
+//!   host;
 //! - an element with no `data-view` whose tag has no view, such as a `section`
 //!   or a table, and markdown and code. The parts of a table or of details
 //!   (`tr`, `td`, `summary`, …) are not reported: a component may hold one;
@@ -33,6 +35,7 @@ use autumn_constela::policy::{canonical_attr, canonical_event};
 use autumn_constela::{Diagnostic, Document, MAX_DIAGNOSTICS};
 use serde_json::Value;
 
+use super::allow::needs_form;
 use super::error::{LowerError, codes, excerpt};
 use super::host::{BUILTIN, MARKER, RESERVED};
 use super::lowering::Lowering;
@@ -176,7 +179,7 @@ impl<A: Action> Checker<'_, '_, A> {
             }
         }
 
-        if matches!(marker, Marker::None) {
+        if matches!(marker, Marker::None | Marker::Named("form")) {
             for (key, prop) in props {
                 if let Prop::Value(Expr::Lit {
                     value: Value::String(value),
@@ -209,13 +212,26 @@ impl<A: Action> Checker<'_, '_, A> {
                 );
             }
             let event = canonical_event(&handler.event);
+            let offer = self.lowering.actions.get(&handler.action);
             let refusal = match marker {
+                Marker::Named("form") => (event != "submit")
+                    .then(|| format!("a form lowers a submit, not {:?}", excerpt(&event))),
                 Marker::Named(name) if BUILTIN.contains(&name) => {
                     Some(format!("the built-in host {name:?} cannot carry a binding"))
                 }
                 // An app host takes any binding; an unknown name is reported
                 // above, and a computed one is known only at evaluation.
-                Marker::Computed | Marker::Named(_) => None,
+                Marker::Computed => None,
+                Marker::Named(_) => offer
+                    .is_some_and(super::allow::Offer::needs_form)
+                    .then(|| needs_form(&handler.action)),
+                Marker::None
+                    if tag.eq_ignore_ascii_case("button")
+                        && event == "click"
+                        && offer.is_some_and(super::allow::Offer::needs_form) =>
+                {
+                    Some(needs_form(&handler.action))
+                }
                 Marker::None if tag.eq_ignore_ascii_case("button") => (event != "click")
                     .then(|| format!("a button lowers a click, not {:?}", excerpt(&event))),
                 Marker::None => Some(format!(

@@ -425,7 +425,7 @@ async fn generated_page_serves_html_and_json() {
             "hx-post",
             "/generated/action",
         )
-        .assert_selector_count("#view-region-generated button", 5);
+        .assert_selector_count("#view-region-generated button", 6);
     // An HTML page's buttons carry their own `hx-post`.
     assert_eq!(response.header(ACTION_PATH_HEADER), None);
     let html = response.text();
@@ -777,4 +777,36 @@ async fn the_jobs_page_follows_its_page_links() {
         .assert_body_contains("Page 2 of 2")
         .assert_body_contains("/jobs?failed_page=1&amp;per_page=5\">1</a>")
         .assert_body_contains("job-11");
+}
+
+#[tokio::test]
+async fn the_generated_form_adds_a_task_and_explains_a_refusal() {
+    let client = client();
+    let token = token(&client).await;
+    let post = async |body: &'static str| {
+        client
+            .post("/generated/action")
+            .header("hx-request", "true")
+            .header("x-csrf-token", &token)
+            .form(body)
+            .send()
+            .await
+    };
+    let added = post("_action=task.add&f.title=+Water+the+plants+").await;
+    added.assert_status(200);
+    let html = added.text();
+    assert!(html.contains("4 of 5 open"), "{html}");
+    assert!(html.contains("autofocus"), "{html}");
+
+    // A blank title is not an error reply, which htmx would not show.
+    let refused = post("_action=task.add&f.title=+").await;
+    refused
+        .assert_status(200)
+        .assert_selector_count("#view-region-generated [aria-invalid=\"true\"]", 1);
+    assert!(refused.text().contains("4 of 5 open"), "{}", refused.text());
+
+    // A field the form does not have.
+    post("_action=task.add&f.title=x&f.done=true")
+        .await
+        .assert_status(422);
 }
