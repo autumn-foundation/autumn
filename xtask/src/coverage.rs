@@ -606,10 +606,10 @@ const DB_IGNORED: &[Run] = &[
         "cli plugin check",
     ),
     // Issue #2795: same gap for `dev_loop_bench::`, the budget and report
-    // half of the latency gates, and for the `autumn calibrate` argument
-    // tests. Check the count.
+    // half of the latency gates, and for `capacity::` and the argument tests of
+    // `autumn calibrate`. Check the count.
     ran(
-        "cargo llvm-cov --no-report -p autumn-cli --bin autumn -- dev_loop_bench:: parse_calibrate",
+        "cargo llvm-cov --no-report -p autumn-cli --bin autumn -- dev_loop_bench:: capacity:: parse_calibrate",
         "cli dev loop bench",
     ),
     // Same gap for `dev_loop_scaling::` (the macro-scaling report), `pg::`
