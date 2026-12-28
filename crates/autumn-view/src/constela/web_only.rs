@@ -52,20 +52,36 @@ pub fn refuse(node: &Node, path: &TreePath) -> LowerError {
     })
 }
 
+/// The fault `node` has by itself beyond having no view, if any: what
+/// [`refuse`] scans for, without its children.
+pub fn own_fault(node: &Node, path: &TreePath) -> Option<LowerError> {
+    fault(node).map(|(code, message)| LowerError::one(path.as_str(), code, message))
+}
+
 /// Why `what` cannot lower, and what a document may use instead.
 pub fn message(what: &str) -> String {
+    let hint = match what {
+        "<table>" => "; mark a table with data-view=\"table\"",
+        "<details>" => "; mark it with data-view=\"details\"",
+        "<ul>" | "<ol>" => "; mark a list with data-view=\"list\"",
+        _ => "",
+    };
     format!(
         "{what} has no view, and this page must draw on every renderer; use headings h1 to \
          h3, text-only paragraphs, same-app links, offered buttons, plain divs and data-view \
-         hosts"
+         hosts{hint}"
     )
 }
 
 /// The tags an element with no `data-view` marker can lower under.
 pub const TAGS: [&str; 7] = ["h1", "h2", "h3", "p", "a", "button", "div"];
 
+/// The tags a table host or a details host reads inside it. Anywhere else
+/// they have no view.
+pub const PART_TAGS: [&str; 6] = ["thead", "tbody", "tr", "th", "td", "summary"];
+
 /// A short name for a node, for a message.
-fn describe(node: &Node) -> String {
+pub fn describe(node: &Node) -> String {
     match node {
         Node::Element(element) => format!("<{}>", element.tag()),
         Node::Text(_) => "text".to_owned(),

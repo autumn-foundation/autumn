@@ -16,6 +16,22 @@
         "tone": "muted"
       },
       {
+        "kind": "row",
+        "gap": "md",
+        "children": [
+          {
+            "kind": "stat",
+            "label": "Open",
+            "value": "3"
+          },
+          {
+            "kind": "stat",
+            "label": "Done",
+            "value": "1"
+          }
+        ]
+      },
+      {
         "kind": "card",
         "title": "Today",
         "body": [
@@ -153,6 +169,82 @@
           }
         ],
         "footer": []
+      },
+      {
+        "kind": "details",
+        "key": "gen-report",
+        "summary": "Show as a table",
+        "child": {
+          "kind": "table",
+          "key": "gen-task-table",
+          "columns": [
+            "Task",
+            "State"
+          ],
+          "rows": [
+            {
+              "key": "row-1",
+              "cells": [
+                {
+                  "kind": "text",
+                  "text": "Write the ADR",
+                  "tone": "default"
+                },
+                {
+                  "kind": "text",
+                  "text": "Done",
+                  "tone": "muted"
+                }
+              ]
+            },
+            {
+              "key": "row-2",
+              "cells": [
+                {
+                  "kind": "text",
+                  "text": "Build the headless renderer",
+                  "tone": "default"
+                },
+                {
+                  "kind": "text",
+                  "text": "Open",
+                  "tone": "strong"
+                }
+              ]
+            },
+            {
+              "key": "row-3",
+              "cells": [
+                {
+                  "kind": "text",
+                  "text": "Render through autumn-ui",
+                  "tone": "default"
+                },
+                {
+                  "kind": "text",
+                  "text": "Open",
+                  "tone": "strong"
+                }
+              ]
+            },
+            {
+              "key": "row-4",
+              "cells": [
+                {
+                  "kind": "text",
+                  "text": "Draw it natively",
+                  "tone": "default"
+                },
+                {
+                  "kind": "text",
+                  "text": "Open",
+                  "tone": "strong"
+                }
+              ]
+            }
+          ],
+          "empty": "No tasks."
+        }
       }
     ]
   }

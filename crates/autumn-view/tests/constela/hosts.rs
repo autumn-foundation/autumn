@@ -231,7 +231,8 @@ fn a_host_error_gets_the_node_path() {
 fn reserved_and_repeated_host_names_are_config_errors() {
     let actions = allow();
     for name in [
-        "stack", "row", "card", "list", "item", "empty", "region", "footer",
+        "stack", "row", "card", "list", "item", "empty", "table", "stat", "details", "region",
+        "footer",
     ] {
         assert_eq!(
             Lowering::new(&actions)
@@ -315,7 +316,7 @@ fn duplicate_item_keys_are_refused() {
 
 #[test]
 fn a_binding_on_a_builtin_host_is_refused() {
-    for name in ["stack", "row", "card"] {
+    for name in ["stack", "row", "card", "table", "stat", "details"] {
         let view = el(
             "div",
             json!({ "data-view": name, "onClick": click("clear", None) }),
