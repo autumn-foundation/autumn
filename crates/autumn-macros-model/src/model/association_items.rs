@@ -499,8 +499,8 @@ pub(super) fn emit_association_items(
                         "Mutation helpers for the `{}` many-to-many association \
                          (`#[has_many({}, through = {})]`). Each method acquires \
                          its own primary-pool connection and is idempotent; \
-                         `{set_ident}` wraps its delete-then-insert in a single \
-                         transaction.",
+                         `{set_ident}` writes only the links that differ, in a \
+                         single transaction.",
                         assoc.name, target, through.table,
                     );
 
@@ -525,7 +525,8 @@ pub(super) fn emit_association_items(
                             ) -> impl ::std::future::Future<Output = ::autumn_web::AutumnResult<()>> + Send;
                             /// Replace the full set of children linked to
                             /// `parent_id` with exactly `child_ids`
-                            /// (deduplicated), in a single transaction.
+                            /// (deduplicated), in a single transaction. A
+                            /// child that is already linked keeps its row.
                             fn #set_ident(
                                 &self,
                                 parent_id: i64,
@@ -606,27 +607,58 @@ pub(super) fn emit_association_items(
                                 __ids.sort_unstable();
                                 __ids.dedup();
                                 let mut conn = self.__autumn_m2m_write_conn().await?;
-                                ::autumn_web::__private::scoped_transaction::<(), ::autumn_web::AutumnError, _, _>(&mut *conn, |conn| {
+                                // Write only the links that differ: an edit form sends
+                                // every child again, most often the same ones. `FOR UPDATE`
+                                // locks the links that stay too, so two calls for one
+                                // parent wait for each other.
+                                ::autumn_web::__private::scoped_immediate_transaction::<(), ::autumn_web::AutumnError, _>(&mut *conn, |conn| {
                                     async move {
-                                        ::autumn_web::reexports::diesel::delete(
-                                            #join_mod_ident::#join_table_ident::table.filter(
-                                                #join_mod_ident::#join_table_ident::#fk_ident
-                                                    .eq(parent_id)
-                                            ),
-                                        )
-                                        .execute(conn)
-                                        .await
-                                        .map_err(::autumn_web::AutumnError::from)?;
-                                        if !__ids.is_empty() {
-                                            let __values: ::std::vec::Vec<_> = __ids
-                                                .iter()
-                                                .map(|__child_id| (
+                                        let __linked: ::std::collections::HashSet<i64> = ::autumn_web::maybe_for_update!(
+                                            #join_mod_ident::#join_table_ident::table
+                                                .filter(
                                                     #join_mod_ident::#join_table_ident::#fk_ident
-                                                        .eq(parent_id),
-                                                    #join_mod_ident::#join_table_ident::#target_fk_ident
-                                                        .eq(*__child_id),
-                                                ))
-                                                .collect();
+                                                        .eq(parent_id)
+                                                )
+                                                .select(#join_mod_ident::#join_table_ident::#target_fk_ident)
+                                        )
+                                        .load::<i64>(conn)
+                                        .await
+                                        .map_err(::autumn_web::AutumnError::from)?
+                                        .into_iter()
+                                        .collect();
+                                        let mut __stale: ::std::vec::Vec<i64> = __linked
+                                            .iter()
+                                            .copied()
+                                            .filter(|__child_id| __ids.binary_search(__child_id).is_err())
+                                            .collect();
+                                        __stale.sort_unstable();
+                                        if !__stale.is_empty() {
+                                            ::autumn_web::reexports::diesel::delete(
+                                                #join_mod_ident::#join_table_ident::table
+                                                    .filter(
+                                                        #join_mod_ident::#join_table_ident::#fk_ident
+                                                            .eq(parent_id)
+                                                    )
+                                                    .filter(
+                                                        #join_mod_ident::#join_table_ident::#target_fk_ident
+                                                            .eq_any(__stale)
+                                                    ),
+                                            )
+                                            .execute(conn)
+                                            .await
+                                            .map_err(::autumn_web::AutumnError::from)?;
+                                        }
+                                        let __values: ::std::vec::Vec<_> = __ids
+                                            .iter()
+                                            .filter(|__child_id| !__linked.contains(__child_id))
+                                            .map(|__child_id| (
+                                                #join_mod_ident::#join_table_ident::#fk_ident
+                                                    .eq(parent_id),
+                                                #join_mod_ident::#join_table_ident::#target_fk_ident
+                                                    .eq(*__child_id),
+                                            ))
+                                            .collect();
+                                        if !__values.is_empty() {
                                             ::autumn_web::reexports::diesel::insert_into(
                                                 #join_mod_ident::#join_table_ident::table
                                             )

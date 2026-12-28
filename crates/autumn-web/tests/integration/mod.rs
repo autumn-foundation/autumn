@@ -257,6 +257,8 @@ mod list_rows_snapshot;
 mod live_broadcast;
 mod live_state;
 mod load_shed;
+#[cfg(feature = "db")]
+mod m2m_set_links_profile;
 #[cfg(feature = "mail")]
 mod mail;
 #[cfg(feature = "mail")]

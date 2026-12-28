@@ -1,0 +1,60 @@
+BEGIN;
+EXPLAIN (ANALYZE, BUFFERS, VERBOSE, SETTINGS, WAL)
+SELECT tag_id FROM mt_post_tags WHERE post_id = 3 FOR UPDATE;
+                                                                   QUERY PLAN                                                                    
+-------------------------------------------------------------------------------------------------------------------------------------------------
+ LockRows  (cost=0.43..28.05 rows=10 width=14) (actual time=0.086..0.106 rows=25 loops=1)
+   Output: tag_id, ctid
+   Buffers: shared hit=36
+   WAL: records=25 bytes=1350
+   ->  Index Scan using mt_post_tags_pkey on public.mt_post_tags  (cost=0.43..27.95 rows=10 width=14) (actual time=0.069..0.082 rows=25 loops=1)
+         Output: tag_id, ctid
+         Index Cond: (mt_post_tags.post_id = 3)
+         Buffers: shared hit=11
+ Query Identifier: -4356050652299609604
+ Planning:
+   Buffers: shared hit=82
+ Planning Time: 1.166 ms
+ Execution Time: 0.276 ms
+(13 rows)
+
+SELECT MIN(tag_id) AS stale FROM mt_post_tags WHERE post_id = 3 
+EXPLAIN (ANALYZE, BUFFERS, VERBOSE, SETTINGS, WAL)
+DELETE FROM mt_post_tags WHERE post_id = 3 AND tag_id = ANY (ARRAY[2]);
+                                                                 QUERY PLAN                                                                  
+---------------------------------------------------------------------------------------------------------------------------------------------
+ Delete on public.mt_post_tags  (cost=0.43..8.45 rows=0 width=0) (actual time=0.011..0.011 rows=0 loops=1)
+   Buffers: shared hit=5
+   WAL: records=1 bytes=54
+   ->  Index Scan using mt_post_tags_pkey on public.mt_post_tags  (cost=0.43..8.45 rows=1 width=6) (actual time=0.004..0.004 rows=1 loops=1)
+         Output: ctid
+         Index Cond: ((mt_post_tags.post_id = 3) AND (mt_post_tags.tag_id = ANY ('{2}'::integer[])))
+         Buffers: shared hit=4
+ Query Identifier: 6121466111109427980
+ Planning:
+   Buffers: shared hit=44
+ Planning Time: 0.154 ms
+ Execution Time: 0.051 ms
+(12 rows)
+
+EXPLAIN (ANALYZE, BUFFERS, VERBOSE, SETTINGS, WAL)
+INSERT INTO mt_post_tags (post_id, tag_id) VALUES (3, 7) ON CONFLICT (post_id, tag_id) DO NOTHING;
+                                                QUERY PLAN                                                 
+-----------------------------------------------------------------------------------------------------------
+ Insert on public.mt_post_tags  (cost=0.00..0.01 rows=0 width=0) (actual time=0.060..0.060 rows=0 loops=1)
+   Conflict Resolution: NOTHING
+   Conflict Arbiter Indexes: mt_post_tags_pkey
+   Tuples Inserted: 1
+   Conflicting Tuples: 0
+   Buffers: shared hit=15
+   WAL: records=4 bytes=255
+   ->  Result  (cost=0.00..0.01 rows=1 width=16) (actual time=0.000..0.001 rows=1 loops=1)
+         Output: '3'::bigint, '7'::bigint
+ Query Identifier: -8482103933941071967
+ Planning Time: 0.013 ms
+ Trigger RI_ConstraintTrigger_c_17023 for constraint mt_post_tags_post_id_fkey: time=0.601 calls=1
+ Trigger RI_ConstraintTrigger_c_17028 for constraint mt_post_tags_tag_id_fkey: time=0.172 calls=1
+ Execution Time: 0.840 ms
+(14 rows)
+
+ROLLBACK;
