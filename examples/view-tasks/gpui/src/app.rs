@@ -4,17 +4,20 @@
 //! Network and file I/O run on GPUI's background executor. The UI thread
 //! only applies results, so a slow server never stalls a frame.
 
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
 
 use autumn_view::wire::{self, Limits};
-use autumn_view::{ActionOutcome, ActionRef, Space, View};
+use autumn_view::{ActionOutcome, ActionRef, Key, Space, View};
 use gpui::{
-    ClickEvent, Context, FocusHandle, FontWeight, IntoElement, Render, Role, Styled, Window, div,
-    prelude::*, px, rgb,
+    ClickEvent, Context, Entity, FocusHandle, FontWeight, IntoElement, Render, Role, Styled,
+    Subscription, Task, Window, div, prelude::*, px, rgb,
 };
 
-use crate::apply::{Next, apply};
+use crate::apply::{self, Next, apply};
+use crate::field::{Field, FieldEvent};
 use crate::net::{self, NetError, Origin, Request, Session};
 use crate::render::{Painter, error_panel};
 use crate::theme::{Theme, space};
@@ -31,6 +34,8 @@ pub use keys::{FocusNext, FocusPrev};
 
 /// The widest the screen's column grows, in pixels.
 const COLUMN_PX: f32 = 760.0;
+/// The same for a screen with a table, as the web page has it.
+const WIDE_COLUMN_PX: f32 = 1248.0;
 
 /// Where screens come from.
 pub enum Source {
@@ -86,6 +91,26 @@ impl Screen {
     }
 }
 
+/// The text field that draws one input.
+pub struct Slot {
+    /// The field.
+    pub field: Entity<Field>,
+    /// Keeps the window listening to it.
+    _events: Subscription,
+}
+
+/// The text fields on screen, by the key of their form and their name.
+pub type Fields = HashMap<(Key, Key), Slot>;
+
+/// The actions the screen on show runs by itself. Dropping a task stops it.
+#[derive(Default)]
+struct Refreshes {
+    wanted: Vec<(u16, ActionRef)>,
+    _tasks: Vec<Task<()>>,
+    /// Whether the last run failed, so the screen may be out of date.
+    stale: bool,
+}
+
 /// A line above the screen.
 struct Notice {
     error: bool,
@@ -108,7 +133,18 @@ pub struct Client {
     /// Bumped by every load, so a reply that a later load overtook is
     /// dropped.
     generation: u64,
+    /// Bumped by every action, so a refresh that an action overtook is
+    /// dropped: it may hold what the action has changed.
+    actions: u64,
+    refreshes: Refreshes,
     focus: FocusHandle,
+    fields: Fields,
+    /// The details that are open.
+    open: HashSet<Key>,
+    /// The input that takes the focus in the next frame.
+    focus_next: Option<(Key, Key)>,
+    /// Keep an error above the screen while the screen is loaded again.
+    keep_error: bool,
 }
 
 impl Client {
@@ -142,7 +178,13 @@ impl Client {
             loading: false,
             acting: false,
             generation: 0,
+            actions: 0,
+            refreshes: Refreshes::default(),
             focus,
+            fields: Fields::new(),
+            open: HashSet::new(),
+            focus_next: None,
+            keep_error: false,
         };
         client.load(path, cx);
         client
@@ -172,6 +214,226 @@ impl Client {
     /// Run `action` on the server and apply its outcome. A click while a
     /// screen loads or another action runs is dropped.
     pub fn run_action(&mut self, action: &ActionRef, cx: &mut Context<Self>) {
+        self.start(action, false, cx);
+    }
+
+    /// How wide the screen's column may grow.
+    fn column_px(&self) -> f32 {
+        let mut width = COLUMN_PX;
+        if let Screen::Ready(Loaded { view, .. }) = &self.screen {
+            view.walk(&mut |node| {
+                if matches!(node, View::Table { .. }) {
+                    width = WIDE_COLUMN_PX;
+                }
+            });
+        }
+        width
+    }
+
+    /// Enter in an input of the form keyed `form`.
+    fn enter(&mut self, form: &Key, cx: &mut Context<Self>) {
+        if let Screen::Ready(Loaded { view, .. }) = &self.screen
+            && apply::enter_submits(view, form)
+        {
+            self.submit(form, cx);
+        }
+    }
+
+    /// Submit the form keyed `form` with what its inputs hold.
+    pub fn submit(&mut self, form: &Key, cx: &mut Context<Self>) {
+        let Screen::Ready(Loaded { view, .. }) = &self.screen else {
+            return;
+        };
+        if let Some(action) = apply::submission(view, form) {
+            self.run_action(&action, cx);
+        }
+    }
+
+    /// Give each input on screen its text field, with the text the tree
+    /// holds, and drop the fields of inputs that are gone. An input that is
+    /// still there keeps its field, and so the focus.
+    fn sync_fields(&mut self, cx: &mut Context<Self>) {
+        let Screen::Ready(Loaded { view, .. }) = &self.screen else {
+            self.fields.clear();
+            return;
+        };
+        let mut old = std::mem::take(&mut self.fields);
+        for (form, input) in apply::inputs(view) {
+            let View::Input {
+                name,
+                label,
+                value,
+                error,
+            } = input
+            else {
+                continue;
+            };
+            let key = (form.clone(), name.clone());
+            let slot = old.remove(&key).unwrap_or_else(|| {
+                let theme = self.theme.clone();
+                let field = cx.new(|cx| Field::new(value, theme, cx));
+                let (form, name) = key.clone();
+                let events = cx.subscribe(&field, move |client, _, event, cx| {
+                    client.field_event(&form, &name, event, cx);
+                });
+                Slot {
+                    field,
+                    _events: events,
+                }
+            });
+            slot.field.update(cx, |field, cx| {
+                field.show(label, error.as_deref(), value, cx);
+            });
+            self.fields.insert(key, slot);
+        }
+    }
+
+    /// Keep the tree equal to what the user typed, so a submit reads the
+    /// tree alone.
+    fn field_event(&mut self, form: &Key, name: &Key, event: &FieldEvent, cx: &mut Context<Self>) {
+        match event {
+            FieldEvent::Changed(text) => {
+                if let Screen::Ready(Loaded { view, .. }) = &mut self.screen {
+                    view.fill(form, name, text);
+                }
+            }
+            FieldEvent::Submit => self.enter(form, cx),
+        }
+    }
+
+    /// Open the details keyed `key`, or close them.
+    pub fn toggle(&mut self, key: &Key, cx: &mut Context<Self>) {
+        if !self.open.remove(key) {
+            self.open.insert(key.clone());
+        }
+        cx.notify();
+    }
+
+    /// Bring what hangs on the screen in line with it, once `outcome` patched
+    /// it. An action and a refresh both end here, so both can move the focus.
+    fn patched(&mut self, outcome: &ActionOutcome, cx: &mut Context<Self>) {
+        if let Screen::Ready(Loaded { view, .. }) = &self.screen {
+            apply::keep_open(&mut self.open, outcome, view);
+        }
+        self.sync_fields(cx);
+        self.focus_next = apply::focus(outcome);
+        self.sync_refreshes(cx);
+    }
+
+    /// Start the refreshes the screen asks for, and stop the ones it does
+    /// not. When it asks for the same ones, their timers go on.
+    fn sync_refreshes(&mut self, cx: &Context<Self>) {
+        let wanted = match (&self.source, &self.screen) {
+            (Source::Remote { .. }, Screen::Ready(Loaded { view, .. })) => apply::refreshes(view),
+            _ => Vec::new(),
+        };
+        if wanted == self.refreshes.wanted {
+            return;
+        }
+        let tasks = wanted
+            .iter()
+            .map(|(seconds, action)| {
+                let every = Duration::from_secs(u64::from(*seconds));
+                Self::refresh_loop(every, action.clone(), cx)
+            })
+            .collect();
+        self.refreshes = Refreshes {
+            wanted,
+            _tasks: tasks,
+            stale: false,
+        };
+    }
+
+    /// Run `action` every `every`, one run at a time.
+    fn refresh_loop(every: Duration, action: ActionRef, cx: &Context<Self>) -> Task<()> {
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(every).await;
+                let Ok(ready) = this.update(cx, |client, _| {
+                    let sends = client.refresh_request(&action);
+                    sends.map(|sends| (sends, (client.generation, client.actions)))
+                }) else {
+                    return;
+                };
+                let Some(((session, agent, request), started)) = ready else {
+                    continue;
+                };
+                let result = cx
+                    .background_executor()
+                    .spawn(async move { send_action(&session, &agent, &request) })
+                    .await;
+                let shown = this.update(cx, |client, cx| {
+                    let now = (client.generation, client.actions);
+                    if refresh_fits(started, now, client.loading) {
+                        client.refreshed(&action, result, cx);
+                    }
+                });
+                if shown.is_err() {
+                    return;
+                }
+            }
+        })
+    }
+
+    /// What a refresh sends, or `None` while something the user asked for is
+    /// in flight.
+    fn refresh_request(
+        &self,
+        action: &ActionRef,
+    ) -> Option<(Arc<Mutex<Session>>, ureq::Agent, Request)> {
+        let Source::Remote { session, agent, .. } = &self.source else {
+            return None;
+        };
+        if self.loading || self.acting {
+            return None;
+        }
+        let request = self.screen.action_request(&lock(session), action).ok()?;
+        Some((Arc::clone(session), agent.clone(), request))
+    }
+
+    /// Show what a refresh answered. A failure leaves the screen as it is and
+    /// says so in the status bar: the next run may work, and nobody asked for
+    /// this one.
+    fn refreshed(
+        &mut self,
+        action: &ActionRef,
+        result: Result<ActionOutcome, NetError>,
+        cx: &mut Context<Self>,
+    ) {
+        let Screen::Ready(Loaded { view, .. }) = &mut self.screen else {
+            return;
+        };
+        let answer = result.map_err(|err| err.to_string()).and_then(|outcome| {
+            let mut patched = view.clone();
+            match apply(&outcome, &mut patched) {
+                Next::Refetch(reason) | Next::Refuse(reason) => Err(reason),
+                next => Ok((outcome, patched, next)),
+            }
+        });
+        match answer {
+            Ok((outcome, patched, next)) => {
+                *view = patched;
+                self.refreshes.stale = false;
+                self.patched(&outcome, cx);
+                match next {
+                    Next::Navigate(path) => self.load(path, cx),
+                    Next::Resume(rest) => self.start(&rest, true, cx),
+                    Next::Stay | Next::Refetch(_) | Next::Refuse(_) => {}
+                }
+            }
+            Err(reason) => {
+                // Once for a run of failures.
+                if !self.refreshes.stale {
+                    eprintln!("refresh {action} failed: {reason}");
+                }
+                self.refreshes.stale = true;
+            }
+        }
+        cx.notify();
+    }
+
+    /// Send `action`. `resumed` says it is the rest of one that stopped.
+    fn start(&mut self, action: &ActionRef, resumed: bool, cx: &mut Context<Self>) {
         let (session, agent) = match &self.source {
             Source::File(_) => {
                 eprintln!("action (offline, not sent): {action}");
@@ -205,6 +467,7 @@ impl Client {
             }
         };
         self.acting = true;
+        self.actions += 1;
         let started = self.generation;
         let task = cx
             .background_executor()
@@ -212,7 +475,7 @@ impl Client {
         cx.spawn(async move |this, cx| {
             let result = task.await;
             let applied = this.update(cx, |client, cx| {
-                client.action_done(&label, started, result, cx);
+                client.action_done(&label, started, resumed, result, cx);
             });
             if applied.is_err() {
                 eprintln!("the window closed before {label} finished");
@@ -226,6 +489,7 @@ impl Client {
         &mut self,
         label: &str,
         started: u64,
+        resumed: bool,
         result: Result<ActionOutcome, NetError>,
         cx: &mut Context<Self>,
     ) {
@@ -238,6 +502,11 @@ impl Client {
                     error: true,
                     text: format!("{label} failed: {err}"),
                 });
+                if resumed && !self.loading {
+                    // The screen still says that work is under way.
+                    self.keep_error = true;
+                    self.load(self.path.clone(), cx);
+                }
                 cx.notify();
                 return;
             }
@@ -259,8 +528,11 @@ impl Client {
         if matches!(self.notice, Some(Notice { error: true, .. })) {
             self.notice = None;
         }
-        match apply(&outcome, view) {
+        let next = apply(&outcome, view);
+        self.patched(&outcome, cx);
+        match next {
             Next::Stay => {}
+            Next::Resume(rest) => self.start(&rest, true, cx),
             Next::Navigate(path) => self.load(path, cx),
             Next::Refetch(reason) => {
                 eprintln!("refetching {}: {reason}", self.path);
@@ -326,16 +598,21 @@ impl Client {
             return;
         }
         self.loading = false;
+        let keep_error = std::mem::take(&mut self.keep_error);
         match (result, &self.screen) {
             (Ok(loaded), _) => {
                 self.path = path;
-                if matches!(self.notice, Some(Notice { error: true, .. })) {
+                if !keep_error && matches!(self.notice, Some(Notice { error: true, .. })) {
                     self.notice = None;
                 }
                 if !loaded.view.is_portable() {
                     eprintln!("{}: the screen holds web-only content", self.path);
                 }
                 self.screen = Screen::Ready(loaded);
+                self.open.clear();
+                self.refreshes.stale = false;
+                self.sync_fields(cx);
+                self.sync_refreshes(cx);
             }
             // A screen is on show: keep it, and say what failed above it.
             (Err(err), Screen::Ready(_)) => {
@@ -379,6 +656,16 @@ impl Client {
             .child(div().truncate().child(self.location()))
             .when(self.loading || self.acting, |d| {
                 d.child(div().flex_none().child("Working…"))
+            })
+            .when(self.refreshes.stale && !self.loading && !self.acting, |d| {
+                d.child(
+                    div()
+                        .id("stale")
+                        .role(Role::Status)
+                        .flex_none()
+                        .text_color(rgb(t.warning_text))
+                        .child("Not updating. Trying again."),
+                )
             })
     }
 
@@ -478,13 +765,19 @@ impl Client {
                     ),
                 )
                 .into_any_element(),
-            Screen::Ready(shown) => Painter::new(t, cx).view(&shown.view, "0"),
+            Screen::Ready(shown) => {
+                Painter::new(t, &self.fields, &self.open, cx).view(&shown.view, "0")
+            }
         }
     }
 }
 
 impl Render for Client {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if let Some(slot) = self.focus_next.take().and_then(|key| self.fields.get(&key)) {
+            let focus = slot.field.read(cx).focus_handle().clone();
+            window.focus(&focus, cx);
+        }
         let t = &self.theme;
         div()
             .id("root")
@@ -506,7 +799,7 @@ impl Render for Client {
                             .flex_col()
                             .gap(px(space(Space::Md)))
                             .w_full()
-                            .max_w(px(COLUMN_PX))
+                            .max_w(px(self.column_px()))
                             .p(px(space(Space::Xl)))
                             .children(self.notice(cx))
                             .child(self.body(cx)),
@@ -528,6 +821,13 @@ fn lock(session: &Mutex<Session>) -> MutexGuard<'_, Session> {
 /// flight.
 const fn fits(started: u64, generation: u64, loading: bool) -> bool {
     started == generation && !loading
+}
+
+/// Whether a refresh may patch the screen shown now. It fits as an action
+/// does, and no action has started since. Both pairs are the generation, then
+/// the count of actions.
+const fn refresh_fits(started: (u64, u64), now: (u64, u64), loading: bool) -> bool {
+    fits(started.0, now.0, loading) && started.1 == now.1
 }
 
 /// A screen, and where its actions post.
@@ -592,6 +892,14 @@ mod tests {
         assert!(!fits(3, 3, true), "a load is in flight");
         assert!(!fits(3, 4, false), "another screen loaded meanwhile");
         assert!(!fits(3, 4, true));
+    }
+
+    #[test]
+    fn a_refresh_that_an_action_overtook_does_not_fit() {
+        assert!(refresh_fits((3, 5), (3, 5), false));
+        assert!(!refresh_fits((3, 5), (3, 6), false), "a button was pressed");
+        assert!(!refresh_fits((3, 5), (4, 5), false), "another screen");
+        assert!(!refresh_fits((3, 5), (3, 5), true), "a load is in flight");
     }
 
     #[test]

@@ -17,6 +17,37 @@
       }
     },
     {
+      "kind": "region",
+      "key": "new-task",
+      "child": {
+        "kind": "form",
+        "key": "new-task",
+        "action": {
+          "name": "task.add",
+          "fields": []
+        },
+        "child": {
+          "kind": "row",
+          "gap": "sm",
+          "children": [
+            {
+              "kind": "input",
+              "name": "title",
+              "label": "New task",
+              "value": "",
+              "error": null
+            },
+            {
+              "kind": "submit",
+              "label": "Add task",
+              "variant": "primary",
+              "disabled": false
+            }
+          ]
+        }
+      }
+    },
+    {
       "kind": "card",
       "title": "Today",
       "body": [
@@ -217,6 +248,20 @@
             "variant": "secondary",
             "action": {
               "name": "task.clear-done",
+              "fields": []
+            },
+            "disabled": false
+          }
+        },
+        {
+          "kind": "region",
+          "key": "import",
+          "child": {
+            "kind": "button",
+            "label": "Import tasks",
+            "variant": "secondary",
+            "action": {
+              "name": "task.import",
               "fields": []
             },
             "disabled": false

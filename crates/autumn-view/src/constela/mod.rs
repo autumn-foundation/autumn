@@ -21,9 +21,9 @@
 //! their views. A document asks for layout through host markers:
 //! `data-view="stack"`, `"row"`, `"card"`, `"list"`, `"item"` and `"empty"`
 //! are built in, with props as `data-view-<prop>` attributes, and an app adds
-//! its own names with [`Lowering::host`]. Every other element lowers whole to
-//! `View::Raw`, holding Constela's own escaped markup, which only the web
-//! draws. [`Lowering::require_portable`] refuses that instead.
+//! its own names with [`Lowering::host`]. Every other element, and
+//! markdown, refuses the document: a page a model writes draws on every
+//! renderer, so it holds nothing that only the web can draw.
 //!
 //! # Actions
 //!
@@ -31,7 +31,7 @@
 //! action name never reaches the view: it selects an [`Offer`], and the
 //! button carries the app action that offer names, decoded by the app's own
 //! `Action::from_ref` and written back by its `to_ref`. A binding anywhere
-//! else, including inside `Raw`, refuses the document. A document's own
+//! else refuses the document. A document's own
 //! action steps do not run on this path; the app's handler does.
 //!
 //! ```
@@ -80,10 +80,8 @@
 //!   produced from an offered action.
 //! - Every `View::Button` an app host drew with a bound action has the
 //!   variant and label that action's offer fixes.
-//! - Every `View::Raw` in it is Constela's serialization of a subtree that
-//!   holds no binding, no host marker, no markup that would submit a
-//!   request, and no id, id reference or URL fragment in autumn-view's
-//!   `view-` namespace.
+//! - It is portable: it holds no `View::Raw`, from the document or from an
+//!   app host.
 //! - It holds no `View::Region`: the app wraps it in its own region.
 //! - It nests at most [`MAX_VIEW_DEPTH`] levels, holds at most
 //!   [`MAX_VIEW_NODES`] nodes and encodes to at most [`MAX_VIEW_BYTES`] on
@@ -117,8 +115,8 @@ mod host;
 mod lowering;
 mod payload;
 mod preflight;
-mod raw;
 mod walk;
+mod web_only;
 
 pub use allow::{Allowlist, Offer, Refusal};
 pub use error::{ConfigError, LowerError, codes};

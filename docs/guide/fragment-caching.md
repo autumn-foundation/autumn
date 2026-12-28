@@ -10,7 +10,7 @@ This is the view-layer companion to Autumn's other caching primitives:
 | Primitive | Caches | Granularity |
 |-----------|--------|-------------|
 | `#[cached]` | repository / function results | data |
-| `CacheResponseLayer` | whole HTTP responses | per-URL |
+| [`CacheResponseLayer`](#response-caching-cache-a-whole-page) | whole HTTP responses | per-URL |
 | **`cache_fragment`** | **rendered `Markup`** | **per-fragment** |
 
 For the first two rows, [`autumn cache audit`](cache-coherence.md) proves at
@@ -254,6 +254,60 @@ If **no** cache backend is configured — common in local dev without Redis or
 moka — `cache_fragment_global` (and `cache_fragment(None, …)`) render the
 fragment directly and never panic. Caching is a transparent optimization: code
 written against these helpers works identically with or without a cache.
+
+## Response caching: cache a whole page
+
+`CacheResponseLayer` stores the full response of a `GET` route and answers the
+next request for the same URL without running the handler. Use it only for a
+page that is the same for every visitor. The key is the URL and nothing else,
+so a page with a user name or a CSRF token in it goes to the next visitor too.
+[Cookie consent](cookie-consent.md) shows that leak in detail.
+
+Build the layer in a function:
+
+```rust
+use std::time::Duration;
+
+use autumn_web::cache::{CacheResponseLayer, MokaCache};
+
+fn product_pages() -> CacheResponseLayer {
+    // At most 1,000 pages, each for five minutes.
+    CacheResponseLayer::from_cache(MokaCache::new(1_000, Some(Duration::from_secs(300))))
+}
+```
+
+Then mount it on the routes to cache with `scoped`. Here `product` is
+`#[get("/{id}")]`, so the app serves it at `/products/{id}`:
+
+```rust
+autumn_web::app()
+    .scoped("/products", product_pages(), routes![product])
+    .run()
+    .await;
+```
+
+Do not write `#[intercept(CacheResponseLayer::from_cache(..))]`. `#[intercept]`
+takes a path, not a call. It compiles, and the route runs uncached.
+
+- **Only a `GET` with status `200` is stored.** The query string is part of
+  the key.
+- **Give each group its own store.** The key does not include the group's
+  prefix. With one store, `/products/1` and `/posts/1` are the same entry, and
+  the second one gets the first one's page.
+- **The time to live belongs to the store.** A `RedisCache` has none, so a page
+  there stays until you call `clear()` on the cache.
+- **A `#[repository]` write does not clear these pages.** They are stale for up
+  to the time to live.
+
+To share the pages across replicas, give the layer its own `RedisCache`:
+
+```rust
+use autumn_cache_redis::RedisCache;
+
+let pages = RedisCache::connect("redis://redis:6379", "myapp:product-pages").await?;
+let layer = CacheResponseLayer::from_cache(pages.clone());
+// After a product changes: pages.clear();
+```
 
 ## See also
 

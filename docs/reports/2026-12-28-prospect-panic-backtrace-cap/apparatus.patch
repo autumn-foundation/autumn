@@ -1,0 +1,160 @@
+diff --git a/crates/autumn-web/src/reporting.rs b/crates/autumn-web/src/reporting.rs
+index 20e6f59..20e0074 100644
+--- a/crates/autumn-web/src/reporting.rs
++++ b/crates/autumn-web/src/reporting.rs
+@@ -374,7 +374,7 @@ fn ensure_panic_hook() {
+             // so this is free when backtraces are disabled.
+             let backtrace = Backtrace::capture();
+             let backtrace =
+-                (backtrace.status() == BacktraceStatus::Captured).then(|| backtrace.to_string());
++                (backtrace.status() == BacktraceStatus::Captured).then(|| assay_cap(&backtrace.to_string()));
+             LAST_PANIC.with(|cell| {
+                 *cell.borrow_mut() = Some(CapturedPanic { backtrace });
+             });
+@@ -383,6 +383,50 @@ fn ensure_panic_hook() {
+     });
+ }
+ 
++/// Prospect apparatus (non-production): `ASSAY_CAP` picks the arm.
++fn assay_cap(text: &str) -> String {
++    use std::fmt::Write as _;
++    const TOTAL: usize = 32 * 1024;
++    fn floor(line: &str, mut at: usize) -> usize {
++        while !line.is_char_boundary(at) {
++            at -= 1;
++        }
++        at
++    }
++    let arm = std::env::var("ASSAY_CAP").unwrap_or_default();
++    if !matches!(arm.as_str(), "S" | "M" | "H") {
++        return text.to_owned();
++    }
++    let mut out = String::new();
++    let lines: Vec<&str> = text.lines().collect();
++    for (n, line) in lines.iter().enumerate() {
++        let mut kept = match arm.as_str() {
++            "S" => line[..floor(line, line.len().min(512))].to_owned(),
++            _ if line.len() > 400 => format!(
++                "{}...{}",
++                &line[..floor(line, 256)],
++                &line[floor(line, line.len() - 128)..]
++            ),
++            _ => (*line).to_owned(),
++        };
++        if arm == "H" && line.len() > 400 {
++            // FNV-1a over the symbol, without its frame number.
++            let symbol = line.split_once(": ").map_or(*line, |(_, symbol)| symbol);
++            let hash = symbol.bytes().fold(0x811c_9dc5_u32, |h, b| {
++                (h ^ u32::from(b)).wrapping_mul(0x0100_0193)
++            });
++            let _ = write!(kept, " #{hash:08x}");
++        }
++        if out.len() + kept.len() + 1 > TOTAL {
++            let _ = write!(out, "({} more lines left out)", lines.len() - n);
++            break;
++        }
++        out.push_str(&kept);
++        out.push('\n');
++    }
++    out
++}
++
+ /// Downcast a panic payload to a string, mirroring the formatting used for
+ /// repository commit hook panics.
+ fn format_panic_payload(payload: &(dyn Any + Send)) -> String {
+diff --git a/examples/hello/src/main.rs b/examples/hello/src/main.rs
+index 4a708b2..a2812e0 100644
+--- a/examples/hello/src/main.rs
++++ b/examples/hello/src/main.rs
+@@ -30,10 +30,90 @@ async fn hello_name(name: Path<String>) -> String {
+     format!("Hello, {}!", *name)
+ }
+ 
++#[get("/boom/index/{n}")]
++#[public]
++async fn boom_index(n: Path<usize>) -> String {
++    let v: Vec<u8> = Vec::new();
++    format!("{}", v[*n])
++}
++
++#[get("/boom/parse")]
++#[public]
++async fn boom_parse() -> String {
++    let s = std::hint::black_box("not a number");
++    let n: u32 = s.parse().expect("parse failed");
++    format!("{n}")
++}
++
++/// A type whose name is long: each level names the one below it twice.
++pub struct Nest<A, B>(std::marker::PhantomData<(A, B)>);
++type N1<T> = Nest<T, T>;
++type N3<T> = N1<N1<N1<T>>>;
++type N6<T> = N3<N3<T>>;
++pub struct MarkX;
++pub struct MarkY;
++type Long = N6<u8>;
++type MidX = Nest<Long, Nest<MarkX, Long>>;
++type MidY = Nest<Long, Nest<MarkY, Long>>;
++
++pub trait Boom {
++    fn first(n: u64) -> u64;
++    fn second(n: u64) -> u64;
++    fn deep(n: u64) -> u64;
++}
++
++impl<A: 'static, B: 'static> Boom for Nest<A, B> {
++    #[inline(never)]
++    fn first(n: u64) -> u64 {
++        // The type's name keeps each instance's code distinct.
++        std::hint::black_box(std::any::type_name::<Self>());
++        assert!(std::hint::black_box(n) > 1_000, "invariant broken");
++        n + 1
++    }
++    #[inline(never)]
++    fn second(n: u64) -> u64 {
++        std::hint::black_box((2, std::any::type_name::<Self>()));
++        assert!(std::hint::black_box(n) > 1_000, "invariant broken");
++        n * 3
++    }
++    #[inline(never)]
++    fn deep(n: u64) -> u64 {
++        assert!(std::hint::black_box(n) != 0, "bottom reached");
++        std::hint::black_box(std::any::type_name::<Self>());
++        std::hint::black_box(Self::deep(std::hint::black_box(n - 1))) + 1
++    }
++}
++
++#[get("/boom/twin/{which}")]
++#[public]
++async fn boom_twin(which: Path<String>) -> String {
++    let n = match which.as_str() {
++        "first" => Long::first(1),
++        _ => Long::second(1),
++    };
++    format!("{n}")
++}
++
++#[get("/boom/mid/{which}")]
++#[public]
++async fn boom_mid(which: Path<String>) -> String {
++    let n = match which.as_str() {
++        "x" => MidX::first(1),
++        _ => MidY::first(1),
++    };
++    format!("{n}")
++}
++
++#[get("/boom/deep")]
++#[public]
++async fn boom_deep() -> String {
++    format!("{}", Long::deep(200))
++}
++
+ #[autumn_web::main]
+ async fn main() {
+     autumn_web::app()
+-        .routes(routes![index, hello, hello_name])
++        .routes(routes![index, hello, hello_name, boom_index, boom_parse, boom_twin, boom_mid, boom_deep])
+         .run()
+         .await;
+ }

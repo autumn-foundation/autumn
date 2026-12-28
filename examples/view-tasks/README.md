@@ -45,6 +45,11 @@ open count, the list and the "Clear done" button in one round trip.
 list, so its buttons are drawn disabled: a live one would act on a task of the
 shared list, not the one its label names.
 
+Type a title and press Enter to add a task. An empty title comes back with an
+error, and the caret returns to the input. "Import tasks" is an action in two
+halves: the first answers at once with "Importing…", and the client then posts
+`task.finish-import`, which takes 600 ms here and adds the tasks.
+
 ## Routes
 
 | Route | Browser | Native client (`Accept: application/json`) |
@@ -54,6 +59,8 @@ shared list, not the one its label names.
 | `POST /_view/action` | htmx posts a form; the answer is out-of-band fragments, one per replaced region | post an `ActionRef` as JSON; the answer is an `ActionOutcome` as JSON |
 | `GET /generated` | the task list as a model wrote it: a Constela document, lowered to a `View`, as HTML | the lowered `View`, as JSON, with `autumn-view-action: /generated/action` |
 | `POST /generated/action` | the generated page's buttons; the answer replaces the `generated` region | the same, as JSON |
+| `GET /jobs` | the admin panel's Jobs page, ported to a `View`, with sample jobs | the same, as JSON, with `autumn-view-action: /jobs/action` |
+| `POST /jobs/action` | retry, discard or cancel a job; the answer replaces the notice, the counters and the lists that changed. The page itself posts `job.counters` every 2 seconds, which replaces the counters | the same, as JSON |
 | `GET /static/css/autumn-view.css` | the layout rules the markup uses | - |
 | `GET /static/css/view-tasks.css` | the page frame: background, text color, font and column, from the same tokens the native client reads | - |
 
@@ -62,7 +69,15 @@ not exist is `404`. A read-only viewer is `403`, and the list is left as it
 was. The example has no sign-in, so a request names its viewer in the
 `X-Demo-Viewer` header (`read-only`, else an editor), a stand-in for the role a
 real app reads from its session. A body that is neither
-JSON nor a form is `415`, and one over 16 KiB is `413`.
+JSON nor a form is `415`, and one over 256 KiB is `413`.
+
+## The Jobs page
+
+`/jobs` is a real screen of the framework, the Jobs page of
+autumn-admin-plugin, written as a `View` (`web/src/jobs.rs`). It has five
+tables of nine columns. The jobs are samples held in memory. The
+counters update every 2 seconds, and a long error opens in place. Amendments 7
+and 8 of ADR 0060 say what the port keeps and what it loses.
 
 ## The generated page
 
@@ -82,7 +97,7 @@ headless tests and a native client all get an ordinary `View`:
   hand-written page offers it.
 - An offered action that does not decode is `422`. The handler's own checks
   still answer: a read-only viewer is `403`, an unknown task `404`.
-- The lowering refuses web-only markup, so the whole page is portable.
+- The lowering always refuses web-only markup, so the whole page is portable.
 
 The generated page's buttons post to `/generated/action`. Its JSON names that
 path in the `autumn-view-action` response header, so the GPUI client posts
@@ -154,6 +169,19 @@ for:
 
 ```json
 {"replaced":[{"key":"summary","view":{"kind":"text","text":"2 of 4 open","tone":"muted"}}],"effects":[]}
+```
+
+A form sends its action with the text of each input as a field:
+
+```json
+{"name":"task.add","fields":[["title","Water the plants"]]}
+```
+
+An outcome that is only half done says what continues it. The client draws the
+regions, then posts `resume` as it would a button's action:
+
+```json
+{"replaced":[…],"effects":[],"pending":{"kind":"load","resume":{"name":"task.finish-import","fields":[]}}}
 ```
 
 On the web, a button sends the same action as form fields through

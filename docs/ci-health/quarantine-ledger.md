@@ -101,6 +101,12 @@ quarantine, per the rule above.
   with 116 GB free at the start. That compile peaks near the runner's 16 GB of
   memory. The job now adds swap for that compile, as the `Coverage` lanes do.
   Read `swap: N MiB written to swap` in the archive step to see the use.
+- **Review 2026-12-28**: `Build tests (ubuntu-latest)` failed 7 times
+  in the 163 finished jobs that started from 2026-12-21 until the swap step
+  merged on 2026-12-25 05:00Z (#4220): 6 with this signature, 1 with no log
+  left. 0 of the 49 jobs since failed. `Coverage` had no kill in 693 jobs
+  from 2026-12-21, after its own swap step (#4131). Close this entry if the
+  next review finds none.
 - **Linked issue/PR**: none.
 - **Skip mechanism**: none; the test still runs.
 
@@ -180,6 +186,10 @@ quarantine, per the rule above.
   running tokio clock with a 20 s local lease. Check whether the `fleet.rs`
   tests that failed in November depend on the running clock the same way
   (min-residency and wait-policy timers). Diagnose-by 2026-12-28.
+- **Review 2026-12-28**: 0 failures in the 218 `SQLite fleet
+  (windows-latest)` jobs that finished from 2026-12-21 to 2026-12-28. The
+  clock question above was not checked. Close as "not seen since November" if
+  the review on 2027-01-11 finds none.
 - **Linked issue/PR**: none.
 - **Skip mechanism**: none; the test still runs.
 
@@ -261,7 +271,66 @@ quarantine, per the rule above.
 - **Linked issue/PR**: none.
 - **Skip mechanism**: none; the test still runs.
 
+### `db::fleet::generations_tests::a_close_after_the_host_learned_of_a_fence_keeps_no_record`: `lose` returns false (observed, not quarantined)
+
+- **Observed**: once, `SQLite runtime (feature=sqlite)`, job 156522135783
+  (2026-12-21), 1 of 222 finished jobs from 2026-12-21 to 2026-12-28.
+- **Owner**: Semaphore (CI-health routine).
+- **Diagnose-by**: 2027-01-11.
+- **Rerun-rate baseline**: none yet.
+- **Failure signature**: `assertion failed: ownership.lose(key.routing_slot(),
+  newer)` at `generations_tests.rs:1291`.
+- **Mechanism (if known)**: hypothesis. The database's own worker, when it is
+  late, sees the newer epoch marker first and drops the range, so the test's
+  `lose` finds nothing left to drop. That is the race this test was written
+  for (see the closed entry `a_fenced_close_keeps_no_record`), met in its own
+  setup. To test: a 500 ms sleep before the worker's marker write.
+- **Linked issue/PR**: none.
+- **Skip mechanism**: none; the test still runs.
+
+### `outbox::tests::sqlite::a_shard_down_at_boot_gets_its_tables_later`: `File exists` (observed, not quarantined)
+
+- **Observed**: once, `SQLite runtime (feature=sqlite)`, job 157897589410
+  (2026-12-22), 1 of 222 finished jobs from 2026-12-21 to 2026-12-28.
+- **Owner**: Semaphore (CI-health routine).
+- **Diagnose-by**: 2027-01-11.
+- **Rerun-rate baseline**: none yet.
+- **Failure signature**: `the shard comes back: Os { code: 17, kind:
+  AlreadyExists, message: "File exists" }` at `outbox/tests.rs:988`.
+- **Mechanism (if known)**: undiagnosed.
+- **Linked issue/PR**: none.
+- **Skip mechanism**: none; the test still runs.
+
 ## Closed entries
+
+### `Capacity Contract Gate`, step "Gate no-op rebuilds": `P99 latency regressed 500.2%` on an unchanged build (closed: product bug in `calibrate --check`, fixed)
+
+- **Observed**: all 6 scheduled runs from 2026-11-16 to 2026-12-21, for
+  example run 50873199397. The job calibrates `examples/hello` and then checks
+  the same binary again. 6 of the 8 checks that ran failed.
+- **Owner**: Semaphore (CI-health routine).
+- **Failure signatures**: `P99 latency regressed N%` with N from 115 to 584 (5
+  runs), and `sustained throughput regressed 24.5%` (1 run).
+- **Mechanism (confirmed)**: product bug. `--check` compared the contract's
+  saturation point with the rebuild's own. That point is the last rung that
+  gained more than 5% throughput over the one before. `hello` gains between -3%
+  and 14% from concurrency 4 to 8, so noise puts the point at 4 or at 32. P99
+  in a closed loop grows with concurrency: about 1 ms at 4 and 6 ms at 32. The
+  gate compared one with the other.
+- **Fix**: `check_rebuild` reads the rebuild at the contract's
+  `saturation_concurrency`. No tolerance changed.
+- **Measurement**: one binary, 1 calibration and 20 checks, default
+  settings. On `ubuntu-latest` (run 52274912609): 0/20 failed, and the old
+  rule fails 3/20 on the same ladders. Every ordered pair of the 21 ladders:
+  old rule 108/420, new rule 3/420. On a quiet 4-vCPU container: 0/20, pairs
+  68/420 to 0/420. Revert check: 250 microseconds of extra CPU work per request
+  in `hello` still fails the gate (P99 +57.3%).
+- **Not covered**: P99 noise at high concurrency. One of the 8 old checks (run
+  49479375287, P99 4.94 to 6.47 ms, both at concurrency 32) would still fail,
+  as would the 3 pairs above. The job now runs all its checks and prints
+  `No-op rebuilds failed: k/N`, so the next runs give a rate.
+- **Reproduce**: `autumn calibrate -p hello --contract /tmp/capacity.lock`,
+  then the same command with `--check`, 20 times.
 
 ### `autumn-edge` `tests/node.rs` closed-origin tests: `left: 201, right: 502`, or "the origin is asked once" (closed: test port race, fixed)
 

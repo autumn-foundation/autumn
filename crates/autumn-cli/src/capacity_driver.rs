@@ -37,8 +37,8 @@ use autumn_web::capacity::{
 
 use crate::capacity::{
     CheckOutcome, DumpedRoute, RungSamples, RungStats, SaturationOptions, Tolerances,
-    calibratable_targets, check_contract, find_saturation, median_rung, plan_requests,
-    render_check_report, route_shapes,
+    calibratable_targets, check_rebuild, find_saturation, ladder_with, median_rung,
+    normalized_ladder, plan_requests, render_check_report, route_shapes,
 };
 use crate::cold_start_driver::{reserve_free_port, stop_child};
 
@@ -245,10 +245,10 @@ pub fn run(opts: &CalibrateOptions<'_>) -> i32 {
 
     let candidate = build_contract(&knee, shapes, calibration);
 
-    committed.map_or_else(
-        || write(opts, &candidate),
-        |committed| check(opts, &committed, &candidate),
-    )
+    match committed {
+        Some(committed) => check(opts, &committed, candidate, &rungs),
+        None => write(opts, &candidate),
+    }
 }
 
 /// The workload this run should drive.
@@ -276,7 +276,7 @@ fn resolve_calibration(
         || opts.profile.is_some()
         || opts.named_features;
 
-    let resolved = Calibration {
+    let mut resolved = Calibration {
         profile: opts
             .profile
             .clone()
@@ -314,6 +314,15 @@ fn resolve_calibration(
         runs: opts.runs.unwrap_or(baseline.runs),
         warmup_ms: opts.warmup_ms.unwrap_or(baseline.warmup_ms),
     };
+
+    // `--check` reads the rebuild at the contract's saturation point, so a
+    // `--concurrency` that leaves that rung out still has to drive it.
+    if let Some(contract) = committed {
+        resolved.concurrency = ladder_with(
+            &resolved.concurrency,
+            contract.envelope.saturation_concurrency,
+        );
+    }
 
     if resolved.concurrency.is_empty() {
         return Err(
@@ -639,18 +648,6 @@ fn measure(calibration: &Calibration, port: u16, targets: &[String]) -> Vec<Rung
     rungs
 }
 
-/// Ascending, deduplicated, zero-free concurrency ladder.
-///
-/// A rung of `0` spawns no workers and measures nothing, which
-/// `find_saturation` would have to reject anyway; dropping it here keeps the
-/// ladder meaningful instead.
-fn normalized_ladder(requested: &[usize]) -> Vec<usize> {
-    let mut ladder: Vec<usize> = requested.iter().copied().filter(|&n| n > 0).collect();
-    ladder.sort_unstable();
-    ladder.dedup();
-    ladder
-}
-
 /// Closed-loop load: `concurrency` threads each issue requests back to back
 /// until `duration` elapses, drawing targets from the shared seeded plan.
 ///
@@ -860,13 +857,14 @@ fn write(opts: &CalibrateOptions<'_>, contract: &CapacityContract) -> i32 {
     0
 }
 
-/// Compare the freshly measured contract against the committed one.
+/// Judge the freshly measured ladder against the committed contract.
 fn check(
     opts: &CalibrateOptions<'_>,
     committed: &CapacityContract,
-    candidate: &CapacityContract,
+    candidate: CapacityContract,
+    rungs: &[RungStats],
 ) -> i32 {
-    let report = check_contract(committed, candidate, &opts.tolerances);
+    let report = check_rebuild(committed, candidate, rungs, &opts.tolerances);
     print!("{}", render_check_report(&report));
 
     match report.outcome {

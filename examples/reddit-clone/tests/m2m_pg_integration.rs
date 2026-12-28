@@ -25,6 +25,10 @@
 //!    in one transaction.
 //! 9. `set_tags_dedupes_input` -- duplicate ids in `set_tags`' input collapse
 //!    to one link each.
+//! 10. `set_tags_writes_only_the_links_that_differ` -- a link that stays keeps
+//!     its row, and the end state is exact for every overlap.
+//! 11. `set_tags_waits_for_a_concurrent_unlink` -- a tag that another
+//!     transaction unlinks while `set_tags` keeps it is linked at the end.
 //!
 //! The Docker-backed tests are `#[ignore]` (like the other PG integration
 //! tests) and run via testcontainers by default. When Docker is unavailable
@@ -492,4 +496,112 @@ async fn set_tags_dedupes_input() {
         .expect("set_tags with duplicate ids");
 
     assert_eq!(post_tags_count(&mut conn, 1).await, 1);
+}
+
+/// `tag_id@row version` of each link of a post, in tag order. An `UPDATE` or a
+/// delete and insert gives a link a new row version; a row lock does not.
+async fn links(conn: &mut AsyncPgConnection, post_id: i64) -> Vec<(i64, String)> {
+    #[derive(diesel::QueryableByName)]
+    struct LinkRow {
+        #[diesel(sql_type = BigInt)]
+        tag_id: i64,
+        #[diesel(sql_type = diesel::sql_types::Text)]
+        version: String,
+    }
+    let rows: Vec<LinkRow> = diesel::sql_query(
+        "SELECT tag_id, xmin::text || ctid::text AS version FROM post_tags \
+         WHERE post_id = $1 ORDER BY tag_id",
+    )
+    .bind::<BigInt, _>(post_id)
+    .load(conn)
+    .await
+    .expect("links");
+    rows.into_iter().map(|r| (r.tag_id, r.version)).collect()
+}
+
+#[tokio::test]
+#[ignore = "requires Docker (testcontainers) or AUTUMN_TEST_PG_URL"]
+async fn set_tags_writes_only_the_links_that_differ() {
+    let (_c, pool) = start_postgres().await;
+    let mut conn = pool.get().await.expect("conn");
+    setup_schema(&mut conn).await;
+    seed_base(&mut conn).await;
+    let mut tags = Vec::new();
+    for n in 0..4 {
+        tags.push(insert_tag(&mut conn, &format!("Tag {n}"), &format!("tag-{n}")).await);
+    }
+    let repo = PgPostRepository::with_pool_untracked(pool.clone());
+
+    // From every set of four tags to every other one.
+    let choose = |mask: usize| -> Vec<i64> {
+        (0..4)
+            .filter(|n| mask & (1 << n) != 0)
+            .map(|n| tags[n])
+            .collect()
+    };
+    for from in 0..16 {
+        for to in 0..16 {
+            repo.set_tags(1, &choose(from)).await.expect("start");
+            let before = links(&mut conn, 1).await;
+            let wanted = choose(to);
+            repo.set_tags(1, &wanted).await.expect("set");
+            let after = links(&mut conn, 1).await;
+            assert_eq!(
+                after.iter().map(|(id, _)| *id).collect::<Vec<_>>(),
+                wanted,
+                "from {from:04b} to {to:04b}"
+            );
+            for link in before.iter().filter(|(id, _)| wanted.contains(id)) {
+                assert!(after.contains(link), "{link:?} was written again");
+            }
+        }
+    }
+
+    // An unknown tag still fails, and leaves the links as they were.
+    repo.set_tags(1, &tags).await.expect("all four");
+    let before = links(&mut conn, 1).await;
+    repo.set_tags(1, &[tags[0], i64::MAX])
+        .await
+        .expect_err("no such tag");
+    assert_eq!(links(&mut conn, 1).await, before);
+}
+
+#[tokio::test]
+#[ignore = "requires Docker (testcontainers) or AUTUMN_TEST_PG_URL"]
+async fn set_tags_waits_for_a_concurrent_unlink() {
+    let (_c, pool) = start_postgres().await;
+    let mut conn = pool.get().await.expect("conn");
+    setup_schema(&mut conn).await;
+    seed_base(&mut conn).await;
+    let kept = insert_tag(&mut conn, "Rust", "rust-lang").await;
+    let added = insert_tag(&mut conn, "Web", "web").await;
+    link_tag(&mut conn, 1, kept).await;
+
+    // Another request has unlinked the tag, but not committed yet.
+    conn.batch_execute("BEGIN; DELETE FROM post_tags WHERE post_id = 1")
+        .await
+        .expect("open unlink");
+    let repo = PgPostRepository::with_pool_untracked(pool.clone());
+    let save = tokio::spawn(async move { repo.set_tags(1, &[kept, added]).await });
+    // `set_tags` must wait for that row, not decide from the old version of it.
+    let mut meter = pool.get().await.expect("meter conn");
+    loop {
+        let waiting: CountRow = diesel::sql_query(
+            "SELECT COUNT(*) AS count FROM pg_stat_activity \
+             WHERE wait_event_type = 'Lock' AND datname = current_database()",
+        )
+        .get_result(&mut meter)
+        .await
+        .expect("activity");
+        if waiting.count == 1 {
+            break;
+        }
+        assert!(!save.is_finished(), "set_tags did not wait");
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    }
+    conn.batch_execute("COMMIT").await.expect("commit unlink");
+    save.await.expect("join").expect("set_tags");
+
+    let ids: Vec<i64> = links(&mut conn, 1).await.into_iter().map(|l| l.0).collect();
+    assert_eq!(ids, [kept, added]);
 }

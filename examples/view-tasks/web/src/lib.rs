@@ -9,6 +9,8 @@
 //! | `POST /_view/action` | htmx posts a form; the answer is out-of-band fragments | posts an `ActionRef` as JSON; the answer is an `ActionOutcome` as JSON |
 //! | `GET /generated` | the task list a model wrote as a Constela document, lowered to the same kind of tree, as HTML | the lowered tree as JSON |
 //! | `POST /generated/action` | the generated page's buttons; only the actions its allowlist offers | the same, as JSON |
+//! | `GET /jobs` | the admin panel's Jobs page, ported to a `View` | the same, as JSON |
+//! | `POST /jobs/action` | retry, discard or cancel a job, or read the counters | the same, as JSON |
 //!
 //! A JSON screen names the path its buttons post to in the
 //! [`ACTION_PATH_HEADER`] response header: `/_view/action` for `/` and the
@@ -32,8 +34,10 @@
 //! the lowering.
 
 pub mod generated;
+pub mod jobs;
 
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
 
 use autumn_ui::{Document, Unhashed};
 use autumn_view::constela::Refusal;
@@ -41,18 +45,27 @@ use autumn_view::html::{self, FormError, HtmlOptions, VIEW_CSS, VIEW_CSS_PATH};
 use autumn_view::wire::{self, ACTION_PATH_HEADER, Limits, WireError};
 use autumn_view::{Action, ActionError, ActionOutcome, ActionRef, View};
 use autumn_web::config::{AutumnConfig, ConfigError, ConfigLoader, TomlEnvConfigLoader};
+use autumn_web::extract::Query;
+use autumn_web::job::{JobAdminBackend, JobAdminBackendEntry, JobAdminQuery, job_admin_backend};
 use autumn_web::prelude::*;
 use autumn_web::reexports::axum::body::Bytes;
 use autumn_web::reexports::axum::response::{IntoResponse, Response};
 use autumn_web::reexports::http::{HeaderMap, HeaderName, HeaderValue, StatusCode, header};
+use autumn_web::reexports::tokio;
 use autumn_web::security::CsrfToken;
 use autumn_web::ui::WIDGETS_CSS_PATH;
 use autumn_web::{AppState, AutumnError, AutumnResult, Route};
 use generated::GENERATED_ACTION_PATH;
+use jobs::JobAction;
+use serde::Deserialize;
 use view_tasks::{TaskAction, TaskError, Tasks, Viewer, fixtures, handle, page};
 
 /// The path every button posts its action to.
 pub const ACTION_PATH: &str = "/_view/action";
+
+/// How long the slow part of an import takes: the example's stand-in for a
+/// call to another service.
+const IMPORT_TAKES: Duration = Duration::from_millis(600);
 
 /// The request header that names the viewer.
 ///
@@ -68,10 +81,13 @@ pub const PAGE_CSS_PATH: &str = "/static/css/view-tasks.css";
 ///
 /// The view stylesheet styles only the markup a `View` renders to, so the
 /// page sets the rest from the same tokens the native client reads. Without
-/// it the browser falls back to its own serif font on white.
+/// it the browser falls back to its own serif font on white. A page with a
+/// table is wider, and a table that still does not fit scrolls in its card.
 pub const PAGE_CSS: &str = "\
 body{margin:0;background:var(--bg);color:var(--text);font-family:var(--font-family)}
 .view-tasks{max-width:44rem;margin:0 auto;padding:var(--space-6) var(--space-4)}
+.view-tasks:has(.autumn-view-table){max-width:78rem}
+.view-tasks .autumn-card__body{overflow-x:auto}
 ";
 
 /// The shared task list.
@@ -102,6 +118,7 @@ impl Store {
 /// Put a [`Store`] with the seed tasks into the app state.
 pub fn install(state: &AppState) {
     state.insert_extension(Store::new(Tasks::seed()));
+    state.insert_extension(JobAdminBackendEntry(Arc::new(jobs::SampleJobs::default())));
 }
 
 /// Every route of the example.
@@ -113,6 +130,8 @@ pub fn routes() -> Vec<Route> {
         action,
         generated_page,
         generated_action,
+        jobs_page,
+        jobs_action,
         view_css,
         page_css
     ]
@@ -200,6 +219,9 @@ async fn action(
     let action = decode_action(content_type, &body)
         .and_then(|action| TaskAction::from_ref(&action).map_err(Refused::Action))
         .map_err(Refused::into_error)?;
+    if action == TaskAction::FinishImport {
+        tokio::time::sleep(IMPORT_TAKES).await;
+    }
     let outcome = store(&state)?
         .with(|tasks| handle(tasks, viewer(&headers), action))
         .map_err(|err| Refused::Task(err).into_error())?;
@@ -261,6 +283,99 @@ async fn generated_action(
     answer(&outcome, negotiate.format(), GENERATED_ACTION_PATH)
 }
 
+/// Which page of each job list to show.
+#[derive(Debug, Deserialize)]
+#[serde(default)]
+struct JobsQuery {
+    #[serde(rename = "enqueued_page")]
+    enqueued: u64,
+    #[serde(rename = "scheduled_page")]
+    scheduled: u64,
+    #[serde(rename = "running_page")]
+    running: u64,
+    #[serde(rename = "completed_page")]
+    completed: u64,
+    #[serde(rename = "failed_page")]
+    failed: u64,
+    #[serde(rename = "per_page")]
+    size: u64,
+}
+
+impl Default for JobsQuery {
+    fn default() -> Self {
+        Self {
+            enqueued: 1,
+            scheduled: 1,
+            running: 1,
+            completed: 1,
+            failed: 1,
+            size: 5,
+        }
+    }
+}
+
+impl From<JobsQuery> for JobAdminQuery {
+    fn from(query: JobsQuery) -> Self {
+        Self {
+            enqueued_page: query.enqueued.max(1),
+            scheduled_page: query.scheduled.max(1),
+            running_page: query.running.max(1),
+            completed_page: query.completed.max(1),
+            failed_page: query.failed.max(1),
+            per_page: query.size.clamp(1, 100),
+        }
+    }
+}
+
+/// The admin panel's Jobs page as a `View`; see [`jobs`].
+#[get("/jobs")]
+#[public]
+async fn jobs_page(
+    State(state): State<AppState>,
+    query: Query<JobsQuery>,
+    negotiate: Negotiate,
+    csrf: Option<CsrfToken>,
+) -> AutumnResult<Response> {
+    let Query(query) = query;
+    let snapshot = job_backend(&state)?.snapshot(query.into()).await?;
+    let view = jobs::page(&snapshot).map_err(internal)?;
+    screen(
+        "Jobs",
+        &view,
+        negotiate.format(),
+        csrf.as_ref(),
+        jobs::ACTION_PATH,
+    )
+}
+
+/// Retry, discard or cancel a job, or read the counters again, and answer with the counters and the lists
+/// that changed. As in the original, the lists go back to their first page.
+#[post("/jobs/action")]
+#[public]
+async fn jobs_action(
+    State(state): State<AppState>,
+    negotiate: Negotiate,
+    headers: HeaderMap,
+    body: Bytes,
+) -> AutumnResult<Response> {
+    let content_type = headers
+        .get(header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok());
+    let action = decode_action(content_type, &body)
+        .and_then(|action| JobAction::decode(&action).map_err(Refused::Action))
+        .map_err(Refused::into_error)?;
+    let backend = job_backend(&state)?;
+    action.run(backend.as_ref()).await?;
+    let snapshot = backend.snapshot(JobsQuery::default().into()).await?;
+    let outcome = jobs::outcome(&action, &snapshot).map_err(internal)?;
+    answer(&outcome, negotiate.format(), jobs::ACTION_PATH)
+}
+
+fn job_backend(state: &AppState) -> AutumnResult<Arc<dyn JobAdminBackend>> {
+    job_admin_backend(state)
+        .ok_or_else(|| AutumnError::service_unavailable_msg("job runtime is not initialized"))
+}
+
 /// The layout rules the rendered markup uses.
 #[get("/static/css/autumn-view.css")]
 #[public]
@@ -292,25 +407,36 @@ pub fn viewer(headers: &HeaderMap) -> Viewer {
     }
 }
 
-/// Disable every button in `view`.
+/// Disable every button in `view`. A form whose submit button is disabled does
+/// not submit on Enter either.
 pub fn inert(view: &mut View) {
     match view {
-        View::Button { disabled, .. } => *disabled = true,
-        View::Region { child, .. } => inert(child),
+        View::Button { disabled, .. } | View::Submit { disabled, .. } => *disabled = true,
+        View::Region { child, .. } | View::Form { child, .. } | View::Details { child, .. } => {
+            inert(child);
+        }
         View::Stack { children, .. } | View::Row { children, .. } => {
             children.iter_mut().for_each(inert);
         }
         View::Card { body, footer, .. } => body.iter_mut().chain(footer).for_each(inert),
         View::List { items, .. } => items.iter_mut().for_each(|item| inert(&mut item.view)),
+        View::Table { rows, .. } => rows
+            .iter_mut()
+            .flat_map(|row| &mut row.cells)
+            .for_each(inert),
         View::Heading { .. }
         | View::Text { .. }
+        | View::Stat { .. }
+        | View::Input { .. }
         | View::Link { .. }
+        // It only reads.
+        | View::Refresh { .. }
         | View::Empty { .. }
         | View::Raw { .. } => {}
     }
 }
 
-fn store(state: &AppState) -> AutumnResult<std::sync::Arc<Store>> {
+fn store(state: &AppState) -> AutumnResult<Arc<Store>> {
     state
         .extension::<Store>()
         .ok_or_else(|| AutumnError::internal_server_error_msg("the task store is not installed"))

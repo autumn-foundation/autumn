@@ -375,6 +375,28 @@ fn chip(action: &str, payload: Option<Value>) -> Value {
 }
 
 #[test]
+fn an_app_host_cannot_submit_an_offer_without_the_look_the_app_gave_it() {
+    let actions = wipe_and_toggle();
+    let lower = |submit: fn() -> autumn_view::Submit| {
+        Lowering::new(&actions)
+            .host("action-chip", move |host| {
+                let action = host
+                    .action("click")
+                    .cloned()
+                    .ok_or_else(|| HostError::new("bind a click"))?;
+                let key = Key::new("wipe").map_err(|e| HostError::new(e.to_string()))?;
+                Ok(autumn_view::form(key, action, submit()))
+            })
+            .expect("host")
+            .lower(&evaluate(&document(chip("wipe", None))))
+    };
+    let err = lower(|| autumn_view::submit("Refresh")).expect_err("drawn without the look");
+    assert_eq!(err.code(), codes::HOST_OFFER);
+    lower(|| autumn_view::submit("Delete every task").variant(Variant::Destructive))
+        .expect("drawn with the offer's look");
+}
+
+#[test]
 fn an_app_host_cannot_draw_an_offer_without_the_look_the_app_gave_it() {
     let actions = wipe_and_toggle();
     // A host that draws the bound action with the document's label and the
@@ -412,6 +434,7 @@ fn an_app_host_cannot_draw_an_offer_without_the_look_the_app_gave_it() {
         careful.lower(&evaluate(&document(chip("wipe", None)))),
         Ok(View::Button {
             label: "Delete every task".into(),
+            about: None,
             variant: Variant::Destructive,
             action: Act::Clear.to_ref(),
             disabled: false,
@@ -446,6 +469,7 @@ fn an_offer_with_no_look_of_its_own_leaves_the_host_free() {
         )))),
         Ok(View::Button {
             label: "Refresh".into(),
+            about: None,
             variant: Variant::Ghost,
             action: Act::Toggle(4).to_ref(),
             disabled: false,
@@ -454,25 +478,19 @@ fn an_offer_with_no_look_of_its_own_leaves_the_host_free() {
 }
 
 #[test]
-fn require_portable_refuses_raw_an_app_host_returns() {
+fn web_only_markup_an_app_host_returns_is_refused() {
     let actions = allow();
-    let raw = || View::Raw {
-        html: "<table></table>".into(),
-    };
     let ui = evaluate(&document(host("legacy", json!({}), vec![])));
-    let portable = Lowering::new(&actions)
-        .host("legacy", move |_| {
-            Ok(stack(Space::Md, [view_text("a"), raw()]))
+    let lowering = Lowering::new(&actions)
+        .host("legacy", |_| {
+            let raw = View::Raw {
+                html: "<table></table>".into(),
+            };
+            Ok(stack(Space::Md, [view_text("a"), raw]))
         })
-        .expect("host")
-        .require_portable();
+        .expect("host");
     assert_eq!(
-        portable.lower(&ui).map_err(|e| e.code()),
+        lowering.lower(&ui).map_err(|e| e.code()),
         Err(codes::WEB_ONLY)
     );
-    // Without the flag the app's own markup is the app's choice.
-    let web = Lowering::new(&actions)
-        .host("legacy", move |_| Ok(raw()))
-        .expect("host");
-    assert_eq!(web.lower(&ui), Ok(raw()));
 }

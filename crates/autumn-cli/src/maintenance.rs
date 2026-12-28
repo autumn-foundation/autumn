@@ -12,7 +12,10 @@
 //! autumn maintenance on [--message <MSG>] [--allow-ips <CIDR>...] [--readonly]
 //!                       [--bypass-header <NAME:VALUE>]
 //! autumn maintenance off
+//! autumn maintenance plan --log <FILE> --for <DURATION> [--readonly] [--top <N>]
 //! ```
+
+pub mod plan;
 
 use std::path::{Path, PathBuf};
 

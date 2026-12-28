@@ -1,40 +1,35 @@
-//! Generic markup: the one place the lowering builds a `View::Raw`.
+//! Markup that has no view: a lowering refuses it.
 //!
 //! An element the lowering table does not map (a `section`, a table, a form
-//! control, an element with an `aria-label`) lowers whole to `View::Raw`,
-//! holding Constela's own serialization of the subtree. That keeps every
-//! byte of it behind Constela's escaping guarantee: the lowering writes no
-//! HTML of its own.
+//! control, an element with an `aria-label`) has a meaning only as HTML. A
+//! page a model writes must draw on every renderer, so [`refuse`] turns such
+//! an element into a fault.
 //!
-//! Before it does, it scans the subtree. A `Raw` reaches the browser as HTML
-//! no renderer looks into, so anything in it that would mean more than
-//! markup is refused rather than passed on:
+//! The fault names what a generator should repair first. A scan of the
+//! subtree looks for something that no change of tag would make right:
 //!
-//! - an event binding, which would reach the page as `data-constela-on-*`
-//!   with no allowlist between it and the app;
-//! - a `data-view` host marker, which would silently not lower;
+//! - an event binding, which only a button or an app host carries;
+//! - a `data-view` host marker, which lowers only in reach of the walk;
 //! - an id, an id reference, or a URL fragment (in an element's URL
 //!   attribute or a markdown link, percent-encoded or not) in the `view-`
 //!   namespace that autumn-view's HTML renderer writes its region and list
-//!   ids in, so generated markup cannot shadow or target one;
+//!   ids in;
 //! - markup that would submit a request: an `action` or `formaction`, a form
 //!   whose method is not `get` or `dialog`, or a field named like the action
 //!   route's (`_action`, `f.*`). A page's requests go through its offered
-//!   buttons; a form in `Raw` would post where the allowlist never looked,
-//!   stopped only by CSRF. A form that only navigates (a search box) stays;
-//! - a node kind the lowering does not know, since it might carry bindings the
-//!   scan cannot see.
+//!   buttons;
+//! - a node kind the lowering does not know.
+//!
+//! Without one of those, the fault is `view.web_only`, at the element.
 //!
 //! The scan keeps an explicit stack, so a tree as deep as an app's raised
 //! `RenderLimits::max_depth` cannot overflow it.
 
-use crate::{Action, View};
 use autumn_constela::policy::{is_id_ref_attr, is_url_attr};
 use autumn_constela::tree::Node;
 
 use super::error::{LowerError, TreePath, codes, excerpt};
 use super::host::MARKER;
-use super::lowering::Lowering;
 
 /// The id namespace autumn-view's HTML renderer writes.
 const VIEW_ID_PREFIX: &str = "view-";
@@ -50,29 +45,24 @@ const ACTION_FIELD: &str = "_action";
 /// features on holds the two equal.
 const FIELD_PREFIX: &str = "f.";
 
-/// Lower `node`, at `path`, to web-only markup.
-pub fn of<A: Action>(
-    node: &Node,
-    path: &TreePath,
-    lowering: &Lowering<'_, A>,
-) -> Result<View, LowerError> {
-    scan(node, path)?;
-    if lowering.portable {
-        return Err(LowerError::one(
-            path.as_str(),
-            codes::WEB_ONLY,
-            format!(
-                "{} lowers to web-only markup, and this page must draw on every renderer; \
-                 use headings, text-only paragraphs, same-app links, offered buttons, \
-                 plain divs and data-view hosts",
-                describe(node)
-            ),
-        ));
-    }
-    Ok(View::Raw {
-        html: node.to_markup().into_string(),
+/// The fault of `node`, at `path`, which no view can hold.
+pub fn refuse(node: &Node, path: &TreePath) -> LowerError {
+    scan(node, path).err().unwrap_or_else(|| {
+        LowerError::one(path.as_str(), codes::WEB_ONLY, message(&describe(node)))
     })
 }
+
+/// Why `what` cannot lower, and what a document may use instead.
+pub fn message(what: &str) -> String {
+    format!(
+        "{what} has no view, and this page must draw on every renderer; use headings h1 to \
+         h3, text-only paragraphs, same-app links, offered buttons, plain divs and data-view \
+         hosts"
+    )
+}
+
+/// The tags an element with no `data-view` marker can lower under.
+pub const TAGS: [&str; 7] = ["h1", "h2", "h3", "p", "a", "button", "div"];
 
 /// A short name for a node, for a message.
 fn describe(node: &Node) -> String {
@@ -109,7 +99,7 @@ fn scan(root: &Node, root_path: &TreePath) -> Result<(), LowerError> {
     Ok(())
 }
 
-/// What a node in generic markup may not hold, if anything.
+/// What is wrong with `node` beyond having no view, if anything.
 fn fault(node: &Node) -> Option<(&'static str, String)> {
     match node {
         Node::Element(element) => {
@@ -117,8 +107,8 @@ fn fault(node: &Node) -> Option<(&'static str, String)> {
                 return Some((
                     codes::BINDING_UNLOWERED,
                     format!(
-                        "<{}> binds {:?} to the action {:?} inside markup that lowers as \
-                         web-only HTML, where nothing can run it; bind a click on a button \
+                        "<{}> binds {:?} to the action {:?} inside markup \
+                         that has no view; bind a click on a button \
                          whose only children are text and whose only attributes are class, \
                          type, disabled and data-view-*",
                         element.tag(),
@@ -131,8 +121,8 @@ fn fault(node: &Node) -> Option<(&'static str, String)> {
                 return Some((
                     codes::INSIDE_RAW,
                     format!(
-                        "data-view={:?} on <{}> sits inside markup that lowers as web-only \
-                         HTML, so it would not lower; keep every element between a host and \
+                        "data-view={:?} on <{}> sits inside markup that has no view, \
+                         so it would not lower; keep every element between a host and \
                          the nearest enclosing host to plain divs and other hosts",
                         excerpt(name),
                         element.tag()
@@ -190,8 +180,8 @@ fn namespace_fault(name: &str, value: &str, tag: &str) -> (&'static str, String)
 pub fn submits(tag: &str, name: &str, value: &str) -> Option<&'static str> {
     match name {
         "action" | "formaction" => Some(
-            "markup that lowers as web-only HTML may not submit a request; offer the \
-             action and bind a click on a button instead",
+            "markup may not submit a request; offer the action and bind a click on a button \
+             instead",
         ),
         "method"
             if tag == "form"
@@ -199,8 +189,8 @@ pub fn submits(tag: &str, name: &str, value: &str) -> Option<&'static str> {
                 && !value.eq_ignore_ascii_case("dialog") =>
         {
             Some(
-                "a form in markup that lowers as web-only HTML may only navigate (method get); \
-                 offer the action and bind a click on a button instead",
+                "a form may not submit a request; offer the action and bind a click on a \
+                 button instead",
             )
         }
         "name" if value == ACTION_FIELD || value.starts_with(FIELD_PREFIX) => Some(

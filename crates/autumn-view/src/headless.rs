@@ -24,23 +24,27 @@ use std::fmt::{self, Write as _};
 
 use crate::action::ActionRef;
 use crate::key::Key;
-use crate::outcome::{ActionOutcome, Effect};
-use crate::view::{View, ViewError};
+use crate::outcome::{ActionOutcome, Effect, Pending};
+use crate::view::{MAX_INPUT_LEN, View, ViewError, accessible_name};
 
 /// A rendered view a test reads and drives.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Screen {
     root: View,
     effects: Vec<Effect>,
+    pending: Option<Pending>,
 }
 
 /// One button a user could press.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Control<'a> {
     /// Its label.
     pub label: &'a str,
-    /// What a press runs.
-    pub action: &'a ActionRef,
+    /// What it acts on, when the label does not say.
+    pub about: Option<&'a str>,
+    /// What a press runs. For a submit button, the form's action with the
+    /// text its inputs hold now.
+    pub action: ActionRef,
 }
 
 /// Why [`Screen::apply`] failed.
@@ -74,6 +78,7 @@ impl Screen {
         Ok(Self {
             root,
             effects: Vec::new(),
+            pending: None,
         })
     }
 
@@ -83,18 +88,49 @@ impl Screen {
         &self.root
     }
 
-    /// Every piece of text a user reads, in document order: headings, text,
-    /// card titles, labels and empty states. A [`View::Raw`] contributes
-    /// nothing; this screen cannot read markup.
+    /// Every piece of text a user can read, in document order: headings, text,
+    /// card titles and notes, labels, column headers, figures, empty states,
+    /// and an input's label, error and text. What [`View::Details`] hold
+    /// counts too: a user can open them. A [`View::Raw`] contributes nothing;
+    /// this screen cannot read markup.
     #[must_use]
     pub fn texts(&self) -> Vec<&str> {
         let mut out = Vec::new();
         self.root.walk(&mut |node| match node {
-            View::Card {
-                title: Some(title), ..
-            } => out.push(title.as_str()),
+            View::Card { title, note, .. } => {
+                out.extend(title.as_deref());
+                out.extend(note.as_deref());
+            }
+            View::Details { summary, .. } => out.push(summary.as_str()),
             View::Heading { text, .. } | View::Text { text, .. } => out.push(text.as_str()),
-            View::Button { label, .. } | View::Link { label, .. } => out.push(label.as_str()),
+            View::Button { label, .. } | View::Submit { label, .. } | View::Link { label, .. } => {
+                out.push(label.as_str());
+            }
+            View::Input {
+                label,
+                value,
+                error,
+                ..
+            } => {
+                out.push(label.as_str());
+                out.extend(error.as_deref());
+                out.push(value.as_str());
+            }
+            View::Table {
+                columns,
+                rows,
+                empty,
+                ..
+            } => {
+                out.extend(columns.iter().map(String::as_str));
+                if rows.is_empty() {
+                    out.push(empty.as_str());
+                }
+            }
+            View::Stat { label, value } => {
+                out.push(label.as_str());
+                out.push(value.as_str());
+            }
             View::Empty { title, body } => {
                 out.push(title.as_str());
                 out.push(body.as_str());
@@ -139,26 +175,50 @@ impl Screen {
         );
     }
 
-    /// Every button a user could press now, in document order. A disabled
-    /// button is not one.
+    /// Every button a user could press now, in document order, submit buttons
+    /// too. A disabled button is not one.
     #[must_use]
     pub fn controls(&self) -> Vec<Control<'_>> {
         let mut out = Vec::new();
-        self.root.walk(&mut |node| {
-            if let View::Button {
-                label,
-                action,
-                disabled: false,
-                ..
-            } = node
-            {
-                out.push(Control { label, action });
-            }
-        });
+        controls(&self.root, None, &mut out);
         out
     }
 
-    /// The action of the one enabled button labelled `label`.
+    /// Type `text` into the one input labelled `label`, in place of what it
+    /// held.
+    ///
+    /// # Panics
+    ///
+    /// When no input, or more than one, has that label, or `text` is over
+    /// [`MAX_INPUT_LEN`], where a client stops taking keys.
+    #[track_caller]
+    pub fn fill(&mut self, label: &str, text: &str) {
+        assert!(
+            text.encode_utf16().count() <= MAX_INPUT_LEN,
+            "the text for {label:?} is longer than an input takes"
+        );
+        let mut matches = Vec::new();
+        inputs(&self.root, None, &mut |form, name, input| {
+            if input == label {
+                matches.push((form.clone(), name.clone()));
+            }
+        });
+        match matches.as_slice() {
+            [(form, name)] => {
+                self.root.fill(form, name, text);
+            }
+            [] => panic!("no input labelled {label:?}:\n{}", self.outline()),
+            _ => panic!(
+                "{} inputs labelled {label:?}:\n{}",
+                matches.len(),
+                self.outline()
+            ),
+        }
+    }
+
+    /// The action of the one enabled button labelled `label`, or whose
+    /// [`accessible_name`] is `label`. For a submit button, the form's action
+    /// with the text its inputs hold now.
     ///
     /// # Panics
     ///
@@ -169,7 +229,7 @@ impl Screen {
         let matches: Vec<_> = self
             .controls()
             .into_iter()
-            .filter(|c| c.label == label)
+            .filter(|c| c.label == label || accessible_name(c.label, c.about) == label)
             .collect();
         match matches.as_slice() {
             [one] => one.action.clone(),
@@ -182,6 +242,20 @@ impl Screen {
         }
     }
 
+    /// The actions a client runs by itself from this screen, in document
+    /// order: see [`View::Refresh`]. A test runs one and applies its outcome
+    /// to stand for one interval that passed.
+    #[must_use]
+    pub fn refreshes(&self) -> Vec<&ActionRef> {
+        let mut out = Vec::new();
+        self.root.walk(&mut |node| {
+            if let View::Refresh { action, .. } = node {
+                out.push(action);
+            }
+        });
+        out
+    }
+
     /// The content of a region.
     #[must_use]
     pub fn region(&self, key: &Key) -> Option<&View> {
@@ -189,7 +263,8 @@ impl Screen {
     }
 
     /// Apply an action's outcome, as a client would: replace each region,
-    /// then record the effects.
+    /// then record the effects and what is pending. Text typed into a form
+    /// lasts unless the outcome replaces a region around it.
     ///
     /// # Errors
     ///
@@ -205,7 +280,29 @@ impl Screen {
         next.check().map_err(ApplyError::Invalid)?;
         self.root = next;
         self.effects.extend(outcome.effects.iter().cloned());
+        self.pending.clone_from(&outcome.pending);
         Ok(())
+    }
+
+    /// The step the last applied outcome stopped at, if any.
+    #[must_use]
+    pub const fn pending(&self) -> Option<&Pending> {
+        self.pending.as_ref()
+    }
+
+    /// Complete the pending step, as a client does, and take the action that
+    /// carries on. The test runs it and applies its outcome.
+    ///
+    /// # Panics
+    ///
+    /// When nothing is pending.
+    #[track_caller]
+    #[must_use]
+    pub fn resume(&mut self) -> ActionRef {
+        let Some(pending) = self.pending.take() else {
+            panic!("nothing is pending:\n{}", self.outline());
+        };
+        pending.resume().clone()
     }
 
     /// The effects applied outcomes asked for, oldest first.
@@ -224,26 +321,117 @@ impl Screen {
     }
 }
 
+/// Collect the enabled buttons under `node`. `form` is the form around it.
+fn controls<'a>(node: &'a View, form: Option<&'a View>, out: &mut Vec<Control<'a>>) {
+    let form = if matches!(node, View::Form { .. }) {
+        Some(node)
+    } else {
+        form
+    };
+    match node {
+        View::Button {
+            label,
+            about,
+            action,
+            disabled: false,
+            ..
+        } => out.push(Control {
+            label,
+            about: about.as_deref(),
+            action: action.clone(),
+        }),
+        View::Submit {
+            label,
+            disabled: false,
+            ..
+        } => {
+            // A checked tree has a form around every submit button, and that
+            // form always encodes.
+            if let Some(Ok(action)) = form.and_then(View::submission) {
+                out.push(Control {
+                    label,
+                    about: None,
+                    action,
+                });
+            }
+        }
+        _ => {}
+    }
+    for child in node.children() {
+        controls(child, form, out);
+    }
+}
+
+/// Visit every input under `node` with its form's key, its name and label.
+fn inputs(node: &View, form: Option<&Key>, visit: &mut impl FnMut(&Key, &Key, &str)) {
+    let form = match node {
+        View::Form { key, .. } => Some(key),
+        _ => form,
+    };
+    if let (Some(form), View::Input { name, label, .. }) = (form, node) {
+        visit(form, name, label);
+    }
+    for child in node.children() {
+        inputs(child, form, visit);
+    }
+}
+
 fn outline(node: &View, depth: usize, out: &mut String) {
     let pad = "  ".repeat(depth);
     let line = match node {
         View::Region { key, .. } => format!("region {key}"),
         View::Stack { .. } => "stack".to_owned(),
         View::Row { .. } => "row".to_owned(),
-        View::Card { title, .. } => format!("card {}", title.as_deref().unwrap_or("")),
+        View::Card { title, note, .. } => {
+            let remark = note.as_ref().map(|note| format!(" ({note})"));
+            format!(
+                "card {}{}",
+                title.as_deref().unwrap_or(""),
+                remark.unwrap_or_default()
+            )
+        }
         View::Heading { level, text } => format!("{level:?} {text:?}"),
         View::Text { text, tone } => format!("text {text:?} {tone:?}"),
         View::Button {
             label,
+            about,
             variant,
             action,
             disabled,
         } => format!(
-            "[{label}] {variant:?} -> {action}{}",
+            "[{}] {variant:?} -> {action}{}",
+            accessible_name(label, about.as_deref()),
+            if *disabled { " (disabled)" } else { "" }
+        ),
+        View::Form { key, action, .. } => format!("form {key} -> {action}"),
+        View::Input {
+            name,
+            label,
+            value,
+            error,
+        } => format!(
+            "input {name} {label:?} = {value:?}{}",
+            error
+                .as_ref()
+                .map(|error| format!(" (error: {error:?})"))
+                .unwrap_or_default()
+        ),
+        View::Submit {
+            label,
+            variant,
+            disabled,
+        } => format!(
+            "[{label}] {variant:?} submit{}",
             if *disabled { " (disabled)" } else { "" }
         ),
         View::Link { label, href } => format!("link {label:?} -> {href}"),
         View::List { key, items } => format!("list {key} ({} items)", items.len()),
+        View::Table {
+            key, columns, rows, ..
+        } => format!("table {key} {columns:?} ({} rows)", rows.len()),
+        View::Stat { label, value } => format!("stat {label:?} = {value:?}"),
+        View::Details { key, summary, .. } => format!("details {key} {summary:?}"),
+        View::Refresh { seconds, action } => format!("refresh every {seconds} s -> {action}"),
         View::Empty { title, .. } => format!("empty {title:?}"),
         View::Raw { html } => format!("raw ({} bytes, web only)", html.len()),
     };
@@ -257,7 +445,7 @@ fn outline(node: &View, depth: usize, out: &mut String) {
 mod tests {
     use super::*;
     use crate::token::Space;
-    use crate::view::{button, card, empty, region, stack, text};
+    use crate::view::{button, card, empty, form, input, region, row, stack, submit, text};
 
     fn k(s: &str) -> Key {
         Key::new(s).expect("test key")
@@ -280,6 +468,86 @@ mod tests {
             ],
         ))
         .expect("valid screen")
+    }
+
+    #[test]
+    fn details_are_read_and_a_repeated_label_is_told_apart() {
+        let job = |id: &str, name: &str| {
+            row(
+                Space::Sm,
+                [
+                    crate::details(k(id), "refused", text(format!("{name}: no relay"))),
+                    button("Retry", act(id)).about(name).into(),
+                ],
+            )
+        };
+        let screen = Screen::new(
+            card()
+                .title("Failed")
+                .note("2 total")
+                .child(job("a", "mail"))
+                .child(job("b", "bill"))
+                .into(),
+        )
+        .expect("valid");
+        for shown in ["2 total", "refused", "bill: no relay"] {
+            screen.assert_visible(shown);
+        }
+        assert_eq!(screen.click("Retry: bill").name(), "b");
+        let outline = screen.outline();
+        for line in ["card Failed (2 total)", "[Retry: mail]", "details a"] {
+            assert!(outline.contains(line), "{outline}");
+        }
+    }
+
+    #[test]
+    fn a_refresh_is_listed_until_a_region_drops_it() {
+        let every = || crate::refresh(2, act("count"));
+        let live = |n: &str| stack(Space::None, [text(n), every()]);
+        let mut screen = Screen::new(region(k("count"), live("1"))).expect("valid");
+        assert_eq!(screen.refreshes(), [&act("count")]);
+        assert!(screen.controls().is_empty(), "nobody presses it");
+        let next = |view| ActionOutcome::new().replace(k("count"), view);
+        screen.apply(&next(live("2"))).expect("applies");
+        screen.assert_visible("2");
+        assert_eq!(screen.refreshes().len(), 1);
+        screen.apply(&next(text("done"))).expect("applies");
+        assert!(screen.refreshes().is_empty());
+    }
+
+    #[test]
+    fn a_table_and_a_figure_are_read_and_their_buttons_clicked() {
+        let rows = |n: usize| {
+            (0..n).map(|i| {
+                crate::table_row(
+                    k(&i.to_string()),
+                    [
+                        text(format!("job {i}")),
+                        button("Retry", act("retry")).into(),
+                    ],
+                )
+            })
+        };
+        let make = |n: usize| {
+            Screen::new(stack(
+                Space::Md,
+                [
+                    crate::stat("Failed", n.to_string()),
+                    crate::table(k("failed"), ["Job", "Actions"], rows(n), "No jobs."),
+                ],
+            ))
+            .expect("valid")
+        };
+
+        let full = make(1);
+        assert_eq!(
+            full.texts(),
+            ["Failed", "1", "Job", "Actions", "job 0", "Retry"]
+        );
+        assert_eq!(full.click("Retry"), act("retry"));
+        let none = make(0);
+        none.assert_visible("No jobs.");
+        none.assert_absent("Retry");
     }
 
     #[test]
@@ -353,5 +621,94 @@ mod tests {
             outline.contains("[Archive] Primary -> archive (disabled)"),
             "{outline}"
         );
+    }
+
+    fn form_screen() -> Screen {
+        let new_task = |key: &str, label: &str, add: &str| {
+            let title = input(k("title"), label).value("draft").error("Too short");
+            region(
+                k(key),
+                form(
+                    k(key),
+                    act("add"),
+                    stack(Space::Sm, [title.into(), submit(add).into()]),
+                ),
+            )
+        };
+        Screen::new(stack(
+            Space::Md,
+            [
+                new_task("a", "First", "Add first"),
+                new_task("b", "Second", "Add second"),
+            ],
+        ))
+        .expect("valid screen")
+    }
+
+    #[test]
+    fn a_submit_sends_what_its_own_form_holds() {
+        let mut s = form_screen();
+        s.assert_visible("Too short");
+        s.assert_visible("draft");
+        s.fill("First", "Water the plants");
+        let action = s.click("Add first");
+        assert_eq!(action.name(), "add");
+        assert_eq!(action.get("title"), Some("Water the plants"));
+        assert_eq!(s.click("Add second").get("title"), Some("draft"));
+        assert!(s.outline().contains("input title \"First\""));
+    }
+
+    #[test]
+    fn typed_text_lasts_until_its_region_is_replaced() {
+        let mut s = form_screen();
+        s.fill("First", "one");
+        s.fill("Second", "two");
+        let outcome = ActionOutcome::new().replace(k("a"), text("Added"));
+        assert_eq!(s.apply(&outcome), Ok(()));
+        s.assert_absent("one");
+        assert_eq!(s.click("Add second").get("title"), Some("two"));
+    }
+
+    #[test]
+    fn a_disabled_submit_is_not_a_control() {
+        let s = Screen::new(form(k("f"), act("add"), submit("Add").disabled(true)))
+            .expect("valid screen");
+        assert!(s.controls().is_empty());
+    }
+
+    #[test]
+    #[should_panic(expected = "no input labelled \"Third\"")]
+    fn filling_an_unknown_input_fails() {
+        form_screen().fill("Third", "x");
+    }
+
+    #[test]
+    #[should_panic(expected = "longer than an input takes")]
+    fn filling_past_the_limit_fails() {
+        form_screen().fill("First", &"x".repeat(MAX_INPUT_LEN + 1));
+    }
+
+    #[test]
+    fn a_pending_load_resumes_once_and_a_finished_outcome_clears_it() {
+        let mut s = screen();
+        assert_eq!(s.pending(), None);
+        let loading = ActionOutcome::new()
+            .replace(k("count"), text("Counting…"))
+            .load(act("count"));
+        assert_eq!(s.apply(&loading), Ok(()));
+        s.assert_visible("Counting…");
+        assert_eq!(s.resume(), act("count"));
+        assert_eq!(s.pending(), None);
+
+        assert_eq!(s.apply(&loading), Ok(()));
+        let done = ActionOutcome::new().replace(k("count"), text("2 open"));
+        assert_eq!(s.apply(&done), Ok(()));
+        assert_eq!(s.pending(), None);
+    }
+
+    #[test]
+    #[should_panic(expected = "nothing is pending")]
+    fn resuming_with_nothing_pending_fails() {
+        let _ = screen().resume();
     }
 }

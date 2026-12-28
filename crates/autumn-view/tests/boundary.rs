@@ -522,11 +522,10 @@ fn production(source: &str) -> &str {
         .map_or(source, |at| &source[..at])
 }
 
-/// `View::Raw` is the one view the HTML renderer writes unescaped. The
-/// lowering builds it in one place, from Constela's own serializer, after a
-/// scan that refuses bindings.
+/// `View::Raw` is the one view the HTML renderer writes unescaped, and
+/// the one a native client cannot draw. The lowering never builds it.
 #[test]
-fn the_lowering_builds_view_raw_in_exactly_one_place() {
+fn the_lowering_never_builds_view_raw() {
     let mut sites = Vec::new();
     for (name, source) in sources(&root().join("src/constela")) {
         for (n, line) in production(&source).lines().enumerate() {
@@ -541,16 +540,7 @@ fn the_lowering_builds_view_raw_in_exactly_one_place() {
             }
         }
     }
-    assert_eq!(sites.len(), 1, "View::Raw is built at {sites:?}");
-    assert!(
-        sites[0].starts_with("src/constela/raw.rs:"),
-        "View::Raw is built outside src/constela/raw.rs: {sites:?}"
-    );
-    let raw = read(&root().join("src/constela/raw.rs"));
-    assert!(
-        production(&raw).contains(".to_markup()"),
-        "Raw holds Constela's own serializer output"
-    );
+    assert!(sites.is_empty(), "View::Raw is built at {sites:?}");
 }
 
 /// `cargo clippy --workspace` compiles `src/constela/` only while a workspace
