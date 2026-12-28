@@ -513,9 +513,10 @@ fn field(
     error: Option<&str>,
     focus: bool,
 ) -> Markup {
-    // Neither key holds `_`, so the id is unique for the pair.
+    // Neither key holds `_`, so each id is unique for the pair, and an error
+    // never has the id of another input.
     let id = format!("view-input-{form}_{name}");
-    let error_id = format!("{id}-error");
+    let error_id = format!("{id}_error");
     let class = if error.is_some() {
         "autumn-field__input autumn-field__input--invalid"
     } else {
@@ -794,6 +795,35 @@ mod tests {
         render(view, &HtmlOptions::default())
             .expect("renders")
             .into_string()
+    }
+
+    #[test]
+    fn an_error_never_takes_the_id_of_another_input() {
+        let key = |name: &str| Key::new(name).expect("key");
+        let view = crate::form(
+            key("f"),
+            ActionRef::new("go").expect("name"),
+            crate::stack(
+                Space::Sm,
+                [
+                    crate::input(key("title"), "Title")
+                        .error("Too short")
+                        .into(),
+                    crate::input(key("title-error"), "Other").into(),
+                    crate::submit("Go").into(),
+                ],
+            ),
+        );
+        let out = html(&view);
+        let ids: Vec<&str> = out
+            .split(" id=\"")
+            .skip(1)
+            .filter_map(|rest| rest.split('"').next())
+            .collect();
+        let unique: std::collections::BTreeSet<&str> = ids.iter().copied().collect();
+        assert_eq!(ids.len(), 4, "{ids:?}");
+        assert_eq!(unique.len(), ids.len(), "{ids:?}");
+        assert!(out.contains(r#"aria-describedby="view-input-f_title_error""#));
     }
 
     #[test]
@@ -1331,8 +1361,8 @@ mod tests {
         );
         for needle in [
             r#"<label for="view-input-new_title" class="autumn-field__label">New &lt;task&gt;</label>"#,
-            r#"<div id="view-input-new_title-error" role="alert" class="autumn-field__errors"><p class="autumn-field__error">Too &lt;short&gt;</p></div>"#,
-            r#"<input type="text" id="view-input-new_title" name="f.title" value="a &quot;b&quot;" maxlength="1365" class="autumn-field__input autumn-field__input--invalid" aria-invalid="true" aria-describedby="view-input-new_title-error">"#,
+            r#"<div id="view-input-new_title_error" role="alert" class="autumn-field__errors"><p class="autumn-field__error">Too &lt;short&gt;</p></div>"#,
+            r#"<input type="text" id="view-input-new_title" name="f.title" value="a &quot;b&quot;" maxlength="1365" class="autumn-field__input autumn-field__input--invalid" aria-invalid="true" aria-describedby="view-input-new_title_error">"#,
             r#"<button type="submit" class="autumn-button autumn-button--secondary"#,
         ] {
             assert!(html.contains(needle), "missing {needle} in {html}");
