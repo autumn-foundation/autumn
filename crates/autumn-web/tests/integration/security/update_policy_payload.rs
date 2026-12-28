@@ -8,10 +8,13 @@
 //! - **Defender:** the app's `Policy`, through `can_update_payload`.
 //! - **Flag:** a record that the attacker wrote, owned by the victim.
 //!
-//! Requires Docker (testcontainers): the shared test Postgres.
+//! Requires Docker (testcontainers): each test has a database of its own.
 
 use autumn_web::authorization::{BoxFuture, Policy, PolicyContext};
+use autumn_web::migrate::EmbeddedMigrations;
 use autumn_web::prelude::*;
+use autumn_web::reexports::diesel_async::AsyncPgConnection;
+use autumn_web::reexports::diesel_async::pooled_connection::deadpool::Pool;
 use autumn_web::test::{TestApp, TestClient, TestDb, TestResponse};
 use serde_json::{Value, json};
 
@@ -96,11 +99,12 @@ impl Policy<Note> for MayHandOver {
 )]
 pub trait UpdatePayloadNoteRepository {}
 
+type DbPool = Pool<AsyncPgConnection>;
+
 /// An app with one note of the attacker (id 1), signed in as `user`.
-async fn app(policy: impl Policy<Note>, user: i64) -> TestClient {
-    let db = TestDb::shared().await;
-    db.execute_sql("DROP TABLE IF EXISTS update_payload_notes")
-        .await;
+async fn app(policy: impl Policy<Note>, user: i64) -> (TestClient, DbPool) {
+    let no_migrations: [&EmbeddedMigrations; 0] = [];
+    let db = TestDb::isolated(&no_migrations).await;
     db.execute_sql(
         "CREATE TABLE update_payload_notes (
             id BIGSERIAL PRIMARY KEY,
@@ -113,8 +117,9 @@ async fn app(policy: impl Policy<Note>, user: i64) -> TestClient {
         "INSERT INTO update_payload_notes (author_id, body) VALUES ({ATTACKER}, 'mine')"
     ))
     .await;
+    let pool = db.pool();
     let client = TestApp::new()
-        .with_db(db.pool())
+        .with_isolated_db(db)
         .routes(routes![
             update_payload_note_api_create,
             update_payload_note_api_update
@@ -122,7 +127,7 @@ async fn app(policy: impl Policy<Note>, user: i64) -> TestClient {
         .policy::<Note, _>(policy)
         .build();
     client.acting_as(user).await;
-    client
+    (client, pool)
 }
 
 async fn put(client: &TestClient, body: Value) -> TestResponse {
@@ -130,11 +135,11 @@ async fn put(client: &TestClient, body: Value) -> TestResponse {
 }
 
 /// The stored note, as (`author_id`, `body`).
-async fn stored() -> (i64, String) {
+async fn stored(pool: &DbPool) -> (i64, String) {
     use autumn_web::reexports::diesel::prelude::*;
     use autumn_web::reexports::diesel_async::RunQueryDsl;
 
-    let mut conn = TestDb::shared().await.pool().get().await.expect("conn");
+    let mut conn = pool.get().await.expect("conn");
     update_payload_notes::table
         .find(1_i64)
         .select((update_payload_notes::author_id, update_payload_notes::body))
@@ -146,7 +151,7 @@ async fn stored() -> (i64, String) {
 #[tokio::test]
 #[ignore = "requires Docker (testcontainers)"]
 async fn a_policy_can_refuse_to_give_a_record_to_another_user() {
-    let client = app(KeepOwner, ATTACKER).await;
+    let (client, pool) = app(KeepOwner, ATTACKER).await;
 
     // The create rule refuses a note in the victim's name.
     client
@@ -160,7 +165,7 @@ async fn a_policy_can_refuse_to_give_a_record_to_another_user() {
     put(&client, json!({"author_id": VICTIM, "body": "forged"}))
         .await
         .assert_status(404);
-    assert_eq!(stored().await, (ATTACKER, "mine".to_owned()));
+    assert_eq!(stored(&pool).await, (ATTACKER, "mine".to_owned()));
 
     // The last value of a repeated key is the one that is checked and written.
     client
@@ -172,14 +177,14 @@ async fn a_policy_can_refuse_to_give_a_record_to_another_user() {
         .send()
         .await
         .assert_status(404);
-    assert_eq!(stored().await, (ATTACKER, "mine".to_owned()));
+    assert_eq!(stored(&pool).await, (ATTACKER, "mine".to_owned()));
 
     // An edit that keeps the owner is fine.
     put(&client, json!({"body": "edited"})).await.assert_ok();
     put(&client, json!({"author_id": ATTACKER, "body": "again"}))
         .await
         .assert_ok();
-    assert_eq!(stored().await, (ATTACKER, "again".to_owned()));
+    assert_eq!(stored(&pool).await, (ATTACKER, "again".to_owned()));
 }
 
 #[tokio::test]
@@ -187,7 +192,7 @@ async fn a_policy_can_refuse_to_give_a_record_to_another_user() {
 async fn a_body_without_field_names_is_refused() {
     // serde can read a struct from an array. The policy looks the owner up by
     // name, so it finds none in an array and has nothing to refuse.
-    let client = app(KeepOwner, ATTACKER).await;
+    let (client, pool) = app(KeepOwner, ATTACKER).await;
     put(&client, json!([VICTIM, "forged"]))
         .await
         .assert_status(422);
@@ -197,7 +202,7 @@ async fn a_body_without_field_names_is_refused() {
         .send()
         .await
         .assert_status(422);
-    assert_eq!(stored().await, (ATTACKER, "mine".to_owned()));
+    assert_eq!(stored(&pool).await, (ATTACKER, "mine".to_owned()));
 }
 
 #[tokio::test]
@@ -205,27 +210,27 @@ async fn a_body_without_field_names_is_refused() {
 async fn the_payload_rule_does_not_replace_can_update() {
     // `can_update_payload` allows this change. `can_update` does not, because
     // the note belongs to someone else.
-    let client = app(KeepOwner, VICTIM).await;
+    let (client, pool) = app(KeepOwner, VICTIM).await;
     put(&client, json!({"body": "defaced"}))
         .await
         .assert_status(404);
-    assert_eq!(stored().await, (ATTACKER, "mine".to_owned()));
+    assert_eq!(stored(&pool).await, (ATTACKER, "mine".to_owned()));
 }
 
 #[tokio::test]
 #[ignore = "requires Docker (testcontainers)"]
 async fn a_policy_without_the_payload_rule_works_as_before() {
-    let client = app(MayHandOver, ATTACKER).await;
+    let (client, pool) = app(MayHandOver, ATTACKER).await;
 
     // Bad input is still a 422.
     put(&client, json!({"body": 7})).await.assert_status(422);
     put(&client, json!({"body": "longer than twenty characters"}))
         .await
         .assert_status(422);
-    assert_eq!(stored().await, (ATTACKER, "mine".to_owned()));
+    assert_eq!(stored(&pool).await, (ATTACKER, "mine".to_owned()));
 
     put(&client, json!({"author_id": VICTIM, "body": "yours"}))
         .await
         .assert_ok();
-    assert_eq!(stored().await, (VICTIM, "yours".to_owned()));
+    assert_eq!(stored(&pool).await, (VICTIM, "yours".to_owned()));
 }
