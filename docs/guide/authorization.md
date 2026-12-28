@@ -218,7 +218,9 @@ compile error.
 The generated `GET /api/posts/{id}`, `POST /api/posts`,
 `PUT /api/posts/{id}`, and `DELETE /api/posts/{id}` handlers each call the
 registered `PostPolicy` before persisting; `GET /api/posts` calls the
-registered `PostScope`.
+registered `PostScope`. The owner column is an ordinary field of the `POST`
+and `PUT` bodies. To stop a user from writing another user's id there, see
+[Rules on the new values](#rules-on-the-new-values).
 
 In `prod` profile builds, `#[repository(api = "/...")]` **without** a
 `policy =` is a startup-time error. Set
@@ -253,6 +255,39 @@ fn can_update<'a>(&'a self, ctx: &'a PolicyContext, post: &'a Post)
     Box::pin(async move { ctx.user_id_i64() == Some(post.author_id) })
 }
 ```
+
+### Rules on the new values
+
+`can_update` gets the stored record, not the change. With the ownership rule
+above, an author can edit their own post and put another user's id in
+`author_id`. Add a rule on the new values with `can_update_payload`:
+
+```rust,ignore
+fn can_update_payload<'a>(
+    &'a self,
+    ctx: &'a PolicyContext,
+    post: &'a Post,
+    payload: &'a serde_json::Value,
+) -> BoxFuture<'a, bool> {
+    Box::pin(async move {
+        ctx.has_role("admin")
+            || payload
+                .get("author_id")
+                .is_none_or(|author| author.as_i64() == Some(post.author_id))
+    })
+}
+```
+
+- It is a second check. It runs only after `can_update` allows the change, and
+  a policy without it has no rule on the new values.
+- `payload` holds only the fields that the client sent, by their JSON names. A
+  field with a `#[serde(alias)]` can come under either name, so check both.
+- `can_create_payload` is the same rule for a new record. It replaces
+  `can_create`: if you write it, check there that the user is signed in too.
+
+The generated `POST` and `PUT` endpoints call these methods. In a hand-written
+handler, call `authorize_create_payload` or `authorize_update_payload`.
+`#[authorize("update")]` checks the stored record only.
 
 ### Role-augmented ownership
 

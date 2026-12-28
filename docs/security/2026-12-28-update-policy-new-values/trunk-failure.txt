@@ -21,3 +21,7 @@ failures:
     update_policy_payload::a_policy_can_refuse_to_give_a_record_to_another_user
 
 test result: FAILED. 2 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.16s
+
+An array body on trunk-dev. `can_create_payload` refuses "published": true:
+POST {"title":"a","published":true}   404 Not Found
+POST ["b",true]                       201 Created {"id":2,"title":"b","published":true}

@@ -184,6 +184,24 @@ async fn a_policy_can_refuse_to_give_a_record_to_another_user() {
 
 #[tokio::test]
 #[ignore = "requires Docker (testcontainers)"]
+async fn a_body_without_field_names_is_refused() {
+    // serde can read a struct from an array. The policy looks the owner up by
+    // name, so it finds none in an array and has nothing to refuse.
+    let client = app(KeepOwner, ATTACKER).await;
+    put(&client, json!([VICTIM, "forged"]))
+        .await
+        .assert_status(422);
+    client
+        .post("/api/notes")
+        .json(&json!([VICTIM, "forged"]))
+        .send()
+        .await
+        .assert_status(422);
+    assert_eq!(stored().await, (ATTACKER, "mine".to_owned()));
+}
+
+#[tokio::test]
+#[ignore = "requires Docker (testcontainers)"]
 async fn the_payload_rule_does_not_replace_can_update() {
     // `can_update_payload` allows this change. `can_update` does not, because
     // the note belongs to someone else.

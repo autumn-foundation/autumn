@@ -1,0 +1,7 @@
+test update_policy_payload::a_body_without_field_names_is_refused ... ok
+test update_policy_payload::a_policy_can_refuse_to_give_a_record_to_another_user ... ok
+test update_policy_payload::a_policy_without_the_payload_rule_works_as_before ... ok
+test update_policy_payload::the_payload_rule_does_not_replace_can_update ... ok
+
+POST {"title":"a","published":true}   404 Not Found
+POST ["b",true]                       422 Unprocessable Entity
