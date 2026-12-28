@@ -379,6 +379,8 @@ pub use self::jobs::{
     JobConfig, JobFleetConfig, JobPostgresConfig, JobQueue, JobQueuesConfig, JobRedisConfig,
     JobSqliteConfig, JobTenantsConfig, JobTrackingConfig,
 };
+#[cfg(feature = "seed")]
+pub(crate) use self::load::merge_config_files;
 pub use self::loader::{
     ConfigLoader, TomlEnvConfigLoader, deserialize_duration, deserialize_option_duration,
     parse_duration_str,

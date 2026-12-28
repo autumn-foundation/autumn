@@ -16,7 +16,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use crate::exit::Exit;
-use crate::migrate::is_production_profile_name;
+use crate::migrate::{self, is_production_profile_name};
 
 /// Errors surfaced by the seed runner.
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
@@ -36,6 +36,13 @@ pub enum SeedError {
          to run the project seed binary"
     )]
     IncompleteFakeFlags,
+
+    #[error("no primary database URL configured")]
+    NoDatabaseUrl,
+
+    /// A config file that exists but cannot be used.
+    #[error("{0}")]
+    Config(String),
 
     #[error(
         "production profile detected; generating faked rows in production requires \
@@ -163,19 +170,11 @@ pub fn find_package_dir(package: &str) -> Option<PathBuf> {
     Path::new(&manifest_path).parent().map(Path::to_path_buf)
 }
 
-/// Resolve the database URL from environment variables and `autumn.toml`.
+/// The primary database URL the seed binary will use, resolved as `autumn
+/// migrate` resolves it, from the config files in `base_dir`.
 ///
-/// Reads `autumn.toml` from `base_dir` (the project root) rather than from
-/// the process working directory so that workspace invocations are correct.
-///
-/// Precedence (highest to lowest):
-/// 1. `AUTUMN_DATABASE__PRIMARY_URL` env var
-/// 2. `AUTUMN_DATABASE__URL` env var
-/// 3. `DATABASE_URL` env var
-/// 4. `[profile.<profile>.database.primary_url]` in `<base_dir>/autumn.toml`
-/// 5. `[profile.<profile>.database.url]` in `<base_dir>/autumn.toml`
-/// 6. `[database.primary_url]` in `<base_dir>/autumn.toml`
-/// 7. `[database.url]` in `<base_dir>/autumn.toml`
+/// `autumn_web::seed` resolves it again in the seed binary. Its order must stay
+/// the one of [`migrate::resolve_primary_database_url_from_sources`].
 fn resolve_database_url_with_env<F>(
     env_var: F,
     base_dir: &Path,
@@ -184,63 +183,21 @@ fn resolve_database_url_with_env<F>(
 where
     F: Fn(&str) -> Result<String, std::env::VarError>,
 {
-    for var in [
-        "AUTUMN_DATABASE__PRIMARY_URL",
-        "AUTUMN_DATABASE__URL",
-        "DATABASE_URL",
-    ] {
-        if let Ok(url) = env_var(var)
-            && !url.is_empty()
-        {
-            return Ok(url);
-        }
-    }
-
-    let config_path = base_dir.join("autumn.toml");
-    if config_path.exists()
-        && let Ok(contents) = std::fs::read_to_string(&config_path)
-        && let Ok(table) = toml::from_str::<toml::Table>(&contents)
-    {
-        let value = toml::Value::Table(table);
-
-        // Profile-specific override: [profile.<name>.database]
-        let profile_database = value
-            .get("profile")
-            .and_then(|p| p.get(profile))
-            .and_then(|p| p.get("database"))
-            .and_then(toml::Value::as_table);
-        if let Some(url) = first_database_url(profile_database) {
-            return Ok(url);
-        }
-
-        // Top-level fallback: [database]
-        let database = value.get("database").and_then(toml::Value::as_table);
-        if let Some(url) = first_database_url(database) {
-            return Ok(url);
-        }
-    }
-
-    Err(SeedError::MissingSeedBinary)
+    let table = migrate::read_autumn_toml_table_with_profile_in(base_dir, Some(profile))
+        .map_err(|error| SeedError::Config(error.to_string()))?;
+    migrate::resolve_primary_database_url_from_sources(env_var, table.as_ref())
+        .ok_or(SeedError::NoDatabaseUrl)
 }
 
-fn first_database_url(database: Option<&toml::Table>) -> Option<String> {
-    let database = database?;
-    for key in ["primary_url", "url"] {
-        if let Some(url) = database
-            .get(key)
-            .and_then(toml::Value::as_str)
-            .filter(|url| !url.is_empty())
-        {
-            return Some(url.to_owned());
-        }
-    }
-
-    None
-}
-
-/// Resolve the database URL using the real environment, a given base dir, and profile.
+/// [`resolve_database_url_with_env`] with the real environment over the
+/// project's `.env`.
 fn resolve_database_url(base_dir: &Path, profile: &str) -> Result<String, SeedError> {
-    resolve_database_url_with_env(|key| std::env::var(key), base_dir, profile)
+    use autumn_web::config::Env as _;
+
+    let env =
+        autumn_web::dotenv::os_env_with_dotenv_in(base_dir, &migrate::canonical_profile(profile))
+            .map_err(|error| SeedError::Config(error.to_string()))?;
+    resolve_database_url_with_env(|key| env.var(key), base_dir, profile)
 }
 
 /// Check whether there are pending (unapplied) migrations.
@@ -321,11 +278,14 @@ pub fn run(
 
     // Best-effort pending migration check when diesel CLI and migrations dir are available.
     let migrations_dir = project_dir.join("migrations");
-    if let Ok(db_url) = resolve_database_url(&project_dir, profile)
-        && migrations_dir.is_dir()
-        && let Err(e) = check_pending_migrations(&db_url, &migrations_dir.to_string_lossy())
-    {
-        return Err(failure(e));
+    if migrations_dir.is_dir() {
+        match resolve_database_url(&project_dir, profile) {
+            Ok(db_url) => check_pending_migrations(&db_url, &migrations_dir.to_string_lossy())
+                .map_err(failure)?,
+            // The seed binary reports a missing URL itself, and may not need one.
+            Err(SeedError::NoDatabaseUrl) => {}
+            Err(e) => return Err(failure(e)),
+        }
     }
 
     eprintln!("  Running seed binary...\n");
@@ -751,5 +711,71 @@ mod tests {
             |_: &str| -> Result<String, std::env::VarError> { Err(std::env::VarError::NotPresent) };
         let url = resolve_database_url_with_env(env, tmp.path(), "demo").unwrap();
         assert_eq!(url, "postgres://default:5432/db");
+    }
+
+    /// Every project here has one database for `autumn migrate` and one it must
+    /// not use, `postgres://base/db`.
+    #[test]
+    fn resolve_db_url_reads_the_same_layers_as_migrate() {
+        const BASE: &str = "[database]\nurl = \"postgres://base/db\"\n";
+        const RIGHT: &str = "[database]\nurl = \"postgres://right/db\"\n";
+        let inline =
+            format!("{BASE}[profile.production.database]\nurl = \"postgres://right/db\"\n");
+        let projects: [(&str, &str, Vec<(&str, &str)>); 5] = [
+            (
+                "override file",
+                "prod",
+                vec![("autumn.toml", BASE), ("autumn-prod.toml", RIGHT)],
+            ),
+            ("no base file", "prod", vec![("autumn-prod.toml", RIGHT)]),
+            (
+                "file alias",
+                "prod",
+                vec![("autumn.toml", BASE), ("autumn-production.toml", RIGHT)],
+            ),
+            ("section alias", "prod", vec![("autumn.toml", &inline)]),
+            (
+                ".env",
+                "dev",
+                vec![
+                    ("autumn.toml", BASE),
+                    (".env", "AUTUMN_DATABASE__URL=postgres://right/db\n"),
+                ],
+            ),
+        ];
+        for (name, profile, files) in projects {
+            let tmp = TempDir::new().unwrap();
+            for (file, contents) in files {
+                std::fs::write(tmp.path().join(file), contents).unwrap();
+            }
+            let url = temp_env::with_vars(
+                [
+                    ("AUTUMN_DOTENV", None::<&str>),
+                    ("AUTUMN_DATABASE__PRIMARY_URL", None),
+                    ("AUTUMN_DATABASE__URL", None),
+                    ("DATABASE_URL", None),
+                ],
+                || resolve_database_url(tmp.path(), profile),
+            );
+            assert_eq!(url.as_deref(), Ok("postgres://right/db"), "{name}");
+        }
+    }
+
+    #[test]
+    fn resolve_db_url_refuses_a_broken_override_file() {
+        let tmp = TempDir::new().unwrap();
+        std::fs::write(
+            tmp.path().join("autumn.toml"),
+            "[database]\nurl = \"postgres://base/db\"\n",
+        )
+        .unwrap();
+        std::fs::write(tmp.path().join("autumn-prod.toml"), "[database\n").unwrap();
+        let env =
+            |_: &str| -> Result<String, std::env::VarError> { Err(std::env::VarError::NotPresent) };
+        let error = resolve_database_url_with_env(env, tmp.path(), "prod").unwrap_err();
+        assert!(
+            matches!(&error, SeedError::Config(m) if m.contains("autumn-prod.toml")),
+            "{error}"
+        );
     }
 }
