@@ -96,9 +96,9 @@ async fn expensive() -> &'static str {
 ```
 
 > The attribute argument is parsed as a path and used as a value, so the layer
-> must be nameable as one — a unit struct, or a `const`/`static`. `Layer::new(..)`
-> does not parse and is currently dropped **silently**. See the
-> [middleware guide](./middleware.md) for the full constraint.
+> must be nameable as one: a unit struct, or a `const`. `Layer::new(..)` in the
+> attribute is a compile error. See the [middleware guide](./middleware.md) for
+> the full constraint.
 
 ### When tier 2 is the right answer
 

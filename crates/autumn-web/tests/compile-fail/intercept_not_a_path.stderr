@@ -1,0 +1,17 @@
+error: `#[intercept(...)]` takes one path to a layer, such as `#[intercept(MY_LAYER)]`. For a layer with arguments, declare `const MY_LAYER: MyLayer = MyLayer::new(...);` and name the const, or mount the route with `AppBuilder::scoped`, which takes any layer. For two layers, write the attribute twice
+  --> tests/compile-fail/intercept_not_a_path.rs:21:13
+   |
+21 | #[intercept(ApiKeyLayer::new("partner-key"))]
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error: `#[intercept(...)]` takes one path to a layer, such as `#[intercept(MY_LAYER)]`. For a layer with arguments, declare `const MY_LAYER: MyLayer = MyLayer::new(...);` and name the const, or mount the route with `AppBuilder::scoped`, which takes any layer. For two layers, write the attribute twice
+  --> tests/compile-fail/intercept_not_a_path.rs:27:13
+   |
+27 | #[intercept(AuditLayer, AuditLayer)]
+   |             ^^^^^^^^^^^^^^^^^^^^^^
+
+error: `#[intercept(...)]` takes one path to a layer, such as `#[intercept(MY_LAYER)]`. For a layer with arguments, declare `const MY_LAYER: MyLayer = MyLayer::new(...);` and name the const, or mount the route with `AppBuilder::scoped`, which takes any layer. For two layers, write the attribute twice
+  --> tests/compile-fail/intercept_not_a_path.rs:33:1
+   |
+33 | #[intercept]
+   | ^^^^^^^^^^^^

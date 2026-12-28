@@ -51,7 +51,13 @@ pub fn route_macro(
     }
 
     // Extract #[intercept(LayerType)] attributes from the handler.
-    let interceptors = parse::extract_interceptors(&mut input_fn.attrs);
+    let interceptors = match parse::extract_interceptors(&mut input_fn.attrs) {
+        Ok(interceptors) => interceptors,
+        Err(err) => {
+            let handler = quote! { #leading_items #input_fn };
+            return emit_with_attr_parse_error(&handler, &err.to_compile_error());
+        }
+    };
 
     // Extract #[api_doc(...)] overrides before emitting the function, so
     // the attribute doesn't leak onto the emitted fn definition and
@@ -415,7 +421,7 @@ fn emit_with_attr_parse_error(item: &TokenStream, err: &TokenStream) -> TokenStr
     let Ok((leading_items, mut input_fn)) = parse::split_leading_items_and_fn(item) else {
         return quote! { #item #err };
     };
-    parse::extract_interceptors(&mut input_fn.attrs);
+    let _ = parse::extract_interceptors(&mut input_fn.attrs);
     let _ = api_doc::extract(&mut input_fn.attrs);
     let edge = crate::edge::detect(&input_fn);
     let vis = &input_fn.vis;
