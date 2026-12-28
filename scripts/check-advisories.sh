@@ -116,7 +116,9 @@ audit_workspace() {
 
 # Every flavor `autumn new` can produce, as its flags. The
 # `the_gate_audits_every_scaffold_flavor` test keeps this list in step with the
-# CLI. One flag set per line; the empty string is the default flavor.
+# CLI. One flag set per line; the empty string is the default flavor. Text after
+# a `|` is a second `autumn` command, run inside the new app: the generators add
+# crates that no graph in this repository has (`webauthn-rs`, `totp-rs`).
 GENERATED_FLAVORS=(
   ""
   "--api"
@@ -128,6 +130,7 @@ GENERATED_FLAVORS=(
   "--api --with-i18n --with-seed"
   "--daemon --with-i18n"
   "--bundled-pg --with-i18n"
+  "| generate auth User --totp --passkeys"
 )
 
 # Generate each flavor with the CLI in this checkout, then run the app's own
@@ -144,7 +147,7 @@ GENERATED_FLAVORS=(
 # Cost: one CLI build, plus a `cargo fetch` and an audit per flavor.
 # Set AUTUMN_BIN to skip the build.
 audit_generated_apps() {
-  local root work flags name autumn_bin="" index=0
+  local root work flavor flags generate name autumn_bin="" index=0
   root="$(pwd)"
   if [ -n "${AUTUMN_BIN:-}" ]; then
     # Absolute, because the CLI runs from a temp dir. A bare name uses PATH.
@@ -153,20 +156,26 @@ audit_generated_apps() {
       *) autumn_bin="$(command -v "${AUTUMN_BIN}")" ;;
     esac
   fi
+  local -a autumn=("${autumn_bin}")
+  if [ -z "${autumn_bin}" ]; then
+    autumn=(cargo run -q --manifest-path "${root}/Cargo.toml" -p autumn-cli --bin autumn --)
+  fi
   work="$(mktemp -d)"
   # shellcheck disable=SC2064  # expand $work now, not at trap time
   trap "rm -rf '${work}'" RETURN
 
-  for flags in "${GENERATED_FLAVORS[@]}"; do
+  for flavor in "${GENERATED_FLAVORS[@]}"; do
     index=$((index + 1))
     name="advisory-app-${index}"
-    log "generated app advisories (autumn new ${flags:-<default>})"
+    flags="${flavor%%|*}"
+    generate=""
+    case "${flavor}" in *"|"*) generate="${flavor#*|}" ;; esac
+    log "generated app advisories (autumn new ${flavor:-<default>})"
     # shellcheck disable=SC2086  # flags are a word list on purpose
-    if [ -n "${autumn_bin}" ]; then
-      ( cd "${work}" && "${autumn_bin}" new "${name}" ${flags} >/dev/null )
-    else
-      ( cd "${work}" && cargo run -q --manifest-path "${root}/Cargo.toml" \
-          -p autumn-cli --bin autumn -- new "${name}" ${flags} >/dev/null )
+    ( cd "${work}" && "${autumn[@]}" new "${name}" ${flags} >/dev/null )
+    if [ -n "${generate}" ]; then
+      # shellcheck disable=SC2086  # a word list on purpose
+      ( cd "${work}/${name}" && "${autumn[@]}" ${generate} >/dev/null )
     fi
     cat >> "${work}/${name}/Cargo.toml" <<TOML
 

@@ -97,7 +97,9 @@ tailwind = []
 # when an HTTP client is available.
 http-client = ["dep:reqwest", "dep:sha1", "dep:rustls", "dep:webpki-roots"]
 oauth2 = ["http-client", "jwt"]
-webauthn = ["dep:webauthn-rs"]
+# Compiles nothing. `autumn generate auth --passkeys` turns it on, so existing
+# manifests name it. The generated app calls `webauthn-rs` itself and declares it.
+webauthn = []
 openapi = ["dep:serde-saphyr"]
 # Project typed JSON endpoints as MCP (Model Context Protocol) tools so AI
 # agents can call the real, authenticated handler pipeline. Builds on the
@@ -599,7 +601,6 @@ percent-encoding = "2"
 # `rustls-no-provider`: the `rustls` feature adds `aws-lc-rs`. Framework
 # clients get a `ring` config from `reqwest_tls` instead.
 reqwest = { version = "0.13", default-features = false, features = ["json", "form", "rustls-no-provider"], optional = true }
-webauthn-rs = { version = "0.6", features = ["danger-allow-state-serialisation"], optional = true }
 # Behind `jwt`. 12 is the first release on rsa 0.10 and the elliptic-curve
 # 0.14 stack, which carry the fixes for RUSTSEC-2023-0071 and RUSTSEC-2026-0387.
 jsonwebtoken = { version = "12.0.0", default-features = false, features = ["rust_crypto"], optional = true }

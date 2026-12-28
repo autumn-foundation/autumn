@@ -10530,7 +10530,6 @@ fn workspace_members_resolve_raised_dependency_majors() {
         ("serde-saphyr", (3, 0)),
         ("postgresql_embedded", (0, 22)),
         ("aws-sdk-s3", (1, 157)),
-        ("webauthn-rs", (0, 6)),
         ("p256", (0, 14)),
     ];
     let resolved = workspace_member_dependencies(&workspace_root());

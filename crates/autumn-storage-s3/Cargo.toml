@@ -25,7 +25,6 @@ bytes = "1"
 futures = { workspace = true }
 thiserror = { workspace = true }
 tokio = { workspace = true }
-tracing = { workspace = true }
 
 [dev-dependencies]
 temp-env = { version = "0.3.6", features = ["async_closure"] }

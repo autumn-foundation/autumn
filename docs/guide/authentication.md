@@ -571,8 +571,8 @@ Sending the link needs a configured mailer — see [Mail](./mail.md).
 
 ### Passkey (WebAuthn) relying-party settings: `rp_id` and `rp_origin`
 
-Passkeys need the `webauthn` Cargo feature and a **relying party** — the domain
-the credential is bound to. `rp_id` and `rp_origin` both default to the empty
+Passkeys need the `webauthn-rs` crate, which `--passkeys` adds to your
+`Cargo.toml`, and a **relying party** — the domain the credential is bound to. `rp_id` and `rp_origin` both default to the empty
 string, and the passkey routes return `500` with "WebAuthn is not configured"
 until you set them, so this is required configuration rather than tuning:
 

@@ -216,7 +216,6 @@ name = "autumn-macros"
 version = "0.12.0"
 dependencies = [
  "autumn-macros-support",
- "proc-macro-crate",
  "proc-macro2",
  "quote",
  "serde",
@@ -230,7 +229,6 @@ version = "0.12.0"
 dependencies = [
  "autumn-macros-support",
  "autumn-schema-core",
- "proc-macro-crate",
  "proc-macro2",
  "quote",
  "syn 3.0.9",
@@ -241,7 +239,6 @@ name = "autumn-macros-repository"
 version = "0.12.0"
 dependencies = [
  "autumn-macros-support",
- "proc-macro-crate",
  "proc-macro2",
  "quote",
  "syn 3.0.9",
