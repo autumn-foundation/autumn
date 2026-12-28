@@ -29,6 +29,8 @@ pub struct Theme {
     pub text: u32,
     /// `--text-muted`.
     pub text_muted: u32,
+    /// `--warning-text`: text about a state that needs a look.
+    pub warning_text: u32,
     /// `--border`: card and empty-state borders.
     pub border: u32,
     /// `--control-border`: the secondary button's border.
@@ -75,6 +77,7 @@ impl Theme {
             surface_muted: color(Color::SurfaceMuted, scheme),
             text: color(Color::Text, scheme),
             text_muted: color(Color::TextMuted, scheme),
+            warning_text: color(Color::WarningText, scheme),
             border: color(Color::Border, scheme),
             control_border: color(Color::ControlBorder, scheme),
             primary: color(Color::Primary, scheme),
@@ -99,6 +102,7 @@ impl Theme {
     pub fn tone(&self, token: &str) -> u32 {
         match token {
             "text-muted" => self.text_muted,
+            "warning-text" => self.warning_text,
             _ => self.text,
         }
     }
@@ -232,6 +236,11 @@ mod tests {
             theme.tone(autumn_view::Tone::Default.color_token()),
             theme.text
         );
+        assert_eq!(
+            theme.tone(autumn_view::Tone::Warning.color_token()),
+            theme.warning_text
+        );
+        assert_ne!(theme.warning_text, theme.text);
         assert_eq!(theme.tone("unknown"), theme.text);
     }
 }

@@ -1,0 +1,102 @@
+=== 4000 actions, POSTS=50000 ===
+TOTAL calls=23121 buffers=215896 temp=0 wal_records=44863 wal_bytes=35187635
+buffers=138745 (64.3%) calls=1245 (5.4%) disk=4 rows=6224 wal_records=33583 wal_bytes=8343550 (23.7%) | INSERT INTO "mt_post_tags" ("post_id", "tag_id") VALUES (one or more links) ON CONFLICT ("post_id", "tag_id") DO NOTHING
+buffers=44012 (20.4%) calls=3627 (15.7%) disk=0 rows=32430 wal_records=1669 wal_bytes=9281644 (26.4%) | SELECT "mt_post_tags"."post_id", "mt_tags"."id", "mt_tags"."name", "mt_tags"."slug" FROM ("mt_post_tags" INNER JOIN "mt_tags" ON ("mt_tags"."id" = "mt_post_tags"."tag_id")) WHERE ("mt_post_tags"."post_id" = ANY($1))
+buffers=10508 (4.9%) calls=3443 (14.9%) disk=0 rows=3443 wal_records=1406 wal_bytes=10382817 (29.5%) | SELECT "mt_posts"."id", "mt_posts"."title", "mt_posts"."body", "mt_posts"."published_at" FROM "mt_posts" WHERE ("mt_posts"."id" = $1) LIMIT $2
+buffers=9931 (4.6%) calls=982 (4.2%) disk=0 rows=982 wal_records=2744 wal_bytes=6241310 (17.7%) | UPDATE "mt_posts" SET "title" = $1 WHERE ("mt_posts"."id" = $2) RETURNING "mt_posts"."id", "mt_posts"."title", "mt_posts"."body", "mt_posts"."published_at"
+buffers=9388 (4.3%) calls=1239 (5.4%) disk=0 rows=4674 wal_records=4674 wal_bytes=620001 (1.8%) | DELETE FROM "mt_post_tags" WHERE ("mt_post_tags"."post_id" = $1)
+buffers=1657 (0.8%) calls=184 (0.8%) disk=0 rows=3680 wal_records=2 wal_bytes=15104 (0.0%) | SELECT "mt_posts"."id", "mt_posts"."title", "mt_posts"."body", "mt_posts"."published_at" FROM "mt_posts" WHERE ("mt_posts"."published_at" IS NOT NULL) ORDER BY "mt_posts"."published_at" DESC, "mt_posts"."id" DESC LIMIT $1
+buffers=1655 (0.8%) calls=257 (1.1%) disk=0 rows=257 wal_records=785 wal_bytes=303209 (0.9%) | INSERT INTO "mt_posts" ("title", "body", "published_at") VALUES ($1, $2, $3) RETURNING "mt_posts"."id", "mt_posts"."title", "mt_posts"."body", "mt_posts"."published_at"
+mt_post_tags seq_scan=2 idx_scan=21846 n_tup_ins=6224 n_tup_upd=12336 n_tup_del=4674 n_dead_tup=17010
+mt_posts seq_scan=2 idx_scan=10833 n_tup_ins=257 n_tup_upd=3482 n_tup_del=0 n_dead_tup=3128
+mt_tags seq_scan=3627 idx_scan=13480 n_tup_ins=0 n_tup_upd=0 n_tup_del=0 n_dead_tup=0
+posts=50257 md5=529631797c4536534dd68047b3bce85a links=250113 md5=a87ad5ac704b921f0060ef132bbb9de7
+pages bytes=313514 md5=a3194eb88a944ba3d09fc2101bab990e
+--- one set_tags ---
+tags=1 unchanged: TOTAL calls=5 buffers=30 temp=0 wal_records=8 wal_bytes=474
+tags=1 one swapped: TOTAL calls=5 buffers=28 temp=0 wal_records=8 wal_bytes=474
+tags=1 all new: TOTAL calls=5 buffers=28 temp=0 wal_records=8 wal_bytes=474
+tags=5 unchanged: TOTAL calls=5 buffers=133 temp=0 wal_records=33 wal_bytes=2055
+tags=5 one swapped: TOTAL calls=5 buffers=128 temp=0 wal_records=32 wal_bytes=1934
+tags=5 all new: TOTAL calls=5 buffers=120 temp=0 wal_records=32 wal_bytes=1934
+tags=25 unchanged: TOTAL calls=5 buffers=636 temp=0 wal_records=153 wal_bytes=9244
+    buffers=600 (94.3%) calls=1 (20.0%) disk=0 rows=25 wal_records=127 wal_bytes=7835 (84.8%) | INSERT INTO "mt_post_tags" ("post_id", "tag_id") VALUES (one or more links) ON CONFLICT ("post_id", "tag_id") DO NOTHING
+    buffers=36 (5.7%) calls=1 (20.0%) disk=0 rows=25 wal_records=26 wal_bytes=1409 (15.2%) | DELETE FROM "mt_post_tags" WHERE ("mt_post_tags"."post_id" = $1)
+tags=25 one swapped: TOTAL calls=5 buffers=630 temp=0 wal_records=156 wal_bytes=9397
+    buffers=598 (94.9%) calls=1 (20.0%) disk=0 rows=25 wal_records=131 wal_bytes=8047 (85.6%) | INSERT INTO "mt_post_tags" ("post_id", "tag_id") VALUES (one or more links) ON CONFLICT ("post_id", "tag_id") DO NOTHING
+    buffers=32 (5.1%) calls=1 (20.0%) disk=0 rows=25 wal_records=25 wal_bytes=1350 (14.4%) | DELETE FROM "mt_post_tags" WHERE ("mt_post_tags"."post_id" = $1)
+tags=25 all new: TOTAL calls=5 buffers=582 temp=0 wal_records=152 wal_bytes=9185
+    buffers=550 (94.5%) calls=1 (20.0%) disk=0 rows=25 wal_records=127 wal_bytes=7835 (85.3%) | INSERT INTO "mt_post_tags" ("post_id", "tag_id") VALUES (one or more links) ON CONFLICT ("post_id", "tag_id") DO NOTHING
+    buffers=32 (5.5%) calls=1 (20.0%) disk=0 rows=25 wal_records=25 wal_bytes=1350 (14.7%) | DELETE FROM "mt_post_tags" WHERE ("mt_post_tags"."post_id" = $1)
+tags=100 unchanged: TOTAL calls=5 buffers=2647 temp=0 wal_records=607 wal_bytes=37093
+tags=100 one swapped: TOTAL calls=5 buffers=2572 temp=0 wal_records=609 wal_bytes=37244
+tags=100 all new: TOTAL calls=5 buffers=2415 temp=0 wal_records=607 wal_bytes=36889
+posts=50257 md5=529631797c4536534dd68047b3bce85a links=250232 md5=ebd4c2937332464603f9161cfab7f91d
+=== 4000 actions, POSTS=200000 ===
+TOTAL calls=23114 buffers=284863 temp=0 wal_records=48026 wal_bytes=58333825
+buffers=158249 (55.6%) calls=1238 (5.4%) disk=4 rows=6512 wal_records=34986 wal_bytes=14287000 (24.5%) | INSERT INTO "mt_post_tags" ("post_id", "tag_id") VALUES (one or more links) ON CONFLICT ("post_id", "tag_id") DO NOTHING
+buffers=86736 (30.4%) calls=3627 (15.7%) disk=0 rows=45078 wal_records=2543 wal_bytes=18319031 (31.4%) | SELECT "mt_post_tags"."post_id", "mt_tags"."id", "mt_tags"."name", "mt_tags"."slug" FROM ("mt_post_tags" INNER JOIN "mt_tags" ON ("mt_tags"."id" = "mt_post_tags"."tag_id")) WHERE ("mt_post_tags"."post_id" = ANY($1))
+buffers=13959 (4.9%) calls=3443 (14.9%) disk=0 rows=3443 wal_records=1927 wal_bytes=14401399 (24.7%) | SELECT "mt_posts"."id", "mt_posts"."title", "mt_posts"."body", "mt_posts"."published_at" FROM "mt_posts" WHERE ("mt_posts"."id" = $1) LIMIT $2
+buffers=12577 (4.4%) calls=982 (4.2%) disk=0 rows=982 wal_records=2843 wal_bytes=10264987 (17.6%) | UPDATE "mt_posts" SET "title" = $1 WHERE ("mt_posts"."id" = $2) RETURNING "mt_posts"."id", "mt_posts"."title", "mt_posts"."body", "mt_posts"."published_at"
+buffers=9654 (3.4%) calls=1239 (5.4%) disk=0 rows=4942 wal_records=4942 wal_bytes=732501 (1.3%) | DELETE FROM "mt_post_tags" WHERE ("mt_post_tags"."post_id" = $1)
+buffers=2031 (0.7%) calls=257 (1.1%) disk=0 rows=257 wal_records=783 wal_bytes=314035 (0.5%) | INSERT INTO "mt_posts" ("title", "body", "published_at") VALUES ($1, $2, $3) RETURNING "mt_posts"."id", "mt_posts"."title", "mt_posts"."body", "mt_posts"."published_at"
+buffers=1657 (0.6%) calls=184 (0.8%) disk=0 rows=3680 wal_records=2 wal_bytes=14872 (0.0%) | SELECT "mt_posts"."id", "mt_posts"."title", "mt_posts"."body", "mt_posts"."published_at" FROM "mt_posts" WHERE ("mt_posts"."published_at" IS NOT NULL) ORDER BY "mt_posts"."published_at" DESC, "mt_posts"."id" DESC LIMIT $1
+mt_post_tags seq_scan=0 idx_scan=22132 n_tup_ins=6512 n_tup_upd=0 n_tup_del=4942 n_dead_tup=4942
+mt_posts seq_scan=0 idx_scan=11121 n_tup_ins=257 n_tup_upd=982 n_tup_del=0 n_dead_tup=669
+mt_tags seq_scan=184 idx_scan=31614 n_tup_ins=0 n_tup_upd=0 n_tup_del=0 n_dead_tup=0
+posts=200257 md5=722163bf948a4ac847e168ce2e8a8f25 links=1029974 md5=42a4503a14b039f3a4a3eabb27ac3270
+pages bytes=401338 md5=bafa0c883a70f77ea4144c97a1e94fd0
+--- one set_tags ---
+tags=1 unchanged: TOTAL calls=5 buffers=32 temp=0 wal_records=8 wal_bytes=474
+tags=1 one swapped: TOTAL calls=5 buffers=30 temp=0 wal_records=8 wal_bytes=474
+tags=1 all new: TOTAL calls=5 buffers=30 temp=0 wal_records=8 wal_bytes=474
+tags=5 unchanged: TOTAL calls=5 buffers=140 temp=0 wal_records=32 wal_bytes=1934
+tags=5 one swapped: TOTAL calls=5 buffers=138 temp=0 wal_records=32 wal_bytes=1934
+tags=5 all new: TOTAL calls=5 buffers=131 temp=0 wal_records=35 wal_bytes=2163
+tags=25 unchanged: TOTAL calls=5 buffers=688 temp=0 wal_records=153 wal_bytes=9246
+    buffers=650 (94.5%) calls=1 (20.0%) disk=0 rows=25 wal_records=127 wal_bytes=7835 (84.7%) | INSERT INTO "mt_post_tags" ("post_id", "tag_id") VALUES (one or more links) ON CONFLICT ("post_id", "tag_id") DO NOTHING
+    buffers=38 (5.5%) calls=1 (20.0%) disk=0 rows=25 wal_records=26 wal_bytes=1411 (15.3%) | DELETE FROM "mt_post_tags" WHERE ("mt_post_tags"."post_id" = $1)
+tags=25 one swapped: TOTAL calls=5 buffers=680 temp=0 wal_records=151 wal_bytes=9129
+    buffers=648 (95.3%) calls=1 (20.0%) disk=0 rows=25 wal_records=126 wal_bytes=7779 (85.2%) | INSERT INTO "mt_post_tags" ("post_id", "tag_id") VALUES (one or more links) ON CONFLICT ("post_id", "tag_id") DO NOTHING
+    buffers=32 (4.7%) calls=1 (20.0%) disk=0 rows=25 wal_records=25 wal_bytes=1350 (14.8%) | DELETE FROM "mt_post_tags" WHERE ("mt_post_tags"."post_id" = $1)
+tags=25 all new: TOTAL calls=5 buffers=634 temp=0 wal_records=153 wal_bytes=19930
+    buffers=602 (95.0%) calls=1 (20.0%) disk=1 rows=25 wal_records=128 wal_bytes=18580 (93.2%) | INSERT INTO "mt_post_tags" ("post_id", "tag_id") VALUES (one or more links) ON CONFLICT ("post_id", "tag_id") DO NOTHING
+    buffers=32 (5.0%) calls=1 (20.0%) disk=0 rows=25 wal_records=25 wal_bytes=1350 (6.8%) | DELETE FROM "mt_post_tags" WHERE ("mt_post_tags"."post_id" = $1)
+tags=100 unchanged: TOTAL calls=5 buffers=2849 temp=0 wal_records=606 wal_bytes=36824
+tags=100 one swapped: TOTAL calls=5 buffers=2773 temp=0 wal_records=603 wal_bytes=36697
+tags=100 all new: TOTAL calls=5 buffers=2615 temp=0 wal_records=602 wal_bytes=36410
+posts=200257 md5=722163bf948a4ac847e168ce2e8a8f25 links=1030077 md5=41d1750a96e23af7aa4bd9b675bab150
+=== 4000 actions, POSTS=800000 ===
+TOTAL calls=23131 buffers=297288 temp=0 wal_records=49764 wal_bytes=79656767
+buffers=162639 (54.7%) calls=1255 (5.4%) disk=7 rows=6690 wal_records=35951 wal_bytes=27188244 (34.1%) | INSERT INTO "mt_post_tags" ("post_id", "tag_id") VALUES (one or more links) ON CONFLICT ("post_id", "tag_id") DO NOTHING
+buffers=94374 (31.7%) calls=3627 (15.7%) disk=0 rows=29832 wal_records=2900 wal_bytes=22316124 (28.0%) | SELECT "mt_post_tags"."post_id", "mt_tags"."id", "mt_tags"."name", "mt_tags"."slug" FROM ("mt_post_tags" INNER JOIN "mt_tags" ON ("mt_tags"."id" = "mt_post_tags"."tag_id")) WHERE ("mt_post_tags"."post_id" = ANY($1))
+buffers=13959 (4.7%) calls=3443 (14.9%) disk=0 rows=3443 wal_records=2119 wal_bytes=15894617 (20.0%) | SELECT "mt_posts"."id", "mt_posts"."title", "mt_posts"."body", "mt_posts"."published_at" FROM "mt_posts" WHERE ("mt_posts"."id" = $1) LIMIT $2
+buffers=12769 (4.3%) calls=982 (4.2%) disk=0 rows=982 wal_records=2909 wal_bytes=12991296 (16.3%) | UPDATE "mt_posts" SET "title" = $1 WHERE ("mt_posts"."id" = $2) RETURNING "mt_posts"."id", "mt_posts"."title", "mt_posts"."body", "mt_posts"."published_at"
+buffers=9860 (3.3%) calls=1239 (5.4%) disk=0 rows=5100 wal_records=5100 wal_bytes=945258 (1.2%) | DELETE FROM "mt_post_tags" WHERE ("mt_post_tags"."post_id" = $1)
+buffers=2030 (0.7%) calls=257 (1.1%) disk=0 rows=257 wal_records=783 wal_bytes=307744 (0.4%) | INSERT INTO "mt_posts" ("title", "body", "published_at") VALUES ($1, $2, $3) RETURNING "mt_posts"."id", "mt_posts"."title", "mt_posts"."body", "mt_posts"."published_at"
+buffers=1657 (0.6%) calls=184 (0.8%) disk=0 rows=3680 wal_records=2 wal_bytes=13484 (0.0%) | SELECT "mt_posts"."id", "mt_posts"."title", "mt_posts"."body", "mt_posts"."published_at" FROM "mt_posts" WHERE ("mt_posts"."published_at" IS NOT NULL) ORDER BY "mt_posts"."published_at" DESC, "mt_posts"."id" DESC LIMIT $1
+mt_post_tags seq_scan=0 idx_scan=22308 n_tup_ins=6690 n_tup_upd=0 n_tup_del=5100 n_dead_tup=5100
+mt_posts seq_scan=0 idx_scan=11299 n_tup_ins=257 n_tup_upd=982 n_tup_del=0 n_dead_tup=668
+mt_tags seq_scan=184 idx_scan=31818 n_tup_ins=0 n_tup_upd=0 n_tup_del=0 n_dead_tup=0
+posts=800257 md5=c724facba54a1563a9440235d904d29c links=4182956 md5=69e9b9c8222ae3934963c173f5b39e6c
+pages bytes=348506 md5=ebe2a5193020a5bd33d9b1d314c9dede
+--- one set_tags ---
+tags=1 unchanged: TOTAL calls=5 buffers=32 temp=0 wal_records=9 wal_bytes=530
+tags=1 one swapped: TOTAL calls=5 buffers=30 temp=0 wal_records=8 wal_bytes=474
+tags=1 all new: TOTAL calls=5 buffers=33 temp=0 wal_records=9 wal_bytes=567
+tags=5 unchanged: TOTAL calls=5 buffers=148 temp=0 wal_records=32 wal_bytes=1932
+tags=5 one swapped: TOTAL calls=5 buffers=138 temp=0 wal_records=31 wal_bytes=1869
+tags=5 all new: TOTAL calls=5 buffers=130 temp=0 wal_records=31 wal_bytes=1869
+tags=25 unchanged: TOTAL calls=5 buffers=682 temp=0 wal_records=153 wal_bytes=9233
+    buffers=650 (95.3%) calls=1 (20.0%) disk=0 rows=25 wal_records=128 wal_bytes=7883 (85.4%) | INSERT INTO "mt_post_tags" ("post_id", "tag_id") VALUES (one or more links) ON CONFLICT ("post_id", "tag_id") DO NOTHING
+    buffers=32 (4.7%) calls=1 (20.0%) disk=0 rows=25 wal_records=25 wal_bytes=1350 (14.6%) | DELETE FROM "mt_post_tags" WHERE ("mt_post_tags"."post_id" = $1)
+tags=25 one swapped: TOTAL calls=5 buffers=680 temp=0 wal_records=152 wal_bytes=9456
+    buffers=648 (95.3%) calls=1 (20.0%) disk=0 rows=25 wal_records=127 wal_bytes=8106 (85.7%) | INSERT INTO "mt_post_tags" ("post_id", "tag_id") VALUES (one or more links) ON CONFLICT ("post_id", "tag_id") DO NOTHING
+    buffers=32 (4.7%) calls=1 (20.0%) disk=0 rows=25 wal_records=25 wal_bytes=1350 (14.3%) | DELETE FROM "mt_post_tags" WHERE ("mt_post_tags"."post_id" = $1)
+tags=25 all new: TOTAL calls=5 buffers=632 temp=0 wal_records=153 wal_bytes=9233
+    buffers=600 (94.9%) calls=1 (20.0%) disk=0 rows=25 wal_records=128 wal_bytes=7883 (85.4%) | INSERT INTO "mt_post_tags" ("post_id", "tag_id") VALUES (one or more links) ON CONFLICT ("post_id", "tag_id") DO NOTHING
+    buffers=32 (5.1%) calls=1 (20.0%) disk=0 rows=25 wal_records=25 wal_bytes=1350 (14.6%) | DELETE FROM "mt_post_tags" WHERE ("mt_post_tags"."post_id" = $1)
+tags=100 unchanged: TOTAL calls=5 buffers=2759 temp=0 wal_records=604 wal_bytes=36724
+tags=100 one swapped: TOTAL calls=5 buffers=2779 temp=0 wal_records=604 wal_bytes=36769
+tags=100 all new: TOTAL calls=5 buffers=2605 temp=0 wal_records=606 wal_bytes=36630
+posts=800257 md5=c724facba54a1563a9440235d904d29c links=4183075 md5=f895867c11862d63a172173eba5004d3

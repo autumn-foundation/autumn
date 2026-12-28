@@ -13,13 +13,14 @@
 //! - a literal `data-view` that names no host;
 //! - a literal attribute that would submit a request (an `action`, a
 //!   `formaction`, a form method other than `get` or `dialog`, a field named
-//!   like the action route's) on an element with no `data-view`, where it can
-//!   only lower to refused markup;
+//!   like the action route's) on an element with no `data-view`;
+//! - an element with no `data-view` whose tag has no view, such as a `section`
+//!   or a table, and markdown and code;
 //! - a portal.
 //!
 //! Those are its rules, and all of them. A fault that only the shape of the
-//! tree around an element reveals (a button inside a literal `section`, which
-//! lowers as markup) is left to `lower`.
+//! tree around an element reveals (a `div` inside a paragraph) is left to
+//! `lower`.
 //!
 //! What only evaluation decides (a computed `data-view`, a payload's values,
 //! the attributes an expression yields) is left to `lower`, which a page
@@ -34,7 +35,7 @@ use serde_json::Value;
 use super::error::{LowerError, codes, excerpt};
 use super::host::{BUILTIN, MARKER, RESERVED};
 use super::lowering::Lowering;
-use super::raw::submits;
+use super::web_only::{self, submits};
 
 /// The deepest the check descends. Validation has walked the same tree
 /// already; this keeps the check bounded when an app parses with raised
@@ -140,11 +141,18 @@ impl<A: Action> Checker<'_, '_, A> {
                 // lowers.
                 self.node(content, format!("{path}.content"), below);
             }
-            Node::Text { .. } | Node::Slot { .. } | Node::Markdown { .. } | Node::Code { .. } => {}
+            Node::Markdown { .. } => {
+                self.report(path, codes::WEB_ONLY, web_only::message("markdown"));
+            }
+            Node::Code { .. } => {
+                self.report(path, codes::WEB_ONLY, web_only::message("a code block"));
+            }
+            Node::Text { .. } | Node::Slot { .. } => {}
         }
     }
 
     fn element(&mut self, tag: &str, props: &std::collections::BTreeMap<String, Prop>, path: &str) {
+        let before = self.diagnostics.len();
         let mut marker = Marker::None;
         for (key, prop) in props {
             if canonical_attr(key) != MARKER {
@@ -217,6 +225,17 @@ impl<A: Action> Checker<'_, '_, A> {
             if let Some(why) = refusal {
                 self.report(format!("{path}.props.{key}"), codes::BINDING_UNLOWERED, why);
             }
+        }
+
+        // One fault is enough for an element: a repair of a sharper one
+        // above changes the element anyway.
+        let tag = tag.to_ascii_lowercase();
+        if matches!(marker, Marker::None)
+            && self.diagnostics.len() == before
+            && !web_only::TAGS.contains(&tag.as_str())
+        {
+            let what = format!("<{}>", excerpt(&tag));
+            self.report(path.to_owned(), codes::WEB_ONLY, web_only::message(&what));
         }
     }
 

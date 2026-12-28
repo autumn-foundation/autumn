@@ -10754,6 +10754,7 @@ dependencies = [
  "autumn-web",
  "form_urlencoded",
  "maud",
+ "serde",
  "serde_json",
  "tokio",
  "view-tasks",

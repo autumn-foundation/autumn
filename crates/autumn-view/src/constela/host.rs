@@ -72,9 +72,8 @@ impl std::borrow::Borrow<str> for HostName {
 /// What an app's host closure receives: the marked element, its children
 /// already lowered, and its bindings already resolved through the allowlist.
 ///
-/// Props come from the document, so they are untrusted text. A host that puts
-/// one into a `View::Raw` chooses to write document text as markup; nothing
-/// here escapes it for it.
+/// Props come from the document, so they are untrusted text. A renderer escapes
+/// the text of a view. A host may not return a `View::Raw`.
 pub struct Host<'a> {
     name: &'a str,
     element: &'a Element,
@@ -159,7 +158,8 @@ impl<'a> Host<'a> {
 /// An action bound on a host element, resolved through the allowlist, with
 /// the look the app's offer gives it.
 ///
-/// Every `View::Button` an app host returns that carries this action must
+/// Every `View::Button` an app host returns that carries this action, and
+/// every submit button of a `View::Form` that does, must
 /// have the offer's variant and label, where the offer fixes them, or the
 /// document is refused with `view.host_offer`. [`Self::button`] draws one
 /// that does.
@@ -208,6 +208,7 @@ impl<'a> HostAction<'a> {
     pub fn button(&self, label: impl Into<String>) -> View {
         View::Button {
             label: self.label.map_or_else(|| label.into(), str::to_owned),
+            about: None,
             variant: self.variant.unwrap_or(Variant::Primary),
             action: self.action.clone(),
             disabled: false,

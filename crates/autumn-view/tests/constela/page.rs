@@ -209,7 +209,6 @@ fn a_small_document_that_expands_past_the_byte_bound_is_refused() {
     let document = Document::parse(&source, &Limits::default()).expect("valid");
     let actions = allow();
     let err = Lowering::new(&actions)
-        .require_portable()
         .lower(&evaluate(&document))
         .expect_err("too large on the wire");
     assert_eq!(err.code(), codes::TOO_LARGE);

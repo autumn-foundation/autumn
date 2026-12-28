@@ -1,9 +1,10 @@
 //! The task list, driven with no browser and no window.
 
 use autumn_view::headless::Screen;
-use autumn_view::{Action, ActionError, ActionRef, Key};
+use autumn_view::{Action, ActionError, ActionRef, Effect, Key};
 use view_tasks::{
-    CLEAR_DONE, SUMMARY, TASK_LIST, TaskAction, TaskError, Tasks, Viewer, fixtures, handle, page,
+    CLEAR_DONE, IMPORT, IMPORTED, NEW_TASK, SUMMARY, TASK_LIST, TITLE, TaskAction, TaskError,
+    Tasks, Viewer, fixtures, handle, page,
 };
 
 fn key(name: &str) -> Key {
@@ -158,6 +159,9 @@ fn a_read_only_viewer_is_refused_and_nothing_changes() {
         TaskAction::Toggle(1),
         TaskAction::Delete(1),
         TaskAction::ClearDone,
+        TaskAction::Add("x".into()),
+        TaskAction::Import,
+        TaskAction::FinishImport,
     ] {
         assert_eq!(
             handle(&mut tasks, Viewer::ReadOnly, action),
@@ -199,7 +203,7 @@ fn the_full_loop_runs_on_a_screen() {
 
     // Every enabled button on the page decodes into an app action.
     for control in screen.controls() {
-        TaskAction::from_ref(control.action).unwrap_or_else(|e| panic!("{}: {e}", control.label));
+        TaskAction::from_ref(&control.action).unwrap_or_else(|e| panic!("{}: {e}", control.label));
     }
 
     press(
@@ -217,4 +221,92 @@ fn the_full_loop_runs_on_a_screen() {
         Some(&view_tasks::summary(&tasks))
     );
     assert!(screen.effects().is_empty());
+}
+
+/// Submit the new-task form with `title`, run the action and apply it.
+fn add(screen: &mut Screen, tasks: &mut Tasks, title: &str) {
+    screen.fill("New task", title);
+    let action = TaskAction::from_ref(&screen.click("Add task")).expect("the form decodes");
+    let outcome = handle(tasks, Viewer::Editor, action).expect("the action runs");
+    screen.apply(&outcome).expect("the outcome applies");
+}
+
+fn title_focus() -> Effect {
+    Effect::Focus {
+        form: key(NEW_TASK),
+        input: key(TITLE),
+    }
+}
+
+#[test]
+fn a_typed_task_is_added_and_the_form_is_ready_for_the_next() {
+    let mut tasks = Tasks::seed();
+    let mut screen = screen(&tasks, Viewer::Editor);
+    add(&mut screen, &mut tasks, "  Water the plants ");
+    screen.assert_visible("4 of 5 open");
+    screen.assert_visible("Delete “Water the plants”");
+    assert_eq!(
+        screen.view(),
+        &page(&tasks, Viewer::Editor),
+        "the patched screen equals a fresh render, with an empty form"
+    );
+    assert_eq!(screen.effects(), [title_focus()]);
+}
+
+#[test]
+fn a_refused_title_keeps_its_text_and_says_why() {
+    let long = "x".repeat(view_tasks::MAX_TITLE_CHARS + 1);
+    for (title, reason) in [(" ", "Enter what to do."), (&long, "Use at most 120")] {
+        let mut tasks = Tasks::seed();
+        let before = tasks.clone();
+        let mut screen = screen(&tasks, Viewer::Editor);
+        add(&mut screen, &mut tasks, title);
+        assert_eq!(tasks, before);
+        screen.assert_visible(reason);
+        assert_eq!(screen.click("Add task").get(TITLE), Some(title));
+        assert_eq!(screen.effects(), [title_focus()]);
+
+        // The corrected title goes through and the reason goes.
+        add(&mut screen, &mut tasks, "Fine");
+        screen.assert_absent(reason);
+        screen.assert_visible("Delete “Fine”");
+    }
+}
+
+#[test]
+fn text_in_the_form_survives_an_action_on_the_list() {
+    let mut tasks = Tasks::seed();
+    let mut screen = screen(&tasks, Viewer::Editor);
+    screen.fill("New task", "Half typed");
+    let action = TaskAction::from_ref(&screen.click("Clear done")).expect("decodes");
+    let outcome = handle(&mut tasks, Viewer::Editor, action).expect("runs");
+    screen.apply(&outcome).expect("applies");
+    screen.assert_visible("Half typed");
+}
+
+#[test]
+fn an_import_shows_it_runs_then_carries_on() {
+    let mut tasks = Tasks::seed();
+    let mut screen = screen(&tasks, Viewer::Editor);
+    let action = TaskAction::from_ref(&screen.click("Import tasks")).expect("decodes");
+    let outcome = handle(&mut tasks, Viewer::Editor, action).expect("runs");
+    screen.apply(&outcome).expect("applies");
+    screen.assert_visible("Importing…");
+    screen.assert_absent("Import tasks");
+    assert_eq!(tasks, Tasks::seed(), "nothing is imported yet");
+
+    let rest = TaskAction::from_ref(&screen.resume()).expect("the rest decodes");
+    let outcome = handle(&mut tasks, Viewer::Editor, rest.clone()).expect("runs");
+    screen.apply(&outcome).expect("applies");
+    assert_eq!(screen.pending(), None, "the action is finished");
+    assert_eq!(screen.view(), &page(&tasks, Viewer::Editor));
+    for title in IMPORTED {
+        screen.assert_visible(title);
+    }
+    assert!(outcome.replaced.iter().any(|r| r.key == key(IMPORT)));
+
+    // A client that runs the rest twice imports nothing twice.
+    let after = tasks.clone();
+    handle(&mut tasks, Viewer::Editor, rest).expect("runs");
+    assert_eq!(tasks, after);
 }

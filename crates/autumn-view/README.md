@@ -12,8 +12,8 @@ One semantic UI tree, with a renderer per target:
 | HTML and htmx, through autumn-ui's widgets | `autumn_view::html` | `html` |
 | JSON for a native client | `autumn_view::wire` | `wire` |
 
-A `View` says what a screen means: cards, headings, keyed lists, buttons that run
-typed actions, and **regions** an action can replace. An action returns an
+A `View` says what a screen means: cards, headings, keyed lists, buttons and
+forms that run typed actions, and **regions** an action can replace. An action returns an
 `ActionOutcome`: the regions it changed and the `Effect`s it asks the client for.
 The web applies the regions as htmx out-of-band swaps. A native client replaces
 the subtree under each key. A test applies them to a `headless::Screen`.
@@ -37,11 +37,47 @@ assert_eq!(screen.click("Open project").name(), "open");
 # Ok::<(), Box<dyn std::error::Error>>(())
 ```
 
+## A form
+
+A `form` runs one action. Each `input` in it adds its text to that action as a
+field named after the input, so the app decodes one typed action.
+
+```rust
+use autumn_view::headless::Screen;
+use autumn_view::{ActionRef, Key, Space, form, input, row, submit};
+
+let mut screen = Screen::new(form(
+    Key::new("new-task")?,
+    ActionRef::new("task.add")?,
+    row(Space::Sm, [
+        input(Key::new("title")?, "New task").into(),
+        submit("Add task").into(),
+    ]),
+))?;
+screen.fill("New task", "Water the plants");
+assert_eq!(screen.click("Add task").field("title"), Some("Water the plants"));
+# Ok::<(), Box<dyn std::error::Error>>(())
+```
+
+The server validates. It answers with the form again and an error on the
+input, and `Effect::Focus` puts the caret back in it. Typed text stays until
+an outcome replaces the region around the form.
+
+## An action that takes time
+
+`ActionOutcome::load(resume)` splits a slow action in two. The first half
+answers at once with what to show. The client draws it, then posts `resume`,
+an ordinary action that does the slow part.
+
+The server keeps nothing between the two. So `resume` is checked like every
+other action: a client can post it on its own, or twice. If the slow part
+fails, answer with an outcome that says so. htmx does not swap an error reply.
+
 ## What the proof of concept leaves out
 
-Text input, an effect a client completes and resumes (ADR 0060, decision 5)
-and the autumn-web action route (decision 8). `examples/view-tasks` shows the whole loop on the web, in tests
-and in a native GPUI window.
+The autumn-web action route (ADR 0060, decision 8), inputs other than one line
+of text, and effects with a result, such as a confirm. `examples/view-tasks`
+shows the whole loop on the web, in tests and in a native GPUI window.
 
 ## Model-written UI
 
@@ -69,10 +105,10 @@ autumn-constela crate, not `html`, and never autumn-web.
   `Action::from_ref` and written back by `to_ref`. Payloads are flat objects of
   at most 16 scalar fields. On the page's route, `Allowlist::decode` accepts
   exactly the actions a lowered page can carry.
-- **Raw.** Every other element lowers whole to `View::Raw`, holding
-  Constela's own escaped markup. A binding, a host marker, a form that would
-  submit a request, or an id or URL fragment in the `view-` namespace inside
-  it refuses the document. `require_portable` refuses `Raw` altogether.
+- **No web-only markup.** Every other element, and markdown, refuses the
+  document (`view.web_only`), so each page a model writes draws on every
+  renderer. An app host may not return `View::Raw` either. `check` reports
+  each such element at once, for the repair loop.
 - **Bounds.** A lowered tree stays inside the wire's depth, node and byte
   limits with room for the app's page around it, so a native client decodes
   whatever the lowering accepts.

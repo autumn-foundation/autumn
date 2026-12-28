@@ -24,8 +24,8 @@
 use std::fmt;
 
 use autumn_view::{
-    Action, ActionError, ActionOutcome, ActionRef, Item, Key, Level, Space, Variant, View, button,
-    card, empty, heading, item, list, muted, region, row, stack, text,
+    Action, ActionError, ActionOutcome, ActionRef, Effect, Item, Key, Level, Space, Variant, View,
+    button, card, empty, form, heading, input, item, list, muted, region, row, stack, submit, text,
 };
 
 /// The region that shows how many tasks are open.
@@ -37,6 +37,22 @@ pub const TASK_LIST: &str = "task-list";
 /// The region that holds the "Clear done" button. It is a region so an action
 /// can enable or disable the button as tasks are done and undone.
 pub const CLEAR_DONE: &str = "clear-done";
+
+/// The region that holds the form for a new task, and the form's own key.
+pub const NEW_TASK: &str = "new-task";
+
+/// The new-task form's one input. [`TaskAction::Add`] reads it.
+pub const TITLE: &str = "title";
+
+/// The region that holds the "Import tasks" button, or says that an import
+/// runs.
+pub const IMPORT: &str = "import";
+
+/// The most characters a new task's title may have.
+pub const MAX_TITLE_CHARS: usize = 120;
+
+/// The tasks an import brings, a stand-in for a slow service.
+pub const IMPORTED: [&str; 2] = ["Read the GPUI book", "Port one real screen"];
 
 /// The list of tasks inside [`TASK_LIST`].
 pub const TASKS: &str = "tasks";
@@ -157,6 +173,16 @@ impl Tasks {
         Ok(())
     }
 
+    /// Add each of [`IMPORTED`] that is not on the list yet. A client may run
+    /// an action twice, so a second import adds nothing.
+    fn import(&mut self) {
+        for title in IMPORTED {
+            if !self.tasks.iter().any(|t| t.title == title) {
+                self.add(title);
+            }
+        }
+    }
+
     fn clear_done(&mut self) {
         self.tasks.retain(|t| !t.done);
     }
@@ -171,8 +197,8 @@ pub enum Viewer {
     ReadOnly,
 }
 
-/// What a button on the list asks for.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// What a button or a form on the screen asks for.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TaskAction {
     /// Mark a task done, or not done.
     Toggle(u32),
@@ -180,6 +206,13 @@ pub enum TaskAction {
     Delete(u32),
     /// Delete every done task.
     ClearDone,
+    /// Add a task with the title the user typed.
+    Add(String),
+    /// Start an import. It answers at once, and stops there.
+    Import,
+    /// The rest of an import: the slow part, which the client runs once it
+    /// shows that the import is under way.
+    FinishImport,
 }
 
 impl TaskAction {
@@ -189,14 +222,23 @@ impl TaskAction {
     pub const DELETE: &'static str = "task.delete";
     /// The name of [`TaskAction::ClearDone`] on the wire.
     pub const CLEAR_DONE: &'static str = "task.clear-done";
+    /// The name of [`TaskAction::Add`] on the wire.
+    pub const ADD: &'static str = "task.add";
+    /// The name of [`TaskAction::Import`] on the wire.
+    pub const IMPORT: &'static str = "task.import";
+    /// The name of [`TaskAction::FinishImport`] on the wire.
+    pub const FINISH_IMPORT: &'static str = "task.finish-import";
 }
 
 impl Action for TaskAction {
     fn to_ref(&self) -> ActionRef {
-        match *self {
-            Self::Toggle(id) => encode(Self::TOGGLE, Some(id)),
-            Self::Delete(id) => encode(Self::DELETE, Some(id)),
+        match self {
+            Self::Toggle(id) => encode(Self::TOGGLE, Some(("id", &id.to_string()))),
+            Self::Delete(id) => encode(Self::DELETE, Some(("id", &id.to_string()))),
             Self::ClearDone => encode(Self::CLEAR_DONE, None),
+            Self::Add(title) => encode(Self::ADD, Some((TITLE, title))),
+            Self::Import => encode(Self::IMPORT, None),
+            Self::FinishImport => encode(Self::FINISH_IMPORT, None),
         }
     }
 
@@ -205,23 +247,28 @@ impl Action for TaskAction {
             Self::TOGGLE => Ok(Self::Toggle(ActionError::parse_field(action, "id")?)),
             Self::DELETE => Ok(Self::Delete(ActionError::parse_field(action, "id")?)),
             Self::CLEAR_DONE => Ok(Self::ClearDone),
+            Self::ADD => Ok(Self::Add(ActionError::parse_field(action, TITLE)?)),
+            Self::IMPORT => Ok(Self::Import),
+            Self::FINISH_IMPORT => Ok(Self::FinishImport),
             _ => Err(ActionError::unknown(action)),
         }
     }
 }
 
-/// Encode an action with a constant name and an optional numeric id.
+/// Encode an action with a constant name and at most one field.
 ///
 /// # Panics
 ///
-/// Never in practice: the names are constants that satisfy `ActionRef`'s
-/// rules, and an id is decimal digits. `actions_round_trip` in the tests
-/// encodes every variant. `Action::to_ref` cannot return an error, so this
-/// is the one place the example panics on a broken invariant.
-fn encode(name: &'static str, id: Option<u32>) -> ActionRef {
+/// When a title is over `autumn_view::action::MAX_VALUE_LEN` bytes. The app
+/// never encodes one: the form sends the title as its own input, and a
+/// decoded title is within the limit. The names are constants that satisfy
+/// `ActionRef`'s rules, and an id is decimal digits. `Action::to_ref` cannot
+/// return an error, so this is the one place the example panics on a broken
+/// invariant.
+fn encode(name: &'static str, field: Option<(&'static str, &str)>) -> ActionRef {
     let action = ActionRef::new(name);
-    let action = match id {
-        Some(id) => action.and_then(|a| a.with("id", id.to_string())),
+    let action = match field {
+        Some((field, value)) => action.and_then(|a| a.with(field, value)),
         None => action,
     };
     action.unwrap_or_else(|err| unreachable!("action {name} does not encode: {err}"))
@@ -261,25 +308,53 @@ impl std::error::Error for TaskError {}
 
 /// The whole screen.
 ///
-/// A title, the open count, and a card of tasks. An editor gets a button per
-/// task to toggle it and one to delete it, and a "Clear done" button that is
-/// disabled when nothing is done. A read-only viewer gets the text alone.
+/// A title, the open count, and a card of tasks. An editor gets a form to add
+/// a task, a button per task to toggle it and one to delete it, a "Clear
+/// done" button that is disabled when nothing is done, and an "Import tasks"
+/// button. A read-only viewer gets the text alone.
 #[must_use]
 pub fn page(tasks: &Tasks, viewer: Viewer) -> View {
     let mut today = card()
         .title("Today")
         .child(region(key(TASK_LIST), task_list(tasks, viewer)));
     if viewer == Viewer::Editor {
-        today = today.footer(region(key(CLEAR_DONE), clear_done(tasks)));
+        today = today
+            .footer(region(key(CLEAR_DONE), clear_done(tasks)))
+            .footer(region(key(IMPORT), import_button()));
     }
-    stack(
-        Space::Lg,
-        [
-            heading(Level::H1, "Tasks"),
-            region(key(SUMMARY), summary(tasks)),
-            today.into(),
-        ],
+    let mut children = vec![
+        heading(Level::H1, "Tasks"),
+        region(key(SUMMARY), summary(tasks)),
+    ];
+    if viewer == Viewer::Editor {
+        children.push(region(key(NEW_TASK), new_task("", None)));
+    }
+    children.push(today.into());
+    stack(Space::Lg, children)
+}
+
+/// What the [`NEW_TASK`] region shows: the form, with the title typed so far
+/// and why it was refused.
+#[must_use]
+pub fn new_task(title: &str, error: Option<&str>) -> View {
+    let mut field = input(key(TITLE), "New task").value(title);
+    if let Some(error) = error {
+        field = field.error(error);
+    }
+    form(
+        key(NEW_TASK),
+        // The input adds the title, so the action itself has no field.
+        encode(TaskAction::ADD, None),
+        row(Space::Sm, [field.into(), submit("Add task").into()]),
     )
+}
+
+/// What the [`IMPORT`] region shows when no import runs.
+#[must_use]
+pub fn import_button() -> View {
+    button("Import tasks", TaskAction::Import.to_ref())
+        .variant(Variant::Secondary)
+        .into()
 }
 
 /// What the [`SUMMARY`] region shows.
@@ -345,11 +420,27 @@ fn task_item(task: &Task, viewer: Viewer) -> Item {
     item(key(&task.id.to_string()), row(Space::Sm, children))
 }
 
+/// Why a title is refused, if it is.
+fn title_fault(title: &str) -> Option<&'static str> {
+    if autumn_view::is_blank(title) {
+        Some("Enter what to do.")
+    } else if title.chars().count() > MAX_TITLE_CHARS {
+        Some("Use at most 120 characters.")
+    } else {
+        None
+    }
+}
+
 /// Run an action.
 ///
-/// On success the outcome replaces [`SUMMARY`], [`TASK_LIST`] and
-/// [`CLEAR_DONE`], since every action can change the count, the list and
-/// whether anything is done.
+/// A change to the tasks replaces [`SUMMARY`], [`TASK_LIST`] and
+/// [`CLEAR_DONE`], since every one can change the count, the list and
+/// whether anything is done. [`TaskAction::Add`] also replaces [`NEW_TASK`]:
+/// with an empty form, or, for a title it refuses, with the title and the
+/// reason and nothing else changed. Both put the focus back in the input.
+///
+/// [`TaskAction::Import`] changes no task. It shows that an import is under
+/// way in [`IMPORT`] and leaves [`TaskAction::FinishImport`] pending.
 ///
 /// # Errors
 ///
@@ -363,12 +454,37 @@ pub fn handle(
     if viewer == Viewer::ReadOnly {
         return Err(TaskError::ReadOnly);
     }
+    let focus_title = || Effect::Focus {
+        form: key(NEW_TASK),
+        input: key(TITLE),
+    };
+    let mut outcome = ActionOutcome::new();
     match action {
         TaskAction::Toggle(id) => tasks.toggle(id)?,
         TaskAction::Delete(id) => tasks.delete(id)?,
         TaskAction::ClearDone => tasks.clear_done(),
+        TaskAction::Add(title) => {
+            if let Some(fault) = title_fault(&title) {
+                return Ok(outcome
+                    .replace(key(NEW_TASK), new_task(&title, Some(fault)))
+                    .effect(focus_title()));
+            }
+            tasks.add(title.trim());
+            outcome = outcome
+                .replace(key(NEW_TASK), new_task("", None))
+                .effect(focus_title());
+        }
+        TaskAction::Import => {
+            return Ok(outcome
+                .replace(key(IMPORT), muted("Importing…"))
+                .load(TaskAction::FinishImport.to_ref()));
+        }
+        TaskAction::FinishImport => {
+            tasks.import();
+            outcome = outcome.replace(key(IMPORT), import_button());
+        }
     }
-    Ok(ActionOutcome::new()
+    Ok(outcome
         .replace(key(SUMMARY), summary(tasks))
         .replace(key(TASK_LIST), task_list(tasks, viewer))
         .replace(key(CLEAR_DONE), clear_done(tasks)))
@@ -416,9 +532,20 @@ mod tests {
             TaskAction::Toggle(1),
             TaskAction::Delete(u32::MAX),
             TaskAction::ClearDone,
+            TaskAction::Add("Water “the” plants".into()),
+            TaskAction::Import,
+            TaskAction::FinishImport,
         ] {
             assert_eq!(TaskAction::from_ref(&action.to_ref()), Ok(action));
         }
+    }
+
+    #[test]
+    fn the_length_message_names_the_limit() {
+        let long = "x".repeat(MAX_TITLE_CHARS + 1);
+        let fault = title_fault(&long).expect("too long");
+        assert!(fault.contains(&MAX_TITLE_CHARS.to_string()), "{fault}");
+        assert_eq!(title_fault(&long[1..]), None);
     }
 
     #[test]

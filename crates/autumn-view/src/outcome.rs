@@ -6,6 +6,7 @@
 //! the contract Constela uses for generated UI: the server decides, the
 //! client acts, and nothing in between guesses.
 
+use crate::action::ActionRef;
 use crate::key::Key;
 use crate::view::{View, ViewError, is_navigable};
 
@@ -23,6 +24,44 @@ pub struct ActionOutcome {
     pub replaced: Vec<Replaced>,
     /// What the client is asked to do, in order.
     pub effects: Vec<Effect>,
+    /// The step the action stopped at, if it is not finished. The client
+    /// completes it and runs the rest of the action.
+    #[cfg_attr(
+        feature = "wire",
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
+    pub pending: Option<Pending>,
+}
+
+/// A step an action stopped at until the client completes it.
+///
+/// It carries the rest of the action as an [`ActionRef`]. The client runs
+/// that as it runs any other action, so the server keeps no suspended state,
+/// and the handler decodes and authorizes it again.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+#[cfg_attr(
+    feature = "wire",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(tag = "kind", rename_all = "camelCase")
+)]
+pub enum Pending {
+    /// Show the replaced regions, then run `resume` at once. The action has
+    /// slow work left, and the regions say so in the meantime.
+    Load {
+        /// The rest of the action.
+        resume: ActionRef,
+    },
+}
+
+impl Pending {
+    /// The action the client runs once the step is complete.
+    #[must_use]
+    pub const fn resume(&self) -> &ActionRef {
+        match self {
+            Self::Load { resume } => resume,
+        }
+    }
 }
 
 /// One replaced region.
@@ -48,6 +87,14 @@ pub enum Effect {
     Navigate {
         /// A path on the same app, starting with `/`.
         path: String,
+    },
+    /// Put the keyboard focus in an input that a replaced region shows: the
+    /// one to correct, or the next one to fill in.
+    Focus {
+        /// The form.
+        form: Key,
+        /// The name of its input.
+        input: Key,
     },
 }
 
@@ -75,9 +122,20 @@ impl ActionOutcome {
         self
     }
 
+    /// Stop here with slow work left. The client shows the replaced regions,
+    /// then runs `resume`. See [`Pending::Load`].
+    #[must_use]
+    pub fn load(mut self, resume: ActionRef) -> Self {
+        self.pending = Some(Pending::Load { resume });
+        self
+    }
+
     /// Check every replaced view by [`View::check`] and every effect's own
-    /// rule: a navigate path is a same-app path of printable ASCII. A client
-    /// checks an outcome before it applies any of it.
+    /// rule: a navigate path is a same-app path of printable ASCII, and a
+    /// focused input is in a replaced view. A pending load needs a replaced
+    /// region, where the user sees that work is left, and no navigate, which
+    /// would leave the screen the rest of the action changes. A client checks
+    /// an outcome before it applies any of it.
     ///
     /// # Errors
     ///
@@ -91,10 +149,32 @@ impl ActionOutcome {
                 Effect::Navigate { path } if !is_navigable(path) => {
                     return Err(ViewError::BadNavigate(path.clone()));
                 }
-                Effect::Navigate { .. } => {}
+                Effect::Navigate { .. } if self.pending.is_some() => {
+                    return Err(ViewError::PendingNavigate);
+                }
+                Effect::Focus { form, input } if !self.shows_input(form, input) => {
+                    return Err(ViewError::BadFocus {
+                        form: form.clone(),
+                        input: input.clone(),
+                    });
+                }
+                Effect::Navigate { .. } | Effect::Focus { .. } => {}
             }
         }
+        if self.pending.is_some() && self.replaced.is_empty() {
+            return Err(ViewError::PendingUnseen);
+        }
         Ok(())
+    }
+
+    fn shows_input(&self, form: &Key, input: &Key) -> bool {
+        let mut found = false;
+        for form in self.replaced.iter().filter_map(|r| r.view.form(form)) {
+            form.walk(&mut |node| {
+                found |= matches!(node, View::Input { name, .. } if name == input);
+            });
+        }
+        found
     }
 
     /// Apply every replacement to `tree`. Returns the keys `tree` has no
@@ -134,6 +214,51 @@ mod tests {
                 "{bad:?}"
             );
         }
+    }
+
+    #[test]
+    fn check_refuses_focus_on_an_input_the_outcome_does_not_show() {
+        let field = crate::view::input(k("title"), "Title").into();
+        let form = crate::view::form(
+            k("new"),
+            ActionRef::new("add").expect("test action"),
+            stack(Space::Sm, [field, crate::view::submit("Add").into()]),
+        );
+        let focus = |form: &str, input: &str| Effect::Focus {
+            form: k(form),
+            input: k(input),
+        };
+        let shown = ActionOutcome::new().replace(k("r"), form);
+        assert_eq!(shown.clone().effect(focus("new", "title")).check(), Ok(()));
+        for (form, input) in [("new", "other"), ("other", "title")] {
+            assert_eq!(
+                shown.clone().effect(focus(form, input)).check(),
+                Err(ViewError::BadFocus {
+                    form: k(form),
+                    input: k(input)
+                })
+            );
+        }
+        assert!(
+            ActionOutcome::new()
+                .effect(focus("new", "title"))
+                .check()
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn a_pending_load_needs_a_region_and_no_navigate() {
+        let resume = ActionRef::new("report.build").expect("test action");
+        let bare = ActionOutcome::new().load(resume.clone());
+        assert_eq!(bare.check(), Err(ViewError::PendingUnseen));
+
+        let shown = bare.replace(k("report"), text("Building…"));
+        assert_eq!(shown.check(), Ok(()));
+        assert_eq!(shown.pending.as_ref().map(Pending::resume), Some(&resume));
+
+        let leaves = shown.effect(Effect::Navigate { path: "/".into() });
+        assert_eq!(leaves.check(), Err(ViewError::PendingNavigate));
     }
 
     #[test]
