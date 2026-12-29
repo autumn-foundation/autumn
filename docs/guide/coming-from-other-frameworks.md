@@ -324,9 +324,8 @@ repository needs it. `TestDb` comes from the `test-support` feature, as a
 dev-dependency (with the `sqlite` feature, it is a SQLite file instead of a
 container):
 
-```toml
-[dev-dependencies]
-autumn-web = { version = "0.12", features = ["test-support"] }
+```bash
+cargo add --dev autumn-web --features test-support
 ```
 
 ```rust

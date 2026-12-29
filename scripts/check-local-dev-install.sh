@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Clean-room run of the documented from-source CLI install.
 #
-# README.md ("Quickstart", and "Prefer building from source?") and
-# docs/guide/getting-started.md ("Local development") tell a contributor to
-# install the CLI from a checkout with `cargo install --path <dir>`. No other
+# README.md ("Quickstart", and "Prefer building from source?"),
+# docs/guide/getting-started.md ("Local development") and
+# docs/guide/tutorial/01-project-setup.md tell a contributor to install the CLI from a checkout with `cargo install --path <dir>`. No other
 # job runs that command: quickstart-gate.yml installs the published CLI, and
 # its local-dev-quickstart job builds the CLI through `cargo test`. So when the
 # crates moved into crates/ (#3828), the documented command broke and every
@@ -25,7 +25,7 @@
 set -uo pipefail
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-docs=(README.md docs/guide/getting-started.md)
+docs=(README.md docs/guide/getting-started.md docs/guide/tutorial/01-project-setup.md)
 
 work="${LOCAL_DEV_INSTALL_WORK_DIR:-$(mktemp -d "${TMPDIR:-/tmp}/autumn-local-dev-install.XXXXXX")}"
 mkdir -p "$work"
@@ -33,12 +33,17 @@ export CARGO_HOME="$work/cargo-home"
 export PATH="$CARGO_HOME/bin:$PATH"
 
 # Every documented from-source install command, as `file:line<TAB>command`.
-# A command may sit in a fence, behind a `# ` comment, or in inline code.
+# A command may sit in a fence, behind a `# ` comment, or in inline code. A
+# line that ends in `--path` is joined to the next one: the directory of a
+# wrapped command is still the documented directory.
 documented_commands() {
   local doc
   for doc in "${docs[@]}"; do
-    grep -n -o -E 'cargo install --path [^`[:space:]]+([[:space:]]+--[a-z-]+)*' \
-      "$repo_root/$doc" | sed "s|^\([0-9]*\):|$doc:\1\t|"
+    awk '/cargo install --path$/ { held = $0; next }
+         { print (held == "" ? $0 : held " " $0); if (held != "") print ""; held = "" }' \
+      "$repo_root/$doc" |
+      grep -n -o -E 'cargo install --path [^`[:space:]]+([[:space:]]+--[a-z-]+)*' |
+      sed "s|^\([0-9]*\):|$doc:\1\t|"
   done
 }
 

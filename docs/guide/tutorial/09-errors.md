@@ -17,6 +17,7 @@ That means handler code can stay idiomatic:
 use autumn_web::prelude::*;
 
 #[get("/read-config")]
+#[public]
 async fn read_config() -> AutumnResult<String> {
     let text = std::fs::read_to_string("config.json")?;
     Ok(text)
@@ -42,21 +43,29 @@ This keeps signatures consistent and makes error intent obvious.
 
 ## Status Code Refinement
 
-Using `.not_found()`, `.bad_request()`, and `.unprocessable()` to override
-the default 500 status. Mapping Diesel's "not found" to HTTP 404.
-`.with_status()` for any `StatusCode`.
+To answer with another status than 500, build the error with the constructor
+for that status. Each one has two forms:
+
+- `AutumnError::not_found_msg("post not found")` takes a message.
+- `AutumnError::not_found(err)` takes an error value. Use it with `map_err`,
+  for example to turn Diesel's "not found" into a 404:
+  `.map_err(AutumnError::not_found)?`.
+
+`bad_request`, `unprocessable`, `forbidden` and `conflict` have the same two
+forms. For any other `StatusCode`, call `.with_status(…)` on an `AutumnError`.
 
 ```rust,no_run
 use autumn_web::prelude::*;
 
 #[get("/posts/{id}")]
-async fn show_post(id: i32) -> AutumnResult<String> {
-    if id <= 0 {
-        return Err(AutumnError::new("invalid id").bad_request());
+#[public]
+async fn show_post(id: Path<i32>) -> AutumnResult<String> {
+    if *id <= 0 {
+        return Err(AutumnError::bad_request_msg("invalid id"));
     }
 
     // Pretend we looked up a DB row.
-    Err(AutumnError::new("post not found").not_found())
+    Err(AutumnError::not_found_msg("post not found"))
 }
 ```
 
@@ -71,6 +80,7 @@ with a meaningful error message.
 use autumn_web::prelude::*;
 
 #[post("/todos")]
+#[public]
 async fn create_todo(
     Json(payload): Json<serde_json::Value>,
 ) -> AutumnResult<Json<serde_json::Value>> {
@@ -82,7 +92,7 @@ async fn create_todo(
         .to_string();
 
     if title.is_empty() {
-        return Err(AutumnError::new("title is required").unprocessable());
+        return Err(AutumnError::unprocessable_msg("title is required"));
     }
 
     Ok(Json(serde_json::json!({ "ok": true })))
