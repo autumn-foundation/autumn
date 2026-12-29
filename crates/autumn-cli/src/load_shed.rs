@@ -337,10 +337,10 @@ pub fn render(traffic: &Traffic, ceiling: &Ceiling, source: &str) -> (String, bo
         in_flight.usual,
     );
 
-    let mut refuses = false;
+    let mut exceeded = false;
     for &limit in &ceiling.limits {
         let refused = refused(served, ceiling.places(limit));
-        refuses = !refused.is_empty();
+        exceeded = !refused.is_empty();
         render_limit(&mut out, traffic, limit, &ceiling.source, &refused);
     }
     if ceiling.limits.is_empty() {
@@ -380,7 +380,7 @@ pub fn render(traffic: &Traffic, ceiling: &Ceiling, source: &str) -> (String, bo
             traffic.rewinds
         );
     }
-    (out, refuses)
+    (out, exceeded)
 }
 
 fn render_limit(
@@ -436,22 +436,22 @@ pub fn run_with(config: &AutumnConfig, logs: &[PathBuf], limit: Option<usize>) -
     let ceiling = Ceiling::new(config, limit)?;
     let gate = Gate::new(config, false);
     let mut report = String::new();
-    let mut refuses = false;
+    let mut exceeded = false;
     for log in logs {
         let (source, traffic) = check::read_log(log, |reader| read(&gate, reader));
         let traffic = traffic
             .map_err(|e| Exit::failure(format!("Error: cannot replay the log {source}: {e}")))?;
-        let (text, refused) = render(&traffic, &ceiling, &source);
+        let (text, over) = render(&traffic, &ceiling, &source);
         if !report.is_empty() {
             report.push('\n');
         }
         report.push_str(&text);
-        refuses |= refused;
+        exceeded |= over;
     }
     std::io::stdout()
         .write_all(report.as_bytes())
         .map_err(|e| Exit::failure(format!("Error: cannot write the report: {e}")))?;
-    Exit::check(if refuses { EXIT_REFUSED } else { 0 })
+    Exit::check(if exceeded { EXIT_REFUSED } else { 0 })
 }
 
 #[cfg(test)]

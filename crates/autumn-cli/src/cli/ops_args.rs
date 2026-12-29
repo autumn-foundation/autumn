@@ -238,12 +238,12 @@ pub enum LoadShedCommands {
     ///
     /// Each line of the access log says when a request ended and how long it
     /// took, so the log holds how many ran at the same time. The command
-    /// replays them against the ceiling the app would use (`server.
-    /// max_concurrent_requests`, the capacity contract or the default of the
-    /// profile), and prints what it refuses, by route, and the lowest ceiling
-    /// that refuses nothing. Changes nothing. Exits 0 when nothing is
-    /// refused, 2 when something is, 1 when the config or a log cannot be
-    /// read.
+    /// replays them against the ceiling the app would use
+    /// (`server.max_concurrent_requests`, the capacity contract or the default
+    /// of the profile). It prints what the ceiling refuses, by route, and the
+    /// lowest ceiling that refuses nothing. Changes nothing. Exits 0 when
+    /// nothing is refused, 2 when something is, 1 when the config or a log
+    /// cannot be read.
     ///
     /// # Examples
     ///
