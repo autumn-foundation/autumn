@@ -35,9 +35,8 @@ example in `skills/autumn-web/references/examples.md`.
 The `test-support` feature ships an in-process test client. No running
 server is needed. Add the feature for tests only:
 
-```toml
-[dev-dependencies]
-autumn-web = { version = "0.12", features = ["test-support"] }
+```bash
+cargo add --dev autumn-web --features test-support
 ```
 
 ```rust

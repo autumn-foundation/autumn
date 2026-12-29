@@ -1,7 +1,7 @@
 # Chapter 11: Writing Integration Tests
 
-**Goal:** By the end of this chapter you will have a `tests/` directory in your
-todo-app with two passing tests — one smoke test that runs instantly and one
+**Goal:** By the end of this chapter you will have two passing tests in the
+`tests/` directory of your todo-app — one smoke test that runs instantly and one
 database round-trip test — using Autumn's first-party `TestApp`/`TestDb`
 surface.
 
@@ -19,7 +19,7 @@ no axum internals to understand. You get:
   `RequestIdLayer`, …)
 - **Real database** via a shared Postgres testcontainer — not a mock
 - **Chainable assertions** on status, headers, and body
-- **Zero new dependencies** beyond what `autumn new` already generated
+- **No other test framework**: one feature of `autumn-web` turns it on
 
 The table below maps Autumn concepts to familiar analogies:
 
@@ -32,27 +32,29 @@ The table below maps Autumn concepts to familiar analogies:
 
 ---
 
-### Step 1 — Add the dev-dependency
+### Step 1 — Add the dev-dependencies
 
-Open `Cargo.toml` and add a `[dev-dependencies]` section:
+`autumn new` already wrote a `[dev-dependencies]` section with `tokio`. Let
+Cargo add two lines to it:
 
-```toml
-[dev-dependencies]
-# autumn-web with test-support enables TestDb (shared Postgres testcontainer).
-# The `db` feature is already active from [dependencies]; test-support adds TestDb.
-autumn-web = { version = "0.12", features = ["test-support"] }
-serde_json = "1"
+```bash
+cargo add --dev autumn-web --features test-support
+cargo add --dev serde_json
 ```
 
-`diesel`, `diesel_async`, `serde`, `tokio`, and `maud` are already in
-`[dependencies]`, so they are available in test code without repeating them.
+`test-support` turns on `TestDb`, which starts Postgres in a container.
+
+The test code also uses `diesel`, `diesel-async` and `serde`. You added them to
+`[dependencies]` with the
+[models](../getting-started.md#define-a-model) in Chapter 4, and tests can use
+everything in that section.
 
 ---
 
-### Step 2 — Create `tests/integration_test.rs`
+### Step 2 — Write `tests/integration_test.rs`
 
-Create the file `tests/integration_test.rs` in the root of your project (next
-to `Cargo.toml`, not inside `src/`).
+`autumn new` already wrote a `tests/integration_test.rs` with two smoke tests.
+Replace all of its content with the code of steps 2, 3 and 4, in that order.
 
 Integration test files in `tests/` are compiled as their own crate and linked
 against your package's public API. Because the todo-app is a binary (no
@@ -227,9 +229,9 @@ Your project now has:
 
 ```
 todo-app/
-├── Cargo.toml          ← [dev-dependencies] section added
+├── Cargo.toml          ← two lines added to [dev-dependencies]
 ├── tests/
-│   └── integration_test.rs   ← new
+│   └── integration_test.rs   ← replaced
 └── src/
     └── ...
 ```

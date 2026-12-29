@@ -654,11 +654,12 @@ jobs:
         # The runner's unauthenticated Docker Hub pull limit is often spent.
         run: ./scripts/ci-docker-hub-mirror.sh
 
-      - name: Pre-pull the testcontainer image
+      - name: Pre-pull the testcontainer images
         # The daemon mirror above does not cover every pull path; this pulls
-        # the image the test starts from a mirror explicitly, and tags it with
-        # its Docker Hub name so testcontainers finds it in the cache.
-        run: ./scripts/ci-prepull-images.sh postgres:11-alpine
+        # the images the tests start from a mirror explicitly, and tags them
+        # with their Docker Hub names so testcontainers finds them in the
+        # cache. `TestDb` in the tutorial's app starts Postgres 16.
+        run: ./scripts/ci-prepull-images.sh postgres:11-alpine postgres:16-alpine
 
 
       - uses: dtolnay/rust-toolchain@master
