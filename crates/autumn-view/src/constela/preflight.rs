@@ -15,7 +15,8 @@
 //!   `formaction`, a form method other than `get` or `dialog`, a field named
 //!   like the action route's) on an element with no `data-view`;
 //! - an element with no `data-view` whose tag has no view, such as a `section`
-//!   or a table, and markdown and code;
+//!   or a table, and markdown and code. The parts of a table or of details
+//!   (`tr`, `td`, `summary`, …) are not reported: a component may hold one;
 //! - a portal.
 //!
 //! Those are its rules, and all of them. A fault that only the shape of the
@@ -233,6 +234,7 @@ impl<A: Action> Checker<'_, '_, A> {
         if matches!(marker, Marker::None)
             && self.diagnostics.len() == before
             && !web_only::TAGS.contains(&tag.as_str())
+            && !web_only::PART_TAGS.contains(&tag.as_str())
         {
             let what = format!("<{}>", excerpt(&tag));
             self.report(path.to_owned(), codes::WEB_ONLY, web_only::message(&what));

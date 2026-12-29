@@ -12,4 +12,5 @@ mod preflight;
 mod props;
 mod structure;
 mod support;
+mod tables;
 mod web_only;

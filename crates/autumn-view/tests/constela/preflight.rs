@@ -271,3 +271,50 @@ fn check_reports_every_element_with_no_view_once() {
         ]
     );
 }
+
+#[test]
+fn check_leaves_the_parts_of_a_table_or_details_to_lower() {
+    // A component may hold a row on its own, so a part says nothing about
+    // where it ends up. The element around it does.
+    let row = el(
+        "tr",
+        json!({ "data-view-key": "a" }),
+        vec![el("td", json!({}), vec![text("x")])],
+    );
+    let parts = |marker: Option<&str>| {
+        let props = |name: &str| {
+            marker.map_or_else(
+                || json!({}),
+                |_| json!({ "data-view": name, "data-view-key": "k", "data-view-empty": "None" }),
+            )
+        };
+        let head = el(
+            "thead",
+            json!({}),
+            vec![el(
+                "tr",
+                json!({}),
+                vec![el("th", json!({}), vec![text("A")])],
+            )],
+        );
+        let body = el("tbody", json!({}), vec![row.clone()]);
+        el(
+            "div",
+            json!({}),
+            vec![
+                el("table", props("table"), vec![head, body]),
+                el(
+                    "details",
+                    props("details"),
+                    vec![el("summary", json!({}), vec![text("More")])],
+                ),
+            ],
+        )
+    };
+    assert_eq!(faults(parts(Some("k"))), []);
+    let web_only = |path: &str| (path.to_owned(), codes::WEB_ONLY.to_owned());
+    assert_eq!(
+        faults(parts(None)),
+        [web_only("view.children[0]"), web_only("view.children[1]")]
+    );
+}

@@ -22,6 +22,14 @@
     "readOnly": {
       "type": "boolean",
       "initial": true
+    },
+    "openCount": {
+      "type": "number",
+      "initial": 0
+    },
+    "doneCount": {
+      "type": "number",
+      "initial": 0
     }
   },
   "actions": [
@@ -76,6 +84,56 @@
           }
         },
         "children": []
+      },
+      {
+        "kind": "element",
+        "tag": "div",
+        "props": {
+          "data-view": {
+            "expr": "lit",
+            "value": "row"
+          }
+        },
+        "children": [
+          {
+            "kind": "element",
+            "tag": "div",
+            "props": {
+              "data-view": {
+                "expr": "lit",
+                "value": "stat"
+              },
+              "data-view-label": {
+                "expr": "lit",
+                "value": "Open"
+              },
+              "data-view-value": {
+                "expr": "state",
+                "name": "openCount"
+              }
+            },
+            "children": []
+          },
+          {
+            "kind": "element",
+            "tag": "div",
+            "props": {
+              "data-view": {
+                "expr": "lit",
+                "value": "stat"
+              },
+              "data-view-label": {
+                "expr": "lit",
+                "value": "Done"
+              },
+              "data-view-value": {
+                "expr": "state",
+                "name": "doneCount"
+              }
+            },
+            "children": []
+          }
+        ]
       },
       {
         "kind": "element",
@@ -328,6 +386,213 @@
                   "expr": "lit",
                   "value": "Clear done"
                 }
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "kind": "element",
+        "tag": "details",
+        "props": {
+          "data-view": {
+            "expr": "lit",
+            "value": "details"
+          },
+          "data-view-key": {
+            "expr": "lit",
+            "value": "report"
+          }
+        },
+        "children": [
+          {
+            "kind": "element",
+            "tag": "summary",
+            "props": {},
+            "children": [
+              {
+                "kind": "text",
+                "value": {
+                  "expr": "lit",
+                  "value": "Show as a table"
+                }
+              }
+            ]
+          },
+          {
+            "kind": "element",
+            "tag": "table",
+            "props": {
+              "data-view": {
+                "expr": "lit",
+                "value": "table"
+              },
+              "data-view-key": {
+                "expr": "lit",
+                "value": "task-table"
+              },
+              "data-view-empty": {
+                "expr": "lit",
+                "value": "No tasks."
+              }
+            },
+            "children": [
+              {
+                "kind": "element",
+                "tag": "thead",
+                "props": {},
+                "children": [
+                  {
+                    "kind": "element",
+                    "tag": "tr",
+                    "props": {},
+                    "children": [
+                      {
+                        "kind": "element",
+                        "tag": "th",
+                        "props": {},
+                        "children": [
+                          {
+                            "kind": "text",
+                            "value": {
+                              "expr": "lit",
+                              "value": "Task"
+                            }
+                          }
+                        ]
+                      },
+                      {
+                        "kind": "element",
+                        "tag": "th",
+                        "props": {},
+                        "children": [
+                          {
+                            "kind": "text",
+                            "value": {
+                              "expr": "lit",
+                              "value": "State"
+                            }
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "kind": "element",
+                "tag": "tbody",
+                "props": {},
+                "children": [
+                  {
+                    "kind": "each",
+                    "items": {
+                      "expr": "state",
+                      "name": "tasks"
+                    },
+                    "as": "task",
+                    "key": {
+                      "expr": "get",
+                      "base": {
+                        "expr": "var",
+                        "name": "task"
+                      },
+                      "path": "id"
+                    },
+                    "body": {
+                      "kind": "element",
+                      "tag": "tr",
+                      "props": {
+                        "data-view-key": {
+                          "expr": "concat",
+                          "items": [
+                            {
+                              "expr": "lit",
+                              "value": "row-"
+                            },
+                            {
+                              "expr": "get",
+                              "base": {
+                                "expr": "var",
+                                "name": "task"
+                              },
+                              "path": "id"
+                            }
+                          ]
+                        }
+                      },
+                      "children": [
+                        {
+                          "kind": "element",
+                          "tag": "td",
+                          "props": {},
+                          "children": [
+                            {
+                              "kind": "text",
+                              "value": {
+                                "expr": "get",
+                                "base": {
+                                  "expr": "var",
+                                  "name": "task"
+                                },
+                                "path": "title"
+                              }
+                            }
+                          ]
+                        },
+                        {
+                          "kind": "element",
+                          "tag": "td",
+                          "props": {
+                            "data-view-tone": {
+                              "expr": "cond",
+                              "if": {
+                                "expr": "get",
+                                "base": {
+                                  "expr": "var",
+                                  "name": "task"
+                                },
+                                "path": "done"
+                              },
+                              "then": {
+                                "expr": "lit",
+                                "value": "muted"
+                              },
+                              "else": {
+                                "expr": "lit",
+                                "value": "strong"
+                              }
+                            }
+                          },
+                          "children": [
+                            {
+                              "kind": "text",
+                              "value": {
+                                "expr": "cond",
+                                "if": {
+                                  "expr": "get",
+                                  "base": {
+                                    "expr": "var",
+                                    "name": "task"
+                                  },
+                                  "path": "done"
+                                },
+                                "then": {
+                                  "expr": "lit",
+                                  "value": "Done"
+                                },
+                                "else": {
+                                  "expr": "lit",
+                                  "value": "Open"
+                                }
+                              }
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  }
+                ]
               }
             ]
           }

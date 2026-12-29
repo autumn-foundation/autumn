@@ -88,8 +88,8 @@ autumn-view's `constela` feature (ADR 0060 phase 2), so the browser, the
 headless tests and a native client all get an ordinary `View`:
 
 - `data-view` attributes in the document name the layout: a `card`, a `list`
-  of `item`s, `row`s, and `task-summary`, a host the app registers to show its
-  own open count.
+  of `item`s, `row`s, two `stat` figures, a `table` inside `details`, and
+  `task-summary`, a host the app registers to show its own open count.
 - The document's `toggle` and `clearDone` actions are offered as
   `task.toggle` and `task.clear-done`. It also declares `delete`, which is not
   offered: a document that binds it does not lower (`422`), and
