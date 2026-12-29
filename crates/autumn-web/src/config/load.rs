@@ -45,6 +45,51 @@ use super::tenancy::TenantHeaderTrust;
 use super::tls::TlsConfig;
 use super::{AutumnConfig, value_de};
 
+/// Merge the config files of one profile, and return the canonical profile
+/// name with the merged table.
+///
+/// Lowest precedence first: profile defaults, `autumn.toml`, its
+/// `[profile.<name>]` sections, then `autumn-<profile>.toml`. The caller
+/// applies env vars, which win over all of them.
+///
+/// `selected_profile_input` is the profile as the user spelled it: the
+/// spelling picks the override file when both aliases exist.
+pub fn merge_config_files(
+    env: &dyn Env,
+    selected_profile_input: &str,
+) -> Result<(String, toml::Value), ConfigError> {
+    let profile =
+        normalize_profile_name(selected_profile_input).unwrap_or_else(|| "dev".to_owned());
+    let mut has_inline_profile_section = false;
+    let mut merged = profile_defaults_as_toml(&profile);
+
+    if let Some(base) = load_raw_toml(&find_config_file_named("autumn.toml", env))? {
+        deep_merge(&mut merged, base.clone());
+
+        for profile_name in profile_lookup_names(&profile) {
+            if let Some(inline_profile) = profile_section_from_base_toml(&base, profile_name) {
+                deep_merge(&mut merged, inline_profile);
+                has_inline_profile_section = true;
+            }
+        }
+    }
+
+    let mut has_profile_file = false;
+    for profile_name in profile_override_file_lookup_names(&profile, selected_profile_input) {
+        let profile_path = find_config_file_named(&format!("autumn-{profile_name}.toml"), env);
+        if let Some(profile_toml) = load_raw_toml(&profile_path)? {
+            deep_merge(&mut merged, profile_toml);
+            has_profile_file = true;
+            break;
+        }
+    }
+    if !has_profile_file && should_warn_missing_profile_file(&profile, has_inline_profile_section) {
+        warn_profile_typo(&profile);
+    }
+
+    Ok((profile, merged))
+}
+
 impl AutumnConfig {
     /// Resolve [`role`](Self::role) against [`roles`](Self::roles).
     ///
@@ -710,41 +755,7 @@ impl AutumnConfig {
         plugin_config_roots: &BTreeSet<String>,
         root_policy: UnknownRootPolicy,
     ) -> Result<Self, ConfigError> {
-        let selected_profile_input = resolve_profile_input(env);
-        let profile =
-            normalize_profile_name(&selected_profile_input).unwrap_or_else(|| "dev".to_owned());
-        let mut has_inline_profile_section = false;
-
-        // Precedence, lowest first: profile defaults, autumn.toml, its [profile.<name>] section,
-        // autumn-<profile>.toml (legacy). Env vars, applied after deserializing, win over all.
-        let mut merged = profile_defaults_as_toml(&profile);
-
-        if let Some(base) = load_raw_toml(&find_config_file_named("autumn.toml", env))? {
-            deep_merge(&mut merged, base.clone());
-
-            for profile_name in profile_lookup_names(&profile) {
-                if let Some(inline_profile) = profile_section_from_base_toml(&base, profile_name) {
-                    deep_merge(&mut merged, inline_profile);
-                    has_inline_profile_section = true;
-                }
-            }
-        }
-
-        let mut has_profile_file = false;
-        for profile_name in profile_override_file_lookup_names(&profile, &selected_profile_input) {
-            let profile_path = find_config_file_named(&format!("autumn-{profile_name}.toml"), env);
-            if let Some(profile_toml) = load_raw_toml(&profile_path)? {
-                deep_merge(&mut merged, profile_toml);
-                has_profile_file = true;
-                break;
-            }
-        }
-        if !has_profile_file
-            && should_warn_missing_profile_file(&profile, has_inline_profile_section)
-        {
-            warn_profile_typo(&profile);
-        }
-
+        let (profile, merged) = merge_config_files(env, &resolve_profile_input(env))?;
         let mut config: Self = value_de::from_value(merged.clone())?;
         config.profile = Some(profile);
 
