@@ -2,6 +2,7 @@ pub mod auth_dos;
 pub mod auth_timing_test;
 #[cfg(feature = "reporting")]
 pub mod capsule_password_change_fields;
+pub mod captcha_content_type_bypass;
 pub mod cookie_tossing;
 pub mod csrf_cookie_tossing;
 pub mod csrf_empty_bypass;
