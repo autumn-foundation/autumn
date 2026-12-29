@@ -195,6 +195,45 @@ Keep `/actuator/*` off the public internet. Block it at your Ingress.
 
 ---
 
+## Read the log of every replica
+
+`autumn slo check`, `autumn canary watch`, `autumn routes usage` and the other
+log commands judge the log they get. They cannot tell that a pod or a line is
+missing. Select the pods by label, and take every line:
+
+```bash
+kubectl logs -l app=shop --tail=-1 | autumn slo check --log -
+```
+
+To follow the log, also raise the stream limit. Without it, `kubectl` refuses
+to follow more than 5 pods:
+
+```bash
+kubectl logs -f -l app=shop,track=canary --tail=-1 --max-log-requests=20 | \
+    autumn canary watch --baseline stable.log --candidate -
+```
+
+`kubectl` follows the pods that exist when it starts. Start it after the
+canary has all its pods.
+
+The other forms exit `0` too, but do not give the whole log:
+
+| Form | What it reads |
+|---|---|
+| A Deployment name (`deploy/shop`) | One pod. `Found 3 pods, using pod/…` on standard error is the only sign. |
+| `-l app=shop` with no `--tail` | The last 10 lines of each pod, with `--since` too. |
+| `--all-pods` | Every pod, but each line starts with `[pod/…]`, so it is not JSON. `--prefix=false` does not change that. |
+
+Use the labels your pods have. The manifests from `autumn release init` set
+`app.kubernetes.io/component` to the role, so the web pods of the app `shop`
+are `-l app.kubernetes.io/name=shop,app.kubernetes.io/component=web`.
+
+`kubectl logs` holds only what the node still has: a log that has rotated and
+a pod that is gone are not in it. For a day or more of traffic, read the log
+from your log store.
+
+---
+
 ## Canary deploys
 
 The chart supports Argo Rollouts and Flagger. Turn on one of them, not both.

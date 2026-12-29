@@ -577,58 +577,40 @@ pub(super) fn emit_plain_insert_many(
                 return Ok((successes, failures));
             }
 
-            let mut offset = 0;
             let cols = (&new[0]).__autumn_column_count() + #tenant_extra;
             let chunk_size = if cols == 0 { 1000 } else { (::autumn_web::repository::MAX_BIND_PARAMS / cols).min(1000).max(1) };
-            for chunk in new.chunks(chunk_size) {
-                let batch_res = ::autumn_web::__private::scoped_transaction::<_, ::autumn_web::AutumnError, _, _>(&mut *conn, |conn| {
-                    async move {
-                        #cc_serialize
-                        let results = (#insert_expr_conn)
-                            .map_err(::autumn_web::AutumnError::from)?;
-                        #vh_skip_batch
-                        // #1325: renamed rather than referenced directly so
-                        // the shared `#cc_after_insert_chunk` fragment sees
-                        // the binding it expects on every insert path.
-                        let chunk_inserted = results;
-                        #cc_after_insert_chunk
-                        Ok(chunk_inserted)
-                    }
-                    .scope_boxed()
-                })
-                .await;
-
-                match batch_res {
-                    Ok(results) => {
-                        successes.extend(results);
-                    }
-                    Err(batch_err) => {
-                        let is_constraint_error = if let ::core::option::Option::Some(diesel_err) = batch_err.downcast_ref::<::autumn_web::reexports::diesel::result::Error>() {
-                            match diesel_err {
-                                ::autumn_web::reexports::diesel::result::Error::DatabaseError(kind, _) => {
-                                    match kind {
-                                        ::autumn_web::reexports::diesel::result::DatabaseErrorKind::UniqueViolation |
-                                        ::autumn_web::reexports::diesel::result::DatabaseErrorKind::ForeignKeyViolation |
-                                        ::autumn_web::reexports::diesel::result::DatabaseErrorKind::NotNullViolation |
-                                        ::autumn_web::reexports::diesel::result::DatabaseErrorKind::CheckViolation => true,
-                                        _ => false,
-                                    }
-                                }
-                                _ => false,
+            let mut __autumn_plan = ::autumn_web::repository::SkipInvalidPlan::new(new.len(), chunk_size);
+            while let ::core::option::Option::Some(__autumn_step) = __autumn_plan.next_step() {
+                match __autumn_step {
+                    ::autumn_web::repository::SkipInvalidStep::Batch(__autumn_rows) => {
+                        let chunk = &new[__autumn_rows];
+                        let batch_res = ::autumn_web::__private::scoped_transaction::<_, ::autumn_web::AutumnError, _, _>(&mut *conn, |conn| {
+                            async move {
+                                #cc_serialize
+                                let results = (#insert_expr_conn)
+                                    .map_err(::autumn_web::AutumnError::from)?;
+                                #vh_skip_batch
+                                // #1325: renamed rather than referenced directly so
+                                // the shared `#cc_after_insert_chunk` fragment sees
+                                // the binding it expects on every insert path.
+                                let chunk_inserted = results;
+                                #cc_after_insert_chunk
+                                Ok(chunk_inserted)
                             }
-                        } else {
-                            false
-                        };
+                            .scope_boxed()
+                        })
+                        .await;
 
-                        if !is_constraint_error {
-                            return ::core::result::Result::Err(batch_err);
+                        match batch_res {
+                            Ok(results) => successes.extend(results),
+                            // The plan splits the batch, or gives back an
+                            // error that no row caused.
+                            Err(batch_err) => __autumn_plan.batch_failed(batch_err)?,
                         }
-
-                        // Fallback to row-by-row insertion for this chunk.
-                        // #2586: chunks index into the retained rows, so map
-                        // back to the caller's index before reporting.
-                        for (idx, item) in chunk.iter().enumerate() {
-                            let global_idx = __autumn_kept[offset + idx];
+                    }
+                    ::autumn_web::repository::SkipInvalidStep::Rows(__autumn_rows) => {
+                        for idx in __autumn_rows {
+                            let item = &new[idx];
                             let res = ::autumn_web::__private::scoped_transaction::<_, ::autumn_web::AutumnError, _, _>(&mut *conn, |conn| {
                                 async move {
                                     #cc_serialize
@@ -646,12 +628,13 @@ pub(super) fn emit_plain_insert_many(
                             .await;
                             match res {
                                 Ok(model) => successes.push(model),
-                                Err(err) => failures.push((global_idx, err)),
+                                // #2586: `idx` counts the retained rows, so map
+                                // it back to the caller's index.
+                                Err(err) => failures.push((__autumn_kept[idx], err)),
                             }
                         }
                     }
                 }
-                offset += chunk.len();
             }
             Ok((successes, failures))
         }

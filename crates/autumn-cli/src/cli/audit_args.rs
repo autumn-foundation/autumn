@@ -66,7 +66,7 @@ pub enum RoutesSubcommands {
     /// # Examples
     ///
     ///   autumn routes usage --log app.log
-    ///   kubectl logs deploy/shop | autumn routes usage --log -
+    ///   kubectl logs -l app=shop --tail=-1 | autumn routes usage --log -
     ///   autumn routes usage --log app.log --routes routes.json --ignore /beta
     #[command(verbatim_doc_comment)]
     Usage(RoutesUsageArgs),

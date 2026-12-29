@@ -303,6 +303,16 @@ dhat_n = 200
 
 [[workload]]
 package = "autumn-web"
+bench = "sandboxed_plugin"
+features = ["plugin-sandbox"]
+mode = "marginal"
+args = ["--requests", "{n}"]
+# Build the guest first; the bench's module docs give the command.
+callgrind_n = 100
+dhat_n = 100
+
+[[workload]]
+package = "autumn-web"
 bench = "oauth_login"
 features = ["oauth2"]
 mode = "marginal"

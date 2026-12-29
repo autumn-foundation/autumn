@@ -231,6 +231,8 @@ mod idempotency_token_principal;
 mod impersonation;
 #[cfg(feature = "db")]
 mod impersonation_versioned_db;
+#[cfg(feature = "db")]
+mod import_bad_rows_profile;
 #[cfg(feature = "inbound-mail")]
 mod inbound_mail_integration;
 mod ingress_named_futures;
@@ -522,6 +524,8 @@ mod repository_grouped_aggregates;
 mod repository_openapi;
 #[cfg(feature = "db")]
 mod repository_replica_routing;
+#[cfg(feature = "db")]
+mod repository_save_many_skip_invalid;
 #[cfg(feature = "db")]
 mod repository_scope_meta;
 #[cfg(feature = "db")]

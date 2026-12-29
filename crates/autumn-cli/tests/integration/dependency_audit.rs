@@ -635,6 +635,20 @@ fn the_gate_audits_every_scaffold_flavor() {
     }
 }
 
+/// `generate auth` writes crates into the app that no workspace member depends
+/// on. Only a generated auth app can show an advisory in one of them.
+#[test]
+fn the_gate_audits_the_crates_generate_auth_adds() {
+    let audited = gate_generated_flavors();
+    assert!(
+        audited
+            .iter()
+            .any(|f| f == "| generate auth User --totp --passkeys"),
+        "scripts/check-advisories.sh must audit an app with `webauthn-rs` and `totp-rs`.\n\
+         audited: {audited:?}"
+    );
+}
+
 /// Every flavor `autumn new` can produce, so a gate that only holds for the
 /// default scaffold cannot pass for the whole feature.
 fn scaffold_flavors() -> Vec<&'static [&'static str]> {

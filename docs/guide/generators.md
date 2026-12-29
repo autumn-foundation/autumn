@@ -1663,7 +1663,7 @@ autumn generate scaffold Post title:String body:Text published:bool --import
   the **line number** and message from `ImportReport`. Nothing is written.
 - Ticking **"Import for real"** and uploading again runs the same parse in write
   mode and commits through the repository's `save_many_skip_invalid` — a batched
-  insert inside a transaction that falls back to row-by-row on a database
+  insert inside a transaction that is split down to the bad rows on a database
   constraint failure, so one duplicate key does not take the batch down with it.
   Every skipped row comes back against its own CSV line, and the result page
   shows inserted-vs-failed. No row is dropped silently.
@@ -1695,7 +1695,7 @@ Contract of the generated handler:
 | How a row becomes a record | The row (`column -> value`) is re-encoded as a urlencoded body and handed to the module's own `decode_form`, so it is decoded, blank-normalized and validated by **exactly** the code path a browser form submission takes — the same `#[validate(...)]` rules, the same `into_new`. |
 | A row that fails to parse | A row error naming the parse failure, against that row's line. The rest of the file still imports. |
 | A row that fails validation | A **field** error naming the column (alphabetically first, so the message is stable) and its messages. On a `#[normalize]` column there is a second, later check: the repository re-runs the model's rules on the normalized value (#2586), and a row only that pass rejects is reported against its CSV line as a write failure instead, with nothing written for it. |
-| A row the database rejects (e.g. a unique violation) | Reported against its own CSV line. `save_many_skip_invalid` isolates the failing chunk row-by-row rather than aborting the batch. |
+| A row the database rejects (e.g. a unique violation) | Reported against its own CSV line. `save_many_skip_invalid` splits the failing chunk down to that row rather than aborting the batch. |
 | Atomicity | Owned by `save_many_skip_invalid`, which this handler calls exactly once: successful rows commit, failed rows are skipped and reported. For all-or-nothing, swap in `save_many`, which aborts the batch on the first failure. |
 | Model hooks | Run per inserted row, exactly as for `create` — including `after_create_commit` and counter caches. An import of N rows is N records' worth of side effects. |
 | Upload size | Capped at the emitted `MAX_IMPORT_BYTES` (2 MiB) *and* `security.upload.max_file_size_bytes`, whichever is smaller — `with_max_bytes` takes the min. Over the cap is a **413**, never a truncated import. That constant, not a row count, is what bounds the handler's memory. |

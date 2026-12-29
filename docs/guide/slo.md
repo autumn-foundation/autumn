@@ -63,8 +63,12 @@ access log, and it suggests a set:
 
 ```bash
 autumn slo suggest --log access.log
-kubectl logs deploy/shop | autumn slo suggest --log - >> autumn.toml
+kubectl logs -l app=shop --tail=-1 | autumn slo suggest --log - >> autumn.toml
 ```
+
+On Kubernetes, use a label and `--tail=-1`, as here. A Deployment
+name (`deploy/shop`) reads one pod. See
+[Read the log of every replica](kubernetes.md#read-the-log-of-every-replica).
 
 ```toml
 # SLOs suggested by `autumn slo suggest` from 12000 request(s). Each one leaves at least
@@ -189,8 +193,11 @@ every `[[slo]]` table against Autumn's access log:
 
 ```bash
 autumn slo check --log access.log
-kubectl logs deploy/shop | autumn slo check --log -
+kubectl logs -l app=shop --tail=-1 | autumn slo check --log -
 ```
+
+The grade is for the log you give it. Give it
+[the log of every replica](kubernetes.md#read-the-log-of-every-replica).
 
 ```text
 🍂 SLO check: access.log (12000 request(s))
@@ -270,7 +277,7 @@ log often does. Replay the three alerts over it:
 
 ```bash
 autumn slo replay --log incident.log
-kubectl logs deploy/shop --since=24h | autumn slo replay --log -
+kubectl logs -l app=shop --tail=-1 --since=24h | autumn slo replay --log -
 ```
 
 ```text

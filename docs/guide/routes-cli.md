@@ -160,7 +160,7 @@ for. `autumn routes usage` joins the two:
 
 ```bash
 autumn routes usage --log app.log
-kubectl logs deploy/shop | autumn routes usage --log -
+kubectl logs -l app=shop --tail=-1 | autumn routes usage --log -
 ```
 
 ```
@@ -182,7 +182,8 @@ kubectl logs deploy/shop | autumn routes usage --log -
 
 - **No request in this log** names app and plugin routes to look at before you
   delete them. It is only as good as the log: use one that covers all replicas
-  and a full business cycle. `kubectl logs deploy/shop` reads one pod.
+  and a full business cycle. On Kubernetes, see
+  [Read the log of every replica](kubernetes.md#read-the-log-of-every-replica).
 - **Requested, but not in this build** is the pre-deploy check. Run it on the
   new code with the log of the running release. Each row is a route whose
   callers get an error after the deploy, and the command exits 2.

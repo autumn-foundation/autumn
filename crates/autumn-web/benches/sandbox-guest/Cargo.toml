@@ -1,0 +1,15 @@
+# The guest that the `sandboxed_plugin` bench runs: the plugin of
+# docs/guide/sandboxed-plugins.md. It builds only for wasm32-wasip1, so it is
+# its own workspace and joins no `cargo build --workspace`.
+[package]
+name = "sandbox-guest"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+base64 = "0.23"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[workspace]

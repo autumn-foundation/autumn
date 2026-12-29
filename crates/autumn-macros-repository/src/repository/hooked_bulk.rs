@@ -610,159 +610,146 @@ pub(super) fn emit_hooked_insert_many(
                 }
                 let cols = (&valid_items[0].0).__autumn_column_count() + #tenant_extra;
                 let chunk_size = if cols == 0 { 1000 } else { (::autumn_web::repository::MAX_BIND_PARAMS / cols).min(1000).max(1) };
-                let mut offset = 0;
-                for chunk in valid_items.chunks(chunk_size) {
-                    let batch_res = ::autumn_web::__private::scoped_transaction::<_, ::autumn_web::AutumnError, _, _>(&mut *conn, |conn| {
-                        async move {
-                            #cc_serialize
-                            let chunk_inserted = (#insert_expr)
-                                .map_err(::autumn_web::AutumnError::from)?;
+                let mut __autumn_plan = ::autumn_web::repository::SkipInvalidPlan::new(valid_items.len(), chunk_size);
+                while let ::core::option::Option::Some(__autumn_step) = __autumn_plan.next_step() {
+                    match __autumn_step {
+                        ::autumn_web::repository::SkipInvalidStep::Batch(__autumn_rows) => {
+                            let chunk = &valid_items[__autumn_rows];
+                            let batch_res = ::autumn_web::__private::scoped_transaction::<_, ::autumn_web::AutumnError, _, _>(&mut *conn, |conn| {
+                                async move {
+                                    #cc_serialize
+                                    let chunk_inserted = (#insert_expr)
+                                        .map_err(::autumn_web::AutumnError::from)?;
 
-                            let mut hook_records = Vec::new();
-                            for record in &chunk_inserted {
-                                let mut __autumn_commit_hook_discriminator: ::core::option::Option<::std::string::String> =
-                                    ::core::option::Option::None;
-                                if let ::core::option::Option::Some(__autumn_idempotency) = &self.idempotency {
-                                    __autumn_commit_hook_discriminator =
-                                        ::core::option::Option::Some(__autumn_idempotency.next_mutation_discriminator());
-                                }
-                                let __autumn_commit_hook_record = record.__autumn_commit_hook_to_value()?;
-                                hook_records.push((__autumn_commit_hook_record, __autumn_commit_hook_discriminator));
-                            }
+                                    let mut hook_records = Vec::new();
+                                    for record in &chunk_inserted {
+                                        let mut __autumn_commit_hook_discriminator: ::core::option::Option<::std::string::String> =
+                                            ::core::option::Option::None;
+                                        if let ::core::option::Option::Some(__autumn_idempotency) = &self.idempotency {
+                                            __autumn_commit_hook_discriminator =
+                                                ::core::option::Option::Some(__autumn_idempotency.next_mutation_discriminator());
+                                        }
+                                        let __autumn_commit_hook_record = record.__autumn_commit_hook_to_value()?;
+                                        hook_records.push((__autumn_commit_hook_record, __autumn_commit_hook_discriminator));
+                                    }
 
-                            let mapped_indices: Vec<usize> = (0..chunk_inserted.len()).collect();
+                                    let mapped_indices: Vec<usize> = (0..chunk_inserted.len()).collect();
 
-                            let hook_inputs: Vec<_> = chunk_inserted.iter().enumerate().map(|(idx, _)| {
-                                let mapped_idx = idx;
-                                let ctx = &chunk[mapped_idx].1;
-                                let (ref record_val, ref discriminator) = hook_records[idx];
-                                (
-                                    ctx.idempotency_key.clone(),
-                                    discriminator.clone(),
-                                    ctx,
-                                    record_val,
-                                )
-                            }).collect();
-
-                            let chunk_hook_infos = ::autumn_web::__private::enqueue_repository_commit_hooks_pending_bulk_on_conn(
-                                conn,
-                                Self::__autumn_repository_commit_hook_key(),
-                                "create",
-                                &hook_inputs,
-                            )
-                            .await?;
-
-                            let mut hook_infos = Vec::new();
-                            for (idx, info) in chunk_hook_infos.into_iter().enumerate() {
-                                hook_infos.push((info.0, info.1, hook_records[idx].0.clone()));
-                            }
-
-                            #cc_after_insert_chunk
-                            Ok((chunk_inserted, hook_infos, mapped_indices))
-                        }
-                        .scope_boxed()
-                    })
-                    .await;
-
-                    match batch_res {
-                        Ok((inserted_chunk, hook_infos, mapped_indices)) => {
-                            for (idx, record) in inserted_chunk.into_iter().enumerate() {
-                                let mapped_idx = mapped_indices[idx];
-                                let mut ctx = chunk[mapped_idx].1.clone();
-                                let (hook_id, hook_owner, hook_record) = &hook_infos[idx];
-
-
-                                let __autumn_pending_heartbeat =
-                                    ::autumn_web::__private::start_repository_commit_hook_pending_finalizer_heartbeat(
-                                        self.pool.clone(),
-                                        hook_id.clone(),
-                                        hook_owner.clone(),
-                                    );
-                                let __autumn_after_create = ::autumn_web::__private::catch_repository_after_hook_unwind(
-                                    self.hooks.after_create(&mut ctx, &record)
-                                )
-                                .await;
-
-                                match __autumn_after_create {
-                                    ::core::result::Result::Ok(::core::result::Result::Ok(())) => {
-                                        let __autumn_finalize_result = ::autumn_web::__private::finalize_repository_commit_hook_after_hook(
-                                            &self.pool,
-                                            hook_id,
-                                            hook_owner,
-                                            &ctx,
-                                            hook_record,
+                                    let hook_inputs: Vec<_> = chunk_inserted.iter().enumerate().map(|(idx, _)| {
+                                        let mapped_idx = idx;
+                                        let ctx = &chunk[mapped_idx].1;
+                                        let (ref record_val, ref discriminator) = hook_records[idx];
+                                        (
+                                            ctx.idempotency_key.clone(),
+                                            discriminator.clone(),
+                                            ctx,
+                                            record_val,
                                         )
-                                        .await;
-                                        __autumn_pending_heartbeat.cancel();
-                                        if let ::core::result::Result::Err(__autumn_error) = __autumn_finalize_result {
-                                            ::autumn_web::reexports::tracing::warn!(
-                                                hook_id = %hook_id,
-                                                error = %__autumn_error,
-                                                "failed to finalize repository create commit hook after mutation commit"
+                                    }).collect();
+
+                                    let chunk_hook_infos = ::autumn_web::__private::enqueue_repository_commit_hooks_pending_bulk_on_conn(
+                                        conn,
+                                        Self::__autumn_repository_commit_hook_key(),
+                                        "create",
+                                        &hook_inputs,
+                                    )
+                                    .await?;
+
+                                    let mut hook_infos = Vec::new();
+                                    for (idx, info) in chunk_hook_infos.into_iter().enumerate() {
+                                        hook_infos.push((info.0, info.1, hook_records[idx].0.clone()));
+                                    }
+
+                                    #cc_after_insert_chunk
+                                    Ok((chunk_inserted, hook_infos, mapped_indices))
+                                }
+                                .scope_boxed()
+                            })
+                            .await;
+
+                            match batch_res {
+                                Ok((inserted_chunk, hook_infos, mapped_indices)) => {
+                                    for (idx, record) in inserted_chunk.into_iter().enumerate() {
+                                        let mapped_idx = mapped_indices[idx];
+                                        let mut ctx = chunk[mapped_idx].1.clone();
+                                        let (hook_id, hook_owner, hook_record) = &hook_infos[idx];
+
+
+                                        let __autumn_pending_heartbeat =
+                                            ::autumn_web::__private::start_repository_commit_hook_pending_finalizer_heartbeat(
+                                                self.pool.clone(),
+                                                hook_id.clone(),
+                                                hook_owner.clone(),
                                             );
-                                            failures.push((chunk[mapped_idx].2, __autumn_error));
-                                        } else {
-                                            successes.push(record);
+                                        let __autumn_after_create = ::autumn_web::__private::catch_repository_after_hook_unwind(
+                                            self.hooks.after_create(&mut ctx, &record)
+                                        )
+                                        .await;
+
+                                        match __autumn_after_create {
+                                            ::core::result::Result::Ok(::core::result::Result::Ok(())) => {
+                                                let __autumn_finalize_result = ::autumn_web::__private::finalize_repository_commit_hook_after_hook(
+                                                    &self.pool,
+                                                    hook_id,
+                                                    hook_owner,
+                                                    &ctx,
+                                                    hook_record,
+                                                )
+                                                .await;
+                                                __autumn_pending_heartbeat.cancel();
+                                                if let ::core::result::Result::Err(__autumn_error) = __autumn_finalize_result {
+                                                    ::autumn_web::reexports::tracing::warn!(
+                                                        hook_id = %hook_id,
+                                                        error = %__autumn_error,
+                                                        "failed to finalize repository create commit hook after mutation commit"
+                                                    );
+                                                    failures.push((chunk[mapped_idx].2, __autumn_error));
+                                                } else {
+                                                    successes.push(record);
+                                                }
+                                            }
+                                            ::core::result::Result::Ok(::core::result::Result::Err(__autumn_error)) => {
+                                                let __autumn_error_message = __autumn_error.message();
+                                                ::autumn_web::__private::mark_repository_commit_hook_after_hook_failed(
+                                                    &self.pool,
+                                                    hook_id,
+                                                    hook_owner,
+                                                    __autumn_error_message,
+                                                )
+                                                .await;
+                                                __autumn_pending_heartbeat.cancel();
+                                                ::autumn_web::reexports::tracing::warn!(
+                                                    hook_id = %hook_id,
+                                                    error = %__autumn_error,
+                                                    "after_create hook failed during skip-invalid inserts"
+                                                );
+                                                failures.push((chunk[mapped_idx].2, __autumn_error));
+                                            }
+                                            ::core::result::Result::Err(__autumn_panic) => {
+                                                ::autumn_web::__private::mark_repository_commit_hook_after_hook_failed(
+                                                    &self.pool,
+                                                    hook_id,
+                                                    hook_owner,
+                                                    "after_create panicked",
+                                                )
+                                                .await;
+                                                __autumn_pending_heartbeat.cancel();
+                                                ::autumn_web::reexports::tracing::warn!(
+                                                    hook_id = %hook_id,
+                                                    "after_create hook panicked during skip-invalid inserts"
+                                                );
+                                                failures.push((chunk[mapped_idx].2, ::autumn_web::AutumnError::internal_server_error_msg("after_create hook panicked")));
+                                            }
                                         }
                                     }
-                                    ::core::result::Result::Ok(::core::result::Result::Err(__autumn_error)) => {
-                                        let __autumn_error_message = __autumn_error.message();
-                                        ::autumn_web::__private::mark_repository_commit_hook_after_hook_failed(
-                                            &self.pool,
-                                            hook_id,
-                                            hook_owner,
-                                            __autumn_error_message,
-                                        )
-                                        .await;
-                                        __autumn_pending_heartbeat.cancel();
-                                        ::autumn_web::reexports::tracing::warn!(
-                                            hook_id = %hook_id,
-                                            error = %__autumn_error,
-                                            "after_create hook failed during skip-invalid inserts"
-                                        );
-                                        failures.push((chunk[mapped_idx].2, __autumn_error));
-                                    }
-                                    ::core::result::Result::Err(__autumn_panic) => {
-                                        ::autumn_web::__private::mark_repository_commit_hook_after_hook_failed(
-                                            &self.pool,
-                                            hook_id,
-                                            hook_owner,
-                                            "after_create panicked",
-                                        )
-                                        .await;
-                                        __autumn_pending_heartbeat.cancel();
-                                        ::autumn_web::reexports::tracing::warn!(
-                                            hook_id = %hook_id,
-                                            "after_create hook panicked during skip-invalid inserts"
-                                        );
-                                        failures.push((chunk[mapped_idx].2, ::autumn_web::AutumnError::internal_server_error_msg("after_create hook panicked")));
-                                    }
                                 }
+                                // The plan splits the batch, or gives back an
+                                // error that no row caused.
+                                Err(batch_err) => __autumn_plan.batch_failed(batch_err)?,
                             }
                         }
-                        Err(batch_err) => {
-                            let is_constraint_error = if let ::core::option::Option::Some(diesel_err) = batch_err.downcast_ref::<::autumn_web::reexports::diesel::result::Error>() {
-                                match diesel_err {
-                                    ::autumn_web::reexports::diesel::result::Error::DatabaseError(kind, _) => {
-                                        match kind {
-                                            ::autumn_web::reexports::diesel::result::DatabaseErrorKind::UniqueViolation |
-                                            ::autumn_web::reexports::diesel::result::DatabaseErrorKind::ForeignKeyViolation |
-                                            ::autumn_web::reexports::diesel::result::DatabaseErrorKind::NotNullViolation |
-                                            ::autumn_web::reexports::diesel::result::DatabaseErrorKind::CheckViolation => true,
-                                            _ => false,
-                                        }
-                                    }
-                                    _ => false,
-                                }
-                            } else {
-                                false
-                            };
-
-                            if !is_constraint_error {
-                                return ::core::result::Result::Err(batch_err);
-                            }
-
-                            for item in chunk {
+                        ::autumn_web::repository::SkipInvalidStep::Rows(__autumn_rows) => {
+                            for item in &valid_items[__autumn_rows] {
                                 let row_res = ::autumn_web::__private::scoped_transaction::<_, ::autumn_web::AutumnError, _, _>(&mut *conn, |conn| {
                                     async move {
                                         #cc_serialize
@@ -871,7 +858,6 @@ pub(super) fn emit_hooked_insert_many(
                             }
                         }
                     }
-                    offset += chunk.len();
                 }
 
                 ::autumn_web::__private::kick_repository_commit_hook_dispatcher(&self.pool);
@@ -883,73 +869,61 @@ pub(super) fn emit_hooked_insert_many(
                 }
                 let cols = (&valid_items[0].0).__autumn_column_count() + #tenant_extra;
                 let chunk_size = if cols == 0 { 1000 } else { (::autumn_web::repository::MAX_BIND_PARAMS / cols).min(1000).max(1) };
-                for chunk in valid_items.chunks(chunk_size) {
-                    let batch_res = ::autumn_web::__private::scoped_transaction::<_, ::autumn_web::AutumnError, _, _>(&mut *conn, |conn| {
-                        async move {
-                            #cc_serialize
-                            let chunk_inserted = (#insert_expr)
-                                .map_err(::autumn_web::AutumnError::from)?;
-                            #cc_after_insert_chunk
-                            Ok(chunk_inserted)
-                        }
-                        .scope_boxed()
-                    })
-                    .await;
-
-                    match batch_res {
-                        Ok(inserted_chunk) => {
-                            let mapped_indices: Vec<usize> = (0..inserted_chunk.len()).collect();
-
-                            for (idx, record) in inserted_chunk.into_iter().enumerate() {
-                                let mapped_idx = mapped_indices[idx];
-                                let mut ctx = chunk[mapped_idx].1.clone();
-                                let __autumn_after_create = ::autumn_web::__private::catch_repository_after_hook_unwind(
-                                    self.hooks.after_create(&mut ctx, &record)
-                                )
-                                .await;
-                                match __autumn_after_create {
-                                    ::core::result::Result::Ok(::core::result::Result::Ok(())) => {
-                                        successes.push(record);
-                                    }
-                                    ::core::result::Result::Ok(::core::result::Result::Err(err)) => {
-                                        ::autumn_web::reexports::tracing::warn!(
-                                            error = %err,
-                                            "after_create hook failed during skip-invalid inserts"
-                                        );
-                                        failures.push((chunk[mapped_idx].2, err));
-                                    }
-                                    ::core::result::Result::Err(_panic) => {
-                                        ::autumn_web::reexports::tracing::warn!(
-                                            "after_create hook panicked during skip-invalid inserts"
-                                        );
-                                        failures.push((chunk[mapped_idx].2, ::autumn_web::AutumnError::internal_server_error_msg("after_create hook panicked")));
-                                    }
+                let mut __autumn_plan = ::autumn_web::repository::SkipInvalidPlan::new(valid_items.len(), chunk_size);
+                while let ::core::option::Option::Some(__autumn_step) = __autumn_plan.next_step() {
+                    match __autumn_step {
+                        ::autumn_web::repository::SkipInvalidStep::Batch(__autumn_rows) => {
+                            let chunk = &valid_items[__autumn_rows];
+                            let batch_res = ::autumn_web::__private::scoped_transaction::<_, ::autumn_web::AutumnError, _, _>(&mut *conn, |conn| {
+                                async move {
+                                    #cc_serialize
+                                    let chunk_inserted = (#insert_expr)
+                                        .map_err(::autumn_web::AutumnError::from)?;
+                                    #cc_after_insert_chunk
+                                    Ok(chunk_inserted)
                                 }
-                            }
-                        }
-                        Err(batch_err) => {
-                            let is_constraint_error = if let ::core::option::Option::Some(diesel_err) = batch_err.downcast_ref::<::autumn_web::reexports::diesel::result::Error>() {
-                                match diesel_err {
-                                    ::autumn_web::reexports::diesel::result::Error::DatabaseError(kind, _) => {
-                                        match kind {
-                                            ::autumn_web::reexports::diesel::result::DatabaseErrorKind::UniqueViolation |
-                                            ::autumn_web::reexports::diesel::result::DatabaseErrorKind::ForeignKeyViolation |
-                                            ::autumn_web::reexports::diesel::result::DatabaseErrorKind::NotNullViolation |
-                                            ::autumn_web::reexports::diesel::result::DatabaseErrorKind::CheckViolation => true,
-                                            _ => false,
+                                .scope_boxed()
+                            })
+                            .await;
+
+                            match batch_res {
+                                Ok(inserted_chunk) => {
+                                    let mapped_indices: Vec<usize> = (0..inserted_chunk.len()).collect();
+
+                                    for (idx, record) in inserted_chunk.into_iter().enumerate() {
+                                        let mapped_idx = mapped_indices[idx];
+                                        let mut ctx = chunk[mapped_idx].1.clone();
+                                        let __autumn_after_create = ::autumn_web::__private::catch_repository_after_hook_unwind(
+                                            self.hooks.after_create(&mut ctx, &record)
+                                        )
+                                        .await;
+                                        match __autumn_after_create {
+                                            ::core::result::Result::Ok(::core::result::Result::Ok(())) => {
+                                                successes.push(record);
+                                            }
+                                            ::core::result::Result::Ok(::core::result::Result::Err(err)) => {
+                                                ::autumn_web::reexports::tracing::warn!(
+                                                    error = %err,
+                                                    "after_create hook failed during skip-invalid inserts"
+                                                );
+                                                failures.push((chunk[mapped_idx].2, err));
+                                            }
+                                            ::core::result::Result::Err(_panic) => {
+                                                ::autumn_web::reexports::tracing::warn!(
+                                                    "after_create hook panicked during skip-invalid inserts"
+                                                );
+                                                failures.push((chunk[mapped_idx].2, ::autumn_web::AutumnError::internal_server_error_msg("after_create hook panicked")));
+                                            }
                                         }
                                     }
-                                    _ => false,
                                 }
-                            } else {
-                                false
-                            };
-
-                            if !is_constraint_error {
-                                return ::core::result::Result::Err(batch_err);
+                                // The plan splits the batch, or gives back an
+                                // error that no row caused.
+                                Err(batch_err) => __autumn_plan.batch_failed(batch_err)?,
                             }
-
-                            for item in chunk {
+                        }
+                        ::autumn_web::repository::SkipInvalidStep::Rows(__autumn_rows) => {
+                            for item in &valid_items[__autumn_rows] {
                                 let row_res = ::autumn_web::__private::scoped_transaction::<_, ::autumn_web::AutumnError, _, _>(&mut *conn, |conn| {
                                     async move {
                                         #cc_serialize

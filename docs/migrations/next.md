@@ -765,6 +765,33 @@ For the same reason, check each hand-written handler that calls
 
 **Automation:** `manual` — only you know whether a list must cross tenants.
 
+### Features: `webauthn` no longer turns on `webauthn-rs` features
+
+**Why:** autumn-web never called `webauthn-rs`, but its `webauthn` feature
+compiled it into every app that turned the feature on.
+
+**You are affected if** you wrote your own `webauthn-rs` entry, it does not list
+`danger-allow-state-serialisation`, and your code serializes ceremony state
+(for example `PasskeyRegistration` in the session). Until now autumn-web turned
+that feature on for you. Without it the build fails: the state types do not
+implement `Serialize` and `Deserialize`. An app from
+`autumn generate auth --passkeys` already lists the feature.
+
+**Before (`{X.Y}`):**
+
+```toml
+webauthn-rs = "0.6"
+```
+
+**After (`{(X+1).0}`):**
+
+```toml
+webauthn-rs = { version = "0.6", features = ["danger-allow-state-serialisation"] }
+```
+
+**Automation:** `manual` — whether your code serializes ceremony state is not
+visible from `Cargo.toml`.
+
 ### Routing: an `#[intercept]` argument that is not a path is an error
 
 **Why:** `#[intercept]` takes one path to a layer. It dropped any other

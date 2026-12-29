@@ -305,3 +305,10 @@ response caching	docs/guide/fragment-caching.md
 # generators.md's flag table that gives no version.
 validator	docs/guide/forms.md
 validator dependency	docs/guide/forms.md
+
+# --- Logs from every replica -----------------------------------------------
+# Nine guide pipelines fed `kubectl logs deploy/…` to a log command. That reads
+# one pod, so `autumn slo check` answered for one replica as if for the app.
+# No heading held the asker's words, so both questions landed nowhere.
+logs every replica	docs/guide/kubernetes.md
+log of every replica	docs/guide/kubernetes.md

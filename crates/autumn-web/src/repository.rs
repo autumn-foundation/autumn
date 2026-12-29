@@ -29,6 +29,7 @@ use thiserror::Error;
 
 mod keyset;
 mod scoped_query;
+mod skip_invalid;
 
 #[doc(hidden)]
 pub use keyset::{KeysetBefore, keyset_before};
@@ -37,6 +38,8 @@ pub use scoped_query::{NamedScope, ScopedQuery};
 pub use scoped_query::{
     Parenthesized, ScopedBoxedQuery, ScopedLoad, ScopedQuerySource, SoftDeleteScoped,
 };
+#[doc(hidden)]
+pub use skip_invalid::{SkipInvalidPlan, SkipInvalidStep};
 
 // Counter caches (#1325) live in their own module, but generated code and apps name them
 // through `autumn_web::repository::…`.
