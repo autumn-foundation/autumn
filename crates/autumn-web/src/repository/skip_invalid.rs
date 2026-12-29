@@ -4,6 +4,7 @@ use std::ops::Range;
 
 use diesel::result::{DatabaseErrorKind, Error as DieselError};
 
+use crate::db::{database_sqlstate, is_row_sqlstate};
 use crate::{AutumnError, AutumnResult};
 
 /// The sizes a rejected chunk is split into, largest first. A piece of the
@@ -99,20 +100,20 @@ impl SkipInvalidPlan {
     ///
     /// # Errors
     ///
-    /// Returns `error` when a whole chunk failed for a reason that is not a
-    /// constraint, such as a timeout. No row of the chunk caused it.
+    /// Returns `error` when a whole chunk failed for a reason that is no row's
+    /// own, such as a timeout.
     pub fn batch_failed(&mut self, error: AutumnError) -> AutumnResult<()> {
-        let constraint = is_constraint_violation(&error);
-        if self.whole_chunk && !constraint {
+        let row_error = is_row_error(&error);
+        if self.whole_chunk && !row_error {
             return Err(error);
         }
         self.failed_batches += 1;
         let rows = self.batch.clone();
         let size = SPLIT_SIZES.iter().find(|size| **size < rows.len());
         match size {
-            // Another error can be one row's own, such as a value too long for
-            // its column. The row-by-row pass reports it with its row.
-            Some(&size) if constraint && self.failed_batches <= MAX_FAILED_BATCHES => {
+            // Any other error of a piece goes to the row-by-row pass, which
+            // reports it with its rows.
+            Some(&size) if row_error && self.failed_batches <= MAX_FAILED_BATCHES => {
                 let pieces = rows
                     .clone()
                     .step_by(size)
@@ -125,8 +126,12 @@ impl SkipInvalidPlan {
     }
 }
 
-fn is_constraint_violation(error: &AutumnError) -> bool {
-    matches!(
+/// Whether a row's own values caused `error`: a constraint violation, or a
+/// value that Postgres cannot store, such as one too long for its column.
+/// A timeout or a lost connection is not a row's own.
+fn is_row_error(error: &AutumnError) -> bool {
+    // `SQLite` has no SQLSTATE, so its constraint violations are known by kind.
+    let constraint = matches!(
         error.downcast_ref::<DieselError>(),
         Some(DieselError::DatabaseError(
             DatabaseErrorKind::UniqueViolation
@@ -136,7 +141,8 @@ fn is_constraint_violation(error: &AutumnError) -> bool {
                 | DatabaseErrorKind::ExclusionViolation,
             _,
         ))
-    )
+    );
+    constraint || database_sqlstate(error).is_some_and(is_row_sqlstate)
 }
 
 #[cfg(test)]
@@ -242,7 +248,7 @@ mod tests {
         plan.next_step();
         let error = plan
             .batch_failed(AutumnError::from(DieselError::BrokenTransactionManager))
-            .expect_err("not a constraint");
+            .expect_err("not a row's own error");
         assert!(error.downcast_ref::<DieselError>().is_some());
         // The second chunk ends the call too, after a good first one.
         let mut plan = SkipInvalidPlan::new(1_500, 1_000);

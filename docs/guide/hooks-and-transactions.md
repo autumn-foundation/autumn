@@ -709,11 +709,13 @@ for (index, error) in &errors {
 
 Rows are normalized, then checked against the model's `#[validate]` rules, then
 passed to `before_create`; a failure at any of those steps is filtered out and
-reported against the caller's own index. If the resulting batch insert fails due
-to a database constraint (e.g. a unique violation), Autumn splits that chunk
-into small batches, down to single rows around the ones the database rejects.
-So a constraint failure is isolated rather than aborting all remaining valid
-rows. Each batch is its own transaction. SQLite inserts the chunk row by row.
+reported against the caller's own index. If the database rejects the batch
+insert because of a row (e.g. a unique violation, or a value too long for its
+column), Autumn splits that chunk into small batches, down to single rows
+around the ones the database rejects. So a bad row is isolated rather than
+aborting all remaining valid rows. An error that no row caused, such as a
+timeout, ends the call. Each batch is its own transaction. SQLite inserts the
+chunk row by row.
 
 ### `upsert_many` and hooks — a compile-time guard
 

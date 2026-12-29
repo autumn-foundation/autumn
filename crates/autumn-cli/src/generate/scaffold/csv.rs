@@ -903,8 +903,8 @@ __HEADER_CHECK__    if autumn_web::data::csv::count_data_rows(&uploaded[..]) > M
     // notes: a parse failure never reached the database at all.
     let mut write_failures: usize = 0;
     if commit {
-        // NOT `?`. `save_many_skip_invalid` isolates the row-level failures a
-        // constraint causes, but a chunk that fails for another reason — a
+        // NOT `?`. `save_many_skip_invalid` isolates the failures that a row's
+        // own values cause, but a chunk that fails for another reason — a
         // statement timeout, a serialization failure, a dropped connection —
         // aborts the whole call, DISCARDING the successes it had already
         // accumulated while every earlier chunk stays committed. A bare 500 there
