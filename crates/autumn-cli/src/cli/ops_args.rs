@@ -1,5 +1,6 @@
-//! Arguments of `maintenance`, `canary`, `logs`, `alert` and `slo`.
+//! Arguments of `maintenance`, `canary`, `load-shed`, `logs`, `alert` and `slo`.
 
+use std::num::NonZeroUsize;
 use std::path::PathBuf;
 
 use clap::Subcommand;
@@ -227,6 +228,37 @@ pub enum CanaryCommands {
         /// in the canary on exit 2 instead.
         #[arg(long)]
         rollback: bool,
+    },
+}
+
+/// Subcommands for `autumn load-shed`.
+#[derive(Subcommand)]
+pub enum LoadShedCommands {
+    /// Count the requests of an access log the ceiling would have refused.
+    ///
+    /// Each line of the access log says when a request ended and how long it
+    /// took, so the log holds how many ran at the same time. The command
+    /// replays them against the ceiling the app would use (`server.
+    /// max_concurrent_requests`, the capacity contract or the default of the
+    /// profile), and prints what it refuses, by route, and the lowest ceiling
+    /// that refuses nothing. Changes nothing. Exits 0 when nothing is
+    /// refused, 2 when something is, 1 when the config or a log cannot be
+    /// read.
+    ///
+    /// # Examples
+    ///
+    ///   AUTUMN_ENV=prod autumn load-shed replay --log shop-1.log
+    ///   autumn load-shed replay --log shop-1.log --log shop-2.log --limit 64
+    #[command(verbatim_doc_comment)]
+    Replay {
+        /// The access log of one replica; repeat it for more replicas. The
+        /// ceiling is per replica, so each log is judged alone. `-` reads
+        /// standard input.
+        #[arg(long, value_name = "FILE", required = true)]
+        log: Vec<PathBuf>,
+        /// Try this ceiling, and not the one of the app.
+        #[arg(long, value_name = "N")]
+        limit: Option<NonZeroUsize>,
     },
 }
 

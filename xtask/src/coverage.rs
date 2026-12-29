@@ -558,6 +558,12 @@ const DB_IGNORED: &[Run] = &[
         "cargo llvm-cov --no-report -p autumn-cli --bin autumn -- maintenance::plan:: parse_maintenance_plan",
         "cli maintenance plan",
     ),
+    // Same gap for `autumn load-shed replay` (`load_shed::`, plus its clap
+    // parse test). Check the count.
+    ran(
+        "cargo llvm-cov --no-report -p autumn-cli --bin autumn -- load_shed:: parse_load_shed",
+        "cli load-shed replay",
+    ),
     // The `exit_contract_` tests run the real binary for each failure a
     // converted command returns to `main`. Check the count.
     ran(
