@@ -1,0 +1,90 @@
+-- without a tenant check
+Update on cb_users  (cost=529.50..1954.93 rows=0 width=0) (actual time=1.918..1.920 rows=0 loops=1)
+  Buffers: shared hit=1270 read=151 dirtied=77
+  WAL: records=277 bytes=17015
+  ->  Nested Loop  (cost=529.50..1954.93 rows=100 width=54) (actual time=0.516..1.702 rows=100 loops=1)
+        Buffers: shared hit=964 read=146 dirtied=76
+        WAL: records=175 bytes=9753
+        ->  Subquery Scan on b  (cost=529.22..1244.18 rows=100 width=56) (actual time=0.511..1.537 rows=100 loops=1)
+              Buffers: shared hit=662 read=146 dirtied=76
+              WAL: records=175 bytes=9753
+              ->  LockRows  (cost=529.22..1243.18 rows=100 width=62) (actual time=0.509..1.517 rows=100 loops=1)
+                    Buffers: shared hit=662 read=146 dirtied=76
+                    WAL: records=175 bytes=9753
+                    ->  Nested Loop  (cost=529.22..1242.18 rows=100 width=62) (actual time=0.502..1.476 rows=100 loops=1)
+                          Buffers: shared hit=562 read=146 dirtied=76
+                          WAL: records=75 bytes=4353
+                          ->  Subquery Scan on f  (cost=528.93..531.68 rows=100 width=56) (actual time=0.469..0.524 rows=100 loops=1)
+                                Buffers: shared hit=406
+                                ->  GroupAggregate  (cost=528.93..530.68 rows=100 width=16) (actual time=0.416..0.453 rows=100 loops=1)
+                                      Group Key: c.author_id
+                                      Buffers: shared hit=406
+                                      ->  Sort  (cost=528.93..529.18 rows=100 width=8) (actual time=0.411..0.419 rows=100 loops=1)
+                                            Sort Key: c.author_id
+                                            Sort Method: quicksort  Memory: 25kB
+                                            Buffers: shared hit=406
+                                            ->  Index Scan using cb_comments_pkey on cb_comments c  (cost=0.43..525.61 rows=100 width=8) (actual time=0.012..0.390 rows=100 loops=1)
+                                                  Index Cond: (id = ANY ('{…100 ids…}'::bigint[]))
+                                                  Filter: (author_id IS NOT NULL)
+                                                  Buffers: shared hit=403
+                          ->  Index Scan using cb_users_pkey on cb_users p  (cost=0.29..7.10 rows=1 width=14) (actual time=0.009..0.009 rows=1 loops=100)
+                                Index Cond: (id = f.__parent)
+                                Buffers: shared hit=155 read=146 dirtied=76
+                                WAL: records=75 bytes=4353
+        ->  Index Scan using cb_users_pkey on cb_users  (cost=0.29..7.10 rows=1 width=22) (actual time=0.001..0.001 rows=1 loops=100)
+              Index Cond: (id = b.__parent)
+              Buffers: shared hit=301
+Planning:
+  Buffers: shared hit=66 read=13 dirtied=1
+Planning Time: 0.459 ms
+Execution Time: 1.999 ms
+-- with a tenant check
+Update on cb_users  (cost=1237.96..1287.36 rows=0 width=0) (actual time=0.975..0.976 rows=0 loops=1)
+  Buffers: shared hit=1706
+  WAL: records=277 bytes=16987
+  ->  Nested Loop  (cost=1237.96..1287.36 rows=3 width=54) (actual time=0.606..0.868 rows=100 loops=1)
+        Buffers: shared hit=1402
+        WAL: records=175 bytes=9725
+        ->  Subquery Scan on b  (cost=1237.67..1262.44 rows=3 width=56) (actual time=0.603..0.785 rows=100 loops=1)
+              Buffers: shared hit=1102
+              WAL: records=175 bytes=9725
+              ->  LockRows  (cost=1237.67..1262.41 rows=3 width=62) (actual time=0.601..0.768 rows=100 loops=1)
+                    Buffers: shared hit=1102
+                    WAL: records=175 bytes=9725
+                    ->  Nested Loop  (cost=1237.67..1262.38 rows=3 width=62) (actual time=0.598..0.737 rows=100 loops=1)
+                          Buffers: shared hit=1002
+                          WAL: records=75 bytes=4325
+                          ->  Subquery Scan on f  (cost=1237.38..1237.46 rows=3 width=56) (actual time=0.594..0.636 rows=100 loops=1)
+                                Buffers: shared hit=702
+                                WAL: records=75 bytes=4325
+                                ->  GroupAggregate  (cost=1237.38..1237.43 rows=3 width=16) (actual time=0.592..0.620 rows=100 loops=1)
+                                      Group Key: c.author_id
+                                      Buffers: shared hit=702
+                                      WAL: records=75 bytes=4325
+                                      ->  Sort  (cost=1237.38..1237.39 rows=3 width=8) (actual time=0.585..0.590 rows=100 loops=1)
+                                            Sort Key: c.author_id
+                                            Sort Method: quicksort  Memory: 25kB
+                                            Buffers: shared hit=702
+                                            WAL: records=75 bytes=4325
+                                            ->  Nested Loop  (cost=0.72..1237.36 rows=3 width=8) (actual time=0.015..0.576 rows=100 loops=1)
+                                                  Buffers: shared hit=702
+                                                  WAL: records=75 bytes=4325
+                                                  ->  Index Scan using cb_comments_pkey on cb_comments c  (cost=0.43..525.61 rows=100 width=17) (actual time=0.007..0.226 rows=100 loops=1)
+                                                        Index Cond: (id = ANY ('{…100 ids…}'::bigint[]))
+                                                        Filter: (author_id IS NOT NULL)
+                                                        Buffers: shared hit=400
+                                                  ->  Index Scan using cb_users_pkey on cb_users cb_users_1  (cost=0.29..7.11 rows=1 width=17) (actual time=0.003..0.003 rows=1 loops=100)
+                                                        Index Cond: (id = c.author_id)
+                                                        Filter: (NOT (c.tenant_id IS DISTINCT FROM tenant_id))
+                                                        Buffers: shared hit=301
+                                                        WAL: records=75 bytes=4325
+                          ->  Index Scan using cb_users_pkey on cb_users p  (cost=0.29..8.30 rows=1 width=14) (actual time=0.001..0.001 rows=1 loops=100)
+                                Index Cond: (id = f.__parent)
+                                Buffers: shared hit=300
+        ->  Index Scan using cb_users_pkey on cb_users  (cost=0.29..8.30 rows=1 width=22) (actual time=0.001..0.001 rows=1 loops=100)
+              Index Cond: (id = b.__parent)
+              Buffers: shared hit=300
+Planning:
+  Buffers: shared hit=32 read=2
+Planning Time: 0.317 ms
+Execution Time: 1.007 ms
