@@ -210,6 +210,44 @@ pub fn data_version(conn: &mut SqliteConnection) -> Result<i32, SqliteError> {
         })
 }
 
+/// Wait for the write that is in flight, then run `read` while no other
+/// connection can write.
+///
+/// A commit is in the `-wal` before it is visible: with `synchronous = FULL`,
+/// `SQLite` syncs its frames first and publishes them after. Only the write lock
+/// says that no commit is between the two. The lock is held for `read` alone,
+/// so `read` must be short.
+///
+/// Returns `None` when the writer kept its lock past the busy timeout.
+///
+/// # Errors
+///
+/// Returns the error of `read`, or [`SqliteError::Query`] when a statement
+/// fails for a reason other than a busy database.
+pub fn with_writers_out<T>(
+    conn: &mut SqliteConnection,
+    read: impl FnOnce(&mut SqliteConnection) -> Result<T, SqliteError>,
+) -> Result<Option<T>, SqliteError> {
+    if let Err(e) = conn.batch_execute("BEGIN IMMEDIATE") {
+        // diesel gives no code for SQLITE_BUSY, only its message.
+        let detail = e.to_string();
+        if detail.contains("database is locked") {
+            return Ok(None);
+        }
+        return Err(SqliteError::Query {
+            op: "BEGIN IMMEDIATE",
+            detail,
+        });
+    }
+    let answer = read(conn);
+    conn.batch_execute("ROLLBACK")
+        .map_err(|e| SqliteError::Query {
+            op: "ROLLBACK",
+            detail: e.to_string(),
+        })?;
+    answer.map(Some)
+}
+
 /// Run `PRAGMA integrity_check` and fail unless `SQLite` answers exactly `ok`.
 ///
 /// # Errors

@@ -770,7 +770,9 @@ impl Replicator {
     /// proves nothing. Two more things make this safe:
     ///
     /// * the `-wal` is re-measured here, immediately before the checkpoint, and
-    ///   must still be exactly what was shipped;
+    ///   must still be exactly what was shipped. The measure holds the write
+    ///   lock, so a write in flight has finished and counts: it ships first,
+    ///   and costs no new generation;
     /// * `PRAGMA data_version` brackets the checkpoint. It moves if — and only
     ///   if — another connection committed, so an unchanged value proves no
     ///   write slipped into the gap between that measurement and the checkpoint
@@ -813,9 +815,25 @@ impl Replicator {
         let Some(conn) = self.connection.as_mut() else {
             return Ok(false);
         };
-        let before = sqlite::data_version(conn)?;
-        // Re-measure: the WAL may have grown while this tick was uploading.
-        if std::fs::metadata(wal_path).map_or(0, |m| m.len()) != shipped_offset {
+        // Re-measure: the WAL may have grown while this tick was uploading. A
+        // writer that still holds its lock would commit into the checkpoint, so
+        // it finishes first. When it takes too long, the next tick tries again.
+        let measured = sqlite::with_writers_out(conn, |conn| {
+            let before = sqlite::data_version(conn)?;
+            let wal_len = std::fs::metadata(wal_path).map_or(0, |m| m.len());
+            Ok((before, wal_len))
+        });
+        let (before, wal_len) = match measured {
+            Ok(Some(measured)) => measured,
+            Ok(None) => return Ok(false),
+            Err(e) => {
+                // A rollback that failed can leave the write lock with this
+                // connection. The next tick opens another one.
+                self.connection = None;
+                return Err(e.into());
+            }
+        };
+        if wal_len != shipped_offset {
             return Ok(false);
         }
         if sqlite::checkpoint_truncate(conn, db)? != CheckpointOutcome::Truncated {
