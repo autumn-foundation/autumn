@@ -1723,6 +1723,225 @@ async fn getting_started_guide_reaches_the_first_query() {
     }
 }
 
+/// Read a page of `docs/guide/tutorial/`, with `\n` line ends.
+fn tutorial_page(name: &str) -> String {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../docs/guide/tutorial")
+        .join(name);
+    fs::read_to_string(&path)
+        .unwrap_or_else(|err| panic!("read {}: {err}", path.display()))
+        .replace("\r\n", "\n")
+}
+
+/// Every line the tutorial's first chapter shows under a file name is a line
+/// of the file that `autumn new` writes, and every line of command output it
+/// shows is a line `autumn new` prints. A line of `...` marks a cut.
+///
+/// When this fails, change the chapter to show what `autumn new` writes.
+#[test]
+fn tutorial_shows_the_files_autumn_new_writes() {
+    let page = tutorial_page("01-project-setup.md");
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let (stdout, stderr) = run_autumn(tmp.path(), &["new", "todo-app"]);
+    let project = tmp.path().join("todo-app");
+    // The chapter pins the release line (`0.12`), not the patch release.
+    let version = env!("CARGO_PKG_VERSION");
+    let release_line = version.rsplit_once('.').expect("major.minor.patch").0;
+
+    let mut listings = vec![(
+        "`autumn new` output".to_owned(),
+        guide_fence_after(&page, "You will see output like this", ""),
+        format!("{stdout}{stderr}"),
+    )];
+    for (file, lang) in [
+        ("Cargo.toml", "toml"),
+        ("src/main.rs", "rust"),
+        ("autumn.toml", "toml"),
+        ("build.rs", "rust"),
+        ("static/css/input.css", "css"),
+        ("tailwind.config.js", "javascript"),
+        (".gitignore", "gitignore"),
+    ] {
+        listings.push((
+            file.to_owned(),
+            guide_fence_after(&page, &format!("### `{file}`"), lang),
+            fs::read_to_string(project.join(file)).unwrap(),
+        ));
+    }
+
+    let mut drift = Vec::new();
+    for (name, shown, written) in listings {
+        let written = written.replace(version, release_line);
+        let written: std::collections::HashSet<&str> = written.lines().map(str::trim).collect();
+        drift.extend(
+            shown
+                .lines()
+                .map(str::trim)
+                .filter(|line| !line.is_empty() && !line.ends_with("..."))
+                .filter(|line| !written.contains(line))
+                .map(|line| format!("{name}: {line}")),
+        );
+    }
+    assert!(
+        drift.is_empty(),
+        "docs/guide/tutorial/01-project-setup.md shows {} line(s) that `autumn new` does not write:\n{}",
+        drift.len(),
+        drift.join("\n"),
+    );
+}
+
+/// The requests that the tutorial's error-handling chapter describes, sent to
+/// its own handlers. `chapter_09` holds one module for each of its fences.
+const TUTORIAL_ERROR_REQUESTS: &str = r#"
+use autumn_web::prelude::*;
+use autumn_web::test::TestApp;
+
+#[tokio::test]
+async fn each_error_has_the_status_the_chapter_gives() {
+    let client = TestApp::new()
+        .routes(routes![
+            question_mark::read_config,
+            status_code::show_post,
+            validation::create_todo,
+        ])
+        .build();
+    let status = |response: autumn_web::test::TestResponse| response.status.as_u16();
+    assert_eq!(status(client.get("/read-config").send().await), 500);
+    assert_eq!(status(client.get("/posts/0").send().await), 400);
+    assert_eq!(status(client.get("/posts/7").send().await), 404);
+    let blank = serde_json::json!({ "title": " " });
+    assert_eq!(status(client.post("/todos").json(&blank).send().await), 422);
+    let named = serde_json::json!({ "title": "Write a test" });
+    assert_eq!(status(client.post("/todos").json(&named).send().await), 200);
+}
+"#;
+
+/// Run `cargo test <args>` in `project` and return its output.
+fn cargo_test_in(project: &Path, args: &[&str]) -> String {
+    let output = Command::new("cargo")
+        .arg("test")
+        .args(args)
+        .current_dir(project)
+        .output()
+        .expect("cargo test");
+    let text = format!(
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(output.status.success(), "cargo test {args:?}:\n{text}");
+    text
+}
+
+/// Slow clean-room walk of the tutorial chapters that have their own code:
+/// error handling (9) and integration tests (11), in a fresh `autumn new` app
+/// that went through the getting-started sections the earlier chapters link.
+///
+/// Every line of app and test code comes from the docs. When this fails, fix
+/// the chapter or the framework, never this test.
+///
+/// Ignored by default; requires Docker. Run with:
+/// `cargo test -p autumn-cli --test generate tutorial_error_and_testing_chapters_run -- --ignored --exact`
+#[test]
+#[ignore = "slow: builds the tutorial's app and starts Postgres"]
+fn tutorial_error_and_testing_chapters_run() {
+    let guide_path =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/guide/getting-started.md");
+    let guide = fs::read_to_string(&guide_path).expect("read docs/guide/getting-started.md");
+    let errors = tutorial_page("09-errors.md");
+    let testing = tutorial_page("11-testing.md");
+
+    // Chapters 1 to 8.
+    let (_tmp, project) = fresh_project("todo-app");
+    patch_generated_cargo_toml(&project);
+    apply_getting_started_wiring(&project, &guide);
+    for (path, anchor, lang) in [
+        ("src/schema.rs", "Create `src/schema.rs`", "rust"),
+        ("src/models.rs", "Create `src/models.rs`", "rust"),
+        (
+            "migrations/20260101000000_create_todos/up.sql",
+            "### 4. Write a migration",
+            "sql",
+        ),
+        (
+            "migrations/20260101000000_create_todos/down.sql",
+            "And `down.sql`",
+            "sql",
+        ),
+    ] {
+        let path = project.join(path);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, guide_fence_after(&guide, anchor, lang)).unwrap();
+    }
+
+    // Chapter 9: one module for each fence, then the requests it describes.
+    let mut chapter = String::from("#![allow(dead_code, unused_imports)]\n");
+    for (module, heading) in [
+        ("question_mark", "## The `?` Operator"),
+        ("status_code", "## Status Code Refinement"),
+        ("validation", "## Validation Errors"),
+        ("error_pages", "## HTML Error Page Overrides"),
+    ] {
+        let fence =
+            guide_fence_after(&errors, heading, "rust").replace("\nasync fn ", "\npub async fn ");
+        writeln!(chapter, "mod {module} {{\n{fence}}}").unwrap();
+    }
+    fs::write(
+        project.join("tests/chapter_09.rs"),
+        chapter + TUTORIAL_ERROR_REQUESTS,
+    )
+    .unwrap();
+
+    // Chapter 11, step 1: run its commands, or paste its section as shown.
+    let step = testing
+        .split_once("### Step 1")
+        .and_then(|(_, rest)| rest.split_once("### Step 2"))
+        .expect("the testing chapter has steps 1 and 2")
+        .0;
+    if step.contains("\n```bash") {
+        for line in guide_fence_after(step, "", "bash").lines() {
+            let args: Vec<&str> = line.split_whitespace().skip(1).collect();
+            let status = Command::new("cargo")
+                .args(&args)
+                .current_dir(&project)
+                .status()
+                .expect("cargo");
+            assert!(status.success(), "step 1: `{line}` failed");
+        }
+    } else {
+        let cargo_path = project.join("Cargo.toml");
+        let cargo = fs::read_to_string(&cargo_path).unwrap();
+        let section = guide_fence_after(step, "", "toml");
+        fs::write(&cargo_path, format!("{cargo}\n{section}")).unwrap();
+    }
+
+    // Steps 2 to 4.
+    let test_file = ["### Step 2", "### Step 3", "### Step 4"]
+        .map(|heading| guide_fence_after(&testing, heading, "rust"))
+        .join("\n");
+    fs::write(project.join("tests/integration_test.rs"), test_file).unwrap();
+
+    let quick = cargo_test_in(&project, &[]);
+    let checkpoint = testing
+        .split_once("Running `cargo test` produces")
+        .expect("the testing chapter shows the result of `cargo test`")
+        .1;
+    for line in guide_fence_after(checkpoint, "", "")
+        .lines()
+        .filter(|line| !line.is_empty())
+    {
+        assert!(
+            quick.contains(line),
+            "`cargo test` prints `{line}`:\n{quick}"
+        );
+    }
+    let all = cargo_test_in(&project, &["--", "--include-ignored"]);
+    assert!(
+        all.contains("test create_todo_round_trip ... ok"),
+        "the database test runs:\n{all}"
+    );
+}
+
 /// Replace `from` with `to` in `path`. `from` must occur exactly `times` times.
 fn replace_in_file(path: &Path, from: &str, to: &str, times: usize) {
     let source = fs::read_to_string(path).unwrap();

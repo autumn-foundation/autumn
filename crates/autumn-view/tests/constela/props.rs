@@ -77,6 +77,9 @@ fn props() -> impl Strategy<Value = Value> {
             Just("list"),
             Just("item"),
             Just("empty"),
+            Just("table"),
+            Just("stat"),
+            Just("details"),
             Just("summary"),
             Just("carousel"),
             Just("region"),
@@ -122,6 +125,11 @@ fn props() -> impl Strategy<Value = Value> {
                 put("data-view-gap", gap);
                 put("data-view-title", title);
                 put("data-view-body", title);
+                put("data-view-empty", title);
+                put("data-view-label", title);
+                put("data-view-value", title);
+                put("data-view-note", title);
+                put("data-view-about", title);
                 put("data-view-tone", tone);
                 put("data-view-variant", tone);
                 put("href", href);
@@ -143,7 +151,7 @@ fn node() -> impl Strategy<Value = Value> {
                 prop_oneof![
                     Just("div"), Just("div"), Just("section"), Just("p"), Just("h1"),
                     Just("h2"), Just("h4"), Just("span"), Just("a"), Just("button"),
-                    Just("ul"), Just("li"),
+                    Just("ul"), Just("li"), Just("tr"), Just("td"), Just("summary"),
                 ],
                 props(),
                 prop::collection::vec(inner.clone(), 0..4),
@@ -152,6 +160,10 @@ fn node() -> impl Strategy<Value = Value> {
                     json!({ "kind": "element", "tag": tag, "props": props, "children": children })
                 }),
             2 => good_button(),
+            1 => (prop_oneof![Just("a"), Just("b")], prop::collection::vec(inner.clone(), 0..4))
+                .prop_map(|(key, cells)| good_table(key, &cells)),
+            1 => (prop_oneof![Just("a"), Just("b")], prop::collection::vec(inner.clone(), 0..3))
+                .prop_map(|(key, children)| good_details(key, children)),
             1 => (prop_oneof![Just("stack"), Just("row"), Just("card")], prop::collection::vec(inner.clone(), 0..4))
                 .prop_map(|(host, children)| {
                     json!({ "kind": "element", "tag": "div", "props": { "data-view": lit(host) }, "children": children })
@@ -163,6 +175,46 @@ fn node() -> impl Strategy<Value = Value> {
     })
 }
 
+/// A one-column table a model would write, with a row for each cell.
+fn good_table(key: &str, cells: &[Value]) -> Value {
+    let element = |tag: &str, props: Value, children: Vec<Value>| json!({ "kind": "element", "tag": tag, "props": props, "children": children });
+    let name = json!({ "kind": "text", "value": lit("Name") });
+    let header = element("th", json!({}), vec![name]);
+    let rows = cells.iter().enumerate().map(|(index, cell)| {
+        let cell = element("td", json!({}), vec![cell.clone()]);
+        element(
+            "tr",
+            json!({ "data-view-key": lit(format!("r{index}")) }),
+            vec![cell],
+        )
+    });
+    let body = element("tbody", json!({}), rows.collect());
+    let head = element(
+        "thead",
+        json!({}),
+        vec![element("tr", json!({}), vec![header])],
+    );
+    element(
+        "table",
+        json!({ "data-view": lit("table"), "data-view-key": lit(key), "data-view-empty": lit("None") }),
+        vec![head, body],
+    )
+}
+
+/// Details a model would write.
+fn good_details(key: &str, body: Vec<Value>) -> Value {
+    let mut children = vec![json!({
+        "kind": "element", "tag": "summary", "props": {},
+        "children": [{ "kind": "text", "value": lit("More") }]
+    })];
+    children.extend(body);
+    json!({
+        "kind": "element", "tag": "details",
+        "props": { "data-view": lit("details"), "data-view-key": lit(key) },
+        "children": children
+    })
+}
+
 /// A button a model would write: one click on an offered action, with the
 /// payload that action takes, or one a little off.
 fn good_button() -> impl Strategy<Value = Value> {
@@ -170,6 +222,7 @@ fn good_button() -> impl Strategy<Value = Value> {
         prop_oneof![
             (0u32..50).prop_map(|id| ("toggle", Some(json!({ "id": id })))),
             Just(("toggle", Some(json!({ "id": "07" })))),
+            Just(("toggle", Some(json!([1])))),
             Just(("clear", None)),
             Just(("clear", Some(json!({})))),
         ],
@@ -377,7 +430,7 @@ fn the_generator_reaches_buttons_and_refusals() {
 
     let mut runner = TestRunner::deterministic();
     let strategy = node();
-    let (mut buttons, mut oks) = (0, 0);
+    let (mut buttons, mut tables, mut details, mut oks) = (0, 0, 0, 0);
     let mut codes = BTreeSet::new();
     for _ in 0..2000 {
         let view = strategy.new_tree(&mut runner).expect("tree").current();
@@ -387,6 +440,9 @@ fn the_generator_reaches_buttons_and_refusals() {
                 oks += 1;
                 lowered.walk(&mut |node| {
                     buttons += usize::from(matches!(node, View::Button { .. }));
+                    tables +=
+                        usize::from(matches!(node, View::Table { rows, .. } if !rows.is_empty()));
+                    details += usize::from(matches!(node, View::Details { .. }));
                 });
             }
             Err(err) => {
@@ -395,6 +451,10 @@ fn the_generator_reaches_buttons_and_refusals() {
         }
     }
     assert!(oks > 200 && buttons > 20, "{oks} ok, {buttons} buttons");
+    assert!(
+        tables > 10 && details > 10,
+        "{tables} tables, {details} details"
+    );
     for code in [
         autumn_view::constela::codes::ACTION_NOT_ALLOWED,
         autumn_view::constela::codes::PAYLOAD,

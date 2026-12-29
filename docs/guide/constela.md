@@ -346,7 +346,7 @@ action to whoever performs them.
 
 ## Rendering through autumn-view
 
-**Experimental** (ADR 0060, amendments 1 to 3 and 9). `Document::render` writes
+**Experimental** (ADR 0060, amendments 1 to 3, 9 and 11). `Document::render` writes
 HTML. An app that draws the same screen in a native client, or tests it
 without a browser, renders through [autumn-view](../adr/0060-autumn-view-semantic-ui.md)
 instead: the `constela` feature of the unpublished autumn-view crate lowers
@@ -391,6 +391,7 @@ at `/generated/action`.
 | text | blank, between blocks | dropped |
 | text | otherwise | `Text` |
 | element with `data-view` | a built-in or registered host | that host's view |
+| `thead`, `tbody`, `tr`, `th`, `td`, `summary` | in place in a `table` or `details` host | a part of that view |
 | `h1`, `h2`, `h3` | text only, plain | `Heading` |
 | `p` | text only, plain | `Text`, toned by `data-view-tone` (`default`, `muted`, `strong`, `warning`) |
 | `a` | text only, `href` a path on this app, plain | `Link` |
@@ -403,8 +404,8 @@ at `/generated/action`.
 *Plain* means no event binding, no `ref`, and no attribute but `class` and
 `data-view-*` (a button may also carry `type` and `disabled`, a link `href`).
 Anything else, such as an `aria-label` or an `id`, keeps its meaning only as
-HTML, so the document is refused. So is a `section`, a table, a form control
-and `h4` to `h6`. A page a model writes always draws on every renderer, and no
+HTML, so the document is refused. So is a `section`, a table with no
+`data-view`, a form control and `h4` to `h6`. A page a model writes always draws on every renderer, and no
 setting turns that off. For something the table lacks, register a host that
 builds it from views.
 
@@ -439,10 +440,40 @@ valid upstream (where the markers are inert) and renders through
 | `data-view` | Props | Children | Becomes |
 |---|---|---|---|
 | `stack`, `row` | `gap`: `none` `xs` `sm` `md` `lg` `xl` (default `md`) | any | `Stack`, `Row` |
-| `card` | `title` (optional) | the body | `Card` |
+| `card` | `title`, `note` (optional; `note` is a short remark such as a count) | the body | `Card` |
 | `list` | `key` (required) | only `item` hosts | `List` keyed `<prefix>-<key>` |
 | `item` | `key` (required, unique in its list) | any | one list `Item` |
 | `empty` | `title`, `body` (required) | none | `Empty` |
+| `table` | `key`, `empty` (required; `empty` shows when there are no rows) | table markup, see below | `Table` keyed `<prefix>-<key>` |
+| `stat` | `label`, `value` (required; `value` may be blank) | none | `Stat` |
+| `details` | `key` (required) | a `summary`, then any | `Details` keyed `<prefix>-<key>` |
+
+A `table` and a `details` read the ordinary markup inside them, so the document
+also draws them through `Document::render`:
+
+```html
+<table data-view="table" data-view-key="jobs" data-view-empty="No jobs.">
+  <thead><tr><th>Name</th><th>State</th></tr></thead>
+  <tbody>
+    <tr data-view-key="mail"><td>send_mail</td><td data-view-tone="warning">late</td></tr>
+  </tbody>
+</table>
+
+<details data-view="details" data-view-key="more">
+  <summary>What this means</summary>
+  <p>…</p>
+</details>
+```
+
+- A table has one `thead` with one row of `th`, then rows. A `th` holds text,
+  which names the column, so it cannot be blank.
+- Each body row has a `data-view-key`, unique in the table, and one `td` for
+  each column. A cell holds text, toned by `data-view-tone`, or any views, such
+  as a button. A blank cell stays.
+- A `summary` comes first and holds only text.
+- These parts take no attribute but `class` and `data-view-*` (a `th` may have
+  `scope`). `tfoot`, `caption`, `colspan` and a `th` in a body row are refused
+  (`view.host_prop`), with the rule in the message.
 
 `region` and `footer` are reserved. Any other name must be registered by the
 app with `Lowering::host`: a closure that receives a `Host` (the name, its
@@ -481,6 +512,10 @@ offers its action:
   look and the text. A destructive offer must have the app's label, and a
   document cannot ask for the destructive look itself. Without a variant, the
   document picks primary, secondary or ghost with `data-view-variant`.
+- `data-view-about` says what a button acts on, when ten rows each have a
+  "Retry". It is document text, and it is not drawn. It comes after the label
+  in the accessible name ("Retry: send_mail"), also when the app fixed the
+  label.
 
 The document still chooses field values, such as which task a button toggles.
 Any client can post those to the action route, so the handler's own
@@ -514,14 +549,16 @@ markdown; a portal. Call it once per
 generated document and send the list back to the model, as with validation.
 It does not replace `lower`, which sees the values expressions compute and the
 shape of the tree around each element: a `div` inside a paragraph passes
-`check` and is refused by `lower`, since a paragraph holds only text.
+`check` and is refused by `lower`, since a paragraph holds only text. So does a
+`tr` or a `summary` outside its host.
 
 `ConstelaError::from(err)` turns a `LowerError` into a `ConstelaError`, which
 Autumn answers with `422` and the repair JSON.
 
 ### Bounds
 
-An `Ok` passes `View::check`, nests at most `MAX_VIEW_DEPTH` (20) levels,
+An `Ok` passes `View::check`, nests at most `MAX_VIEW_DEPTH` (20) levels (a
+table counts as two),
 holds at most `MAX_VIEW_NODES` (9 000) nodes, and encodes to at most
 `MAX_VIEW_BYTES` (960 KiB) of JSON, counted as it is written. Each bound sits
 inside `autumn_view::wire::Limits::default()` with room for the page around
