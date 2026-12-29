@@ -22,7 +22,8 @@
 # `matrix.toolchain == 'stable' && '<pin>' || matrix.toolchain`, and `<pin>`
 # must be the canonical pin. A bare `toolchain: ${{ matrix.toolchain }}` or
 # `toolchain: stable` would float again, so both are rejected.
-# A static `toolchain:` value must be the pin, the MSRV or `nightly`.
+# A static `toolchain:` value must be the pin, the MSRV, `nightly` or a dated
+# nightly (`nightly-2026-12-28`), which does not float.
 # Quotes and a trailing comment do not count. `stable` is allowed only in
 # toolchain-drift.yml.
 # Flow lists, `${{ }}` expressions and flow maps (`with: { toolchain: x }`) are
@@ -128,6 +129,7 @@ check_tree() {
           ok=0
           case "$val" in
             "$pin" | "$msrv" | nightly) ok=1 ;;
+            nightly-[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]) ok=1 ;;
             stable) [[ "$name" == "$DRIFT_WORKFLOW" ]] && ok=1 ;;
           esac
           if ((ok == 0)); then
@@ -258,14 +260,14 @@ self_test() {
   # stripped) and must be the pin, the MSRV or nightly.
   local i=0 v
   for v in '"stable"' "'stable'" 'stable # reason' '"stable" # reason' '1.98.0' '"1.98.0"' \
-           "'1.98.0' # old" '"1.99.0'; do
+           "'1.98.0' # old" '"1.99.0' nightly-latest; do
     i=$((i + 1))
     mk "$tmp/static-bad-$i" 1.99.0 "- uses: dtolnay/rust-toolchain@master
   with:
     toolchain: $v"
     expect_fail "$tmp/static-bad-$i" "static toolchain: $v"
   done
-  for v in 1.99.0 '"1.99.0"' "'1.99.0'" '1.99.0 # reason' '"1.88.0" # msrv' nightly "'nightly'" \
+  for v in 1.99.0 '"1.99.0"' "'1.99.0'" '1.99.0 # reason' '"1.88.0" # msrv' nightly "'nightly'" nightly-2026-12-28 \
            '"nightly" # edge' '[stable, "1.88.0"]'; do
     i=$((i + 1))
     mk "$tmp/static-ok-$i" 1.99.0 "- uses: dtolnay/rust-toolchain@master
