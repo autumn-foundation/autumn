@@ -257,11 +257,16 @@ impl<A: Action> Allowlist<A> {
             return Err(Refusal::NotOffered(encoded.name().to_owned()));
         }
         let problem = if encoded.name() == action.name() {
-            non_canonical(action, &encoded, |field| {
-                self.offers
-                    .values()
-                    .any(|offer| offer.app_action == action.name() && offer.takes(field))
-            })
+            // One offer must allow every typed field. A page carries one offer
+            // per form, so the fields of two offers do not add up.
+            let mut problems = self
+                .offers
+                .values()
+                .filter(|offer| offer.app_action == action.name())
+                .map(|offer| non_canonical(action, &encoded, |field| offer.takes(field)));
+            // `permits` found an offer, so there is a first one.
+            let first = problems.next().flatten();
+            first.filter(|_| problems.all(|problem| problem.is_some()))
         } else {
             Some(format!("it decodes to the action {:?}", encoded.name()))
         };

@@ -33,8 +33,9 @@ pub mod codes {
     pub const HOST_PROP: &str = "view.host_prop";
     /// The app's host closure refused the element.
     pub const HOST_FAILED: &str = "view.host_failed";
-    /// The app's host closure drew an action bound on its element without
-    /// the variant or label the app's offer gives it.
+    /// The app's host closure drew an action bound on its element, or the
+    /// submit button of the form around it, without the variant or label the
+    /// app's offer gives it.
     pub const HOST_OFFER: &str = "view.host_offer";
     /// Markup would submit a request: a form that posts or names a
     /// target, a `formaction`, or a field in the action route's format.

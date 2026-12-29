@@ -490,7 +490,8 @@ call `HostAction::button(label)`: the button gets the offer's variant and label
 where the offer fixes them, and `label` and `Primary` where it does not. A host
 view that carries a bound action on a button without the variant or label its
 offer fixes refuses the document with `view.host_offer`, so a host cannot draw
-a destructive offer as a primary button labelled by the document.
+a destructive offer as a primary button labelled by the document. The same
+holds for the submit button a host draws inside a form host.
 
 A list key gets the lowering's prefix (`gen` by default, `Lowering::key_prefix`
 to change it), so a generated list cannot take the key of a list the app

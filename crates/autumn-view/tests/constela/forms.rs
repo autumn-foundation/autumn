@@ -390,3 +390,86 @@ fn an_app_host_may_not_take_an_offer_with_inputs() {
         .expect_err("refused");
     assert_eq!(err.code(), codes::BINDING_UNLOWERED);
 }
+
+/// Two texts, each trimmed by the decoder.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Pair {
+    a: String,
+    b: String,
+}
+
+impl Action for Pair {
+    fn to_ref(&self) -> ActionRef {
+        ActionRef::new("pair.set")
+            .and_then(|action| action.with("a", self.a.as_str()))
+            .and_then(|action| action.with("b", self.b.as_str()))
+            .expect("valid")
+    }
+
+    fn from_ref(action: &ActionRef) -> Result<Self, ActionError> {
+        let trimmed = |name| {
+            ActionError::parse_field::<String>(action, name).map(|text| text.trim().to_owned())
+        };
+        Ok(Self {
+            a: trimmed("a")?,
+            b: trimmed("b")?,
+        })
+    }
+}
+
+#[test]
+fn one_offer_must_allow_every_typed_field_of_a_posted_action() {
+    let offer = |name: &str, typed: &str| {
+        Offer::<Pair>::new(name, "pair.set").and_then(|offer| offer.input(typed, "x"))
+    };
+    let actions = Allowlist::new()
+        .offer(offer("setA", "a").expect("offer"))
+        .and_then(|list| list.offer(offer("setB", "b")?))
+        .expect("offers");
+    let posted = |a: &str, b: &str| {
+        ActionRef::new("pair.set")
+            .and_then(|action| action.with("a", a))
+            .and_then(|action| action.with("b", b))
+            .expect("valid")
+    };
+    for (a, b) in [("x", "y"), (" x ", "y"), ("x", " y ")] {
+        assert!(actions.decode(&posted(a, b)).is_ok(), "{a:?} {b:?}");
+    }
+    // Each offer fixes the other field, so no page carries this.
+    assert!(matches!(
+        actions.decode(&posted(" x ", " y ")),
+        Err(Refusal::NotCanonical { .. })
+    ));
+}
+
+#[test]
+fn a_submit_an_app_host_draws_keeps_the_look_and_text_of_the_offer() {
+    let actions = offers(
+        add_offer()
+            .variant(Variant::Destructive)
+            .label("Add for everyone"),
+    );
+    let view = form_of(
+        &on_submit(&list_1()),
+        vec![
+            field("title"),
+            el("div", json!({ "data-view": "mine" }), vec![]),
+        ],
+    );
+    let lower = |drawn: View| {
+        Lowering::new(&actions)
+            .host("mine", move |_| Ok(drawn.clone()))
+            .expect("host")
+            .lower(&evaluate(&document(view.clone())))
+    };
+    let kept = submit("Add for everyone").variant(Variant::Destructive);
+    lower(kept.into()).expect("lowers");
+    for drawn in [
+        submit("Add for everyone"),
+        submit("Add").variant(Variant::Destructive),
+    ] {
+        let err = lower(drawn.into()).expect_err("refused");
+        assert_eq!(err.code(), codes::HOST_OFFER, "{err}");
+        assert_eq!(err.diagnostics()[0].path, "ui.body[0]");
+    }
+}

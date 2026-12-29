@@ -32,6 +32,13 @@ pub(super) struct FormOffer<'o> {
 }
 
 impl FormOffer<'_> {
+    /// Whether a submit button has the look and text the offer fixes. The
+    /// document's own always do; an app host draws its own.
+    fn keeps(&self, label: &str, variant: Variant) -> bool {
+        self.variant.is_none_or(|fixed| fixed == variant)
+            && self.label.is_none_or(|fixed| fixed == label)
+    }
+
     /// The inputs the form takes, as a list for a message.
     fn listing(&self) -> String {
         if self.inputs.is_empty() {
@@ -82,14 +89,32 @@ impl<A: Action> Walker<'_, '_, A> {
         let child = one_or_stack(children).unwrap_or_else(|| stack(Space::Md, []));
 
         // The lowered tree, not the document: an app host may draw an input.
-        let (mut held, mut submits) = (BTreeSet::new(), false);
+        let (mut held, mut submits, mut astray) = (BTreeSet::new(), false, None);
         child.walk(&mut |node| match node {
             View::Input { name, .. } => {
                 held.insert(name.clone());
             }
-            View::Submit { .. } => submits = true,
+            View::Submit { label, variant, .. } => {
+                submits = true;
+                if !offer.keeps(label, *variant) {
+                    astray = Some((label.clone(), *variant));
+                }
+            }
             _ => {}
         });
+        if let Some((label, variant)) = astray {
+            return Err(LowerError::one(
+                path.as_str(),
+                codes::HOST_OFFER,
+                format!(
+                    "a host in this form draws a {variant:?} submit button labelled {:?}, but \
+                     the app's offer gives it the variant {:?} and the label {:?}",
+                    excerpt(&label),
+                    offer.variant.unwrap_or(variant),
+                    excerpt(offer.label.unwrap_or(&label)),
+                ),
+            ));
+        }
         if offer.inputs.len() != held.len() || !offer.inputs.iter().all(|name| held.contains(*name))
         {
             return Err(prop_fault(
