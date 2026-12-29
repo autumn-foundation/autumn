@@ -2117,13 +2117,16 @@ mod tests {
         use super::*;
         use crate::error::is_nul_byte_violation;
 
-        /// A `DatabaseErrorInformation` carrying only a server message —
-        /// SQLSTATE is not exposed by diesel's trait (see
-        /// `diesel-async`'s `pg/error_helper.rs`, which maps `22021` to
-        /// `DatabaseErrorKind::Unknown` and drops the code), so the message is
-        /// all the classifier has to go on.
+        /// A `DatabaseErrorInformation` with a server message, an optional
+        /// detail and an optional SQLSTATE. The NUL classifier reads only the
+        /// message and the detail. The cancelled-statement tests also set the
+        /// SQLSTATE.
         #[derive(Debug)]
-        struct FakeMessageInfo(&'static str, Option<&'static str>);
+        pub(super) struct FakeMessageInfo(
+            pub(super) &'static str,
+            pub(super) Option<&'static str>,
+            pub(super) Option<&'static str>,
+        );
 
         impl diesel::result::DatabaseErrorInformation for FakeMessageInfo {
             fn message(&self) -> &str {
@@ -2131,6 +2134,9 @@ mod tests {
             }
             fn details(&self) -> Option<&str> {
                 self.1
+            }
+            fn sqlstate(&self) -> Option<diesel::result::SqlState> {
+                self.2.and_then(|code| code.parse().ok())
             }
             fn hint(&self) -> Option<&str> {
                 None
@@ -2152,7 +2158,7 @@ mod tests {
         fn unknown_db_error(message: &'static str) -> diesel::result::Error {
             diesel::result::Error::DatabaseError(
                 diesel::result::DatabaseErrorKind::Unknown,
-                Box::new(FakeMessageInfo(message, None)),
+                Box::new(FakeMessageInfo(message, None, None)),
             )
         }
 
@@ -2162,7 +2168,7 @@ mod tests {
         ) -> diesel::result::Error {
             diesel::result::Error::DatabaseError(
                 diesel::result::DatabaseErrorKind::Unknown,
-                Box::new(FakeMessageInfo(message, Some(detail))),
+                Box::new(FakeMessageInfo(message, Some(detail), None)),
             )
         }
 
@@ -2866,43 +2872,12 @@ mod tests {
     mod query_canceled_tests {
         use super::*;
 
-        /// A `DatabaseErrorInformation` with a message and an optional SQLSTATE.
-        struct FakeStateInfo {
-            message: &'static str,
-            sqlstate: Option<&'static str>,
-        }
-
-        impl diesel::result::DatabaseErrorInformation for FakeStateInfo {
-            fn message(&self) -> &str {
-                self.message
-            }
-            fn details(&self) -> Option<&str> {
-                None
-            }
-            fn hint(&self) -> Option<&str> {
-                None
-            }
-            fn table_name(&self) -> Option<&str> {
-                None
-            }
-            fn column_name(&self) -> Option<&str> {
-                None
-            }
-            fn constraint_name(&self) -> Option<&str> {
-                None
-            }
-            fn statement_position(&self) -> Option<i32> {
-                None
-            }
-            fn sqlstate(&self) -> Option<diesel::result::SqlState> {
-                self.sqlstate.and_then(|code| code.parse().ok())
-            }
-        }
+        use super::nul_byte_violation_tests::FakeMessageInfo;
 
         fn db_error(message: &'static str, sqlstate: Option<&'static str>) -> AutumnError {
             diesel::result::Error::DatabaseError(
                 diesel::result::DatabaseErrorKind::Unknown,
-                Box::new(FakeStateInfo { message, sqlstate }),
+                Box::new(FakeMessageInfo(message, None, sqlstate)),
             )
             .into()
         }
@@ -2951,10 +2926,11 @@ mod tests {
 
             let inner = diesel::result::Error::DatabaseError(
                 diesel::result::DatabaseErrorKind::Unknown,
-                Box::new(FakeStateInfo {
-                    message: "canceling statement due to user request",
-                    sqlstate: Some("57014"),
-                }),
+                Box::new(FakeMessageInfo(
+                    "canceling statement due to user request",
+                    None,
+                    Some("57014"),
+                )),
             );
             let err: AutumnError = ReportError(inner).into();
             assert_eq!(err.code(), "autumn.query_timeout");
