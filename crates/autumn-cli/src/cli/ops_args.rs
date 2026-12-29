@@ -241,13 +241,14 @@ pub enum LoadShedCommands {
     /// replays them against the ceiling the app would use
     /// (`server.max_concurrent_requests`, the capacity contract or the default
     /// of the profile). It prints what the ceiling refuses, by route, and the
-    /// lowest ceiling that refuses nothing. Changes nothing. Exits 0 when
-    /// nothing is refused, 2 when something is, 1 when the config or a log
-    /// cannot be read.
+    /// lowest ceiling that refuses nothing. Set `AUTUMN_ENV=prod` to check the
+    /// ceiling of the prod profile. Changes nothing. Exits 0 when nothing is
+    /// refused, 2 when something is, 1 when the config or a log cannot be
+    /// read.
     ///
     /// # Examples
     ///
-    ///   AUTUMN_ENV=prod autumn load-shed replay --log shop-1.log
+    ///   autumn load-shed replay --log shop-1.log
     ///   autumn load-shed replay --log shop-1.log --log shop-2.log --limit 64
     #[command(verbatim_doc_comment)]
     Replay {

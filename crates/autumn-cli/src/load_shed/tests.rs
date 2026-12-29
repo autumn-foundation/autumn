@@ -112,11 +112,11 @@ fn the_peak_is_the_lowest_ceiling_that_refuses_nothing() {
         .iter()
         .enumerate()
         .map(|(i, at)| {
-            let before = &traffic.served[..=i];
+            let (before, start) = (&traffic.served[..=i], at.start);
             before
                 .iter()
                 .enumerate()
-                .filter(|(j, r)| *j == i || r.end > at.start)
+                .filter(|(j, r)| *j == i || r.end > start)
                 .count()
         })
         .max()
