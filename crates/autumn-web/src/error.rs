@@ -880,13 +880,14 @@ impl AutumnError {
     /// demotes it to a `503` query timeout, so [`code`](Self::code) reads the
     /// same classification the body shows. Reads the wrapped error, never
     /// `Display`, so a validation message cannot reclassify a `422`.
+    ///
+    /// A database error decides by its SQLSTATE (see
+    /// [`error_chain_is_query_canceled`]). A message decides only when it holds
+    /// the full Postgres cancel message. The digits `57014` in a message are
+    /// not the code: a random id can hold them.
     pub(crate) fn rendered_problem(&self) -> (StatusCode, Option<&'static str>) {
-        let lowered = self.inner.to_string().to_lowercase();
-        if lowered.contains("57014")
-            || lowered.contains("query_canceled")
-            || lowered.contains("canceling statement due to statement timeout")
-            || lowered.contains("statement timeout")
-            || lowered.contains("query canceled")
+        if error_chain_is_query_canceled(self.inner.as_ref())
+            || message_is_statement_timeout(&self.inner.to_string())
         {
             return (
                 StatusCode::SERVICE_UNAVAILABLE,
@@ -944,6 +945,71 @@ impl AutumnError {
         }
         None
     }
+}
+
+/// The Postgres SQLSTATE for a cancelled statement (`query_canceled`).
+#[cfg(feature = "db")]
+const QUERY_CANCELED_SQLSTATE: &str = "57014";
+
+/// The message Postgres sends with `57014` when `statement_timeout` fires.
+const STATEMENT_TIMEOUT_MESSAGE: &str = "canceling statement due to statement timeout";
+
+/// Whether `message` holds the Postgres `statement_timeout` cancel message.
+///
+/// This is the fallback for an error that is already text. It matches the
+/// full server sentence, not the code or a loose phrase. A loose match turns
+/// an ordinary error into a `503` when its text holds an id or a setting name.
+pub(crate) fn message_is_statement_timeout(message: &str) -> bool {
+    message
+        .to_ascii_lowercase()
+        .contains(STATEMENT_TIMEOUT_MESSAGE)
+}
+
+/// Whether `err`, or an error in its `source()` chain, is a cancelled
+/// database statement (SQLSTATE `57014`).
+///
+/// A diesel database error with a SQLSTATE decides by that code. Postgres
+/// sends the code with each server error, and `diesel-async` keeps it, so this
+/// works for each `lc_messages` language. An error without a code (`SQLite`, a
+/// hand-built error) falls back to [`message_is_statement_timeout`] on its own
+/// message. With the `postgres` feature, a raw `tokio_postgres` error in the
+/// chain decides by its code too.
+pub(crate) fn error_chain_is_query_canceled(err: &(dyn std::error::Error + 'static)) -> bool {
+    #[cfg(feature = "postgres")]
+    if crate::db::source_chain_has_sqlstate(err, |state| {
+        *state == tokio_postgres::error::SqlState::QUERY_CANCELED
+    }) {
+        return true;
+    }
+    #[cfg(feature = "db")]
+    {
+        let mut current = Some(err);
+        while let Some(cause) = current {
+            if cause
+                .downcast_ref::<diesel::result::Error>()
+                .is_some_and(diesel_error_is_query_canceled)
+            {
+                return true;
+            }
+            current = cause.source();
+        }
+    }
+    #[cfg(not(feature = "db"))]
+    let _ = err;
+    false
+}
+
+/// Whether one diesel error is a cancelled statement. See
+/// [`error_chain_is_query_canceled`].
+#[cfg(feature = "db")]
+fn diesel_error_is_query_canceled(err: &diesel::result::Error) -> bool {
+    let diesel::result::Error::DatabaseError(_, info) = err else {
+        return false;
+    };
+    info.sqlstate().map_or_else(
+        || message_is_statement_timeout(info.message()),
+        |state| state.as_str() == QUERY_CANCELED_SQLSTATE,
+    )
 }
 
 /// Checks whether `err`'s inner error is a Postgres unique-constraint
@@ -2762,5 +2828,136 @@ mod tests {
             problem_details(status, err.message(), None, problem_type, None, None, false);
         assert_eq!(rendered.detail, "Service unavailable");
         assert!(err.message().contains("password=hunter2"));
+    }
+
+    // ── A real cancelled statement, not a message that looks like one ─────
+
+    #[test]
+    fn an_id_with_the_query_canceled_digits_keeps_its_status() {
+        // A random id can hold the digits of SQLSTATE 57014. The code is not a
+        // message, so the error keeps its own status.
+        let err = AutumnError::bad_request_msg("unknown execution 0f57014a-9c1e-4d2b-8f3a");
+        assert_eq!(
+            err.rendered_problem(),
+            (StatusCode::BAD_REQUEST, None),
+            "an id is not a cancelled statement"
+        );
+        assert_eq!(err.code(), "autumn.bad_request");
+
+        let err = AutumnError::internal_server_error_msg("job 57014 failed");
+        assert_eq!(err.code(), "autumn.internal_server_error");
+    }
+
+    #[test]
+    fn a_message_about_the_timeout_setting_keeps_its_status() {
+        // Only the Postgres cancel message is a cancelled statement. Words
+        // about the setting are not.
+        for msg in [
+            "statement timeout must be at least 1 ms",
+            "query canceled by the user",
+            "query_canceled is not a valid state",
+        ] {
+            let err = AutumnError::bad_request_msg(msg);
+            assert_eq!(err.code(), "autumn.bad_request", "{msg}");
+        }
+    }
+
+    #[cfg(feature = "db")]
+    mod query_canceled_tests {
+        use super::*;
+
+        /// A `DatabaseErrorInformation` with a message and an optional SQLSTATE.
+        struct FakeStateInfo {
+            message: &'static str,
+            sqlstate: Option<&'static str>,
+        }
+
+        impl diesel::result::DatabaseErrorInformation for FakeStateInfo {
+            fn message(&self) -> &str {
+                self.message
+            }
+            fn details(&self) -> Option<&str> {
+                None
+            }
+            fn hint(&self) -> Option<&str> {
+                None
+            }
+            fn table_name(&self) -> Option<&str> {
+                None
+            }
+            fn column_name(&self) -> Option<&str> {
+                None
+            }
+            fn constraint_name(&self) -> Option<&str> {
+                None
+            }
+            fn statement_position(&self) -> Option<i32> {
+                None
+            }
+            fn sqlstate(&self) -> Option<diesel::result::SqlState> {
+                self.sqlstate.and_then(|code| code.parse().ok())
+            }
+        }
+
+        fn db_error(message: &'static str, sqlstate: Option<&'static str>) -> AutumnError {
+            diesel::result::Error::DatabaseError(
+                diesel::result::DatabaseErrorKind::Unknown,
+                Box::new(FakeStateInfo { message, sqlstate }),
+            )
+            .into()
+        }
+
+        #[test]
+        fn sqlstate_57014_is_a_query_timeout_in_any_language() {
+            // A server with a non-English `lc_messages` sends other text. The
+            // code stays the same.
+            let err = db_error(
+                "Abbruch der Anweisung wegen Zeitüberschreitung",
+                Some("57014"),
+            );
+            assert_eq!(err.status(), StatusCode::INTERNAL_SERVER_ERROR);
+            assert_eq!(
+                err.rendered_problem(),
+                (
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    Some(PROBLEM_TYPE_QUERY_TIMEOUT)
+                )
+            );
+            assert_eq!(err.code(), "autumn.query_timeout");
+        }
+
+        #[test]
+        fn another_sqlstate_is_not_a_query_timeout() {
+            // The code decides. A message that holds the digits does not.
+            let err = db_error("value 57014 is out of range", Some("22003"));
+            assert_eq!(err.code(), "autumn.internal_server_error");
+        }
+
+        #[test]
+        fn a_db_error_without_a_code_falls_back_to_the_postgres_message() {
+            let err = db_error("canceling statement due to statement timeout", None);
+            assert_eq!(err.code(), "autumn.query_timeout");
+
+            let err = db_error("no such row 57014", None);
+            assert_eq!(err.code(), "autumn.internal_server_error");
+        }
+
+        #[test]
+        fn a_wrapped_cancelled_statement_is_a_query_timeout() {
+            // A service error can wrap the diesel error. The chain walk finds it.
+            #[derive(Debug, thiserror::Error)]
+            #[error("could not load the report")]
+            struct ReportError(#[source] diesel::result::Error);
+
+            let inner = diesel::result::Error::DatabaseError(
+                diesel::result::DatabaseErrorKind::Unknown,
+                Box::new(FakeStateInfo {
+                    message: "canceling statement due to user request",
+                    sqlstate: Some("57014"),
+                }),
+            );
+            let err: AutumnError = ReportError(inner).into();
+            assert_eq!(err.code(), "autumn.query_timeout");
+        }
     }
 }
