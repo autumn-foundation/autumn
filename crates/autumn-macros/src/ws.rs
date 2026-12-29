@@ -321,8 +321,10 @@ pub fn ws_macro(attr: TokenStream, item: TokenStream) -> TokenStream {
                 // `GET` is the HTTP/1.1 upgrade. `CONNECT` is the HTTP/2
                 // upgrade (RFC 8441), which browsers use once `h2` is
                 // negotiated (#2321).
-                handler: ::autumn_web::reexports::axum::routing::get(#upgrade_name)
-                    .connect(#upgrade_name),
+                handler: ::autumn_web::reexports::axum::routing::get(
+                    ::autumn_web::__private::one_handler(#upgrade_name)
+                )
+                .connect(::autumn_web::__private::one_handler(#upgrade_name)),
                 name: ::core::stringify!(#fn_name),
                 // WebSocket upgrades don't have a meaningful JSON body, so
                 // they are excluded from the generated OpenAPI spec by

@@ -350,6 +350,7 @@ mod offline_sync_pg;
 mod offline_sync_push_batching_perf;
 #[cfg(feature = "offline-sync")]
 mod offline_sync_store;
+mod one_handler_type;
 #[cfg(feature = "openapi")]
 mod openapi;
 #[cfg(all(feature = "db", feature = "openapi"))]
