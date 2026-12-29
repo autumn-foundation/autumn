@@ -302,6 +302,57 @@ mod tests {
     }
 
     #[test]
+    fn with_writers_out_reads_while_no_other_connection_can_write() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let (db, mut conn) = seeded(dir.path());
+        let mut writer = open(&db).expect("open");
+        writer
+            .batch_execute("PRAGMA busy_timeout = 0;")
+            .expect("no wait");
+        let insert = "INSERT INTO t (v) VALUES ('c');";
+
+        let refused = with_writers_out(&mut conn, |_| Ok(writer.batch_execute(insert).is_err()))
+            .expect("the read runs");
+        assert_eq!(refused, Some(true), "a write must wait for the read");
+        writer
+            .batch_execute(insert)
+            .expect("the lock is free again");
+
+        writer.batch_execute("BEGIN IMMEDIATE").expect("begin");
+        let skipped = with_writers_out(&mut conn, |_| Ok(())).expect("a busy file is no error");
+        assert_eq!(skipped, None, "a writer that keeps its lock skips the read");
+    }
+
+    #[test]
+    fn with_writers_out_reports_a_transaction_that_does_not_start_or_end() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let (_db, mut conn) = seeded(dir.path());
+
+        conn.batch_execute("BEGIN").expect("begin");
+        let start = with_writers_out(&mut conn, |_| Ok(()));
+        assert!(
+            matches!(
+                &start,
+                Err(SqliteError::Query {
+                    op: "BEGIN IMMEDIATE",
+                    ..
+                })
+            ),
+            "{start:?}"
+        );
+        conn.batch_execute("ROLLBACK").expect("rollback");
+
+        let end = with_writers_out(&mut conn, |conn| {
+            conn.batch_execute("COMMIT").expect("commit");
+            Ok(())
+        });
+        assert!(
+            matches!(&end, Err(SqliteError::Query { op: "ROLLBACK", .. })),
+            "{end:?}"
+        );
+    }
+
+    #[test]
     fn checkpoint_truncate_empties_the_wal_and_integrity_passes() {
         let dir = tempfile::tempdir().expect("tempdir");
         let (db, mut conn) = seeded(dir.path());
