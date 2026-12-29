@@ -693,8 +693,8 @@ pub async fn import_form(
 /// synchronous `FnMut`, so it cannot await a database call. The closure
 /// therefore collects the validated rows (with their line numbers) and the
 /// write happens after the parse pass, through the repository's
-/// `save_many_skip_invalid`: a batched insert inside a transaction that falls
-/// back to row-by-row for a chunk the database rejects, so one duplicate key
+/// `save_many_skip_invalid`: a batched insert inside a transaction that is
+/// split down to the bad rows when the database rejects it, so one duplicate key
 /// isolates itself instead of taking the whole batch down. Each returned
 /// failure carries the index of the row that caused it, which maps back to the
 /// CSV line recorded during the parse — that is how a unique violation is

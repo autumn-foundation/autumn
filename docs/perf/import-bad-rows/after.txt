@@ -1,0 +1,138 @@
+=== 400 actions, CONTACTS=100000 ===
+commits=8726 rollbacks=9500 table_buffers=660676 tuples_written=52634 wal_records=251995 wal_bytes=28186641 wal_syncs=8017
+statements=42581 buffers=564410 temp=0 wal_records=185861 wal_bytes=21617278
+calls=17108 (40.2%) buffers=0 (0.0%) rows=0 wal_records=0 wal_bytes=0 | BEGIN
+calls=9500 (22.3%) buffers=0 (0.0%) rows=0 wal_records=0 wal_bytes=0 | ROLLBACK
+calls=7608 (17.9%) buffers=0 (0.0%) rows=0 wal_records=0 wal_bytes=0 | COMMIT
+calls=4039 (9.5%) buffers=61869 (11.0%) rows=4039 wal_records=20562 wal_bytes=2009677 | INSERT INTO "imp_contacts" ("account_id", "email", "name", "phone", "score") VALUES ($1, $2, $3, DEFAULT, $4) RETURNING "imp_contacts"."id", "imp_cont
+calls=2613 (6.1%) buffers=40149 (7.1%) rows=2613 wal_records=13286 wal_bytes=1472364 | INSERT INTO "imp_contacts" ("account_id", "email", "name", "phone", "score") VALUES ($1, $2, $3, $4, $5) RETURNING "imp_contacts"."id", "imp_contacts"
+calls=1205 (2.8%) buffers=461657 (81.8%) rows=30490 wal_records=151827 wal_bytes=17244217 | batch: INSERT INTO "imp_contacts" ("account_id", "email", "name", "phone", "score")
+calls=400 (0.9%) buffers=0 (0.0%) rows=0 wal_records=0 wal_bytes=0 | SET statement_timeout = 0
+calls=104 (0.2%) buffers=735 (0.1%) rows=104 wal_records=186 wal_bytes=891020 | UPDATE "imp_contacts" SET "name" = $1 WHERE ("imp_contacts"."id" = $2) RETURNING "imp_contacts"."id", "imp_contacts"."account_id", "imp_contacts"."ema
+calls=3 (0.0%) buffers=0 (0.0%) rows=0 wal_records=0 wal_bytes=0 | SET CLIENT_ENCODING TO 'UTF8'
+calls=1 (0.0%) buffers=0 (0.0%) rows=0 wal_records=0 wal_bytes=0 | SET TIME ZONE 'UTC'
+returned md5=514ca07ec0df2c63e243bb2dbfa5efc0
+--- one call with 1,000 rows, plain ---
+rejected=0 statements=6 buffers=14292 temp=0 wal_records=4843 wal_bytes=5650371 | commits=7 rollbacks=0 table_buffers=13130 tuples_written=1000 wal_records=4844 wal_bytes=5650405 wal_syncs=2
+rejected=1 statements=179 buffers=15192 temp=0 wal_records=5067 wal_bytes=562501 | commits=62 rollbacks=4 table_buffers=21233 tuples_written=1995 wal_records=9168 wal_bytes=5933549 wal_syncs=57
+rejected=3 statements=227 buffers=14452 temp=0 wal_records=5050 wal_bytes=3377922 | commits=74 rollbacks=10 table_buffers=15658 tuples_written=1302 wal_records=6369 wal_bytes=5799877 wal_syncs=69
+rejected=10 statements=395 buffers=14280 temp=0 wal_records=5006 wal_bytes=4466966 | commits=116 rollbacks=31 table_buffers=15079 tuples_written=1228 wal_records=6086 wal_bytes=5708730 wal_syncs=111
+rejected=30 statements=1215 buffers=14190 temp=0 wal_records=4903 wal_bytes=3492390 | commits=356 rollbacks=81 table_buffers=17329 tuples_written=1487 wal_records=7385 wal_bytes=5994171 wal_syncs=352
+rejected=100 statements=2090 buffers=13128 temp=0 wal_records=4549 wal_bytes=3529914 | commits=591 rollbacks=166 table_buffers=15988 tuples_written=1408 wal_records=7108 wal_bytes=5684375 wal_syncs=589
+rejected=200 statements=2735 buffers=11693 temp=0 wal_records=4057 wal_bytes=3554260 | commits=730 rollbacks=280 table_buffers=14928 tuples_written=1353 wal_records=6861 wal_bytes=5648458 wal_syncs=728
+rejected=500 statements=2669 buffers=7237 temp=0 wal_records=2532 wal_bytes=3151255 | commits=506 rollbacks=583 table_buffers=11532 tuples_written=1133 wal_records=5319 wal_bytes=4568677 wal_syncs=504
+rejected=1000 statements=2169 buffers=0 temp=0 wal_records=0 wal_bytes=0 | commits=6 rollbacks=1083 table_buffers=7825 tuples_written=1011 wal_records=3529 wal_bytes=1583327 wal_syncs=5
+--- one call with 1,000 rows, counter cache ---
+rejected=0 statements=783 buffers=22871 temp=0 wal_records=7078 wal_bytes=3303230 | commits=7 rollbacks=0 table_buffers=21705 tuples_written=1777 wal_records=7079 wal_bytes=3303264 wal_syncs=2
+rejected=1 statements=1174 buffers=21802 temp=0 wal_records=6297 wal_bytes=668218 | commits=62 rollbacks=4 table_buffers=28742 tuples_written=2990 wal_records=10378 wal_bytes=3569146 wal_syncs=57
+rejected=3 statements=1221 buffers=20899 temp=0 wal_records=6278 wal_bytes=1773248 | commits=74 rollbacks=10 table_buffers=22362 tuples_written=2296 wal_records=7595 wal_bytes=3486388 wal_syncs=70
+rejected=10 statements=1378 buffers=20371 temp=0 wal_records=6210 wal_bytes=2566393 | commits=116 rollbacks=31 table_buffers=21385 tuples_written=2211 wal_records=7300 wal_bytes=3476423 wal_syncs=112
+rejected=30 statements=2183 buffers=20087 temp=0 wal_records=6120 wal_bytes=2094605 | commits=356 rollbacks=81 table_buffers=23625 tuples_written=2455 wal_records=8615 wal_bytes=3630985 wal_syncs=353
+rejected=100 statements=2988 buffers=18599 temp=0 wal_records=5705 wal_bytes=2237070 | commits=591 rollbacks=166 table_buffers=21933 tuples_written=2306 wal_records=8271 wal_bytes=3523761 wal_syncs=590
+rejected=200 statements=3535 buffers=16518 temp=0 wal_records=5108 wal_bytes=2249402 | commits=730 rollbacks=280 table_buffers=20275 tuples_written=2153 wal_records=7905 wal_bytes=3495378 wal_syncs=728
+rejected=500 statements=3169 buffers=10236 temp=0 wal_records=3187 wal_bytes=2108697 | commits=506 rollbacks=583 table_buffers=15119 tuples_written=1633 wal_records=5961 wal_bytes=3091114 wal_syncs=504
+rejected=1000 statements=2169 buffers=0 temp=0 wal_records=0 wal_bytes=0 | commits=6 rollbacks=1083 table_buffers=8780 tuples_written=1011 wal_records=3519 wal_bytes=1303234 wal_syncs=5
+--- one call with 1,000 rows, commit hooks ---
+rejected=0 statements=2041 buffers=45708 temp=0 wal_records=17721 wal_bytes=4879112
+rejected=1 statements=2267 buffers=48509 temp=0 wal_records=17526 wal_bytes=2488622
+rejected=3 statements=2323 buffers=47704 temp=0 wal_records=17486 wal_bytes=3650390
+rejected=10 statements=2519 buffers=47410 temp=0 wal_records=17159 wal_bytes=4442633
+rejected=30 statements=3539 buffers=46750 temp=0 wal_records=16595 wal_bytes=4028193
+rejected=100 statements=4508 buffers=42319 temp=0 wal_records=15323 wal_bytes=4124790
+rejected=200 statements=5088 buffers=37591 temp=0 wal_records=13436 wal_bytes=3990777
+rejected=500 statements=4197 buffers=23638 temp=0 wal_records=8435 wal_bytes=3441707
+rejected=1000 statements=2169 buffers=0 temp=0 wal_records=0 wal_bytes=0
+returned md5=e76f6cb7bdb8a620ceb91074e8ac5cf4
+contacts=144298 b1fd37ad8f067c4d34ef199c685bb56a members=57156 5127ec5f43d9db94b56adfff1ba1cea7 leads=57156 5127ec5f43d9db94b56adfff1ba1cea7 counters=c3f3dfe0aafeff5613b292556deee799 wrong_counters=0 hooks=7156
+=== 400 actions, CONTACTS=500000 ===
+commits=8726 rollbacks=9500 table_buffers=658133 tuples_written=52634 wal_records=256795 wal_bytes=51753071 wal_syncs=8030
+statements=42581 buffers=568215 temp=0 wal_records=190317 wal_bytes=40113189
+calls=17108 (40.2%) buffers=0 (0.0%) rows=0 wal_records=0 wal_bytes=0 | BEGIN
+calls=9500 (22.3%) buffers=0 (0.0%) rows=0 wal_records=0 wal_bytes=0 | ROLLBACK
+calls=7608 (17.9%) buffers=0 (0.0%) rows=0 wal_records=0 wal_bytes=0 | COMMIT
+calls=4039 (9.5%) buffers=62606 (11.0%) rows=4039 wal_records=20819 wal_bytes=5171170 | INSERT INTO "imp_contacts" ("account_id", "email", "name", "phone", "score") VALUES ($1, $2, $3, DEFAULT, $4) RETURNING "imp_contacts"."id", "imp_cont
+calls=2613 (6.1%) buffers=40740 (7.2%) rows=2613 wal_records=13462 wal_bytes=3445299 | INSERT INTO "imp_contacts" ("account_id", "email", "name", "phone", "score") VALUES ($1, $2, $3, $4, $5) RETURNING "imp_contacts"."id", "imp_contacts"
+calls=1205 (2.8%) buffers=464002 (81.7%) rows=30490 wal_records=155800 wal_bytes=30544643 | batch: INSERT INTO "imp_contacts" ("account_id", "email", "name", "phone", "score")
+calls=400 (0.9%) buffers=0 (0.0%) rows=0 wal_records=0 wal_bytes=0 | SET statement_timeout = 0
+calls=104 (0.2%) buffers=867 (0.2%) rows=104 wal_records=236 wal_bytes=952077 | UPDATE "imp_contacts" SET "name" = $1 WHERE ("imp_contacts"."id" = $2) RETURNING "imp_contacts"."id", "imp_contacts"."account_id", "imp_contacts"."ema
+calls=3 (0.0%) buffers=0 (0.0%) rows=0 wal_records=0 wal_bytes=0 | SET CLIENT_ENCODING TO 'UTF8'
+calls=1 (0.0%) buffers=0 (0.0%) rows=0 wal_records=0 wal_bytes=0 | SET TIME ZONE 'UTC'
+returned md5=514ca07ec0df2c63e243bb2dbfa5efc0
+--- one call with 1,000 rows, plain ---
+rejected=0 statements=6 buffers=15248 temp=0 wal_records=5017 wal_bytes=9198567 | commits=7 rollbacks=0 table_buffers=14086 tuples_written=1000 wal_records=5018 wal_bytes=9198601 wal_syncs=2
+rejected=1 statements=179 buffers=16134 temp=0 wal_records=5044 wal_bytes=1090275 | commits=62 rollbacks=4 table_buffers=23101 tuples_written=1995 wal_records=9135 wal_bytes=9445767 wal_syncs=57
+rejected=3 statements=227 buffers=15393 temp=0 wal_records=5045 wal_bytes=6416498 | commits=74 rollbacks=10 table_buffers=16869 tuples_written=1302 wal_records=6357 wal_bytes=9295700 wal_syncs=69
+rejected=10 statements=395 buffers=15180 temp=0 wal_records=5009 wal_bytes=7545476 | commits=116 rollbacks=31 table_buffers=16194 tuples_written=1228 wal_records=6091 wal_bytes=9198852 wal_syncs=111
+rejected=30 statements=1215 buffers=15106 temp=0 wal_records=4906 wal_bytes=5803588 | commits=356 rollbacks=81 table_buffers=18652 tuples_written=1487 wal_records=7388 wal_bytes=9313796 wal_syncs=352
+rejected=100 statements=2090 buffers=14016 temp=0 wal_records=4567 wal_bytes=5782931 | commits=591 rollbacks=166 table_buffers=17228 tuples_written=1408 wal_records=7125 wal_bytes=8944170 wal_syncs=589
+rejected=200 statements=2735 buffers=12430 temp=0 wal_records=4040 wal_bytes=5589327 | commits=730 rollbacks=280 table_buffers=16000 tuples_written=1353 wal_records=6833 wal_bytes=8424523 wal_syncs=728
+rejected=500 statements=2669 buffers=7794 temp=0 wal_records=2535 wal_bytes=4713280 | commits=506 rollbacks=583 table_buffers=12295 tuples_written=1133 wal_records=5313 wal_bytes=6368854 wal_syncs=504
+rejected=1000 statements=2169 buffers=0 temp=0 wal_records=0 wal_bytes=0 | commits=6 rollbacks=1083 table_buffers=7588 tuples_written=1011 wal_records=3520 wal_bytes=1514110 wal_syncs=5
+--- one call with 1,000 rows, counter cache ---
+rejected=0 statements=950 buffers=24572 temp=0 wal_records=7737 wal_bytes=4157291 | commits=7 rollbacks=0 table_buffers=23406 tuples_written=1944 wal_records=7738 wal_bytes=4157325 wal_syncs=2
+rejected=1 statements=1177 buffers=21370 temp=0 wal_records=6885 wal_bytes=1202118 | commits=62 rollbacks=4 table_buffers=28316 tuples_written=2993 wal_records=11008 wal_bytes=4280893 wal_syncs=57
+rejected=3 statements=1222 buffers=20599 temp=0 wal_records=6893 wal_bytes=2305526 | commits=74 rollbacks=10 table_buffers=22066 tuples_written=2297 wal_records=8230 wal_bytes=4125055 wal_syncs=69
+rejected=10 statements=1385 buffers=20327 temp=0 wal_records=6835 wal_bytes=3170865 | commits=116 rollbacks=31 table_buffers=21341 tuples_written=2218 wal_records=7941 wal_bytes=4096696 wal_syncs=113
+rejected=30 statements=2185 buffers=20070 temp=0 wal_records=6683 wal_bytes=2625911 | commits=356 rollbacks=81 table_buffers=23610 tuples_written=2457 wal_records=9217 wal_bytes=4271475 wal_syncs=352
+rejected=100 statements=2990 buffers=18636 temp=0 wal_records=6264 wal_bytes=2796045 | commits=591 rollbacks=166 table_buffers=21970 tuples_written=2308 wal_records=8850 wal_bytes=4171981 wal_syncs=588
+rejected=200 statements=3535 buffers=16559 temp=0 wal_records=5621 wal_bytes=2852141 | commits=730 rollbacks=280 table_buffers=20322 tuples_written=2153 wal_records=8433 wal_bytes=4167523 wal_syncs=728
+rejected=500 statements=3169 buffers=10258 temp=0 wal_records=3497 wal_bytes=2682386 | commits=506 rollbacks=583 table_buffers=15141 tuples_written=1633 wal_records=6274 wal_bytes=3726723 wal_syncs=506
+rejected=1000 statements=2169 buffers=0 temp=0 wal_records=0 wal_bytes=0 | commits=6 rollbacks=1083 table_buffers=8780 tuples_written=1011 wal_records=3517 wal_bytes=1301878 wal_syncs=4
+--- one call with 1,000 rows, commit hooks ---
+rejected=0 statements=2041 buffers=45733 temp=0 wal_records=17909 wal_bytes=5089188
+rejected=1 statements=2267 buffers=48469 temp=0 wal_records=17629 wal_bytes=2984547
+rejected=3 statements=2323 buffers=47863 temp=0 wal_records=17553 wal_bytes=4185110
+rejected=10 statements=2519 buffers=47448 temp=0 wal_records=17222 wal_bytes=5057020
+rejected=30 statements=3539 buffers=46662 temp=0 wal_records=16612 wal_bytes=4534050
+rejected=100 statements=4509 buffers=42398 temp=0 wal_records=15345 wal_bytes=4667470
+rejected=200 statements=5093 buffers=37624 temp=0 wal_records=13478 wal_bytes=4572074
+rejected=500 statements=4203 buffers=23749 temp=0 wal_records=8470 wal_bytes=3987926
+rejected=1000 statements=2169 buffers=0 temp=0 wal_records=0 wal_bytes=0
+returned md5=e76f6cb7bdb8a620ceb91074e8ac5cf4
+contacts=544298 a97fbf95dfbe470292d59e24971f5edf members=57156 f27ffbc95607e2aa8bcc3ddd9ee2ddef leads=57156 f27ffbc95607e2aa8bcc3ddd9ee2ddef counters=5ebbdf8231f4a26196639027bbc888a1 wrong_counters=0 hooks=7156
+=== 400 actions, CONTACTS=2000000 ===
+commits=8726 rollbacks=9500 table_buffers=657864 tuples_written=52634 wal_records=257443 wal_bytes=125440934 wal_syncs=8031
+statements=42581 buffers=567929 temp=0 wal_records=190930 wal_bytes=99159025
+calls=17108 (40.2%) buffers=0 (0.0%) rows=0 wal_records=0 wal_bytes=0 | BEGIN
+calls=9500 (22.3%) buffers=0 (0.0%) rows=0 wal_records=0 wal_bytes=0 | ROLLBACK
+calls=7608 (17.9%) buffers=0 (0.0%) rows=0 wal_records=0 wal_bytes=0 | COMMIT
+calls=4039 (9.5%) buffers=62601 (11.0%) rows=4039 wal_records=20680 wal_bytes=14052929 | INSERT INTO "imp_contacts" ("account_id", "email", "name", "phone", "score") VALUES ($1, $2, $3, DEFAULT, $4) RETURNING "imp_contacts"."id", "imp_cont
+calls=2613 (6.1%) buffers=40700 (7.2%) rows=2613 wal_records=13376 wal_bytes=9248656 | INSERT INTO "imp_contacts" ("account_id", "email", "name", "phone", "score") VALUES ($1, $2, $3, $4, $5) RETURNING "imp_contacts"."id", "imp_contacts"
+calls=1205 (2.8%) buffers=463761 (81.7%) rows=30490 wal_records=156633 wal_bytes=74869048 | batch: INSERT INTO "imp_contacts" ("account_id", "email", "name", "phone", "score")
+calls=400 (0.9%) buffers=0 (0.0%) rows=0 wal_records=0 wal_bytes=0 | SET statement_timeout = 0
+calls=104 (0.2%) buffers=867 (0.2%) rows=104 wal_records=241 wal_bytes=988392 | UPDATE "imp_contacts" SET "name" = $1 WHERE ("imp_contacts"."id" = $2) RETURNING "imp_contacts"."id", "imp_contacts"."account_id", "imp_contacts"."ema
+calls=3 (0.0%) buffers=0 (0.0%) rows=0 wal_records=0 wal_bytes=0 | SET CLIENT_ENCODING TO 'UTF8'
+calls=1 (0.0%) buffers=0 (0.0%) rows=0 wal_records=0 wal_bytes=0 | SET TIME ZONE 'UTC'
+returned md5=514ca07ec0df2c63e243bb2dbfa5efc0
+--- one call with 1,000 rows, plain ---
+rejected=0 statements=6 buffers=15271 temp=0 wal_records=5186 wal_bytes=14168450 | commits=7 rollbacks=0 table_buffers=14109 tuples_written=1000 wal_records=5187 wal_bytes=14168484 wal_syncs=2
+rejected=1 statements=179 buffers=16135 temp=0 wal_records=5210 wal_bytes=2902078 | commits=62 rollbacks=4 table_buffers=23114 tuples_written=1995 wal_records=9449 wal_bytes=14688220 wal_syncs=57
+rejected=3 statements=227 buffers=15388 temp=0 wal_records=5187 wal_bytes=10434226 | commits=74 rollbacks=10 table_buffers=16862 tuples_written=1302 wal_records=6532 wal_bytes=14192654 wal_syncs=70
+rejected=10 statements=395 buffers=15210 temp=0 wal_records=5190 wal_bytes=12106336 | commits=116 rollbacks=31 table_buffers=16223 tuples_written=1228 wal_records=6305 wal_bytes=14227329 wal_syncs=112
+rejected=30 statements=1215 buffers=15095 temp=0 wal_records=5047 wal_bytes=9386374 | commits=356 rollbacks=81 table_buffers=18658 tuples_written=1487 wal_records=7598 wal_bytes=14164720 wal_syncs=353
+rejected=100 statements=2090 buffers=14005 temp=0 wal_records=4703 wal_bytes=9282139 | commits=591 rollbacks=166 table_buffers=17245 tuples_written=1408 wal_records=7326 wal_bytes=13645337 wal_syncs=588
+rejected=200 statements=2735 buffers=12469 temp=0 wal_records=4199 wal_bytes=8867131 | commits=730 rollbacks=280 table_buffers=16042 tuples_written=1353 wal_records=7043 wal_bytes=12534185 wal_syncs=729
+rejected=500 statements=2669 buffers=7819 temp=0 wal_records=2623 wal_bytes=7162372 | commits=506 rollbacks=583 table_buffers=12311 tuples_written=1133 wal_records=5409 wal_bytes=9006568 wal_syncs=505
+rejected=1000 statements=2169 buffers=0 temp=0 wal_records=0 wal_bytes=0 | commits=6 rollbacks=1083 table_buffers=7583 tuples_written=1011 wal_records=3518 wal_bytes=1497917 wal_syncs=4
+--- one call with 1,000 rows, counter cache ---
+rejected=0 statements=994 buffers=23995 temp=0 wal_records=7244 wal_bytes=6566749 | commits=7 rollbacks=0 table_buffers=22829 tuples_written=1988 wal_records=7245 wal_bytes=6566783 wal_syncs=2
+rejected=1 statements=1178 buffers=21371 temp=0 wal_records=6711 wal_bytes=2882049 | commits=62 rollbacks=4 table_buffers=28315 tuples_written=2994 wal_records=10801 wal_bytes=6215795 wal_syncs=58
+rejected=3 statements=1224 buffers=20551 temp=0 wal_records=6694 wal_bytes=4000713 | commits=74 rollbacks=10 table_buffers=22014 tuples_written=2299 wal_records=8014 wal_bytes=6023680 wal_syncs=69
+rejected=10 statements=1385 buffers=20236 temp=0 wal_records=6609 wal_bytes=4990311 | commits=116 rollbacks=31 table_buffers=21251 tuples_written=2218 wal_records=7701 wal_bytes=6018212 wal_syncs=112
+rejected=30 statements=2185 buffers=20025 temp=0 wal_records=6437 wal_bytes=4364983 | commits=356 rollbacks=81 table_buffers=23562 tuples_written=2457 wal_records=8955 wal_bytes=6208371 wal_syncs=354
+rejected=100 statements=2990 buffers=18610 temp=0 wal_records=6034 wal_bytes=4537131 | commits=591 rollbacks=166 table_buffers=21944 tuples_written=2308 wal_records=8609 wal_bytes=6101670 wal_syncs=588
+rejected=200 statements=3535 buffers=16530 temp=0 wal_records=5373 wal_bytes=4612699 | commits=730 rollbacks=280 table_buffers=20287 tuples_written=2153 wal_records=8175 wal_bytes=6036056 wal_syncs=728
+rejected=500 statements=3169 buffers=10258 temp=0 wal_records=3367 wal_bytes=4073167 | commits=506 rollbacks=583 table_buffers=15141 tuples_written=1633 wal_records=6141 wal_bytes=5165556 wal_syncs=505
+rejected=1000 statements=2169 buffers=0 temp=0 wal_records=0 wal_bytes=0 | commits=6 rollbacks=1083 table_buffers=8780 tuples_written=1011 wal_records=3517 wal_bytes=1302762 wal_syncs=4
+--- one call with 1,000 rows, commit hooks ---
+rejected=0 statements=2041 buffers=45726 temp=0 wal_records=17935 wal_bytes=6176558
+rejected=1 statements=2267 buffers=48449 temp=0 wal_records=17688 wal_bytes=4692176
+rejected=3 statements=2323 buffers=47773 temp=0 wal_records=17490 wal_bytes=5920573
+rejected=10 statements=2519 buffers=47439 temp=0 wal_records=17169 wal_bytes=6906324
+rejected=30 statements=3539 buffers=46819 temp=0 wal_records=16635 wal_bytes=6331599
+rejected=100 statements=4510 buffers=42507 temp=0 wal_records=15417 wal_bytes=6419014
+rejected=200 statements=5084 buffers=37837 temp=0 wal_records=13667 wal_bytes=6385484
+rejected=500 statements=4194 buffers=23819 temp=0 wal_records=8660 wal_bytes=5432233
+rejected=1000 statements=2169 buffers=0 temp=0 wal_records=0 wal_bytes=0
+returned md5=e76f6cb7bdb8a620ceb91074e8ac5cf4
+contacts=2044298 7599a7dd2805baef3a387d524cacae69 members=57156 12232cf23bd149bfd0f9f2ec3f6993bd leads=57156 12232cf23bd149bfd0f9f2ec3f6993bd counters=baf79010aa370dbf7cb55ed4accfe88a wrong_counters=0 hooks=7156
