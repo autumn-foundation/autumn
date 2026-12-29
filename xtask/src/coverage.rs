@@ -853,6 +853,12 @@ const DB_IGNORED: &[Run] = &[
         "cargo llvm-cov --no-report -p autumn-cli --bin autumn -- patch_check:: parse_check_patch",
         "cli check patch",
     ),
+    // The database URL and flag checks of `autumn seed`. Same package and
+    // features, so no rebuild. Check the count.
+    ran(
+        "cargo llvm-cov --no-report -p autumn-cli --bin autumn -- seed::tests::",
+        "cli seed",
+    ),
     // Same gap for `autumn routes usage` (`routes::usage::`, plus its clap
     // parse test, and its run through the real binary). Check both counts.
     ran(
