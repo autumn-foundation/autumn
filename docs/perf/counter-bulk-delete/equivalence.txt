@@ -1,0 +1,14 @@
+ setseed 
+---------
+ 
+(1 row)
+
+           shape           | batches | rows_changed | rows_different | write_count_different 
+---------------------------+---------+--------------+----------------+-----------------------
+ count                     |     300 |         5899 |              0 |                     0
+ count, soft delete        |     300 |         4573 |              0 |                     0
+ count, tenant             |     300 |         2149 |              0 |                     0
+ self reference, tenant    |     300 |          274 |              0 |                     0
+ sum, filter, null counter |     300 |         2753 |              0 |                     0
+(5 rows)
+
