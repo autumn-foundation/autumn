@@ -76,7 +76,14 @@ jobs:
           sudo swapon /swapfile
           echo "── after ──"; free -h
       - name: Install nightly toolchain
-        uses: dtolnay/rust-toolchain@nightly
+        # Dated: from nightly-2026-12-29 rustc rejects asn1-rs 0.7.2, the last
+        # stable release (E0308 in asn1_types/oid.rs). `@nightly` can come
+        # back when asn1-rs has a release that compiles there. Change the date
+        # here, in the `cargo +nightly-…` line below, and in the other fuzz
+        # workflow together.
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: nightly-2026-12-28
       - name: Install cargo-fuzz
         # Pin @v2 and pass the tool explicitly. The bare @cargo-fuzz tag form can
         # resolve with an empty tool input and install nothing (broke the Fuzz
@@ -97,7 +104,7 @@ jobs:
         # parallel without racing itself to the ceiling.
         env:
           CARGO_BUILD_JOBS: 2
-        run: cargo +nightly fuzz run ${{ matrix.target }} --target x86_64-unknown-linux-gnu -- -max_total_time=30 -timeout=10
+        run: cargo +nightly-2026-12-28 fuzz run ${{ matrix.target }} --target x86_64-unknown-linux-gnu -- -max_total_time=30 -timeout=10
       - name: Upload crash reproducers
         if: failure()
         uses: actions/upload-artifact@v7
