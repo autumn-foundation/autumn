@@ -1349,12 +1349,26 @@ pub async fn counter_cache_before_detach_many<M: 'static>(
     counter_cache_before_delete_many(conn, &detached, child_ids).await
 }
 
+/// Alias of the derived table [`bulk_decrement_sql`] folds the batch in.
+#[cfg(not(feature = "sqlite"))]
+const BATCH_ALIAS: &str = "__autumn_cc_batch";
+
 /// The one `UPDATE` a bulk decrement issues per leg.
 ///
 /// The maintained value drops by the aggregate of the batch's qualifying child
-/// rows, computed by the database in one statement. Both sub-selects carry the
-/// derivation filter, so a batch of rows the filter rejects matches no parent
-/// and writes nothing, which is also what keeps NULL arithmetic out of reach.
+/// rows, computed by the database in one statement. A batch of rows the filter
+/// rejects matches no parent and writes nothing, which is also what keeps NULL
+/// arithmetic out of reach.
+///
+/// The batch is folded to one value per parent before the parents are read, so
+/// the cost follows the batch. A sub-select that names the parent row in its
+/// `WHERE` would run once for each row of the parent table instead.
+///
+/// The parents are locked in primary key order, as in [`apply_ordered`]: a join
+/// alone gives no order, and two batches with parents in common could deadlock.
+/// `NO KEY` is the lock that the `UPDATE` itself takes, so a child insert's
+/// foreign-key check does not wait for it.
+#[cfg(not(feature = "sqlite"))]
 fn bulk_decrement_sql(view: &SqlView, id_list: &str) -> String {
     let Quoted {
         child_table,
@@ -1365,38 +1379,87 @@ fn bulk_decrement_sql(view: &SqlView, id_list: &str) -> String {
         counter_column,
         ..
     } = quoted(view);
-    let live = if view.child_soft_delete {
-        live_predicate(view, true)
+    let live = live_predicate(view, true);
+    let filter = filter_predicate(view, CHILD_ALIAS);
+    let aggregate = aggregate_expr(view, CHILD_ALIAS);
+    let accumulator = accumulator(view, &counter_column);
+    // Only the tenant check needs the parent row to pick the child rows.
+    let tenant_join = if view.tenant_column.is_some() {
+        let tenant = tenant_predicate_joined(view);
+        format!(
+            " JOIN {parent_table} ON {parent_table}.{parent_pk} = {CHILD_ALIAS}.{fk_column}{tenant}"
+        )
     } else {
         String::new()
     };
+    format!(
+        "UPDATE {parent_table} SET {counter_column} = {accumulator} - {BATCH_ALIAS}.__value \
+         FROM (SELECT {BATCH_ALIAS}_p.{parent_pk} AS __parent, {BATCH_ALIAS}_c.__value \
+               FROM (SELECT {CHILD_ALIAS}.{fk_column} AS __parent, {aggregate} AS __value \
+                     FROM {child_table} AS {CHILD_ALIAS}{tenant_join} \
+                     WHERE {CHILD_ALIAS}.{child_pk} IN ({id_list}) \
+                       AND {CHILD_ALIAS}.{fk_column} IS NOT NULL{live}{filter} \
+                     GROUP BY {CHILD_ALIAS}.{fk_column}) AS {BATCH_ALIAS}_c \
+               JOIN {parent_table} AS {BATCH_ALIAS}_p \
+                 ON {BATCH_ALIAS}_p.{parent_pk} = {BATCH_ALIAS}_c.__parent \
+               ORDER BY {BATCH_ALIAS}_p.{parent_pk} \
+               FOR NO KEY UPDATE OF {BATCH_ALIAS}_p) AS {BATCH_ALIAS} \
+         WHERE {parent_table}.{parent_pk} = {BATCH_ALIAS}.__parent"
+    )
+}
+
+/// The one `UPDATE` a bulk decrement issues per leg.
+///
+/// The maintained value drops by the aggregate of the batch's qualifying child
+/// rows, computed by the database in one statement. Every sub-select carries the
+/// derivation filter, so a batch of rows the filter rejects matches no parent
+/// and writes nothing, which is also what keeps NULL arithmetic out of reach.
+///
+/// The parents come from a list that does not name the parent row, so `SQLite`
+/// builds it once and finds each parent by its key. A list that names the row
+/// is built again for each row of the parent table. The tenant check has to name
+/// it, so it runs second, on the parents the list found.
+#[cfg(feature = "sqlite")]
+fn bulk_decrement_sql(view: &SqlView, id_list: &str) -> String {
+    let Quoted {
+        child_table,
+        child_pk,
+        fk_column,
+        parent_table,
+        parent_pk,
+        counter_column,
+        ..
+    } = quoted(view);
+    let live = live_predicate(view, true);
     let filter = filter_predicate(view, CHILD_ALIAS);
     let aggregate = aggregate_expr(view, CHILD_ALIAS);
-    // Both sub-selects correlate on the parent, so the tenant check is a
-    // plain column comparison inside each: no extra round trip, and a
-    // cross-tenant child contributes to neither the count nor the row set.
+    // Both correlate on the parent, so the tenant check is a plain column
+    // comparison inside each: no extra round trip, and a cross-tenant child
+    // contributes to neither the count nor the row set.
     let tenant = tenant_predicate_joined(view);
     let accumulator = accumulator(view, &counter_column);
     let (minuend, aggregate) = bulk_decrement_parts(view, &accumulator, aggregate);
+    let qualifying = format!(
+        "FROM {child_table} AS {CHILD_ALIAS} \
+         WHERE {CHILD_ALIAS}.{child_pk} IN ({id_list}) \
+           AND {CHILD_ALIAS}.{fk_column} IS NOT NULL{live}{filter}"
+    );
+    let same_tenant = if tenant.is_empty() {
+        String::new()
+    } else {
+        format!(
+            " AND EXISTS (SELECT 1 {qualifying} \
+             AND {CHILD_ALIAS}.{fk_column} = {parent_table}.{parent_pk}{tenant})"
+        )
+    };
     format!(
         "UPDATE {parent_table} SET {counter_column} = {minuend}\
          (SELECT {aggregate} FROM {child_table} AS {CHILD_ALIAS} \
           WHERE {CHILD_ALIAS}.{fk_column} = {parent_table}.{parent_pk} \
             AND {CHILD_ALIAS}.{child_pk} IN ({id_list}){live}{filter}{tenant}) \
          WHERE {parent_table}.{parent_pk} IN \
-           (SELECT {CHILD_ALIAS}.{fk_column} FROM {child_table} AS {CHILD_ALIAS} \
-            WHERE {CHILD_ALIAS}.{child_pk} IN ({id_list}) \
-              AND {CHILD_ALIAS}.{fk_column} IS NOT NULL{live}{filter} \
-              AND {CHILD_ALIAS}.{fk_column} = {parent_table}.{parent_pk}{tenant})"
+           (SELECT {CHILD_ALIAS}.{fk_column} {qualifying}){same_tenant}"
     )
-}
-
-/// The text before the bulk decrement's sub-select, and its select list.
-///
-/// `<current> - ` and the batch's aggregate.
-#[cfg(not(feature = "sqlite"))]
-fn bulk_decrement_parts(_view: &SqlView, current: &str, aggregate: String) -> (String, String) {
-    (format!("{current} - "), aggregate)
 }
 
 /// The text before the bulk decrement's sub-select, and its select list.
@@ -3154,9 +3217,28 @@ mod tests {
         );
         assert!(filtered.counts_rows(), "a filtered count still counts rows");
 
-        // The deltas: the filter sits in both sub-selects, so a rejected row
-        // matches no parent and the statement writes nothing.
+        // The deltas: the filter sits where the batch's rows are picked, so a
+        // rejected row matches no parent and the statement writes nothing.
         let delete = bulk_decrement_sql(&filtered, "7,8");
+        #[cfg(not(feature = "sqlite"))]
+        assert_eq!(
+            delete,
+            "UPDATE \"posts\" SET \"comment_count\" = \
+             COALESCE(\"comment_count\", 0) - __autumn_cc_batch.__value \
+             FROM (SELECT __autumn_cc_batch_p.\"id\" AS __parent, __autumn_cc_batch_c.__value \
+                   FROM (SELECT __autumn_cc_child.\"post_id\" AS __parent, COUNT(*) AS __value \
+                         FROM \"comments\" AS __autumn_cc_child \
+                         WHERE __autumn_cc_child.\"id\" IN (7,8) \
+                           AND __autumn_cc_child.\"post_id\" IS NOT NULL \
+                           AND (__autumn_cc_child.\"published\" = TRUE) \
+                         GROUP BY __autumn_cc_child.\"post_id\") AS __autumn_cc_batch_c \
+                   JOIN \"posts\" AS __autumn_cc_batch_p \
+                     ON __autumn_cc_batch_p.\"id\" = __autumn_cc_batch_c.__parent \
+                   ORDER BY __autumn_cc_batch_p.\"id\" \
+                   FOR NO KEY UPDATE OF __autumn_cc_batch_p) AS __autumn_cc_batch \
+             WHERE \"posts\".\"id\" = __autumn_cc_batch.__parent"
+        );
+        #[cfg(feature = "sqlite")]
         assert_eq!(
             delete,
             "UPDATE \"posts\" SET \"comment_count\" = \
@@ -3169,8 +3251,7 @@ mod tests {
                (SELECT __autumn_cc_child.\"post_id\" FROM \"comments\" AS __autumn_cc_child \
                 WHERE __autumn_cc_child.\"id\" IN (7,8) \
                   AND __autumn_cc_child.\"post_id\" IS NOT NULL \
-                  AND (__autumn_cc_child.\"published\" = TRUE) \
-                  AND __autumn_cc_child.\"post_id\" = \"posts\".\"id\")"
+                  AND (__autumn_cc_child.\"published\" = TRUE))"
         );
 
         // The capture reads the contribution as a column, so a filter flip on an

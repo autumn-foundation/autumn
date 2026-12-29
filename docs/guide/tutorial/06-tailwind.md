@@ -32,7 +32,7 @@ in the layout, the htmx script tag, and adding custom assets.
 
 ### Custom CSS
 
-Adding your own styles below the `@tailwind` directives in `input.css` for
+Adding your own styles below the `@import "tailwindcss"` line in `input.css` for
 anything Tailwind does not cover.
 
 ### Checkpoint

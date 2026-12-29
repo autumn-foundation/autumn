@@ -242,37 +242,12 @@ where
     None
 }
 
-#[cfg(test)]
-fn resolve_primary_database_url_from_sources<F>(
-    env_var: F,
-    table: Option<&toml::Table>,
-) -> Option<String>
-where
-    F: Fn(&str) -> Result<String, std::env::VarError>,
-{
-    if let Some(url) = resolve_primary_database_url_from_env_var(env_var) {
-        return Some(url);
-    }
-
-    let database = table?.get("database").and_then(toml::Value::as_table)?;
-    for key in ["primary_url", "url"] {
-        if let Some(url) = database
-            .get(key)
-            .and_then(toml::Value::as_str)
-            .filter(|url| !url.is_empty())
-        {
-            return Some(url.to_owned());
-        }
-    }
-
-    None
-}
-
 // ── Tests ──────────────────────────────────────────────────────────────────────
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::migrate::resolve_primary_database_url_from_sources;
 
     #[test]
     fn lock_sql_acquires_per_key_advisory_lock() {

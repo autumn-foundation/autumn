@@ -35,6 +35,7 @@ on:
       # generate.rs runs these guides' commands and code.
       - "docs/guide/admin.md"
       - "docs/guide/getting-started.md"
+      - "docs/guide/tutorial/**"
       - "crates/autumn-cli/tests/integration/console.rs"
       - "crates/autumn-cli/tests/integration/scaffold_validation.rs"
       # The `cli_tests` module registry (#2538): it decides which test
@@ -129,6 +130,7 @@ on:
       # generate.rs runs these guides' commands and code.
       - "docs/guide/admin.md"
       - "docs/guide/getting-started.md"
+      - "docs/guide/tutorial/**"
       - "crates/autumn-cli/tests/integration/console.rs"
       - "crates/autumn-cli/tests/integration/scaffold_validation.rs"
       # The `cli_tests` module registry (#2538): it decides which test
@@ -618,6 +620,7 @@ jobs:
   # Runs:
   #   generated_scaffold_serves_posts_index_and_json_api  (generate.rs)
   #   getting_started_guide_reaches_the_first_query (generate.rs)
+  #   tutorial_error_and_testing_chapters_run (generate.rs)
   #   admin_guide_reaches_the_admin_page (generate.rs, #4162)
   #   generated_two_factor_changes_end_remembered_logins (generate.rs)
   #   generated_two_factor_codes_cannot_be_guessed (generate.rs)
@@ -651,11 +654,12 @@ jobs:
         # The runner's unauthenticated Docker Hub pull limit is often spent.
         run: ./scripts/ci-docker-hub-mirror.sh
 
-      - name: Pre-pull the testcontainer image
+      - name: Pre-pull the testcontainer images
         # The daemon mirror above does not cover every pull path; this pulls
-        # the image the test starts from a mirror explicitly, and tags it with
-        # its Docker Hub name so testcontainers finds it in the cache.
-        run: ./scripts/ci-prepull-images.sh postgres:11-alpine
+        # the images the tests start from a mirror explicitly, and tags them
+        # with their Docker Hub names so testcontainers finds them in the
+        # cache. `TestDb` in the tutorial's app starts Postgres 16.
+        run: ./scripts/ci-prepull-images.sh postgres:11-alpine postgres:16-alpine
 
 
       - uses: dtolnay/rust-toolchain@master
@@ -689,6 +693,13 @@ jobs:
       # fresh `autumn new` app and a real Postgres.
       - name: getting_started_guide_reaches_the_first_query
         run: cargo xtask conformance run --test generate getting_started_guide_reaches_the_first_query -- --ignored --exact
+      # ── The tutorial's own chapters, pasted verbatim ────────────────────
+      #
+      # Chapters 9 (error handling) and 11 (integration tests) of
+      # docs/guide/tutorial/ in a fresh app: their code, their commands, the
+      # statuses and the `cargo test` output they give.
+      - name: tutorial_error_and_testing_chapters_run
+        run: cargo xtask conformance run --test generate tutorial_error_and_testing_chapters_run -- --ignored --exact
       # ── The admin guide, from `autumn new` to /admin/posts (#4162) ──────
       #
       # The guide's own commands and edits, then 401 signed out, 403 for a

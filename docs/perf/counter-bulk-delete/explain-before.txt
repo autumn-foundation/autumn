@@ -1,0 +1,37 @@
+Update on cb_users  (cost=0.00..10661347.68 rows=0 width=0) (actual time=5679.852..5679.856 rows=0 loops=1)
+  Buffers: shared hit=586826 read=1719692 dirtied=79 written=114
+  WAL: records=102 bytes=7262
+  ->  Seq Scan on cb_users  (cost=0.00..10661347.68 rows=16000 width=14) (actual time=175.484..5666.938 rows=100 loops=1)
+        Filter: (SubPlan 2)
+        Rows Removed by Filter: 31900
+        Buffers: shared hit=586523 read=1719684 written=114
+        SubPlan 1
+          ->  Aggregate  (cost=330.27..330.28 rows=1 width=8) (actual time=0.443..0.444 rows=1 loops=100)
+                Buffers: shared hit=4908 read=13394
+                ->  Bitmap Heap Scan on cb_comments c  (cost=5.30..330.27 rows=1 width=0) (actual time=0.028..0.438 rows=1 loops=100)
+                      Recheck Cond: (author_id = cb_users.id)
+                      Filter: (id = ANY ('{…100 ids…}'::bigint[]))
+                      Rows Removed by Filter: 171
+                      Heap Blocks: exact=17993
+                      Buffers: shared hit=4908 read=13394
+                      ->  Bitmap Index Scan on cb_comments_author_id_idx  (cost=0.00..5.05 rows=83 width=0) (actual time=0.011..0.011 rows=181 loops=100)
+                            Index Cond: (author_id = cb_users.id)
+                            Buffers: shared hit=309
+        SubPlan 2
+          ->  Bitmap Heap Scan on cb_comments c_1  (cost=5.51..330.48 rows=1 width=8) (actual time=0.172..0.172 rows=0 loops=32000)
+                Recheck Cond: ((author_id IS NOT NULL) AND (author_id = cb_users.id))
+                Filter: (id = ANY ('{…100 ids…}'::bigint[]))
+                Rows Removed by Filter: 65
+                Heap Blocks: exact=2191021
+                Buffers: shared hit=581614 read=1705757 written=114
+                ->  Bitmap Index Scan on cb_comments_author_id_idx  (cost=0.00..5.26 rows=83 width=0) (actual time=0.006..0.006 rows=69 loops=32000)
+                      Index Cond: ((author_id IS NOT NULL) AND (author_id = cb_users.id))
+                      Buffers: shared hit=93178 read=3172
+Planning:
+  Buffers: shared hit=31 read=3
+Planning Time: 0.354 ms
+JIT:
+  Functions: 26
+  Options: Inlining true, Optimization true, Expressions true, Deforming true
+  Timing: Generation 0.593 ms, Inlining 42.355 ms, Optimization 26.229 ms, Emission 25.978 ms, Total 95.154 ms
+Execution Time: 5691.197 ms

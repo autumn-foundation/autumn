@@ -55,11 +55,10 @@
 //! a model's factory by name (via [`fake_seed_model`]) without editing the seed
 //! binary at all.
 
-use std::path::Path;
-
-use crate::config::DatabaseConfig;
+use crate::config::{ConfigError, DatabaseConfig, Env, merge_config_files, normalize_profile_name};
 use crate::db::RuntimeConnection;
 use crate::db::create_pool;
+use crate::dotenv::os_env_with_dotenv_for_profile;
 use diesel_async::pooled_connection::deadpool::{Object, Pool};
 use futures::future::BoxFuture;
 
@@ -105,8 +104,7 @@ pub struct SeedContext {
 }
 
 impl SeedContext {
-    /// Build a `SeedContext` by reading the database URL and profile from the
-    /// environment and `autumn.toml` in the current working directory.
+    /// Build a `SeedContext` for the database the app itself would use.
     ///
     /// Profile resolution order (first wins):
     /// 1. `AUTUMN_ENV` env var
@@ -117,8 +115,12 @@ impl SeedContext {
     /// 1. `AUTUMN_DATABASE__PRIMARY_URL` env var
     /// 2. `AUTUMN_DATABASE__URL` env var
     /// 3. `DATABASE_URL` env var
-    /// 4. `database.primary_url` in `autumn.toml`
-    /// 5. `database.url` in `autumn.toml`
+    /// 4. `database.primary_url` in the config files
+    /// 5. `database.url` in the config files
+    ///
+    /// The config files are `autumn.toml`, its `[profile.<name>]` section and
+    /// `autumn-<profile>.toml`, merged as the app merges them. In `dev` and
+    /// `test`, a project `.env` fills env vars that are not set.
     ///
     /// With the `repl` feature and `AUTUMN_CONSOLE_REPL=1` (set by
     /// `autumn console --repl`), this opens the REPL and ends the process.
@@ -126,7 +128,8 @@ impl SeedContext {
     /// # Errors
     ///
     /// Returns [`SeedContextError::NoDatabaseUrl`] if no database URL is
-    /// configured, or [`SeedContextError::PoolBuild`] if the pool cannot be
+    /// configured, or if a config file cannot be read (the reason goes to
+    /// stderr), or [`SeedContextError::PoolBuild`] if the pool cannot be
     /// constructed.
     pub fn build() -> Result<Self, SeedContextError> {
         let profile = resolve_profile();
@@ -190,74 +193,55 @@ fn resolve_profile() -> String {
         .unwrap_or_else(|_| "dev".to_string())
 }
 
-/// Resolve the database URL from environment variables and `autumn.toml`.
+/// The primary database URL for `profile`: the env vars below, then the config
+/// files, merged as the app merges them.
 ///
-/// Resolution order (first non-empty value wins):
 /// 1. `AUTUMN_DATABASE__PRIMARY_URL` env var
 /// 2. `AUTUMN_DATABASE__URL` env var
 /// 3. `DATABASE_URL` env var
-/// 4. `[profile.<profile>.database.primary_url]` in `autumn.toml`
-/// 5. `[profile.<profile>.database.url]` in `autumn.toml`
-/// 6. `[database.primary_url]` in `autumn.toml`
-/// 7. `[database.url]` in `autumn.toml`
+/// 4. `database.primary_url`, then `database.url`, in the merged files
+///
+/// A project `.env` fills env vars that are not set. A file that cannot be read
+/// or parsed is reported and gives `None`: the layers below it can name a
+/// different database.
+///
+/// `autumn seed` and `autumn migrate` apply the same order in `autumn-cli`'s
+/// `migrate::resolve_primary_database_url_from_sources`. Change both together.
 fn resolve_database_url(profile: &str) -> Option<String> {
-    if let Ok(url) = std::env::var("AUTUMN_DATABASE__PRIMARY_URL")
-        && !url.is_empty()
-    {
-        return Some(url);
-    }
-    if let Ok(url) = std::env::var("AUTUMN_DATABASE__URL")
-        && !url.is_empty()
-    {
-        return Some(url);
-    }
-    if let Ok(url) = std::env::var("DATABASE_URL")
-        && !url.is_empty()
-    {
-        return Some(url);
-    }
-
-    resolve_database_url_from_toml(profile, Path::new("autumn.toml"))
-}
-
-fn resolve_database_url_from_toml(profile: &str, config_path: &Path) -> Option<String> {
-    if config_path.exists()
-        && let Ok(contents) = std::fs::read_to_string(config_path)
-        && let Ok(table) = toml::from_str::<toml::Table>(&contents)
-    {
-        let value = toml::Value::Table(table);
-
-        // Profile-specific override: [profile.<name>.database.primary_url/url]
-        if let Some(url) = first_database_url(
-            value
-                .get("profile")
-                .and_then(|p| p.get(profile))
-                .and_then(|p| p.get("database")),
-        ) {
-            return Some(url);
-        }
-
-        // Top-level fallback: [database.primary_url/url]
-        if let Some(url) = first_database_url(value.get("database")) {
-            return Some(url);
+    match try_resolve_database_url(profile) {
+        Ok(url) => url,
+        Err(error) => {
+            eprintln!("Error: cannot resolve the seed database: {error}");
+            None
         }
     }
-
-    None
 }
 
-fn first_database_url(database: Option<&toml::Value>) -> Option<String> {
-    let database = database?;
-    for key in ["primary_url", "url"] {
-        if let Some(url) = database
-            .get(key)
-            .and_then(toml::Value::as_str)
-            .filter(|u| !u.is_empty())
+fn try_resolve_database_url(selected_profile: &str) -> Result<Option<String>, ConfigError> {
+    let canonical = normalize_profile_name(selected_profile).unwrap_or_else(|| "dev".to_owned());
+    let env = os_env_with_dotenv_for_profile(&canonical)
+        .map_err(|error| ConfigError::Dotenv(error.to_string()))?;
+    for var in [
+        "AUTUMN_DATABASE__PRIMARY_URL",
+        "AUTUMN_DATABASE__URL",
+        "DATABASE_URL",
+    ] {
+        if let Ok(url) = env.var(var)
+            && !url.is_empty()
         {
-            return Some(url.to_string());
+            return Ok(Some(url));
         }
     }
-    None
+
+    let (_, merged) = merge_config_files(&env, selected_profile.trim())?;
+    let database = merged.get("database");
+    Ok(["primary_url", "url"].into_iter().find_map(|key| {
+        database?
+            .get(key)?
+            .as_str()
+            .filter(|url| !url.is_empty())
+            .map(ToOwned::to_owned)
+    }))
 }
 
 // ── Fake-seeder registry (#1343) ────────────────────────────────────────────
@@ -701,51 +685,99 @@ mod tests {
         );
     }
 
+    /// `resolve_database_url(profile)` in a project that holds `files`, with no
+    /// database env var set.
+    fn resolve_in_project(profile: &str, files: &[(&str, &str)]) -> Option<String> {
+        let project = tempfile::tempdir().unwrap();
+        for (name, contents) in files {
+            std::fs::write(project.path().join(name), contents).unwrap();
+        }
+        temp_env::with_vars(
+            [
+                ("AUTUMN_MANIFEST_DIR", project.path().to_str()),
+                ("AUTUMN_DOTENV", None),
+                ("AUTUMN_DATABASE__PRIMARY_URL", None),
+                ("AUTUMN_DATABASE__URL", None),
+                ("DATABASE_URL", None),
+            ],
+            || resolve_database_url(profile),
+        )
+    }
+
+    const BASE: (&str, &str) = ("autumn.toml", "[database]\nurl = \"postgres://base/db\"\n");
+
     #[test]
     fn resolve_database_url_uses_profile_specific_section_from_toml() {
-        use tempfile::TempDir;
-        let tmp = TempDir::new().unwrap();
-        let toml_content = r#"
-[database]
-url = "postgres://default:5432/db"
-
-[profile.demo.database]
-primary_url = "postgres://demo:5432/demo_db"
-"#;
-        std::fs::write(tmp.path().join("autumn.toml"), toml_content).unwrap();
-
-        let result = temp_env::with_vars(
-            [
-                ("AUTUMN_DATABASE__PRIMARY_URL", None::<&str>),
-                ("AUTUMN_DATABASE__URL", None::<&str>),
-                ("DATABASE_URL", None::<&str>),
-            ],
-            || resolve_database_url_from_toml("demo", &tmp.path().join("autumn.toml")),
+        let toml = "[database]\nurl = \"postgres://base/db\"\n\
+                    [profile.demo.database]\nprimary_url = \"postgres://demo/db\"\n";
+        assert_eq!(
+            resolve_in_project("demo", &[("autumn.toml", toml)]).as_deref(),
+            Some("postgres://demo/db")
         );
-
-        assert_eq!(result.as_deref(), Some("postgres://demo:5432/demo_db"));
     }
 
     #[test]
     fn resolve_database_url_falls_back_to_top_level_when_profile_section_absent() {
-        use tempfile::TempDir;
-        let tmp = TempDir::new().unwrap();
-        let toml_content = r#"
-[database]
-primary_url = "postgres://default:5432/db"
-"#;
-        std::fs::write(tmp.path().join("autumn.toml"), toml_content).unwrap();
-
-        let result = temp_env::with_vars(
-            [
-                ("AUTUMN_DATABASE__PRIMARY_URL", None::<&str>),
-                ("AUTUMN_DATABASE__URL", None::<&str>),
-                ("DATABASE_URL", None::<&str>),
-            ],
-            || resolve_database_url_from_toml("demo", &tmp.path().join("autumn.toml")),
+        assert_eq!(
+            resolve_in_project("demo", &[BASE]).as_deref(),
+            Some("postgres://base/db")
         );
+    }
 
-        assert_eq!(result.as_deref(), Some("postgres://default:5432/db"));
+    #[test]
+    fn resolve_database_url_reads_the_profile_override_file() {
+        let overlay = "[database]\nurl = \"postgres://overlay/db\"\n";
+        assert_eq!(
+            resolve_in_project("prod", &[BASE, ("autumn-prod.toml", overlay)]).as_deref(),
+            Some("postgres://overlay/db")
+        );
+    }
+
+    #[test]
+    fn resolve_database_url_accepts_both_spellings_of_a_profile() {
+        let toml = "[database]\nurl = \"postgres://base/db\"\n\
+                    [profile.production.database]\nurl = \"postgres://prod/db\"\n";
+        for profile in ["prod", "production", "PROD"] {
+            assert_eq!(
+                resolve_in_project(profile, &[("autumn.toml", toml)]).as_deref(),
+                Some("postgres://prod/db"),
+                "{profile}"
+            );
+        }
+    }
+
+    #[test]
+    fn resolve_database_url_reads_dotenv_in_dev_only() {
+        let dotenv = (".env", "AUTUMN_DATABASE__URL=postgres://dotenv/db\n");
+        assert_eq!(
+            resolve_in_project("dev", &[BASE, dotenv]).as_deref(),
+            Some("postgres://dotenv/db")
+        );
+        assert_eq!(
+            resolve_in_project("prod", &[BASE, dotenv]).as_deref(),
+            Some("postgres://base/db")
+        );
+    }
+
+    /// The app reads `primary_url` before `url` in the merged table, whichever
+    /// layer set it.
+    #[test]
+    fn resolve_database_url_prefers_a_base_primary_url_to_a_profile_url() {
+        let toml = "[database]\nprimary_url = \"postgres://base/db\"\n\
+                    [profile.demo.database]\nurl = \"postgres://demo/db\"\n";
+        assert_eq!(
+            resolve_in_project("demo", &[("autumn.toml", toml)]).as_deref(),
+            Some("postgres://base/db")
+        );
+    }
+
+    /// The base file must not stand in for an override file that does not parse.
+    #[test]
+    fn resolve_database_url_refuses_a_broken_override_file() {
+        assert_eq!(
+            resolve_in_project("prod", &[BASE, ("autumn-prod.toml", "[database\n")]),
+            None
+        );
     }
 
     // ── SeedContextError messages ──────────────────────────────────────────

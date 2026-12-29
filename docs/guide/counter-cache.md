@@ -139,6 +139,12 @@ so no new lock-ordering edge appears. When a foreign key moves, the two parent
 deltas are applied in **ascending parent id**, not old-then-new, so two
 transactions swapping children between the same pair of parents cannot deadlock.
 
+A bulk delete sends one `UPDATE` for each counter-cached leg. It counts the
+batch's children for each parent, then writes those parents only, so its cost
+follows the batch and not the size of the parent table. On Postgres it locks the
+parents in ascending id order too, so two `delete_many` calls with parents in
+common cannot deadlock on them.
+
 One narrow window is left open by design: `delete_by_id` resolves the parent from
 the child row in the decrementing statement and removes the row in the next one.
 A concurrent transaction that re-parents that child between the two would leave

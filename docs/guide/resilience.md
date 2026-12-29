@@ -220,12 +220,15 @@ max_concurrent_requests = 256   # prod default: pool size × 32, at least 256; 0
 Override at runtime with `AUTUMN_SERVER__MAX_CONCURRENT_REQUESTS`. A
 reasonable starting point is the number of worker threads times a small
 multiple (2-4x); tune based on the observed `autumn_requests_shed_total`
-counter (exposed at `/actuator/prometheus`) and per-route latency.
+counter (exposed at `/actuator/prometheus`) and per-route latency. To see what
+a ceiling does to the traffic you already have, see
+[Check a ceiling against real traffic](#check-a-ceiling-against-real-traffic).
 
 Key properties:
 
-- **Disabled by default.** `None`/`0` preserves today's unlimited behavior —
-  no existing application silently changes throughput.
+- **Off outside `prod`.** Unset means no ceiling, except in the `prod` profile,
+  which [sets one](cloud-native.md#production-protections). `0` turns it off
+  everywhere.
 - **Before the handler runs.** A shed request never reaches your handler or
   has its body read; the `503` is returned immediately.
 - **Probes are never shed.** `/health`, `/live`, `/ready`, `/startup`, and
@@ -240,6 +243,55 @@ Key properties:
 See [ADR 0009](../adr/0009-adopt-overload-protection-load-shedding.md) for
 the full design rationale and how this differs from rate limiting and
 per-request timeouts.
+
+### Check a ceiling against real traffic
+
+A ceiling that is too low refuses good requests on a busy day. The access log
+shows how close you are, before that day: each line says when a request ended
+and how long it took, so the log holds how many ran at the same time.
+`autumn load-shed replay` puts them back on a time line and admits them as the
+server would:
+
+```bash
+AUTUMN_ENV=prod autumn load-shed replay --log shop-1.log
+```
+
+```text
+🍂 Load-shed replay: shop-1.log (41203 request(s), 2026-12-28 09:00:02 to 2026-12-28 21:00:01 UTC)
+
+   In flight: 412 at the peak (2026-12-28 12:03:07), 12 or fewer for 99% of the time.
+   ❌ Ceiling 256 (profile default): refuses 233 of 41203 request(s), 0.57%, from 2026-12-28 12:03:05 to 2026-12-28 12:03:11:
+           151  POST /checkout
+            82  GET /products/{id}
+   The lowest ceiling that refuses none of these requests: 412.
+```
+
+It exits `0` when nothing is refused, `2` when something is, and `1` when the
+configuration or a log cannot be read. `--limit <N>` tries another ceiling.
+
+- **One log per replica.** The ceiling counts the requests of one process. Do
+  not join the logs of several replicas. Repeat `--log` instead, and each log
+  is judged alone.
+- **Which ceiling.** The one the app resolves: `max_concurrent_requests`, the
+  [capacity contract](capacity-contracts.md) or the default of the profile. A
+  contract counts even when this machine is another host class. An
+  [adaptive limit](#adaptive-limit) moves, so both of its bounds are replayed,
+  and the higher one sets the exit code.
+- **Leave room above the lowest ceiling.** The access log leaves out requests
+  that a client cancelled and the paths in `log.access_log_exclude` (`/static`
+  by default), but both take a place. When a server already refused requests,
+  its log shows a lower peak than there would have been.
+- **An MCP tool call counts once.** It logs two lines, `POST /mcp` and the
+  tool's own route, but takes one place. The replay pairs them by time and
+  `request_id` (the `POST /mcp` line has none), and says how many it paired.
+  Other MCP requests count like any request. The log has no link between the
+  two lines, so a short MCP request can be paired with a request that ran
+  inside it by chance. The count is then one too low for that moment.
+- The log does not show a route's [criticality](#criticality), so every route
+  counts as `default`.
+- A low ceiling protects memory and the database pool. The replay shows what a
+  ceiling costs, not whether the server can carry more. `autumn calibrate`
+  measures that.
 
 ### Adaptive limit
 

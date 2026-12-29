@@ -558,6 +558,12 @@ const DB_IGNORED: &[Run] = &[
         "cargo llvm-cov --no-report -p autumn-cli --bin autumn -- maintenance::plan:: parse_maintenance_plan",
         "cli maintenance plan",
     ),
+    // Same gap for `autumn load-shed replay` (`load_shed::`, plus its clap
+    // parse test). Check the count.
+    ran(
+        "cargo llvm-cov --no-report -p autumn-cli --bin autumn -- load_shed:: parse_load_shed",
+        "cli load-shed replay",
+    ),
     // The `exit_contract_` tests run the real binary for each failure a
     // converted command returns to `main`. Check the count.
     ran(
@@ -852,6 +858,12 @@ const DB_IGNORED: &[Run] = &[
     ran(
         "cargo llvm-cov --no-report -p autumn-cli --bin autumn -- patch_check:: parse_check_patch",
         "cli check patch",
+    ),
+    // The database URL and flag checks of `autumn seed`. Same package and
+    // features, so no rebuild. Check the count.
+    ran(
+        "cargo llvm-cov --no-report -p autumn-cli --bin autumn -- seed::tests::",
+        "cli seed",
     ),
     // Same gap for `autumn routes usage` (`routes::usage::`, plus its clap
     // parse test, and its run through the real binary). Check both counts.

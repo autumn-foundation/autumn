@@ -825,6 +825,185 @@ async fn delete_many_decrements_once_per_child() {
     assert_eq!(snap.persisted, snap.ground_truth);
 }
 
+/// 400 parents with 5 children each, seeded by plain SQL.
+async fn seed_many_parents(conn: &mut AsyncPgConnection, tenant: bool) {
+    let (posts, comments, counter, extra, value) = if tenant {
+        (
+            "cc_tenant_posts",
+            "cc_tenant_comments",
+            "cc_tenant_comment_count",
+            ", tenant_id",
+            ", 'acme'",
+        )
+    } else {
+        ("cc_posts", "cc_comments", "cc_comment_count", "", "")
+    };
+    for stmt in [
+        format!(
+            "INSERT INTO {posts} (title, {counter}{extra}) \
+             SELECT 'p' || g, 5{value} FROM generate_series(1, 400) g"
+        ),
+        format!(
+            "INSERT INTO {comments} (body, post_id{extra}) \
+             SELECT 'c' || g, 1 + g % 400{value} FROM generate_series(1, 2000) g"
+        ),
+        format!("CREATE INDEX ON {comments} (post_id)"),
+        format!("ANALYZE {posts}"),
+        format!("ANALYZE {comments}"),
+    ] {
+        diesel::sql_query(stmt).execute(conn).await.expect("seed");
+    }
+}
+
+/// Rows read from `table`, by scan or by index, and not yet reported to the
+/// statistics system. Compare two calls in one transaction.
+async fn rows_read(conn: &mut AsyncPgConnection, table: &str) -> i64 {
+    diesel::sql_query(
+        "SELECT (seq_tup_read + COALESCE(idx_tup_fetch, 0))::BIGINT AS count \
+         FROM pg_stat_xact_user_tables WHERE relname = $1",
+    )
+    .bind::<diesel::sql_types::Text, _>(table)
+    .get_result::<CountRow>(conn)
+    .await
+    .expect("read table statistics")
+    .count
+}
+
+/// A bulk decrement reads the batch's children, not the children of every row
+/// in the parent table.
+#[tokio::test]
+#[ignore = "requires Docker (testcontainers)"]
+async fn a_bulk_decrement_reads_only_the_batch() {
+    use autumn_web::repository::counter_cache_before_delete_many;
+
+    let (pool, _container) = setup_pool().await;
+    let mut conn = pool.get().await.expect("conn");
+    seed_many_parents(&mut conn, false).await;
+    seed_many_parents(&mut conn, true).await;
+    let ids = [3_i64, 4, 5, 403];
+
+    for table in ["cc_comments", "cc_tenant_comments"] {
+        diesel::sql_query("BEGIN")
+            .execute(&mut conn)
+            .await
+            .expect("begin");
+        // One scan of a table this small is as cheap as four index probes.
+        diesel::sql_query("SET LOCAL enable_seqscan = off")
+            .execute(&mut conn)
+            .await
+            .expect("no seqscan");
+        let start = rows_read(&mut conn, table).await;
+        let decrement = if table == "cc_comments" {
+            counter_cache_before_delete_many(&mut conn, CcComment::counter_caches(), &ids).await
+        } else {
+            counter_cache_before_delete_many(&mut conn, CcTenantComment::counter_caches(), &ids)
+                .await
+        };
+        decrement.expect("decrement");
+        let read = rows_read(&mut conn, table).await - start;
+        diesel::sql_query("COMMIT")
+            .execute(&mut conn)
+            .await
+            .expect("commit");
+        // The lock and the aggregate each read the four rows. The table holds
+        // 2,000, and a sub-select per parent reads all of them.
+        assert!(read <= 40, "{table}: {read} child rows read for 4 ids");
+    }
+
+    // Comments 3 and 403 are both on post 4.
+    for (table, column) in [
+        ("cc_posts", "cc_comment_count"),
+        ("cc_tenant_posts", "cc_tenant_comment_count"),
+    ] {
+        assert_eq!(counter(&mut conn, table, column, 4).await, 3);
+        assert_eq!(counter(&mut conn, table, column, 5).await, 4);
+        assert_eq!(counter(&mut conn, table, column, 6).await, 4);
+        assert_eq!(
+            row_count(&mut conn, table, &format!("{column} <> 5")).await,
+            3
+        );
+    }
+}
+
+/// A comment that names another tenant's post moves no counter when a batch
+/// removes it: `delete_many` keeps the tenant check of the single delete.
+#[tokio::test]
+#[ignore = "requires Docker (testcontainers)"]
+async fn delete_many_leaves_another_tenants_counter_alone() {
+    let (pool, _container) = setup_pool().await;
+    let mut conn = pool.get().await.expect("conn");
+    let own = seed_tenant_post(&mut conn, "acme", "own").await;
+    let other = seed_tenant_post(&mut conn, "globex", "other").await;
+    diesel::sql_query("UPDATE cc_tenant_posts SET cc_tenant_comment_count = 7")
+        .execute(&mut conn)
+        .await
+        .expect("set counters");
+    let mut ids = Vec::new();
+    for post in [own, own, other] {
+        ids.push(
+            diesel::sql_query(
+                "INSERT INTO cc_tenant_comments (body, post_id, tenant_id) \
+                 VALUES ('c', $1, 'acme') RETURNING id",
+            )
+            .bind::<BigInt, _>(post)
+            .get_result::<IdRow>(&mut conn)
+            .await
+            .expect("seed comment")
+            .id,
+        );
+    }
+
+    let repo = PgCcTenantCommentRepository::with_pool_untracked(pool.clone());
+    CURRENT_TENANT
+        .scope(Some("acme".into()), async {
+            repo.delete_many(&ids).await.expect("delete_many");
+        })
+        .await;
+
+    let column = "cc_tenant_comment_count";
+    assert_eq!(counter(&mut conn, "cc_tenant_posts", column, own).await, 5);
+    assert_eq!(
+        counter(&mut conn, "cc_tenant_posts", column, other).await,
+        7
+    );
+}
+
+/// Batches with no comment in common but every post in common run at the same
+/// time. Each takes its post locks in id order, so none deadlocks and no
+/// decrement is lost.
+#[tokio::test]
+#[ignore = "requires Docker (testcontainers)"]
+async fn concurrent_bulk_deletes_with_common_parents_lose_nothing() {
+    let (pool, _container) = setup_pool().await;
+    let repo = Arc::new(PgCcCommentRepository::with_pool_untracked(pool.clone()));
+    let mut conn = pool.get().await.expect("conn");
+    seed_many_parents(&mut conn, false).await;
+
+    // Comment `g` is on post `1 + g % 400`: each batch of 400 has all the posts.
+    let mut handles = Vec::new();
+    for batch in 0..5_i64 {
+        let mut ids: Vec<i64> = (1..=400).map(|g| batch * 400 + g).collect();
+        if batch % 2 == 1 {
+            ids.reverse();
+        }
+        let repo = Arc::clone(&repo);
+        handles.push(tokio::spawn(async move {
+            for chunk in ids.chunks(200) {
+                repo.delete_many(chunk).await.expect("concurrent delete");
+            }
+        }));
+    }
+    for handle in handles {
+        handle.await.expect("join");
+    }
+
+    assert_eq!(row_count(&mut conn, "cc_comments", "TRUE").await, 0);
+    assert_eq!(
+        row_count(&mut conn, "cc_posts", "cc_comment_count <> 0").await,
+        0
+    );
+}
+
 /// AC3: soft-deleting a child decrements too, and the count then reflects only
 /// **live** rows. Soft-deleting the same child again must not double-decrement.
 #[tokio::test]
