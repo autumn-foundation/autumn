@@ -124,9 +124,39 @@ fn a_tool_call_counts_once() {
     assert_eq!(in_flight(&traffic.served).peak, 3);
     let (report, _) = render(&traffic, &limit(3), "app.log");
     assert!(
-        report.contains("(2 MCP tool call(s) logged twice, counted once)"),
+        report.contains("(2 MCP tool call(s) logged twice, paired by time and counted once)"),
         "{report}"
     );
+}
+
+#[test]
+fn a_tool_call_holds_its_place_as_long_as_the_outer_request_runs() {
+    // The answer of the tool is read after its own line is written. A quick
+    // page starts right after the call, and is not taken for the tool.
+    let lines = [
+        with_id(1, 2, "/"),
+        with_id(2, 20, "/orders"),
+        mcp(0, 80),
+        with_id(50, 10, "/late"),
+    ];
+    let traffic = traffic(&lines.join("\n"));
+    assert_eq!(traffic.tool_calls, 1);
+    let kept: Vec<_> = traffic
+        .served
+        .iter()
+        .map(|r| (r.start / 1000 - NOON, r.end / 1000 - NOON))
+        .collect();
+    assert_eq!(kept, [(0, 80), (1, 3), (50, 60)]);
+    assert_eq!(traffic.routes[traffic.served[0].route], "GET /orders");
+    assert_eq!(refused_at(&traffic, 1), [1, 50]);
+}
+
+#[test]
+fn a_request_that_starts_late_in_an_mcp_request_is_not_its_tool() {
+    let lines = [with_id(10, 5, "/orders"), mcp(0, 20)];
+    assert_eq!(traffic(&lines.join("\n")).tool_calls, 1);
+    let lines = [with_id(11, 5, "/orders"), mcp(0, 20)];
+    assert_eq!(traffic(&lines.join("\n")).tool_calls, 0);
 }
 
 #[test]

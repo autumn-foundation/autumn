@@ -284,7 +284,9 @@ configuration or a log cannot be read. `--limit <N>` tries another ceiling.
 - **An MCP tool call counts once.** It logs two lines, `POST /mcp` and the
   tool's own route, but takes one place. The replay pairs them by time and
   `request_id` (the `POST /mcp` line has none), and says how many it paired.
-  Other MCP requests count like any request.
+  Other MCP requests count like any request. The log has no link between the
+  two lines, so a short MCP request can be paired with a request that ran
+  inside it by chance. The count is then one too low for that moment.
 - The log does not show a route's [criticality](#criticality), so every route
   counts as `default`.
 - A low ceiling protects memory and the database pool. The replay shows what a

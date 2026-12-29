@@ -11,8 +11,9 @@
 //!   allows are still running. A refused request takes no place.
 //! - Probe and actuator paths pass and take no place.
 //! - An MCP tool call logs two lines, its `POST /mcp` and the route the tool
-//!   is, but takes one place, so it counts once. The first line has no
-//!   `request_id` and spans the second, which has one.
+//!   is, but takes one place, for as long as the `POST /mcp` runs. The first
+//!   line has no `request_id` and spans the second, which has one. Nothing
+//!   else links the two, so they are paired by time.
 //! - The ceiling is the one the app resolves: `max_concurrent_requests`, the
 //!   capacity contract, or the default of the profile. An adaptive limit
 //!   moves, so it is replayed at both of its bounds.
@@ -55,6 +56,11 @@ const REWIND_MICROS: i64 = 1_000_000;
 /// its outer one, in microseconds. A start is a line's `timestamp` less its
 /// duration, and the line is written a moment after the duration is taken.
 const START_SLACK_MICROS: i64 = 1_000;
+
+/// How long after a tool call starts its inner request can start, in
+/// microseconds. A pair that is further apart stays two requests, which
+/// counts too many and never too few.
+const DISPATCH_MICROS: i64 = 10_000;
 
 const SERVICE_UNAVAILABLE: u16 = 503;
 
@@ -161,9 +167,7 @@ pub fn read(gate: &Gate, reader: impl BufRead) -> Result<Traffic, ReplayError> {
         });
     }
     inner.sort_unstable();
-    let calls = outer.len();
-    drop_tool_calls(&mut outer, &inner);
-    traffic.tool_calls = calls - outer.len();
+    traffic.tool_calls = join_tool_calls(&mut outer, &mut inner);
     traffic.served.append(&mut outer);
     traffic.served.append(&mut inner);
     if traffic.served.is_empty() {
@@ -177,23 +181,32 @@ pub fn read(gate: &Gate, reader: impl BufRead) -> Result<Traffic, ReplayError> {
     Ok(traffic)
 }
 
-/// Takes out of `outer` each request that spans one of `inner`, which is
-/// sorted by start. One inner request answers for one outer request.
-fn drop_tool_calls(outer: &mut Vec<Served>, inner: &[Served]) {
+/// Makes one request of each tool call: the time of its `outer` line, which
+/// holds the place, and the route of its `inner` one. `inner` is sorted by
+/// start. Returns how many calls it joined.
+fn join_tool_calls(outer: &mut [Served], inner: &mut Vec<Served>) -> usize {
     let mut taken = vec![false; inner.len()];
+    let mut joined = 0;
     // The call that ends first has the fewest inner requests to choose from.
     outer.sort_unstable_by_key(|call| call.end);
-    outer.retain(|call| {
+    for call in outer {
         let from = call.start.saturating_sub(START_SLACK_MICROS);
+        let until = call.start.saturating_add(DISPATCH_MICROS).min(call.end);
         let first = inner.partition_point(|request| request.start < from);
+        // The longest one fits the call best.
         let found = (first..inner.len())
-            .take_while(|&i| inner[i].start <= call.end)
-            .find(|&i| !taken[i] && inner[i].end <= call.end);
+            .take_while(|&i| inner[i].start <= until)
+            .filter(|&i| !taken[i] && inner[i].end <= call.end)
+            .max_by_key(|&i| inner[i].end - inner[i].start);
         if let Some(i) = found {
             taken[i] = true;
+            call.route = inner[i].route;
+            joined += 1;
         }
-        found.is_none()
-    });
+    }
+    let mut taken = taken.into_iter();
+    inner.retain(|_| taken.next() != Some(true));
+    joined
 }
 
 /// How many requests ran at the same time.
@@ -371,7 +384,10 @@ pub fn render(traffic: &Traffic, ceiling: &Ceiling, source: &str) -> (String, bo
     );
     let tool_calls = u64::try_from(traffic.tool_calls).unwrap_or(u64::MAX);
     for (count, what) in [
-        (tool_calls, "MCP tool call(s) logged twice, counted once"),
+        (
+            tool_calls,
+            "MCP tool call(s) logged twice, paired by time and counted once",
+        ),
         (traffic.untimed, "request(s) without a timestamp left out"),
         (traffic.skipped, "non-request line(s) skipped"),
     ] {
