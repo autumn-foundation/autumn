@@ -548,6 +548,7 @@ mod scheduled_coordination;
 mod scheduled_coordination_pg;
 mod schema_drift_guard;
 mod scoped_tokens;
+mod scoped_transaction_outcomes;
 #[cfg(feature = "db")]
 mod search_index_definition;
 #[cfg(feature = "db")]
