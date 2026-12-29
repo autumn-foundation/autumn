@@ -84,7 +84,7 @@ shows the whole loop on the web, in tests and in a native GPUI window.
 The `constela` feature lowers an evaluated
 [Constela](../../docs/guide/constela.md) document to a `View`, so UI a
 language model wrote reaches every renderer above. It is phase 2, steps 2 to
-5, of ADR 0060 (amendments 1 to 3). It turns on `wire` and the
+5, of ADR 0060 (amendments 1 to 3, 9 and 11). It turns on `wire` and the
 autumn-constela crate, not `html`, and never autumn-web.
 
 ```text
@@ -94,8 +94,9 @@ autumn-constela crate, not `html`, and never autumn-web.
 ```
 
 - **Hosts.** A document asks for layout with `data-view` markers:
-  `stack`, `row`, `card`, `list`, `item` and `empty` are built in, with props
-  as `data-view-<prop>` attributes. An app adds its own with
+  `stack`, `row`, `card`, `list`, `item`, `empty`, `table`, `stat` and
+  `details` are built in, with props as `data-view-<prop>` attributes. A table
+  and details read ordinary markup (`tr`, `td`, `summary`) inside them. An app adds its own with
   `Lowering::host`; a host draws a bound action with `Host::offer`, which
   keeps the look and label the app's offer fixes. The markers are plain data
   attributes, so the same document is valid upstream and renders through

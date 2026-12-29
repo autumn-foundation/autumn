@@ -83,7 +83,7 @@ When bulk importing dirty external data (e.g., from CSVs or public API hooks), s
 - It runs the model's `#[validate]` rules on each row first, then the `before_create` hooks, and filters out the failures of either.
 - A rejected row is reported against **the caller's own index**, so a `(index, error)` pair still points at the CSV line it came from.
 - It attempts a high-speed batch insert of all successful records in a transaction.
-- **Constraint Fallback**: If the batch insert fails due to a database constraint (e.g., `UniqueViolation`), it automatically falls back to row-by-row insertion for that chunk, isolating individual DB constraint failures.
+- **Constraint Fallback**: If the batch insert fails due to a database constraint (e.g., `UniqueViolation`), it splits that chunk into small batches, and inserts single rows only around the ones the database rejects. Each batch commits on its own. SQLite inserts the chunk row by row.
 - Returns a tuple of `(successful_models, list_of_errors_with_indices)`.
 
 ---

@@ -1,0 +1,30 @@
+-- one row, as the row-by-row pass sends it
+Insert on public.imp_contacts  (cost=0.00..0.01 rows=1 width=120) (actual rows=1 loops=1)
+  Output: imp_contacts.id
+  Buffers: shared hit=87 dirtied=2
+  WAL: records=5 fpi=4 bytes=22716
+  ->  Result  (cost=0.00..0.01 rows=1 width=120) (actual rows=1 loops=1)
+        Output: nextval('imp_contacts_id_seq'::regclass), '1'::bigint, 'explain-one@example.com'::text, 'One'::text, NULL::text, '1'::bigint
+        Buffers: shared hit=13 dirtied=1
+        WAL: records=1 bytes=99
+Query Identifier: 5502799551330761266
+Planning:
+  Buffers: shared hit=3
+Trigger RI_ConstraintTrigger_c_16888 for constraint imp_contacts_account_id_fkey: calls=1
+-- 20 rows, the first size of a split batch
+Insert on imp_contacts  (cost=0.00..0.80 rows=20 width=120) (actual rows=20 loops=1)
+  Buffers: shared hit=184 dirtied=43 written=1
+  WAL: records=83 fpi=42 bytes=290609
+  ->  Function Scan on generate_series g  (cost=0.00..0.80 rows=20 width=120) (actual rows=20 loops=1)
+        Buffers: shared hit=20
+Planning:
+  Buffers: shared hit=6
+Trigger for constraint imp_contacts_account_id_fkey: calls=20
+-- 1,000 rows, one chunk
+Insert on imp_contacts  (cost=0.00..40.00 rows=1000 width=120) (actual rows=1000 loops=1)
+  Buffers: shared hit=9104 dirtied=1042 written=26
+  WAL: records=4092 fpi=1022 bytes=6528311
+  ->  Function Scan on generate_series g  (cost=0.00..40.00 rows=1000 width=120) (actual rows=1000 loops=1)
+        Buffers: shared hit=1000
+        WAL: records=30 bytes=2970
+Trigger for constraint imp_contacts_account_id_fkey: calls=1000

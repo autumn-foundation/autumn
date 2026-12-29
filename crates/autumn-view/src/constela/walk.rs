@@ -5,6 +5,8 @@
 //! | text | blank, between blocks | dropped |
 //! | text | otherwise | `Text` |
 //! | element with `data-view` | a built-in or registered host | that host's view |
+//! | `thead`, `tbody`, `tr`, `th`, `td` | in place in a table host | that table's parts |
+//! | `summary` | first in a details host, text only, plain | that details' summary |
 //! | `h1`, `h2`, `h3` | text only, plain | `Heading` |
 //! | `p` | text only, plain | `Text`, toned by `data-view-tone` |
 //! | `a` | text only, `href` to this app, plain | `Link` |
@@ -23,7 +25,7 @@ use std::collections::BTreeSet;
 
 use crate::{
     Action, Item, Key, Level, Space, Tone, Variant, View, card, empty, heading, is_blank, item,
-    link, list, row, stack,
+    link, list, row, stack, stat,
 };
 use autumn_constela::tree::Node;
 use autumn_constela::{Element, EvaluatedUi};
@@ -36,10 +38,11 @@ use super::web_only;
 
 /// The most levels a lowered tree may nest.
 ///
-/// A view level is at most three JSON levels on the wire, and a button adds
-/// three more, so the deepest tree stays under `wire::Limits::default()`'s
-/// depth of 64 with room for the page around it: the app's region and a
-/// stack holding it, served as a page or as an outcome.
+/// A view level is at most three JSON levels on the wire (a table, which is
+/// four, counts as two view levels), and a button adds three more, so the
+/// deepest tree stays under `wire::Limits::default()`'s depth of 64 with room
+/// for the page around it: the app's region and a stack holding it, served as
+/// a page or as an outcome.
 pub const MAX_VIEW_DEPTH: usize = 20;
 
 /// The most nodes a lowered tree may hold. It leaves 1 000 of
@@ -83,7 +86,7 @@ pub fn lower<A: Action>(ui: &EvaluatedUi, lowering: &Lowering<'_, A>) -> Result<
 }
 
 /// One view as itself, several in a stack, none as nothing.
-fn one_or_stack(mut views: Vec<View>) -> Option<View> {
+pub(super) fn one_or_stack(mut views: Vec<View>) -> Option<View> {
     match views.len() {
         0 => None,
         1 => views.pop(),
@@ -92,7 +95,8 @@ fn one_or_stack(mut views: Vec<View>) -> Option<View> {
 }
 
 /// Refuse a tree over [`MAX_VIEW_DEPTH`] levels or [`MAX_VIEW_NODES`] nodes.
-/// App hosts' views count too.
+/// App hosts' views count too. A table counts as two levels: its rows and its
+/// cells each nest on the wire.
 fn bound(view: &View) -> Result<(), LowerError> {
     let mut pending = vec![(view, 1usize)];
     let mut nodes = 0usize;
@@ -112,7 +116,12 @@ fn bound(view: &View) -> Result<(), LowerError> {
                 format!("the lowered view nests deeper than {MAX_VIEW_DEPTH} levels"),
             ));
         }
-        let below = depth.saturating_add(1);
+        let levels = if matches!(node, View::Table { .. }) {
+            2
+        } else {
+            1
+        };
+        let below = depth.saturating_add(levels);
         pending.extend(node.children().into_iter().map(|child| (child, below)));
     }
     Ok(())
@@ -165,14 +174,14 @@ impl std::io::Write for Budget {
     }
 }
 
-struct Walker<'l, 'a, A> {
+pub(super) struct Walker<'l, 'a, A> {
     lowering: &'l Lowering<'a, A>,
 }
 
 impl<A: Action> Walker<'_, '_, A> {
     /// Lower `node` and push what it becomes onto `out`: nothing, one view,
     /// or (for an island) its children's views.
-    fn lower_into(
+    pub(super) fn lower_into(
         &self,
         node: &Node,
         path: &TreePath,
@@ -273,7 +282,7 @@ impl<A: Action> Walker<'_, '_, A> {
     }
 
     /// The children of `element`, lowered.
-    fn children(
+    pub(super) fn children(
         &self,
         element: &Element,
         path: &TreePath,
@@ -337,7 +346,11 @@ impl<A: Action> Walker<'_, '_, A> {
         };
         Ok(View::Button {
             label,
-            about: None,
+            // The words after the label in the accessible name. The label,
+            // which the app may fix, always comes first.
+            about: host::prop(element, "about")
+                .filter(|about| !is_blank(about))
+                .map(str::to_owned),
             variant,
             action: bound.action,
             disabled: element.attribute("disabled").is_some(),
@@ -369,6 +382,9 @@ impl<A: Action> Walker<'_, '_, A> {
                 if let Some(title) = host::prop(element, "title").filter(|t| !is_blank(t)) {
                     built = built.title(title);
                 }
+                if let Some(note) = host::prop(element, "note").filter(|n| !is_blank(n)) {
+                    built = built.note(note);
+                }
                 for child in self.children(element, path, depth)? {
                     built = built.child(child);
                 }
@@ -376,7 +392,7 @@ impl<A: Action> Walker<'_, '_, A> {
             }
             "list" => {
                 no_bindings(element, name, path)?;
-                let key = self.list_key(element, path)?;
+                let key = self.prefixed_key(element, path)?;
                 let items = self.items(element, &key, path, depth)?;
                 Ok(list(key, items))
             }
@@ -395,6 +411,29 @@ impl<A: Action> Walker<'_, '_, A> {
                     ));
                 }
                 Ok(empty(title, body))
+            }
+            "table" => {
+                no_bindings(element, name, path)?;
+                self.table(element, path, depth)
+            }
+            "stat" => {
+                no_bindings(element, name, path)?;
+                let label = required(element, "label", path)?;
+                // A blank value is a fact of the data, so it does not refuse
+                // the page.
+                let value = host::prop(element, "value")
+                    .ok_or_else(|| prop_fault(path, "this host needs data-view-value"))?;
+                if !self.children(element, path, depth)?.is_empty() {
+                    return Err(prop_fault(
+                        path,
+                        "a stat host takes no children; give its text as data-view-label and data-view-value",
+                    ));
+                }
+                Ok(stat(label, value))
+            }
+            "details" => {
+                no_bindings(element, name, path)?;
+                self.details(element, path, depth)
             }
             _ if RESERVED.contains(&name) => Err(LowerError::one(
                 path.as_str(),
@@ -458,8 +497,12 @@ impl<A: Action> Walker<'_, '_, A> {
         Ok(view)
     }
 
-    /// A list host's key, under the lowering's prefix.
-    fn list_key(&self, element: &Element, path: &TreePath) -> Result<Key, LowerError> {
+    /// The key of a list, table or details host, under the lowering's prefix.
+    pub(super) fn prefixed_key(
+        &self,
+        element: &Element,
+        path: &TreePath,
+    ) -> Result<Key, LowerError> {
         let own = required(element, "key", path)?;
         Key::new(own).map_err(|err| key_fault(path, own, &err.to_string()))?;
         Key::new(format!("{}-{own}", self.lowering.key_prefix)).map_err(|err| {
@@ -602,9 +645,13 @@ fn portable_host(view: &View, name: &str, path: &TreePath) -> Result<(), LowerEr
     Ok(())
 }
 
-/// The children of a list, with every island opened in place, each with its
+/// The children of a list or a part of a table, with every island opened in place, each with its
 /// path.
-fn flatten_islands<'n>(nodes: &'n [Node], path: &TreePath, out: &mut Vec<(&'n Node, TreePath)>) {
+pub(super) fn flatten_islands<'n>(
+    nodes: &'n [Node],
+    path: &TreePath,
+    out: &mut Vec<(&'n Node, TreePath)>,
+) {
     // An explicit stack: an island inside an island inside a list is legal,
     // and the walk's own depth bound does not apply here.
     let mut pending: Vec<(&'n Node, TreePath)> = nodes
@@ -631,13 +678,13 @@ fn flatten_islands<'n>(nodes: &'n [Node], path: &TreePath, out: &mut Vec<(&'n No
 
 /// Whether an attribute is one a lowered element drops without losing
 /// meaning: `class`, and the host props.
-fn ignorable(name: &str) -> bool {
+pub(super) fn ignorable(name: &str) -> bool {
     name == "class" || name.starts_with(PROP_PREFIX)
 }
 
 /// Whether `element` has no binding, no ref, and no attribute but the
 /// ignorable ones and `extra`.
-fn plain(element: &Element, extra: &[&str]) -> bool {
+pub(super) fn plain(element: &Element, extra: &[&str]) -> bool {
     element.events().is_empty() && plain_attributes(element, extra)
 }
 
@@ -651,7 +698,7 @@ fn plain_attributes(element: &Element, extra: &[&str]) -> bool {
 }
 
 /// The concatenated text of `element`'s children, when every child is text.
-fn text_only(element: &Element) -> Option<String> {
+pub(super) fn text_only(element: &Element) -> Option<String> {
     element
         .children()
         .iter()
@@ -672,11 +719,11 @@ fn level(tag: &str) -> Level {
     }
 }
 
-fn prop_fault(path: &TreePath, message: &str) -> LowerError {
+pub(super) fn prop_fault(path: &TreePath, message: &str) -> LowerError {
     LowerError::one(path.as_str(), codes::HOST_PROP, message)
 }
 
-fn key_fault(path: &TreePath, key: &str, why: &str) -> LowerError {
+pub(super) fn key_fault(path: &TreePath, key: &str, why: &str) -> LowerError {
     LowerError::one(
         path.as_str(),
         codes::KEY,
@@ -685,7 +732,11 @@ fn key_fault(path: &TreePath, key: &str, why: &str) -> LowerError {
 }
 
 /// A prop the host needs.
-fn required<'e>(element: &'e Element, name: &str, path: &TreePath) -> Result<&'e str, LowerError> {
+pub(super) fn required<'e>(
+    element: &'e Element,
+    name: &str,
+    path: &TreePath,
+) -> Result<&'e str, LowerError> {
     host::prop(element, name)
         .filter(|value| !is_blank(value))
         .ok_or_else(|| prop_fault(path, &format!("this host needs data-view-{name}")))
@@ -726,8 +777,8 @@ fn gap(element: &Element, path: &TreePath) -> Result<Space, LowerError> {
         })
 }
 
-/// `data-view-tone` on a paragraph: `default`, `muted`, `strong` or `warning`.
-fn tone(element: &Element, path: &TreePath) -> Result<Tone, LowerError> {
+/// `data-view-tone` on a paragraph or a table cell: `default`, `muted`, `strong` or `warning`.
+pub(super) fn tone(element: &Element, path: &TreePath) -> Result<Tone, LowerError> {
     match host::prop(element, "tone") {
         None | Some("default") => Ok(Tone::Default),
         Some("muted") => Ok(Tone::Muted),

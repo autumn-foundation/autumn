@@ -671,7 +671,8 @@ static BACKGROUND_REFRESH_LIMIT: LazyLock<Semaphore> =
 /// `served_fresh_until` is the deadline of the stale envelope that the caller
 /// read. Another refresh can write a newer envelope between that read and
 /// winning leadership. Then `fill` does not run: it would repeat that refresh
-/// and overwrite its value.
+/// and overwrite its value. A newer envelope that is itself past its grace
+/// window does not count: a waiter on this refresh would get the expired value.
 fn spawn_background_refresh<V, E, F, Fut>(
     cache: Arc<dyn Cache>,
     key: String,
@@ -694,6 +695,11 @@ fn spawn_background_refresh<V, E, F, Fut>(
                 let _permit = permit;
                 if let Some(envelope) = get_cached::<SwrEnvelope<V>>(cache.as_ref(), &key)
                     && envelope.fresh_until_unix_ms != served_fresh_until
+                    && swr_within_grace(
+                        now_unix_ms(options.clock.as_ref()),
+                        envelope.fresh_until_unix_ms,
+                        options.stale_while_revalidate,
+                    )
                 {
                     let _ = tx.send(FillState::Done(Arc::new(envelope.value)));
                     drop(guard);
@@ -1127,12 +1133,11 @@ mod tests {
         }
     }
 
-    /// The newer value is stale again by the time the reader leads, as on a
-    /// slow host. Its refresh still ran, so the reader must not repeat it.
+    /// Reads a stale "v1" while another refresh publishes "v2", whose deadline
+    /// passed `newer_expired_ms` ago. Returns how often the reader's own refresh
+    /// ran, and the value the cache keeps.
     #[cfg(feature = "cache-moka")]
-    #[tokio::test]
-    async fn stale_read_does_not_overwrite_a_refresh_that_finished_first() {
-        let key = "stale_read_does_not_overwrite_a_refresh_that_finished_first";
+    async fn overtaken_refresh(key: &'static str, newer_expired_ms: u64) -> (usize, String) {
         let options = GetOrComputeOptions::new()
             .ttl(Duration::from_secs(1))
             .stale_while_revalidate(Duration::from_secs(60));
@@ -1145,7 +1150,7 @@ mod tests {
         insert_cached(&inner, key, envelope("v1", now - 2_000), None);
         let cache: Arc<dyn Cache> = Arc::new(Overtaken {
             inner,
-            newer: std::sync::Mutex::new(Some(envelope("v2", now - 1_000))),
+            newer: std::sync::Mutex::new(Some(envelope("v2", now - newer_expired_ms))),
         });
 
         let fills = Arc::new(std::sync::atomic::AtomicUsize::new(0));
@@ -1170,9 +1175,25 @@ mod tests {
         })
         .await
         .expect("the refresh task must end");
-        assert_eq!(fills.load(Ordering::Relaxed), 0, "the refresh ran twice");
         let kept = get_cached::<SwrEnvelope<String>>(cache.as_ref(), key).unwrap();
-        assert_eq!(kept.value, "v2");
+        (fills.load(Ordering::Relaxed), kept.value)
+    }
+
+    /// The newer value is stale again by the time the reader leads, as on a
+    /// slow host. Its refresh still ran, so the reader must not repeat it.
+    #[cfg(feature = "cache-moka")]
+    #[tokio::test]
+    async fn stale_read_does_not_overwrite_a_refresh_that_finished_first() {
+        let key = "stale_read_does_not_overwrite_a_refresh_that_finished_first";
+        assert_eq!(overtaken_refresh(key, 1_000).await, (0, "v2".to_string()));
+    }
+
+    /// The newer value is past its grace window, so nobody may be served it.
+    #[cfg(feature = "cache-moka")]
+    #[tokio::test]
+    async fn stale_read_refreshes_when_the_newer_value_is_past_its_grace() {
+        let key = "stale_read_refreshes_when_the_newer_value_is_past_its_grace";
+        assert_eq!(overtaken_refresh(key, 120_000).await, (1, "v3".to_string()));
     }
 
     #[test]

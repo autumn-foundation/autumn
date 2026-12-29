@@ -100,6 +100,8 @@ pub fn state(tasks: &Tasks, viewer: Viewer) -> Map<String, Value> {
     let mut state = Map::new();
     state.insert("tasks".into(), Value::Array(list));
     state.insert("hasTasks".into(), Value::Bool(!tasks.all().is_empty()));
+    state.insert("openCount".into(), json!(tasks.open_count()));
+    state.insert("doneCount".into(), json!(tasks.done_count()));
     // The app decides what the viewer may do; the document only reads it.
     let editor = viewer == Viewer::Editor;
     state.insert(
@@ -220,6 +222,42 @@ mod tests {
     }
 
     #[test]
+    fn the_figures_and_the_table_show_the_store() {
+        let tasks = Tasks::seed();
+        let view = seed_page(Viewer::Editor);
+        let (mut stats, mut rows, mut closed) = (Vec::new(), Vec::new(), 0);
+        view.walk(&mut |node| match node {
+            View::Stat { label, value } => stats.push((label.clone(), value.clone())),
+            View::Table { rows: drawn, .. } => {
+                rows.extend(drawn.iter().map(|row| row.cells.clone()));
+            }
+            View::Details { .. } => closed += 1,
+            _ => {}
+        });
+        assert_eq!(
+            stats,
+            [
+                ("Open".to_owned(), tasks.open_count().to_string()),
+                ("Done".to_owned(), tasks.done_count().to_string()),
+            ]
+        );
+        let expected: Vec<Vec<View>> = tasks
+            .all()
+            .iter()
+            .map(|task| {
+                let shown = if task.done {
+                    autumn_view::muted("Done")
+                } else {
+                    autumn_view::strong("Open")
+                };
+                vec![autumn_view::text(&task.title), shown]
+            })
+            .collect();
+        assert_eq!(rows, expected);
+        assert_eq!(closed, 1);
+    }
+
+    #[test]
     fn the_task_summary_host_is_the_apps_view() {
         let tasks = Tasks::seed();
         let lowered = lower(document().expect("parses"), &tasks, Viewer::Editor).expect("lowers");
@@ -249,7 +287,7 @@ mod tests {
     fn a_document_offering_delete_is_a_422_action_not_allowed() {
         // The same document, with a delete button beside each toggle.
         let mut source: Value = serde_json::from_str(SOURCE).expect("json");
-        let row = &mut source["view"]["children"][2]["children"][0]["then"]["children"][0]["body"]
+        let row = &mut source["view"]["children"][3]["children"][0]["then"]["children"][0]["body"]
             ["children"][0]["children"];
         let delete = json!({
             "kind": "element", "tag": "button",

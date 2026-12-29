@@ -805,7 +805,8 @@ writes must draw on every renderer, native ones too.
 
 The cost: a model has fewer elements. It has no table, markdown, external link
 or `strong` inside a paragraph. An app adds what its pages need as a host built
-from views, for example a table from `table`.
+from views, for example a table from `table`. (Amendment 11 builds in tables,
+figures and details.)
 
 A page an app writes by hand is not bound by this. It may hold `View::Raw`, and
 the native client shows an error panel in its place.
@@ -816,3 +817,28 @@ Status stays Proposed. Phase 1 step 8 is not built now. The typed action route
 stays in `examples/view-tasks/web`, and autumn-web gains no dependency on
 autumn-view. Amendment 3 still says where the route goes if a real app needs
 it. With this, phase 1 has no step left to build.
+
+## Amendment 11 (2026-12-28): tables, figures and details in model-written UI
+
+Status stays Proposed. Amendment 9 left a model with fewer elements than the
+core has views. This adds the ones that only show data.
+
+- Three built-in hosts: `table`, `stat` and `details`. A card takes a `note`,
+  and a button takes an `about`. An app can no longer register those three
+  names.
+- A table host reads `thead`, `tbody`, `tr`, `th` and `td`, and a details host
+  reads `summary`. The other hosts name each part with a marker. A table has
+  tags for its parts, a model writes them anyway, and the same document then
+  draws a table through `Document::render`.
+- A part that a view cannot hold (`tfoot`, `caption`, `colspan`, a header in a
+  body row) refuses the document where it is. Nothing is dropped without a
+  word.
+- `check` does not report a table part outside a table. A component may hold a
+  row, and `check` reads each component alone. `lower` reports it.
+- **A fault fixed:** a table is four JSON levels on the wire, where every
+  other view is at most three. `MAX_VIEW_DEPTH` was set for three. An app host
+  that nested tables could lower to a page a native client then refused. A
+  table now counts as two levels.
+
+A model still has no form. Text a person types is not in the document, so the
+allowlist must first say which fields an offer takes from inputs.

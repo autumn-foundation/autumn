@@ -19,9 +19,12 @@
 //!
 //! Headings, text-only paragraphs, same-app links and plain `div`s lower to
 //! their views. A document asks for layout through host markers:
-//! `data-view="stack"`, `"row"`, `"card"`, `"list"`, `"item"` and `"empty"`
-//! are built in, with props as `data-view-<prop>` attributes, and an app adds
-//! its own names with [`Lowering::host`]. Every other element, and
+//! `data-view="stack"`, `"row"`, `"card"`, `"list"`, `"item"`, `"empty"`,
+//! `"table"`, `"stat"` and `"details"` are built in, with props as
+//! `data-view-<prop>` attributes, and an app adds its own names with
+//! [`Lowering::host`]. A table host and a details host read the ordinary
+//! markup inside them: `thead`, `tbody`, `tr`, `th`, `td` and `summary`.
+//! Every other element, and
 //! markdown, refuses the document: a page a model writes draws on every
 //! renderer, so it holds nothing that only the web can draw.
 //!
@@ -113,6 +116,7 @@ mod allow;
 mod error;
 mod host;
 mod lowering;
+mod parts;
 mod payload;
 mod preflight;
 mod walk;
