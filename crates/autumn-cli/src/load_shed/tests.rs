@@ -98,6 +98,74 @@ fn a_refused_request_takes_no_place() {
     assert_eq!(refused_at(&traffic, 4), [0i64; 0]);
 }
 
+/// [`line`], with the `request_id` a server gives every request but the
+/// outer line of an MCP call.
+fn with_id(start: i64, ms: i64, route: &str) -> String {
+    line(start, ms, route).replacen(r#""method""#, r#""request_id":"r","method""#, 1)
+}
+
+/// The outer line of an MCP call.
+fn mcp(start: i64, ms: i64) -> String {
+    line(start, ms, "/mcp").replacen("GET", "POST", 1)
+}
+
+#[test]
+fn a_tool_call_counts_once() {
+    // Two tool calls and a page. The second call ends first.
+    let lines = [
+        with_id(2, 40, "/orders"),
+        mcp(1, 42),
+        with_id(1, 60, "/orders"),
+        mcp(0, 62),
+        with_id(3, 70, "/"),
+    ];
+    let traffic = traffic(&lines.join("\n"));
+    assert_eq!(traffic.tool_calls, 2);
+    assert_eq!(in_flight(&traffic.served).peak, 3);
+    let (report, _) = render(&traffic, &limit(3), "app.log");
+    assert!(
+        report.contains("(2 MCP tool call(s) logged twice, counted once)"),
+        "{report}"
+    );
+}
+
+#[test]
+fn the_inner_request_can_seem_to_start_first() {
+    let lines = [with_id(9, 41, "/orders"), mcp(10, 41)];
+    assert_eq!(traffic(&lines.join("\n")).tool_calls, 1);
+    let lines = [with_id(8, 42, "/orders"), mcp(10, 41)];
+    assert_eq!(traffic(&lines.join("\n")).tool_calls, 0);
+}
+
+#[test]
+fn an_mcp_request_that_is_no_tool_call_keeps_its_place() {
+    let lines = [
+        // Lists the tools: nothing runs inside it.
+        mcp(0, 5),
+        // One inner request answers for one of these two.
+        with_id(11, 8, "/orders"),
+        mcp(10, 10),
+        mcp(10, 11),
+        // The server shed this call.
+        with_id(31, 1, "/orders"),
+        mcp(30, 5).replace("200", "503"),
+        // Not a POST, so not an MCP call.
+        with_id(41, 1, "/orders"),
+        line(40, 5, "/feed"),
+    ];
+    let traffic = traffic(&lines.join("\n"));
+    assert_eq!(traffic.tool_calls, 1);
+    assert_eq!(traffic.served.len(), 7);
+    assert_eq!(traffic.unavailable, 1);
+}
+
+#[test]
+fn a_log_without_request_ids_keeps_every_request() {
+    let traffic = traffic(&[line(1, 48, "/a"), mcp(0, 50)].join("\n"));
+    assert_eq!(traffic.tool_calls, 0);
+    assert_eq!(in_flight(&traffic.served).peak, 2);
+}
+
 #[test]
 fn the_peak_is_the_lowest_ceiling_that_refuses_nothing() {
     // A fixed scatter of overlapping requests.

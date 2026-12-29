@@ -281,6 +281,10 @@ configuration or a log cannot be read. `--limit <N>` tries another ceiling.
   that a client cancelled and the paths in `log.access_log_exclude` (`/static`
   by default), but both take a place. When a server already refused requests,
   its log shows a lower peak than there would have been.
+- **An MCP tool call counts once.** It logs two lines, `POST /mcp` and the
+  tool's own route, but takes one place. The replay pairs them by time and
+  `request_id` (the `POST /mcp` line has none), and says how many it paired.
+  Other MCP requests count like any request.
 - The log does not show a route's [criticality](#criticality), so every route
   counts as `default`.
 - A low ceiling protects memory and the database pool. The replay shows what a

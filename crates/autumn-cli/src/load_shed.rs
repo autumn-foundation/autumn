@@ -10,6 +10,9 @@
 //! - A request is refused when as many admitted requests as the ceiling
 //!   allows are still running. A refused request takes no place.
 //! - Probe and actuator paths pass and take no place.
+//! - An MCP tool call logs two lines, its `POST /mcp` and the route the tool
+//!   is, but takes one place, so it counts once. The first line has no
+//!   `request_id` and spans the second, which has one.
 //! - The ceiling is the one the app resolves: `max_concurrent_requests`, the
 //!   capacity contract, or the default of the profile. An adaptive limit
 //!   moves, so it is replayed at both of its bounds.
@@ -17,7 +20,7 @@
 //! The ceiling is per process, so each `--log` is the log of one replica and
 //! is judged alone.
 //!
-//! Memory holds 24 bytes per request.
+//! Memory holds about 24 bytes per request.
 //!
 //! Exit codes: `0` the ceiling refuses nothing, or none is set, `2` it
 //! refuses at least one request, `1` the configuration or a log could not be
@@ -48,6 +51,11 @@ const TOP_ROUTES: usize = 5;
 /// Requests that end together can swap lines, but only by a moment.
 const REWIND_MICROS: i64 = 1_000_000;
 
+/// How far the start of a tool call's inner request can seem to lie before
+/// its outer one, in microseconds. A start is a line's `timestamp` less its
+/// duration, and the line is written a moment after the duration is taken.
+const START_SLACK_MICROS: i64 = 1_000;
+
 const SERVICE_UNAVAILABLE: u16 = 503;
 
 /// One request on the time line, in microseconds since the epoch.
@@ -70,6 +78,8 @@ pub struct Traffic {
     unavailable: u64,
     /// Request lines without a timestamp, left out.
     untimed: u64,
+    /// MCP tool calls, whose two lines count once.
+    tool_calls: usize,
     /// Lines that were not a request.
     skipped: u64,
     /// How often the log steps back in time.
@@ -97,6 +107,10 @@ pub fn read(gate: &Gate, reader: impl BufRead) -> Result<Traffic, ReplayError> {
     let mut traffic = Traffic::default();
     let mut routes: HashMap<String, usize> = HashMap::new();
     let mut latest = i64::MIN;
+    // The requests that can be the outer line of a tool call.
+    let mut outer = Vec::new();
+    // The requests that can be the inner one.
+    let mut inner = Vec::new();
     for line in reader.lines() {
         let line = line?;
         let Some(line) = LogLine::parse(&line).filter(|line| !line.is_comment()) else {
@@ -119,8 +133,18 @@ pub fn read(gate: &Gate, reader: impl BufRead) -> Result<Traffic, ReplayError> {
             latest = end;
         }
         latest = latest.max(end);
-        traffic.unavailable += u64::from(request.status == SERVICE_UNAVAILABLE);
-        let name = match line.field("method") {
+        let unavailable = request.status == SERVICE_UNAVAILABLE;
+        traffic.unavailable += u64::from(unavailable);
+        let method = line.field("method");
+        // A shed call never got as far as its inner request.
+        let list = if line.field("request_id").is_some() {
+            &mut inner
+        } else if method == Some("POST") && !unavailable {
+            &mut outer
+        } else {
+            &mut traffic.served
+        };
+        let name = match method {
             Some(method) => format!("{method} {}", request.route),
             None => request.route,
         };
@@ -130,12 +154,18 @@ pub fn read(gate: &Gate, reader: impl BufRead) -> Result<Traffic, ReplayError> {
             reason = "a float cast saturates, and so does the subtraction"
         )]
         let micros = (request.ms * 1000.0).round() as i64;
-        traffic.served.push(Served {
+        list.push(Served {
             start: end.saturating_sub(micros),
             end,
             route: *routes.entry(name).or_insert(next),
         });
     }
+    inner.sort_unstable();
+    let calls = outer.len();
+    drop_tool_calls(&mut outer, &inner);
+    traffic.tool_calls = calls - outer.len();
+    traffic.served.append(&mut outer);
+    traffic.served.append(&mut inner);
     if traffic.served.is_empty() {
         return Err(ReplayError::NoRequest);
     }
@@ -145,6 +175,25 @@ pub fn read(gate: &Gate, reader: impl BufRead) -> Result<Traffic, ReplayError> {
         traffic.routes[index] = name;
     }
     Ok(traffic)
+}
+
+/// Takes out of `outer` each request that spans one of `inner`, which is
+/// sorted by start. One inner request answers for one outer request.
+fn drop_tool_calls(outer: &mut Vec<Served>, inner: &[Served]) {
+    let mut taken = vec![false; inner.len()];
+    // The call that ends first has the fewest inner requests to choose from.
+    outer.sort_unstable_by_key(|call| call.end);
+    outer.retain(|call| {
+        let from = call.start.saturating_sub(START_SLACK_MICROS);
+        let first = inner.partition_point(|request| request.start < from);
+        let found = (first..inner.len())
+            .take_while(|&i| inner[i].start <= call.end)
+            .find(|&i| !taken[i] && inner[i].end <= call.end);
+        if let Some(i) = found {
+            taken[i] = true;
+        }
+        found.is_none()
+    });
 }
 
 /// How many requests ran at the same time.
@@ -320,7 +369,9 @@ pub fn render(traffic: &Traffic, ceiling: &Ceiling, source: &str) -> (String, bo
         clock(first),
         clock(last),
     );
+    let tool_calls = u64::try_from(traffic.tool_calls).unwrap_or(u64::MAX);
     for (count, what) in [
+        (tool_calls, "MCP tool call(s) logged twice, counted once"),
         (traffic.untimed, "request(s) without a timestamp left out"),
         (traffic.skipped, "non-request line(s) skipped"),
     ] {
