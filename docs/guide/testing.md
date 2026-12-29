@@ -328,19 +328,19 @@ a generated app use.
 
 ### 1  Add the dev-dependency
 
-```toml
-# Cargo.toml  — use the same version as your [dependencies] entry
-[dev-dependencies]
-autumn-web = { version = "0.12", features = ["test-support"] }
-serde_json = "1"
+`autumn new` already wrote a `[dev-dependencies]` section with `tokio`. Let
+Cargo add two lines to it. It uses the `autumn-web` version of your
+`[dependencies]`:
+
+```bash
+cargo add --dev autumn-web --features test-support
+cargo add --dev serde_json
 ```
 
-Use the version you have in `[dependencies]` (or omit `version` and rely on
-Cargo's workspace resolution).
-
-The `test-support` feature activates `TestDb`. No other dev-dependency is
-needed; `diesel`, `diesel-async`, `diesel_migrations`, `serde`, and `tokio` are already in your
-`[dependencies]`.
+The `test-support` feature activates `TestDb`. The tests below also use
+`diesel`, `diesel-async` and `serde`. The generators add them to
+`[dependencies]` with your first model. If you wrote the model by hand, see
+[Define a model](getting-started.md#define-a-model).
 
 ### 2  Define your schema and handlers inline
 

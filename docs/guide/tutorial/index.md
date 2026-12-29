@@ -63,12 +63,14 @@ you will build on for the rest of the tutorial.
 
 If you're already comfortable with Rust web frameworks and just want a
 working CRUD app, the [Code Generators guide](../generators.md) collapses
-this whole tutorial into five commands:
+this whole tutorial into a few commands:
 
 ```bash
 autumn new my-app
 cd my-app
 autumn generate scaffold Post title:String body:Text published:bool
+# Uncomment [database] in autumn.toml and set `url` to your Postgres, then:
+autumn db create
 autumn migrate
 autumn dev
 ```

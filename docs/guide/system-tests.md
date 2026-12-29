@@ -41,19 +41,15 @@ export AUTUMN_CHROMIUM=/path/to/chrome
 
 ### 2. Add the feature flag
 
-In your app's `Cargo.toml`:
+Your app's `Cargo.toml` already has a `[features]` section. Add this line to it:
 
 ```toml
-[dev-dependencies]
-autumn-web = { version = "0.12", features = ["system-tests"] }
-
-[features]
 system-tests = ["autumn-web/system-tests"]
 ```
 
-> **Note:** The `[features]` entry is required because generated tests are guarded
+> **Note:** The line is required because generated tests are guarded
 > by `#[cfg(feature = "system-tests")]` and run commands pass `--features system-tests`.
-> `autumn generate system-test` adds both sections automatically.
+> `autumn generate system-test` adds it automatically.
 
 ### 3. Generate your first test
 
