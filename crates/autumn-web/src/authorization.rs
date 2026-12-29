@@ -1735,7 +1735,8 @@ mod tests {
             }
         }
 
-        let state = detached_state().with_forbidden_response(ForbiddenResponse::Forbidden403);
+        let state =
+            crate::AppState::detached().with_forbidden_response(ForbiddenResponse::Forbidden403);
         let note = Note { author_id: 1 };
         let owner = session_with(Some("1"), None);
         let edit = serde_json::json!({"title": "new"});
@@ -1751,9 +1752,18 @@ mod tests {
         authorize_update_payload(&state, &owner, &note, &edit)
             .await
             .expect("the owner edits their note");
+        // The generated `PUT` endpoint goes through this one.
+        __check_policy_update_payload_scoped(&state, &owner, None, &note, &edit)
+            .await
+            .expect("the owner edits their note");
 
         let give_away = serde_json::json!({"author_id": 2});
         let err = authorize_update_payload(&state, &owner, &note, &give_away)
+            .await
+            .unwrap_err();
+        assert_eq!(err.status(), StatusCode::FORBIDDEN);
+
+        let err = __check_policy_update_payload_scoped(&state, &owner, None, &note, &give_away)
             .await
             .unwrap_err();
         assert_eq!(err.status(), StatusCode::FORBIDDEN);
@@ -1763,6 +1773,27 @@ mod tests {
             .await
             .unwrap_err();
         assert_eq!(err.status(), StatusCode::FORBIDDEN);
+    }
+
+    #[test]
+    fn a_policy_payload_is_a_json_object() {
+        #[derive(Debug, serde::Deserialize)]
+        struct Change {
+            author_id: i64,
+        }
+
+        let change: Change =
+            __decode_policy_payload(&serde_json::json!({"author_id": 7})).expect("an object");
+        assert_eq!(change.author_id, 7);
+
+        // serde reads the struct from an array too, but it has no field names.
+        for body in [
+            serde_json::json!([7]),
+            serde_json::json!({"author_id": "x"}),
+        ] {
+            let err = __decode_policy_payload::<Change>(&body).unwrap_err();
+            assert_eq!(err.status(), StatusCode::UNPROCESSABLE_ENTITY);
+        }
     }
 
     #[tokio::test]
