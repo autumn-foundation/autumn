@@ -5,8 +5,8 @@ use crate::cli::{
     A11ySubcommands, CacheSubcommands, CanaryCommands, CheckSubcommands, Commands, ConfigCommands,
     ContractsSubcommands, CredentialsCommands, DbCommands, DeployCommands, EdgeCommands,
     ExperimentsCommands, GenerateCommands, I18nSubcommands, IndexSubcommands, JobsSubcommands,
-    LogsCommands, MaintenanceCommands, MigrateCommands, OffsiteCommands, OpenApiSubcommands,
-    PluginSubcommands, PostureSubcommands, ReleaseCommands, RoutesSubcommands,
+    LoadShedCommands, LogsCommands, MaintenanceCommands, MigrateCommands, OffsiteCommands,
+    OpenApiSubcommands, PluginSubcommands, PostureSubcommands, ReleaseCommands, RoutesSubcommands,
     SchemaOrgSubcommands, ServeCommands, ShardSubcommand, SloCommands, TokenCommands,
     db_retention_mode, normalize_pin,
 };
@@ -5142,6 +5142,22 @@ fn parse_destroy_notifications() {
         cli.command,
         Commands::Destroy(GenerateCommands::Notifications { .. })
     ));
+}
+
+#[test]
+fn parse_load_shed_replay_takes_one_log_per_replica() {
+    let parse = |extra: &[&str]| {
+        let args = ["autumn", "load-shed", "replay"];
+        Cli::try_parse_from(args.iter().chain(extra))
+    };
+    let cli = parse(&["--log", "a.log", "--log", "b.log", "--limit", "64"]).unwrap();
+    let Commands::LoadShed(LoadShedCommands::Replay { log, limit }) = cli.command else {
+        panic!("expected load-shed replay");
+    };
+    assert_eq!(log, [PathBuf::from("a.log"), PathBuf::from("b.log")]);
+    assert_eq!(limit.map(std::num::NonZeroUsize::get), Some(64));
+    assert!(parse(&[]).is_err());
+    assert!(parse(&["--log", "a.log", "--limit", "0"]).is_err());
 }
 
 // ── autumn maintenance tests ───────────────────────────────────────────────

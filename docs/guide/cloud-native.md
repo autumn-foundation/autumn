@@ -69,7 +69,8 @@ fails or takes longer than `health.ping_timeout_ms` (default 2 s) gives `503`.
 Keep that limit below the probe `timeoutSeconds`. Pool saturation does **not**
 affect readiness. A busy app replica stays in rotation. To shed excess
 requests with `503` and `Retry-After`, set `server.max_concurrent_requests`
-(off by default). A configured read replica gets the same ping.
+(only the `prod` profile sets a default). A configured read replica gets the
+same ping.
 
 For readiness that also reflects your own subsystems, see
 [Health Indicators](health-indicators.md).
@@ -1184,7 +1185,9 @@ Notes:
 - **Load shedding.** An explicit `server.max_concurrent_requests` wins. A
   [capacity contract](capacity-contracts.md) wins over the profile default.
   When the contract cannot be used, the profile default applies. Probe and
-  actuator routes are never shed. Watch `autumn_requests_shed_total`.
+  actuator routes are never shed. Watch `autumn_requests_shed_total`, and
+  [replay your access log](resilience.md#check-a-ceiling-against-real-traffic)
+  to see if the ceiling fits.
 - **Timeouts.** Each framework transaction starts with `SET LOCAL
   statement_timeout` and `SET LOCAL idle_in_transaction_session_timeout`. A
   transaction pooler (`PgBouncer` in transaction mode) keeps these. It drops

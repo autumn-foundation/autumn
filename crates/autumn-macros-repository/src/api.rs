@@ -917,37 +917,37 @@ pub(crate) fn emit_api_handlers(config: &RepoConfig, inputs: &ApiInputs<'_>) -> 
         }
     };
     let create_handler_expr = if has_policy {
-        quote! { ::autumn_web::reexports::axum::routing::post(#create_fn) }
+        quote! { ::autumn_web::reexports::axum::routing::post(::autumn_web::__private::one_handler(#create_fn)) }
     } else {
         quote! {
             ::autumn_web::reexports::axum::routing::MethodRouter::<
                 ::autumn_web::AppState, ::core::convert::Infallible
             >::layer(
-                ::autumn_web::reexports::axum::routing::post(#create_fn),
+                ::autumn_web::reexports::axum::routing::post(::autumn_web::__private::one_handler(#create_fn)),
                 ::autumn_web::idempotency::IdempotencyReplayLayer,
             )
         }
     };
     let update_handler_expr = if has_policy {
-        quote! { ::autumn_web::reexports::axum::routing::put(#update_fn) }
+        quote! { ::autumn_web::reexports::axum::routing::put(::autumn_web::__private::one_handler(#update_fn)) }
     } else {
         quote! {
             ::autumn_web::reexports::axum::routing::MethodRouter::<
                 ::autumn_web::AppState, ::core::convert::Infallible
             >::layer(
-                ::autumn_web::reexports::axum::routing::put(#update_fn),
+                ::autumn_web::reexports::axum::routing::put(::autumn_web::__private::one_handler(#update_fn)),
                 ::autumn_web::idempotency::IdempotencyReplayLayer,
             )
         }
     };
     let delete_handler_expr = if has_policy {
-        quote! { ::autumn_web::reexports::axum::routing::delete(#delete_fn) }
+        quote! { ::autumn_web::reexports::axum::routing::delete(::autumn_web::__private::one_handler(#delete_fn)) }
     } else {
         quote! {
             ::autumn_web::reexports::axum::routing::MethodRouter::<
                 ::autumn_web::AppState, ::core::convert::Infallible
             >::layer(
-                ::autumn_web::reexports::axum::routing::delete(#delete_fn),
+                ::autumn_web::reexports::axum::routing::delete(::autumn_web::__private::one_handler(#delete_fn)),
                 ::autumn_web::idempotency::IdempotencyReplayLayer,
             )
         }
@@ -986,7 +986,7 @@ pub(crate) fn emit_api_handlers(config: &RepoConfig, inputs: &ApiInputs<'_>) -> 
                 handler: ::autumn_web::reexports::axum::routing::MethodRouter::<
                     ::autumn_web::AppState, ::core::convert::Infallible
                 >::layer(
-                    ::autumn_web::reexports::axum::routing::get(#list_fn),
+                    ::autumn_web::reexports::axum::routing::get(::autumn_web::__private::one_handler(#list_fn)),
                     ::autumn_web::idempotency::IdempotencyReplayLayer,
                 ),
                 name: ::core::stringify!(#list_fn),
@@ -1056,7 +1056,7 @@ pub(crate) fn emit_api_handlers(config: &RepoConfig, inputs: &ApiInputs<'_>) -> 
                 handler: ::autumn_web::reexports::axum::routing::MethodRouter::<
                     ::autumn_web::AppState, ::core::convert::Infallible
                 >::layer(
-                    ::autumn_web::reexports::axum::routing::get(#get_fn),
+                    ::autumn_web::reexports::axum::routing::get(::autumn_web::__private::one_handler(#get_fn)),
                     ::autumn_web::idempotency::IdempotencyReplayLayer,
                 ),
                 name: ::core::stringify!(#get_fn),

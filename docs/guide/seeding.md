@@ -131,6 +131,22 @@ autumn seed --profile demo
 
 ---
 
+## Which database is seeded
+
+`autumn seed` and `SeedContext` use the database that `autumn migrate` uses for
+the same profile. The first value found wins:
+
+1. `AUTUMN_DATABASE__PRIMARY_URL`, `AUTUMN_DATABASE__URL`, then `DATABASE_URL`.
+   In `dev` and `test`, a project `.env` fills the ones that are not set.
+2. `database.primary_url`, then `database.url`, from the config files:
+   `autumn.toml`, its `[profile.<name>]` section, then `autumn-<profile>.toml`.
+   A later file wins. `prod` and `production` are the same profile, and so are
+   `dev` and `development`.
+
+A config file that does not parse stops the seed.
+
+---
+
 ## Profile-aware seeding
 
 `SeedContext::build()` reads the profile from `AUTUMN_ENV` (or `AUTUMN_PROFILE`

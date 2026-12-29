@@ -106,10 +106,10 @@ impl Gate {
         }
     }
 
-    /// Whether the gate refuses a request like this one. A line without a
-    /// method counts as a write.
-    fn refuses(&self, method: Option<&str>, request: &Request) -> bool {
-        let route = request.route.as_str();
+    /// Whether `route` is a probe or actuator path. Those pass the gate, and
+    /// load shedding too.
+    #[must_use]
+    pub fn exempts(&self, route: &str) -> bool {
         let actuator = if self.actuator.is_empty() {
             route == "/"
         } else {
@@ -117,6 +117,12 @@ impl Gate {
                 .strip_prefix(&self.actuator)
                 .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
         };
+        actuator || self.probes.iter().any(|probe| probe == route)
+    }
+
+    /// Whether the gate refuses a request like this one. A line without a
+    /// method counts as a write.
+    fn refuses(&self, method: Option<&str>, request: &Request) -> bool {
         let read = match method {
             Some("GET" | "HEAD" | "OPTIONS") => true,
             // The gate passes a CONNECT only when it opens a WebSocket over
@@ -124,7 +130,7 @@ impl Gate {
             Some("CONNECT") => (200..300).contains(&request.status),
             _ => false,
         };
-        !(actuator || self.probes.iter().any(|probe| probe == route) || (self.readonly && read))
+        !(self.exempts(&request.route) || (self.readonly && read))
     }
 }
 
