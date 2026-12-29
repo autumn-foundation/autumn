@@ -1,0 +1,30 @@
+# Bolt profile: autumn-cache-redis/page_cache
+# unit: per iteration (N-iteration run minus zero-iteration run, divided by N)
+# tool: valgrind --tool=dhat, by first workspace frame
+
+bytes allocated: 115,097
+blocks allocated: 68
+peak live bytes (whole run): 620,636
+
+         bytes      blocks  site
+
+        37,164          19  autumn_web::cache::get_cached
+        36,196           2  <combine::parser::PartialMode as combine::parser::ParseMode>::parse
+        13,104           1  autumn_web::cache::insert_cached
+        10,536           3  <autumn_web::cache::layer::CacheResponseService as tower_service::Service>::call::{closure#1}
+         7,328           1  <autumn_cache_redis::RedisCache>::try_redis_set
+         5,590           1  <combine::parser::FirstMode as combine::parser::ParseMode>::parse_committed
+         1,805          10  <autumn_cache_redis::RedisCache as autumn_web::cache::Cache>::get_value
+         1,032           0  autumn_web::cache::layer::cached_response_from_parts
+           715           6  autumn_web::cache::layer::cached_response_into_response
+           656           2  <http::header::map::HeaderMap>::try_reserve_one
+           308           5  <http::extensions::Extensions>::insert
+           186           5  <http::request::Builder>::header
+           128           1  <http_body_util::collected::Collected>::push_frame
+           112           1  <autumn_web::cache::layer::CacheResponseService as tower_service::Service>::call
+            61           1  axum::routing::url_params::insert_url_params
+            32           1  <axum::boxed::Map as axum::boxed::ErasedIntoRoute>::clone_box
+            32           1  <axum::routing::route::Route>::layer
+            24           1  <http::uri::Uri as core::clone::Clone>::clone
+            16           1  <<axum::routing::method_routing::MethodRouter>::layer::{closure#0} as axum::boxed::LayerFn>::clone_box
+            16           1  <tower::util::map_future::MapFuture as tower_service::Service>::call

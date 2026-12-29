@@ -26,5 +26,11 @@ testcontainers = { workspace = true }
 testcontainers-modules = { workspace = true }
 tower = { workspace = true, features = ["util"] }
 
+# Whole-page cache workload for profilers: pages answered from Redis through
+# `CacheResponseLayer`. See the file header.
+[[bench]]
+name = "page_cache"
+harness = false
+
 [lints]
 workspace = true
