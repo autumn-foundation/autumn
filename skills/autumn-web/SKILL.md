@@ -1757,6 +1757,9 @@ time. Autumn does this for you (issue #1254).
 - **What's preserved:** un-inlinable `@media`/pseudo-class rules stay in a
   retained `<style>` block; text parts and bodies with no `<style>` pass through
   unchanged; inlining is idempotent (running it twice equals once).
+- **Outlook attributes:** inlined `width`, `height`, `background-color`,
+  `text-align`, `vertical-align`, `border-spacing` and `border: none` also
+  become HTML attributes, which Outlook reads. Do not write them by hand.
 - **Failure is loud, not corrupting:** on an inliner error the original body is
   kept and a typed `MailError::CssInline` is surfaced rather than delivering
   malformed HTML.
