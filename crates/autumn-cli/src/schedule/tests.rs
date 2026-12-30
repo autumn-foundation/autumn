@@ -142,6 +142,7 @@ fn a_task_that_never_runs_is_a_failure() {
         ("every night", "never runs: "),
         ("", "never runs: "),
         ("5m (UTC)", "never runs: "),
+        ("0 0 3 * * * (UTC) (UTC)", "never runs: "),
         ("0 0 0 30 2 *", "never runs: no date matches the expression"),
         ("0 0 25 * * * (Mars/Base)", "never runs: "),
     ] {
