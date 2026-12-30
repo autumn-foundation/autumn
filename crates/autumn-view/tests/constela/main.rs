@@ -5,6 +5,7 @@
 //! the `constela` feature; the property that renders HTML needs `html` too.
 
 mod actions;
+mod forms;
 mod hosts;
 mod page;
 mod payload;

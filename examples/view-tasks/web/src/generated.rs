@@ -8,8 +8,9 @@
 //! client, a headless `Screen` in tests.
 //!
 //! The document reaches the app's actions only through [`actions`]: its
-//! `toggle` runs [`TaskAction::Toggle`] and its `clearDone` runs
-//! [`TaskAction::ClearDone`]. It also declares `delete`, which is not
+//! `toggle` runs [`TaskAction::Toggle`], its `clearDone` runs
+//! [`TaskAction::ClearDone`], and its form runs [`TaskAction::Add`] with the
+//! title a person types. It also declares `delete`, which is not
 //! offered, so a document that binds it does not lower, and the action route
 //! refuses `task.delete` with `403`. The task summary is the app's own view,
 //! reached through the `task-summary` host.
@@ -17,11 +18,11 @@
 use std::sync::LazyLock;
 
 use autumn_view::constela::{Allowlist, ConfigError, LowerError, Lowering, Offer};
-use autumn_view::{Key, View, region};
+use autumn_view::{Effect, Key, View, region};
 use autumn_web::constela::{ConstelaError, Document, EvaluatedUi, Limits, RenderContext};
 use autumn_web::{AutumnError, AutumnResult};
 use serde_json::{Map, Value, json};
-use view_tasks::{TaskAction, Tasks, Viewer, summary};
+use view_tasks::{TITLE, TaskAction, Tasks, Viewer, summary, title_fault};
 
 /// The page that shows the generated screen.
 pub const GENERATED_PATH: &str = "/generated";
@@ -32,6 +33,9 @@ pub const GENERATED_ACTION_PATH: &str = "/generated/action";
 /// The region the app wraps the lowered view in. An action answers by
 /// replacing it whole.
 pub const REGION: &str = "generated";
+
+/// The key of the document's form: `new-task` under the lowering's prefix.
+pub const FORM: &str = "gen-new-task";
 
 /// The document, as a model would return it.
 pub const SOURCE: &str = include_str!("generated.json");
@@ -55,7 +59,8 @@ pub fn allowlist() -> Result<Allowlist<TaskAction>, ConfigError> {
         .offer(
             Offer::new("clearDone", TaskAction::CLEAR_DONE)?
                 .variant(autumn_view::Variant::Secondary),
-        )
+        )?
+        .offer(Offer::new("add", TaskAction::ADD)?.input(TITLE, "Water the plants")?)
 }
 
 /// The offers, for the action route.
@@ -89,9 +94,33 @@ pub fn lowering<'a>(
     Lowering::new(actions).host("task-summary", move |_| Ok(summary(tasks)))
 }
 
+/// What the new-task form shows: a title the server refused, and why. Empty
+/// for a fresh form.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Draft {
+    /// The title as typed.
+    pub title: String,
+    /// Why it was refused.
+    pub error: Option<&'static str>,
+}
+
+impl Draft {
+    /// What the form shows after `action`.
+    #[must_use]
+    pub fn after(action: &TaskAction) -> Self {
+        match action {
+            TaskAction::Add(title) => title_fault(title).map_or_else(Self::default, |fault| Self {
+                title: title.clone(),
+                error: Some(fault),
+            }),
+            _ => Self::default(),
+        }
+    }
+}
+
 /// The state the document renders against, built from the app's store.
 #[must_use]
-pub fn state(tasks: &Tasks, viewer: Viewer) -> Map<String, Value> {
+pub fn state(tasks: &Tasks, viewer: Viewer, draft: &Draft) -> Map<String, Value> {
     let list: Vec<Value> = tasks
         .all()
         .iter()
@@ -102,6 +131,11 @@ pub fn state(tasks: &Tasks, viewer: Viewer) -> Map<String, Value> {
     state.insert("hasTasks".into(), Value::Bool(!tasks.all().is_empty()));
     state.insert("openCount".into(), json!(tasks.open_count()));
     state.insert("doneCount".into(), json!(tasks.done_count()));
+    state.insert("newTitle".into(), json!(draft.title));
+    state.insert(
+        "newTitleError".into(),
+        json!(draft.error.unwrap_or_default()),
+    );
     // The app decides what the viewer may do; the document only reads it.
     let editor = viewer == Viewer::Editor;
     state.insert(
@@ -121,9 +155,10 @@ pub fn evaluate(
     document: &Document,
     tasks: &Tasks,
     viewer: Viewer,
+    draft: &Draft,
 ) -> Result<EvaluatedUi, ConstelaError> {
     document.evaluate(&RenderContext {
-        state: state(tasks, viewer),
+        state: state(tasks, viewer, draft),
         ..RenderContext::default()
     })
 }
@@ -134,9 +169,14 @@ pub fn evaluate(
 ///
 /// [`ConstelaError`] (a `422`) when the document fails to evaluate or to
 /// lower. A `500` if the lowering is set up wrong.
-pub fn lower(document: &Document, tasks: &Tasks, viewer: Viewer) -> AutumnResult<View> {
+pub fn lower(
+    document: &Document,
+    tasks: &Tasks,
+    viewer: Viewer,
+    draft: &Draft,
+) -> AutumnResult<View> {
     let actions = actions()?;
-    let ui = evaluate(document, tasks, viewer)?;
+    let ui = evaluate(document, tasks, viewer, draft)?;
     let lowered: Result<View, LowerError> = lowering(actions, tasks).map_err(internal)?.lower(&ui);
     Ok(lowered.map_err(ConstelaError::from)?)
 }
@@ -148,7 +188,10 @@ pub fn lower(document: &Document, tasks: &Tasks, viewer: Viewer) -> AutumnResult
 ///
 /// As [`lower`].
 pub fn page(tasks: &Tasks, viewer: Viewer) -> AutumnResult<View> {
-    Ok(region(region_key()?, lower(document()?, tasks, viewer)?))
+    Ok(region(
+        region_key()?,
+        lower(document()?, tasks, viewer, &Draft::default())?,
+    ))
 }
 
 /// The key of [`REGION`].
@@ -158,6 +201,18 @@ pub fn page(tasks: &Tasks, viewer: Viewer) -> AutumnResult<View> {
 /// A `500` if the constant is not a key, which the tests rule out.
 pub fn region_key() -> AutumnResult<Key> {
     Key::new(REGION).map_err(internal)
+}
+
+/// The effect that puts the focus in the form's input.
+///
+/// # Errors
+///
+/// A `500` if a constant is not a key, which the tests rule out.
+pub fn focus_title() -> AutumnResult<Effect> {
+    Ok(Effect::Focus {
+        form: Key::new(FORM).map_err(internal)?,
+        input: Key::new(TITLE).map_err(internal)?,
+    })
 }
 
 fn internal(err: impl std::fmt::Display) -> AutumnError {
@@ -258,9 +313,51 @@ mod tests {
     }
 
     #[test]
+    fn the_form_sends_the_typed_title() {
+        let mut screen = Screen::new(seed_page(Viewer::Editor)).expect("valid");
+        screen.fill("New task", " Water the plants ");
+        let action = screen.click("Add task");
+        assert_eq!(
+            actions().expect("offers").decode(&action),
+            Ok(TaskAction::Add(" Water the plants ".into()))
+        );
+    }
+
+    #[test]
+    fn a_refused_title_comes_back_with_the_reason() {
+        let draft = Draft::after(&TaskAction::Add(" ".into()));
+        let fault = draft.error.expect("a blank title is refused");
+        let view = lower(
+            document().expect("parses"),
+            &Tasks::seed(),
+            Viewer::Editor,
+            &draft,
+        )
+        .expect("lowers");
+        let form = view.form(&Key::new(FORM).expect("key")).expect("the form");
+        let mut shown = false;
+        form.walk(&mut |node| {
+            if let View::Input { value, error, .. } = node {
+                shown = value == " " && error.as_deref() == Some(fault);
+            }
+        });
+        assert!(shown, "{form:?}");
+        assert_eq!(
+            Draft::after(&TaskAction::Add("Read".into())),
+            Draft::default()
+        );
+    }
+
+    #[test]
     fn the_task_summary_host_is_the_apps_view() {
         let tasks = Tasks::seed();
-        let lowered = lower(document().expect("parses"), &tasks, Viewer::Editor).expect("lowers");
+        let lowered = lower(
+            document().expect("parses"),
+            &tasks,
+            Viewer::Editor,
+            &Draft::default(),
+        )
+        .expect("lowers");
         let mut found = false;
         lowered.walk(&mut |node| found |= *node == summary(&tasks));
         assert!(found, "{lowered:?}");
@@ -287,7 +384,7 @@ mod tests {
     fn a_document_offering_delete_is_a_422_action_not_allowed() {
         // The same document, with a delete button beside each toggle.
         let mut source: Value = serde_json::from_str(SOURCE).expect("json");
-        let row = &mut source["view"]["children"][3]["children"][0]["then"]["children"][0]["body"]
+        let row = &mut source["view"]["children"][4]["children"][0]["then"]["children"][0]["body"]
             ["children"][0]["children"];
         let delete = json!({
             "kind": "element", "tag": "button",
@@ -298,7 +395,8 @@ mod tests {
         row.as_array_mut().expect("row children").push(delete);
         let document = Document::parse(&source.to_string(), &Limits::default()).expect("valid");
 
-        let err = lower(&document, &Tasks::seed(), Viewer::Editor).expect_err("not offered");
+        let err = lower(&document, &Tasks::seed(), Viewer::Editor, &Draft::default())
+            .expect_err("not offered");
         assert_eq!(err.status(), StatusCode::UNPROCESSABLE_ENTITY);
         let actions = allowlist().expect("offers");
         let tasks = Tasks::seed();
@@ -326,7 +424,7 @@ mod tests {
         assert_eq!(buttons, 5, "four toggles and Clear done");
         assert!(Screen::new(view).expect("valid").controls().is_empty());
         let editor = Screen::new(seed_page(Viewer::Editor)).expect("valid");
-        assert_eq!(editor.controls().len(), 5);
+        assert_eq!(editor.controls().len(), 6, "those and the form's submit");
     }
 
     #[test]
@@ -334,7 +432,7 @@ mod tests {
         let actions = actions().expect("offers");
         assert_eq!(
             actions.document_actions().collect::<Vec<_>>(),
-            ["clearDone", "toggle"]
+            ["add", "clearDone", "toggle"]
         );
         assert!(!actions.permits(&TaskAction::Delete(1).to_ref()));
         assert_eq!(

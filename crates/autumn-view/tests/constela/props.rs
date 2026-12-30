@@ -7,7 +7,7 @@
 //! `autumn_view::constela` module docs.
 
 use autumn_constela::{EvaluatedUi, RenderContext};
-use autumn_view::constela::{LowerError, Lowering};
+use autumn_view::constela::{Allowlist, LowerError, Lowering, Offer};
 #[cfg(feature = "html")]
 use autumn_view::html::{HtmlOptions, render};
 use autumn_view::wire::{Limits as WireLimits, decode_view, encode};
@@ -80,6 +80,8 @@ fn props() -> impl Strategy<Value = Value> {
             Just("table"),
             Just("stat"),
             Just("details"),
+            Just("form"),
+            Just("input"),
             Just("summary"),
             Just("carousel"),
             Just("region"),
@@ -162,6 +164,12 @@ fn node() -> impl Strategy<Value = Value> {
             2 => good_button(),
             1 => (prop_oneof![Just("a"), Just("b")], prop::collection::vec(inner.clone(), 0..4))
                 .prop_map(|(key, cells)| good_table(key, &cells)),
+            1 => (
+                prop_oneof![Just("a"), Just("b")],
+                prop::collection::vec(inner.clone(), 0..2),
+                prop::option::of(any_json()),
+            )
+                .prop_map(|(key, extra, payload)| good_form(key, extra, payload)),
             1 => (prop_oneof![Just("a"), Just("b")], prop::collection::vec(inner.clone(), 0..3))
                 .prop_map(|(key, children)| good_details(key, children)),
             1 => (prop_oneof![Just("stack"), Just("row"), Just("card")], prop::collection::vec(inner.clone(), 0..4))
@@ -199,6 +207,31 @@ fn good_table(key: &str, cells: &[Value]) -> Value {
         json!({ "data-view": lit("table"), "data-view-key": lit(key), "data-view-empty": lit("None") }),
         vec![head, body],
     )
+}
+
+/// A form a model would write, or one that also writes a field itself.
+fn good_form(key: &str, extra: Vec<Value>, payload: Option<Value>) -> Value {
+    let mut handler = json!({ "event": "submit", "action": "say" });
+    if let Some(payload) = payload {
+        handler["payload"] = lit(payload);
+    }
+    let mut children = vec![
+        json!({
+            "kind": "element", "tag": "input",
+            "props": { "data-view": lit("input"), "data-view-name": lit("text"),
+                       "data-view-label": lit("Text") },
+        }),
+        json!({
+            "kind": "element", "tag": "button", "props": {},
+            "children": [{ "kind": "text", "value": lit("Say") }]
+        }),
+    ];
+    children.extend(extra);
+    json!({
+        "kind": "element", "tag": "form",
+        "props": { "data-view": lit("form"), "data-view-key": lit(key), "onSubmit": handler },
+        "children": children
+    })
 }
 
 /// Details a model would write.
@@ -245,7 +278,7 @@ fn good_button() -> impl Strategy<Value = Value> {
 /// Evaluate a generated view, or `None` when Constela refuses it (a void
 /// tag with children, two islands with one id, ...).
 fn evaluated(view: Value) -> Option<EvaluatedUi> {
-    let document = document_with(view, json!({}), &["toggle", "clear", "remove"]).ok()?;
+    let document = document_with(view, json!({}), &["toggle", "clear", "remove", "say"]).ok()?;
     // No id prefix, so generated ids can reach the `view-` namespace.
     let ctx = RenderContext {
         state: document.initial_state(),
@@ -255,8 +288,14 @@ fn evaluated(view: Value) -> Option<EvaluatedUi> {
     document.evaluate(&ctx).ok()
 }
 
+/// The shared offers, and one whose text a person types.
+fn offers() -> Allowlist<Act> {
+    let say = Offer::new("say", Act::SAY).and_then(|offer| offer.input("text", "hello"));
+    allow().offer(say.expect("offer")).expect("allowlist")
+}
+
 fn lower(ui: &EvaluatedUi) -> Result<View, LowerError> {
-    let actions = allow();
+    let actions = offers();
     Lowering::new(&actions)
         .host("summary", |host| {
             Ok(autumn_view::stack(
@@ -326,11 +365,19 @@ proptest! {
     #[test]
     fn prop_every_button_action_is_offered_and_round_trips(view in node()) {
         if let Some(Ok(lowered)) = evaluated(view).map(|ui| lower(&ui)) {
-            let actions = allow();
+            let actions = offers();
             let held = every(&lowered, |node| match node {
                 View::Button { action, .. } => {
                     actions.permits(action)
                         && Act::from_ref(action).is_ok_and(|typed| typed.to_ref() == *action)
+                }
+                // The action holds nothing a person should have typed, and
+                // what the form sends passes the route.
+                View::Form { action, .. } => {
+                    action.fields().is_empty()
+                        && node
+                            .submission()
+                            .is_some_and(|sent| sent.is_ok_and(|sent| actions.decode(&sent).is_ok()))
                 }
                 _ => true,
             });
@@ -349,7 +396,7 @@ proptest! {
             let (all, on_hosts) = bindings(&ui);
             let mut buttons = 0;
             lowered.walk(&mut |node| {
-                if matches!(node, View::Button { .. }) {
+                if matches!(node, View::Button { .. } | View::Form { .. }) {
                     buttons += 1;
                 }
             });
@@ -430,7 +477,7 @@ fn the_generator_reaches_buttons_and_refusals() {
 
     let mut runner = TestRunner::deterministic();
     let strategy = node();
-    let (mut buttons, mut tables, mut details, mut oks) = (0, 0, 0, 0);
+    let (mut buttons, mut tables, mut details, mut forms, mut oks) = (0, 0, 0, 0, 0);
     let mut codes = BTreeSet::new();
     for _ in 0..2000 {
         let view = strategy.new_tree(&mut runner).expect("tree").current();
@@ -442,6 +489,7 @@ fn the_generator_reaches_buttons_and_refusals() {
                     buttons += usize::from(matches!(node, View::Button { .. }));
                     tables +=
                         usize::from(matches!(node, View::Table { rows, .. } if !rows.is_empty()));
+                    forms += usize::from(matches!(node, View::Form { .. }));
                     details += usize::from(matches!(node, View::Details { .. }));
                 });
             }
@@ -452,8 +500,8 @@ fn the_generator_reaches_buttons_and_refusals() {
     }
     assert!(oks > 200 && buttons > 20, "{oks} ok, {buttons} buttons");
     assert!(
-        tables > 10 && details > 10,
-        "{tables} tables, {details} details"
+        tables > 10 && details > 10 && forms > 10,
+        "{tables} tables, {details} details, {forms} forms"
     );
     for code in [
         autumn_view::constela::codes::ACTION_NOT_ALLOWED,

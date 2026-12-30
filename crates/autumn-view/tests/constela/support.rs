@@ -8,26 +8,32 @@ use autumn_view::{Action, ActionError, ActionRef, View};
 use serde_json::{Value, json};
 
 /// The test app's actions.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Act {
     /// Toggle an item.
     Toggle(u32),
     /// Clear everything.
     Clear,
+    /// Say what a person typed.
+    Say(String),
 }
 
 impl Act {
     pub const TOGGLE: &'static str = "act.toggle";
     pub const CLEAR: &'static str = "act.clear";
+    pub const SAY: &'static str = "act.say";
 }
 
 impl Action for Act {
     fn to_ref(&self) -> ActionRef {
-        match *self {
+        match self {
             Self::Toggle(id) => ActionRef::new(Self::TOGGLE)
                 .and_then(|a| a.with("id", id.to_string()))
                 .expect("static name"),
             Self::Clear => ActionRef::new(Self::CLEAR).expect("static name"),
+            Self::Say(text) => ActionRef::new(Self::SAY)
+                .and_then(|a| a.with("text", text.as_str()))
+                .expect("static name"),
         }
     }
 
@@ -35,6 +41,7 @@ impl Action for Act {
         match action.name() {
             Self::TOGGLE => Ok(Self::Toggle(ActionError::parse_field(action, "id")?)),
             Self::CLEAR => Ok(Self::Clear),
+            Self::SAY => Ok(Self::Say(ActionError::parse_field(action, "text")?)),
             _ => Err(ActionError::unknown(action)),
         }
     }

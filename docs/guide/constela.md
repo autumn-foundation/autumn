@@ -346,7 +346,7 @@ action to whoever performs them.
 
 ## Rendering through autumn-view
 
-**Experimental** (ADR 0060, amendments 1 to 3, 9 and 11). `Document::render` writes
+**Experimental** (ADR 0060, amendments 1 to 3, 9, 11 and 12). `Document::render` writes
 HTML. An app that draws the same screen in a native client, or tests it
 without a browser, renders through [autumn-view](../adr/0060-autumn-view-semantic-ui.md)
 instead: the `constela` feature of the unpublished autumn-view crate lowers
@@ -396,6 +396,7 @@ at `/generated/action`.
 | `p` | text only, plain | `Text`, toned by `data-view-tone` (`default`, `muted`, `strong`, `warning`) |
 | `a` | text only, `href` a path on this app, plain | `Link` |
 | `h1` to `h3`, `p`, `a` | as above, but the text is blank | dropped |
+| `button` | in a `form` host, no binding, text only, plain | that form's `Submit` |
 | `button` | one click binding, text only, plain | `Button`, through the allowlist |
 | `div` | plain | its children: one as itself, several in a `Stack` |
 | island | | its children, in place |
@@ -405,7 +406,7 @@ at `/generated/action`.
 `data-view-*` (a button may also carry `type` and `disabled`, a link `href`).
 Anything else, such as an `aria-label` or an `id`, keeps its meaning only as
 HTML, so the document is refused. So is a `section`, a table with no
-`data-view`, a form control and `h4` to `h6`. A page a model writes always draws on every renderer, and no
+`data-view`, a form control with no `data-view` and `h4` to `h6`. A page a model writes always draws on every renderer, and no
 setting turns that off. For something the table lacks, register a host that
 builds it from views.
 
@@ -447,6 +448,8 @@ valid upstream (where the markers are inert) and renders through
 | `table` | `key`, `empty` (required; `empty` shows when there are no rows) | table markup, see below | `Table` keyed `<prefix>-<key>` |
 | `stat` | `label`, `value` (required; `value` may be blank) | none | `Stat` |
 | `details` | `key` (required) | a `summary`, then any | `Details` keyed `<prefix>-<key>` |
+| `form` | `key` (required) | any, with one `input` for each field its offer takes and a submit button | `Form` keyed `<prefix>-<key>` |
+| `input` | `name`, `label` (required), `value`, `error` | none | one line of text, in a `form` only |
 
 A `table` and a `details` read the ordinary markup inside them, so the document
 also draws them through `Document::render`:
@@ -487,7 +490,8 @@ call `HostAction::button(label)`: the button gets the offer's variant and label
 where the offer fixes them, and `label` and `Primary` where it does not. A host
 view that carries a bound action on a button without the variant or label its
 offer fixes refuses the document with `view.host_offer`, so a host cannot draw
-a destructive offer as a primary button labelled by the document.
+a destructive offer as a primary button labelled by the document. The same
+holds for the submit button a host draws inside a form host.
 
 A list key gets the lowering's prefix (`gen` by default, `Lowering::key_prefix`
 to change it), so a generated list cannot take the key of a list the app
@@ -512,12 +516,40 @@ offers its action:
   look and the text. A destructive offer must have the app's label, and a
   document cannot ask for the destructive look itself. Without a variant, the
   document picks primary, secondary or ghost with `data-view-variant`.
+- A form needs an offer that says what a person types: see below.
 - `data-view-about` says what a button acts on, when ten rows each have a
   "Retry". It is document text, and it is not drawn. It comes after the label
   in the accessible name ("Retry: send_mail"), also when the app fixed the
   label.
 
-The document still chooses field values, such as which task a button toggles.
+#### Text a person types
+
+`Offer::input("title", "Water the plants")` says that a person types the field
+`title`. The offer then lowers only on a form:
+
+```html
+<form data-view="form" data-view-key="new-task">   <!-- onSubmit: add -->
+  <input data-view="input" data-view-name="title" data-view-label="New task">
+  <button type="submit">Add task</button>
+</form>
+```
+
+- The form binds `submit`, and nothing else. It holds exactly one `input` for
+  each field the offer names. An `input` for any other field refuses the
+  document, so a page cannot ask a person for something the app did not offer.
+- The document cannot write a typed field, in the payload or on a button.
+  It still writes the other fields, and it writes each input's label.
+- The second argument is a sample. The lowering decodes the form's action
+  before anybody types, and puts the sample in the field for that. It is never
+  shown or sent.
+- `Allowlist::decode` lets the app write typed text back another way, such as
+  trimmed. Decode it into a `String`. A value that does not decode is a `422`,
+  and htmx shows no error reply.
+- To refuse a value, answer with the page again: put the text and the reason
+  in the state, which the document reads into `data-view-value` and
+  `data-view-error`. `Effect::Focus` takes the form's prefixed key.
+
+The document still chooses the other field values, such as which task a button toggles.
 Any client can post those to the action route, so the handler's own
 authorization stays the trust boundary. On the route, decode with
 `Allowlist::decode`: an action the page does not offer is `403`; one that does
@@ -543,7 +575,8 @@ reads the parsed document, every branch of every `if` and the body of every
 `each`, and reports at JSON paths such as
 `view.children[1].props.onClick.action` the faults of six rules: an action
 not offered; a binding on an element that can never carry one (neither a
-button with a click nor an app host); a literal `data-view` naming no host; a
+button with a click, nor a form host with a submit, nor an app host; an offer
+with inputs needs the form host); a literal `data-view` naming no host; a
 literal attribute that would submit a request; an element whose tag has no view, or
 markdown; a portal. Call it once per
 generated document and send the list back to the model, as with validation.

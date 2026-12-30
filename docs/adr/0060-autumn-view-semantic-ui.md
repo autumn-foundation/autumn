@@ -841,4 +841,34 @@ core has views. This adds the ones that only show data.
   table now counts as two levels.
 
 A model still has no form. Text a person types is not in the document, so the
-allowlist must first say which fields an offer takes from inputs.
+allowlist must first say which fields an offer takes from inputs. (Amendment 12
+builds it.)
+
+## Amendment 12 (2026-12-28): forms in model-written UI
+
+Status stays Proposed. A document can now ask a person for text. Each action in
+a lowered tree is one the app's own decoder accepted (amendment 1, step 4). A
+form's action is not complete until somebody types, so that rule needs more.
+
+- **The app names the typed fields.** `Offer::input(name, sample)` says that a
+  person types the field. The lowering puts the sample in the field, runs the
+  same decode and write-back check as for a button, and takes the field out
+  again. So a fixed field is still checked, and a sample never leaves the
+  server.
+- **The document cannot write such a field.** Not in the payload, and not on a
+  button or an app host: only a form carries the offer. An action that says
+  "a person typed this" is not one a model filled in. A client can still post
+  any text, so the handler authorizes it as before.
+- **A form holds exactly the inputs its offer names.** A page cannot ask for a
+  field the app did not offer.
+- The route no longer asks that typed text is written the way the app writes
+  it. A person may type a space that the app trims. The other fields keep that
+  rule.
+- `form` and `input` are built-in hosts. The submit is a plain `button` with no
+  binding. The offer's variant and label hold for it.
+- The document writes each input's label. A label can mislead about what a
+  field is for. The text goes to the offered action and nowhere else.
+
+With this, a document can use every view of the core but three. `Region` is
+the app's. `Refresh` runs an action that no person asked for, so it stays with
+the app too. `Raw` is only for the web.

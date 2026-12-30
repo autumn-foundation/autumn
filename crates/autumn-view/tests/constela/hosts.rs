@@ -231,8 +231,8 @@ fn a_host_error_gets_the_node_path() {
 fn reserved_and_repeated_host_names_are_config_errors() {
     let actions = allow();
     for name in [
-        "stack", "row", "card", "list", "item", "empty", "table", "stat", "details", "region",
-        "footer",
+        "stack", "row", "card", "list", "item", "empty", "table", "stat", "details", "form",
+        "input", "region", "footer",
     ] {
         assert_eq!(
             Lowering::new(&actions)
