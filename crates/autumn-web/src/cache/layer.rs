@@ -43,7 +43,7 @@ use std::sync::Arc;
 use std::task::{Context, Poll};
 
 use axum::body::{Body, Bytes};
-use axum::extract::OriginalUri;
+use axum::extract::{NestedPath, OriginalUri};
 use axum::http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, Uri};
 use http::Request;
 use http_body_util::BodyExt;
@@ -218,14 +218,28 @@ impl<'a> PageKey<'a> {
                 rewritten: None,
             };
         };
-        // A request for the prefix itself has the path `/` in the group.
-        let is_nested = original.query() == uri.query()
-            && (uri.path() == "/" || original.path().ends_with(uri.path()));
+        let nested = req.extensions().get::<NestedPath>();
+        let expected = path_in_group(original.path(), nested.map_or("", NestedPath::as_str));
+        let is_rewritten = original.query() != uri.query() || expected != uri.path();
         Self {
             original,
-            rewritten: (!is_nested).then_some(uri),
+            rewritten: is_rewritten.then_some(uri),
         }
     }
+}
+
+/// The path that a router nested at `prefix` sees for `path`.
+///
+/// A segment of `prefix` can be a parameter, so this counts segments and does
+/// not compare them.
+fn path_in_group<'a>(path: &'a str, prefix: &str) -> &'a str {
+    let mut rest = path;
+    for _ in prefix.split('/').skip(1).filter(|part| !part.is_empty()) {
+        let segment = rest.strip_prefix('/').unwrap_or(rest);
+        rest = segment.find('/').map_or("", |end| &segment[end..]);
+    }
+    // A request for the prefix itself has the path `/` in the group.
+    if rest.is_empty() { "/" } else { rest }
 }
 
 impl fmt::Display for PageKey<'_> {
@@ -887,6 +901,7 @@ mod tests {
             .nest("/products", group())
             .nest("/posts", group())
             .nest("/shops/{shop}", group())
+            .nest("/v1", axum::Router::new().nest("/deep", group()))
             .into_service();
 
         let pages = [
@@ -897,6 +912,7 @@ mod tests {
             "/products/1",
             "/shops/a/1",
             "/shops/b/1",
+            "/v1/deep/1",
         ];
         for _ in 0..2 {
             for page in pages {
@@ -913,6 +929,43 @@ mod tests {
             .collect();
         keys.sort();
         assert_eq!(keys, pages.map(|page| format!("http:{page}")));
+    }
+
+    /// A rewrite can give a path that looks like one a nested router makes.
+    #[test]
+    fn a_rewrite_to_the_end_of_the_path_stays_in_the_key() {
+        let mut keys = Vec::new();
+        for rewritten in ["/shop/page", "/page", "/"] {
+            let mut req = Request::get(rewritten)
+                .body(Body::empty())
+                .expect("a request");
+            req.extensions_mut()
+                .insert(OriginalUri(Uri::from_static("/shop/page")));
+            keys.push(PageKey::of(&req).to_string());
+        }
+        assert_eq!(
+            keys,
+            [
+                "http:/shop/page",
+                "http:/shop/page /page",
+                "http:/shop/page /",
+            ]
+        );
+    }
+
+    #[test]
+    fn path_in_group_removes_the_prefix_segments() {
+        for (path, prefix, expected) in [
+            ("/a/b", "", "/a/b"),
+            ("/a/b", "/a", "/b"),
+            ("/a", "/a", "/"),
+            ("/a/", "/a", "/"),
+            ("/a/b", "/a/", "/b"),
+            ("/a//b", "/a", "//b"),
+            ("/shops/x/1", "/shops/{shop}", "/1"),
+        ] {
+            assert_eq!(path_in_group(path, prefix), expected, "{path} in {prefix}");
+        }
     }
 
     /// An app can vary the key by a rewrite of the URI in front of the layer.
