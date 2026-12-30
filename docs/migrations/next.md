@@ -802,6 +802,40 @@ Test the route after the change: the layer now runs for the first time.
 
 **Automation:** `manual`. The compiler reports each place.
 
+### Caching: a page in a `scoped` group is stored under its full path
+
+**Why:** `CacheResponseLayer` built its key from a URI without the group's
+prefix. Two groups on one store answered with each other's pages.
+
+**You are affected if** you mount `CacheResponseLayer` on a `scoped` group or a
+nested router, and you do one of these:
+
+- You call `invalidate` with the key of a page. The old key matches nothing
+  now, and the stale page stays.
+- You keep the pages in Redis. The entries under the old keys are not read
+  again, and a `RedisCache` page has no time to live. Call `clear()` on that
+  cache once, after the last replica on the old release stops.
+
+A page that is not in a group keeps its key. If a layer in front of the cache
+rewrites the URI, the key is now the request URI, a space and the rewritten
+URI.
+
+**Before (`{X.Y}`):**
+
+```rust,ignore
+// The page at /products/1.
+pages.invalidate("http:/1");
+```
+
+**After (`{(X+1).0}`):**
+
+```rust,ignore
+pages.invalidate("http:/products/1");
+```
+
+**Automation:** `manual`. The key is a string, and the group's prefix is not
+visible at the call.
+
 ### {Area}: {Short description}
 
 **Why:** One or two sentences on the motivation.

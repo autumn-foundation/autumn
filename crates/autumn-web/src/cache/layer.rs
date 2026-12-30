@@ -38,11 +38,13 @@
 
 use std::borrow::Cow;
 use std::convert::Infallible;
+use std::fmt;
 use std::sync::Arc;
 use std::task::{Context, Poll};
 
 use axum::body::{Body, Bytes};
-use axum::http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode};
+use axum::extract::OriginalUri;
+use axum::http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, Uri};
 use http::Request;
 use http_body_util::BodyExt;
 use tower::{Layer, Service};
@@ -194,6 +196,46 @@ fn cached_response_into_response(cached: CachedResponse) -> axum::response::Resp
     response
 }
 
+/// The store key of a page. `Display` writes it.
+struct PageKey<'a> {
+    /// The URI as the app received it.
+    original: &'a Uri,
+    /// The URI at this layer, when it is not `original` without a group prefix.
+    rewritten: Option<&'a Uri>,
+}
+
+impl<'a> PageKey<'a> {
+    /// A nested router removes its prefix from the URI. `OriginalUri` keeps the
+    /// full path, so `/products/1` and `/posts/1` do not share a page.
+    ///
+    /// An app can also rewrite the URI in front of this layer, for example to
+    /// keep one page per variant. That URI stays in the key.
+    fn of(req: &'a Request<Body>) -> Self {
+        let uri = req.uri();
+        let Some(OriginalUri(original)) = req.extensions().get::<OriginalUri>() else {
+            return Self {
+                original: uri,
+                rewritten: None,
+            };
+        };
+        // A request for the prefix itself has the path `/` in the group.
+        let is_nested = original.query() == uri.query()
+            && (uri.path() == "/" || original.path().ends_with(uri.path()));
+        Self {
+            original,
+            rewritten: (!is_nested).then_some(uri),
+        }
+    }
+}
+
+impl fmt::Display for PageKey<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "http:{}", self.original)?;
+        // A URI has no space, so the two parts cannot run together.
+        self.rewritten.map_or(Ok(()), |uri| write!(f, " {uri}"))
+    }
+}
+
 /// Tower layer that caches HTTP GET responses.
 ///
 /// Mount it on a group of routes with
@@ -202,9 +244,11 @@ fn cached_response_into_response(cached: CachedResponse) -> axum::response::Resp
 /// Caching rules:
 /// - Only `GET` requests are cached.
 /// - Only `200 OK` responses are cached.
-/// - The cache key is the request URI path + query string. In a `scoped`
-///   group the path does not include the group's prefix, so give each group
-///   its own store.
+/// - The cache key is `http:` and the request URI: path + query string. In a
+///   `scoped` group the path includes the group's prefix, so groups can share
+///   one store. `invalidate("http:/products/1")` removes one page.
+/// - If a layer in front of this one rewrites the URI, the key is `http:`, the
+///   request URI, a space and the rewritten URI.
 /// - The layer sets no time to live. Entries expire only if the store does it.
 ///
 /// # Only wrap responses that are the same for every visitor
@@ -295,12 +339,14 @@ where
             return Box::pin(self.inner.call(req));
         }
 
+        let key = PageKey::of(&req);
+
         // Format the key into a stack buffer to skip a heap allocation per request. An empty key
-        // means the URI did not fit, and the code below falls back to an allocated String.
+        // means the key did not fit, and the code below falls back to an allocated String.
         let mut buf = [0u8; 512];
         let cache_key_str = {
             let mut cursor = &mut buf[..];
-            if std::io::Write::write_fmt(&mut cursor, format_args!("http:{}", req.uri())).is_ok() {
+            if std::io::Write::write_fmt(&mut cursor, format_args!("{key}")).is_ok() {
                 let len = 512 - cursor.len();
                 std::str::from_utf8(&buf[..len]).unwrap_or_default()
             } else {
@@ -311,7 +357,7 @@ where
         let store = self.store.clone();
 
         let cache_hit = if cache_key_str.is_empty() {
-            super::get_cached::<CachedResponse>(store.as_ref(), &format!("http:{}", req.uri()))
+            super::get_cached::<CachedResponse>(store.as_ref(), &key.to_string())
         } else {
             super::get_cached::<CachedResponse>(store.as_ref(), cache_key_str)
         };
@@ -323,7 +369,7 @@ where
 
         let mut inner = self.inner.clone();
         let cache_key = if cache_key_str.is_empty() {
-            format!("http:{}", req.uri())
+            key.to_string()
         } else {
             cache_key_str.to_owned()
         };
@@ -821,6 +867,91 @@ mod tests {
             .await
             .expect("infallible response builder");
         assert_eq!(counter.load(Ordering::SeqCst), 2, "/a should be cached");
+    }
+
+    /// Answers with the URI that the handler sees, so a page names its route.
+    async fn seen_uri(OriginalUri(uri): OriginalUri) -> String {
+        uri.to_string()
+    }
+
+    #[tokio::test]
+    async fn nested_groups_on_one_store_keep_their_own_pages() {
+        let store = Arc::new(RawOnlyCache::default());
+        let group = || {
+            axum::Router::new()
+                .route("/", axum::routing::get(seen_uri))
+                .route("/{id}", axum::routing::get(seen_uri))
+                .layer(CacheResponseLayer::from_shared(store.clone()))
+        };
+        let mut app = axum::Router::new()
+            .nest("/products", group())
+            .nest("/posts", group())
+            .nest("/shops/{shop}", group())
+            .into_service();
+
+        let pages = [
+            "/posts",
+            "/posts/1",
+            "/posts/1?x=1",
+            "/products",
+            "/products/1",
+            "/shops/a/1",
+            "/shops/b/1",
+        ];
+        for _ in 0..2 {
+            for page in pages {
+                assert_eq!(get_page(&mut app, page).await.1, page);
+            }
+        }
+
+        let mut keys: Vec<_> = store
+            .entries
+            .lock()
+            .expect("lock")
+            .keys()
+            .cloned()
+            .collect();
+        keys.sort();
+        assert_eq!(keys, pages.map(|page| format!("http:{page}")));
+    }
+
+    /// An app can vary the key by a rewrite of the URI in front of the layer.
+    #[tokio::test]
+    async fn a_rewritten_uri_stays_in_the_key() {
+        let store = Arc::new(RawOnlyCache::default());
+        let counter = Arc::new(AtomicUsize::new(0));
+        let cached = CacheResponseLayer::from_shared(store.clone())
+            .layer(counting_service(counter.clone(), "page"));
+        let mut svc = ServiceBuilder::new()
+            .map_request(|mut req: Request<Body>| {
+                let original = req.uri().clone();
+                let plan = req.headers()["x-plan"].to_str().expect("text").to_owned();
+                *req.uri_mut() = format!("/page?plan={plan}").parse().expect("a URI");
+                req.extensions_mut().insert(OriginalUri(original));
+                req
+            })
+            .service(cached);
+
+        for plan in ["free", "paid", "free", "paid"] {
+            let req = Request::get("/page")
+                .header("x-plan", plan)
+                .body(Body::empty())
+                .expect("a request");
+            svc.ready()
+                .await
+                .expect("ready")
+                .call(req)
+                .await
+                .expect("infallible");
+        }
+        assert_eq!(counter.load(Ordering::SeqCst), 2, "one page per plan");
+        assert!(
+            store
+                .entries
+                .lock()
+                .expect("lock")
+                .contains_key("http:/page /page?plan=free")
+        );
     }
 
     #[test]
