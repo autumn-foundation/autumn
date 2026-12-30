@@ -679,7 +679,7 @@ async fn extract_token_from_form(
         .and_then(|v| v.to_str().ok())
         .unwrap_or_default();
 
-    if !crate::media_type::is_media_type(content_type, "application/x-www-form-urlencoded") {
+    if !crate::media_type::may_be_read_as_urlencoded(content_type) {
         return FormScan::Token(None);
     }
 
@@ -777,12 +777,14 @@ fn is_challenged(settings: &BotProtectionSettings, req: &Request<axum::body::Bod
     }
 
     // Only urlencoded forms are challenged. JSON APIs, multipart uploads and webhooks pass.
+    // The match is as loose as axum's `Form`: a stricter one lets a client skip the challenge
+    // with a type that only the handler reads as a form.
     let content_type = req
         .headers()
         .get(axum::http::header::CONTENT_TYPE)
         .and_then(|v| v.to_str().ok())
         .unwrap_or_default();
-    crate::media_type::is_media_type(content_type, "application/x-www-form-urlencoded")
+    crate::media_type::may_be_read_as_urlencoded(content_type)
 }
 
 impl<S, ResBody> Service<Request<axum::body::Body>> for BotProtectionService<S>

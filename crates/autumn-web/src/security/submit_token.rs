@@ -284,7 +284,7 @@ impl TokenForm {
             .get(axum::http::header::CONTENT_TYPE)
             .and_then(|v| v.to_str().ok())
             .unwrap_or_default();
-        if crate::media_type::is_media_type(content_type, "application/x-www-form-urlencoded") {
+        if crate::media_type::may_be_read_as_urlencoded(content_type) {
             return Some(Self::UrlEncoded);
         }
         // `multer::parse_boundary` is the parser `axum::extract::Multipart` uses, so the guard
@@ -791,6 +791,8 @@ mod tests {
             "",
             "application/x-www-form-urlencoded",
             "Application/X-WWW-Form-Urlencoded; charset=utf-8",
+            // axum's `Form` reads this one too.
+            "application/x-www-form-urlencoded-x",
             "multipart/form-data; boundary=x",
             "Multipart/Form-Data; Boundary=AbC",
             "  multipart/form-data; boundary=x",
@@ -806,8 +808,9 @@ mod tests {
                 axum::http::header::CONTENT_TYPE,
                 axum::http::HeaderValue::from_str(content_type).unwrap(),
             );
-            let urlencoded =
-                crate::media_type::is_media_type(content_type, "application/x-www-form-urlencoded");
+            let urlencoded = content_type
+                .to_ascii_lowercase()
+                .starts_with("application/x-www-form-urlencoded");
             let boundary = multer::parse_boundary(content_type).ok();
             let expected = if urlencoded {
                 Some(None)

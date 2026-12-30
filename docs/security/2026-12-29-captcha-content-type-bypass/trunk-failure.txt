@@ -1,0 +1,37 @@
+$ cargo test -p autumn-web --test integration_tests captcha_content_type_bypass
+(trunk-dev 4da97a3, before the fix)
+
+test captcha_content_type_bypass::a_good_token_passes_for_every_form_content_type ... FAILED
+test captcha_content_type_bypass::a_changed_content_type_does_not_skip_the_captcha ... FAILED
+
+---- a_good_token_passes_for_every_form_content_type stdout ----
+assertion `left == right` failed: expected status 400, got 200 OK.
+Body: welcome a@example.com
+  left: 200
+ right: 400
+
+---- a_changed_content_type_does_not_skip_the_captcha stdout ----
+the handler ran with no CAPTCHA token: [
+    (
+        "application/x-www-form-urlencoded-x",
+        200,
+        "welcome bot@example.com",
+    ),
+    (
+        "application/x-www-form-urlencodedx; charset=UTF-8",
+        200,
+        "welcome bot@example.com",
+    ),
+    (
+        "application/x-www-form-urlencoded, text/plain",
+        200,
+        "welcome bot@example.com",
+    ),
+    (
+        "application/x-www-form-urlencoded/json",
+        200,
+        "welcome bot@example.com",
+    ),
+]
+
+test result: FAILED. 0 passed; 2 failed
