@@ -3865,6 +3865,49 @@ fn repository_macro_dependent_destroy_soft_delete_skips_fast_path() {
     );
 }
 
+#[test]
+fn repository_macro_dependent_destroy_soft_delete_leaf_writes_in_chunks() {
+    // The same leaf with `soft_delete`: one write for each chunk of ids, behind
+    // the runtime check for model-side dependents. The per-row passes stay for a
+    // model that has them.
+    let generated = repository_macro(
+        quote! { Comment, soft_delete },
+        quote! { pub trait CommentRepository {} },
+    )
+    .to_string();
+    let destroy_arm = dependent_destroy_arm(&generated);
+    let batch = destroy_arm
+        .find("counter_cache_before_delete_many")
+        .expect("a soft-delete leaf must take the batched path");
+    let guard = destroy_arm.find("is_empty").expect("runtime guard");
+    let per_row = destroy_arm
+        .find("counter_cache_before_delete_by_id")
+        .expect("the per-row passes must stay for runtime dependents");
+    assert!(guard < batch && batch < per_row, "{destroy_arm}");
+    assert!(!destroy_arm.contains("dependent_delete_all"));
+}
+
+#[test]
+fn repository_macro_dependent_destroy_soft_delete_with_row_work_stays_per_row() {
+    // A hook, version history, a ledger or a broadcast needs each record.
+    for attr in [
+        quote! { Comment, soft_delete, hooks = CommentHooks },
+        quote! { Comment, soft_delete, versioned = true },
+        quote! { Comment, soft_delete, ledgered },
+        quote! { Comment, soft_delete, broadcasts = true },
+        quote! { Comment, soft_delete, dependent(PgReplyRepository, fk = "comment_id", on_delete = destroy) },
+    ] {
+        let label = attr.to_string();
+        let generated =
+            repository_macro(attr, quote! { pub trait CommentRepository {} }).to_string();
+        assert!(!generated.contains("compile_error"), "{label}");
+        assert!(
+            !dependent_destroy_arm(&generated).contains("counter_cache_before_delete_many"),
+            "`{label}` must keep the per-row cascade"
+        );
+    }
+}
+
 #[cfg(feature = "position")]
 #[test]
 fn repository_macro_position_accepts_a_repository_attribute_dependent() {
