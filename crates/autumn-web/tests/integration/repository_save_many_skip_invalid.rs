@@ -253,6 +253,62 @@ async fn a_row_that_breaks_an_exclusion_constraint_is_skipped_alone() {
     assert!(error.to_string().contains("ssi_plain_no_overlap"));
 }
 
+/// A value that Postgres cannot store is reported for its own row, also when
+/// no constraint is broken and the row is alone in a later chunk.
+#[tokio::test]
+#[ignore = "requires Docker (testcontainers)"]
+async fn a_value_that_postgres_cannot_store_is_skipped_alone() {
+    let db = setup("ssi_plain").await;
+    let mut conn = db.pool().get().await.expect("checkout");
+    conn.batch_execute("ALTER TABLE ssi_plain ALTER code TYPE varchar(20)")
+        .await
+        .expect("column");
+    drop(conn);
+    let repo = PgSsiPlainRepository::with_pool_untracked(db.pool());
+    let mut new: Vec<NewSsiPlain> = (0_i64..)
+        .take(1_001)
+        .map(|n| NewSsiPlain {
+            code: format!("code-{n}"),
+            amount: n,
+        })
+        .collect();
+    new[3].code = "a code of more than twenty letters".to_owned();
+    new[1_000].code = "nul\0".to_owned();
+
+    let (saved, failures) = repo.save_many_skip_invalid(&new).await.expect("import");
+    assert_eq!(saved.len(), 999);
+    let [(3, too_long), (1_000, nul)] = failures.as_slice() else {
+        panic!("one failure for each bad row: {failures:?}");
+    };
+    assert!(
+        too_long.to_string().contains("value too long"),
+        "{too_long}"
+    );
+    assert!(nul.to_string().contains("NUL"), "{nul}");
+}
+
+/// An error that no row caused still ends the call.
+#[tokio::test]
+#[ignore = "requires Docker (testcontainers)"]
+async fn a_missing_table_ends_the_call() {
+    let db = setup("ssi_plain").await;
+    let mut conn = db.pool().get().await.expect("checkout");
+    conn.batch_execute("DROP TABLE ssi_plain")
+        .await
+        .expect("drop");
+    drop(conn);
+    let repo = PgSsiPlainRepository::with_pool_untracked(db.pool());
+    let new = [NewSsiPlain {
+        code: "a".to_owned(),
+        amount: 0,
+    }];
+    let error = repo
+        .save_many_skip_invalid(&new)
+        .await
+        .expect_err("no table");
+    assert!(error.to_string().contains("does not exist"), "{error}");
+}
+
 #[tokio::test]
 #[ignore = "requires Docker (testcontainers)"]
 async fn after_create_sees_each_saved_row_once_and_in_order() {
