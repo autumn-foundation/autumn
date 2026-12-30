@@ -571,3 +571,75 @@ async fn cursor_page_binds_a_key_by_its_stored_type() {
     let repo = PgCrudStampRepository::with_pool_untracked(pool);
     assert_eq!(walk_stamps(&repo, 1).await.concat(), [3, 2, 1]);
 }
+
+const CRUD_NOTES_DDL: &str = "CREATE TABLE crud_notes (\
+     id INTEGER PRIMARY KEY AUTOINCREMENT, \
+     content TEXT NOT NULL, \
+     views BIGINT NOT NULL DEFAULT 0\
+ )";
+
+/// Issue #4301: an update that sets no column returns the stored row.
+#[tokio::test]
+async fn an_update_with_no_fields_returns_the_row() {
+    let pool = boot_pool("crud_empty_update", CRUD_NOTES_DDL).await;
+    let repo = PgCrudNoteRepository::with_pool_untracked(pool);
+    let created = repo
+        .save(&NewCrudNote {
+            content: "x".to_string(),
+            views: 3,
+        })
+        .await
+        .expect("save");
+
+    let updated = repo
+        .update(created.id, &UpdateCrudNote::default())
+        .await
+        .expect("an update with no fields is not an error");
+
+    assert_eq!(updated.id, created.id);
+    assert_eq!(updated.content, "x");
+    assert_eq!(updated.views, 3);
+}
+
+/// Issue #4301: a missing row is a 404, with fields in the update or without.
+#[tokio::test]
+async fn an_update_of_a_missing_row_is_a_404() {
+    let pool = boot_pool("crud_missing_update", CRUD_NOTES_DDL).await;
+    let repo = PgCrudNoteRepository::with_pool_untracked(pool);
+    let with_a_field = UpdateCrudNote {
+        content: autumn_web::hooks::Patch::Set("y".to_string()),
+        ..Default::default()
+    };
+
+    for changes in [UpdateCrudNote::default(), with_a_field] {
+        let error = repo
+            .update(77, &changes)
+            .await
+            .expect_err("there is no row 77");
+        assert_eq!(error.status().as_u16(), 404, "{error}");
+    }
+}
+
+/// Issue #4301: `update_many` with no fields returns the rows that exist, once
+/// each.
+#[tokio::test]
+async fn an_update_many_with_no_fields_returns_the_rows() {
+    let pool = boot_pool("crud_empty_update_many", CRUD_NOTES_DDL).await;
+    let repo = PgCrudNoteRepository::with_pool_untracked(pool);
+    let mut ids = Vec::new();
+    for content in ["a", "b"] {
+        let note = NewCrudNote {
+            content: content.to_string(),
+            views: 0,
+        };
+        ids.push(repo.save(&note).await.expect("save").id);
+    }
+
+    let updated = repo
+        .update_many(&[ids[1], ids[0], ids[1], 77], &UpdateCrudNote::default())
+        .await
+        .expect("an update_many with no fields is not an error");
+
+    let rows: Vec<_> = updated.iter().map(|n| (n.id, n.content.as_str())).collect();
+    assert_eq!(rows, [(ids[0], "a"), (ids[1], "b")]);
+}

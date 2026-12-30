@@ -503,6 +503,8 @@ mod repository_dependent_destroy;
 #[cfg(feature = "db")]
 mod repository_dependent_ordering;
 #[cfg(feature = "db")]
+mod repository_empty_update;
+#[cfg(feature = "db")]
 mod repository_hooked_update_row_lock;
 #[cfg(feature = "db")]
 mod repository_nul_field;

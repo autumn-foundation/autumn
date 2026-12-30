@@ -193,6 +193,12 @@ pub const RUNS: &[Run] = &[
         "cargo test -p bookmarks-distributed --bin bookmarks-distributed -- --ignored link_checker_batches_mark_dead --test-threads=1",
         "link-checker mark_dead batch",
     ),
+    // The hand-written repository of the same app (#4301). It installs the
+    // process-wide state, so it runs in a process of its own.
+    ran(
+        "cargo test -p bookmarks-distributed --bin bookmarks-distributed -- --ignored update_with_no_fields_returns_the_bookmark --test-threads=1",
+        "bookmarks update with no fields",
+    ),
     // examples/blog: admin CSV import per-row INSERT findings profile (Ledger,
     // #2998). `blog` ships no library target, so this lives in
     // `src/admin.rs`'s own `#[cfg(test)]` tree (a `--bin` unit test, not a

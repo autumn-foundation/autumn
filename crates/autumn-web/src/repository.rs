@@ -407,6 +407,50 @@ macro_rules! maybe_for_update {
     };
 }
 
+/// Update `$rows` with `$changeset` and return the stored `$model`.
+///
+/// A changeset that sets no column has no SQL, so the macro reads the same rows
+/// instead. That read takes no row lock, because no write follows it. The `many`
+/// form returns a `Vec`, and its read is in `$id` order.
+///
+/// Generated repository code calls this with diesel's traits in scope.
+#[doc(hidden)]
+#[cfg(feature = "db")]
+#[macro_export]
+macro_rules! __update_returning {
+    (one $rows:expr, $changeset:expr, $model:ty, $conn:expr) => {
+        match $crate::__private::unless_empty_update(
+            $crate::reexports::diesel::update($rows)
+                .set($changeset)
+                .returning(<$model>::as_select()),
+        ) {
+            ::core::option::Option::Some(update) => update.get_result::<$model>($conn).await,
+            ::core::option::Option::None => {
+                $rows
+                    .select(<$model>::as_select())
+                    .first::<$model>($conn)
+                    .await
+            }
+        }
+    };
+    (many $rows:expr, $changeset:expr, $model:ty, $conn:expr, $id:expr) => {
+        match $crate::__private::unless_empty_update(
+            $crate::reexports::diesel::update($rows)
+                .set($changeset)
+                .returning(<$model>::as_select()),
+        ) {
+            ::core::option::Option::Some(update) => update.get_results::<$model>($conn).await,
+            ::core::option::Option::None => {
+                $rows
+                    .order($id.asc())
+                    .select(<$model>::as_select())
+                    .load::<$model>($conn)
+                    .await
+            }
+        }
+    };
+}
+
 /// [`maybe_for_update!`] with `SKIP LOCKED`: the read leaves out the rows that
 /// another transaction has locked.
 #[doc(hidden)]

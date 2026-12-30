@@ -115,6 +115,25 @@ pub type RuntimeBackend = diesel::pg::Pg;
 #[cfg(feature = "sqlite")]
 pub type RuntimeBackend = diesel::sqlite::Sqlite;
 
+/// `update`, or `None` when its changeset sets no column.
+///
+/// Such an `UPDATE` has no SQL: diesel fails when it builds the statement.
+/// Generated repository code reads the rows instead.
+#[doc(hidden)]
+#[must_use]
+pub fn unless_empty_update<U>(update: U) -> Option<U>
+where
+    U: diesel::query_builder::QueryFragment<RuntimeBackend>,
+{
+    use diesel::result::{EmptyChangeset, Error};
+
+    let empty = matches!(
+        update.is_noop(&RuntimeBackend::default()),
+        Err(Error::QueryBuilderError(error)) if error.is::<EmptyChangeset>()
+    );
+    (!empty).then_some(update)
+}
+
 // The fleet modules carry their own `//!` docs. An outer doc here would
 // make rustdoc resolve their links in this module.
 pub mod fleet;
@@ -834,6 +853,21 @@ impl Default for RequestQueryTimer {
     }
 }
 
+/// The SQL text of a statement, or an empty string when diesel cannot build it.
+///
+/// `to_string` panics on such a statement, for example an `UPDATE` whose
+/// changeset sets no column. The caller of the query gets the diesel error.
+#[cfg(feature = "db")]
+pub(crate) fn statement_sql(query: &(impl std::fmt::Display + ?Sized)) -> String {
+    use std::fmt::Write as _;
+
+    let mut sql = String::new();
+    if write!(sql, "{query}").is_err() {
+        sql.clear();
+    }
+    sql
+}
+
 /// A statement whose `StartQuery` has fired but whose `FinishQuery` has not.
 ///
 /// Holds the start instant (for latency) and the materialised SQL text (so a
@@ -945,7 +979,7 @@ impl RequestQueryTimer {
             return;
         }
         let sql = sql();
-        self.pending = if Self::is_uncounted_statement(&sql) {
+        self.pending = if sql.is_empty() || Self::is_uncounted_statement(&sql) {
             None
         } else {
             Some(PendingQuery {
@@ -980,11 +1014,11 @@ impl diesel::connection::Instrumentation for RequestQueryTimer {
                 // forwards the statement.
                 #[cfg(feature = "ledger-capture")]
                 if crate::ledger_capture::enabled() {
-                    crate::ledger_capture::observe(&query.to_string(), None);
+                    crate::ledger_capture::observe(&statement_sql(query), None);
                 }
                 // Deferred so an opted-out timer never formats the SQL.
                 let now = self.clock.monotonic();
-                self.on_start(now, || query.to_string());
+                self.on_start(now, || statement_sql(query));
                 self.turn.start();
             }
             InstrumentationEvent::FinishQuery { .. } => {
@@ -6078,6 +6112,37 @@ mod tests {
             2_000,
             "elapsed times accumulate (1200µs + 800µs)"
         );
+    }
+
+    /// Issue #4301: an `UPDATE` that sets no column has no SQL. The timer does
+    /// not panic on it, and does not count it.
+    #[cfg(feature = "db")]
+    #[tokio::test]
+    async fn request_query_timer_skips_a_statement_with_no_sql() {
+        use diesel::prelude::*;
+
+        diesel::table! {
+            timer_notes (id) {
+                id -> Int8,
+                body -> Text,
+            }
+        }
+        let update = |body: Option<&'static str>| {
+            let statement =
+                diesel::update(timer_notes::table).set(body.map(|b| timer_notes::body.eq(b)));
+            statement_sql(&diesel::debug_query::<RuntimeBackend, _>(&statement))
+        };
+        assert!(update(Some("y")).starts_with("UPDATE"));
+
+        let timings = Arc::new(RequestDbTimings::default());
+        REQUEST_DB_TIMINGS
+            .scope(Arc::clone(&timings), async {
+                let mut timer = RequestQueryTimer::default();
+                timer.on_start(crate::time::MonotonicInstant::ORIGIN, || update(None));
+                timer.on_finish(crate::time::MonotonicInstant::ORIGIN);
+            })
+            .await;
+        assert_eq!(timings.query_count.load(Ordering::Relaxed), 0);
     }
 
     /// Outside a `REQUEST_DB_TIMINGS` scope the timer records nothing and does

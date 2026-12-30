@@ -295,3 +295,39 @@ async fn a_typed_tenant_id_works_with_an_optimistic_lock() {
     assert_eq!(updated.lock_version, saved.lock_version + 1);
     assert_eq!(updated.tenant_id, "acme");
 }
+
+/// Issue #4301: an update that sets no column returns the row of its own
+/// tenant. The row of another tenant is a 404.
+#[tokio::test]
+async fn an_update_with_no_fields_stays_in_its_tenant() {
+    let pool = boot_pool("typed_empty_update").await;
+    let repo = PgTypedNoteRepository::with_pool_untracked(pool);
+    let created = with_tenant("a", repo.save(&new_note("x")))
+        .await
+        .expect("save");
+    let empty = UpdateTypedNote::default();
+
+    let own = with_tenant("a", repo.update(created.id, &empty))
+        .await
+        .expect("the tenant's own row");
+    assert_eq!(own.content, "x");
+    let own = with_tenant("a", repo.update_many(&[created.id], &empty))
+        .await
+        .expect("the tenant's own rows");
+    assert_eq!(own.len(), 1);
+
+    let foreign = with_tenant("b", repo.update(created.id, &empty))
+        .await
+        .expect_err("another tenant's row");
+    assert_eq!(foreign.status().as_u16(), 404, "{foreign}");
+    let foreign = with_tenant("b", repo.update_many(&[created.id], &empty))
+        .await
+        .expect("no rows");
+    assert!(foreign.is_empty());
+
+    let all = repo.across_tenants();
+    let row = all.update(created.id, &empty).await.expect("any tenant");
+    assert_eq!(row.tenant_id, TenantId::new("a"));
+    let rows = all.update_many(&[created.id], &empty).await;
+    assert_eq!(rows.expect("any tenant").len(), 1);
+}
