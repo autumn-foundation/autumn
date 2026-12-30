@@ -17,13 +17,11 @@ use super::database::{
 use super::lifecycle::cluster_departure_wait;
 #[cfg(feature = "sqlite")]
 use super::lifecycle::fleet_flush_budget;
+#[cfg(unix)]
+use super::lifecycle::prepare_unix_socket_path;
 #[cfg(feature = "db")]
 use super::lifecycle::spawn_replica_lag_monitor;
 use super::lifecycle::{dialable_endpoint, run_shutdown_hooks_with_timeout, signal_serve_ready};
-#[cfg(unix)]
-use super::lifecycle::{prepare_unix_socket_path, stamp_loopback_connect_info};
-#[cfg(unix)]
-use super::listeners::UdsConnectInfo;
 #[cfg(feature = "tls")]
 use super::listeners::build_tls_listener;
 #[cfg(feature = "acme")]
@@ -2091,9 +2089,9 @@ impl AppBuilder {
             }
         }
 
-        // Build the accept-loop future per transport. The arms differ only in the
-        // connect-info type. When it goes live depends on how the process started
-        // (see below).
+        // Build the accept-loop future per transport. The arms differ in
+        // the peer address they give a request. When it goes live depends on how
+        // the process started (see below).
         let http_limits = crate::http_server::HttpLimits::from(&config.server.http);
         // The app over iroh: the same service, for iroh peers. The drain waits
         // for its requests too.
@@ -2110,17 +2108,7 @@ impl AppBuilder {
             Box<dyn std::future::Future<Output = std::io::Result<()>> + Send + 'static>,
         > = match bound_listener {
             BoundListener::Tcp(listener) => {
-                // The listener is wrapped (`StopAcceptingOnShutdown`), so the
-                // connect info is `TcpPeer`; this re-stamps the
-                // `ConnectInfo<SocketAddr>` everything below reads.
-                let service = tower::Layer::layer(
-                    &axum::middleware::from_fn(crate::accept_drain::stamp_tcp_peer),
-                    service,
-                );
-                let make_service =
-                    axum::ServiceExt::<axum::extract::Request>::into_make_service_with_connect_info::<
-                        crate::accept_drain::TcpPeer,
-                    >(service);
+                let make_service = crate::accept_drain::PeerMakeService::new(service);
                 Box::pin(async move {
                     crate::http_server::serve(
                         crate::accept_drain::StopAcceptingOnShutdown::new(
@@ -2136,16 +2124,7 @@ impl AppBuilder {
             }
             #[cfg(unix)]
             BoundListener::Unix(listener) => {
-                // UDS requests carry no TCP peer, so stamp a loopback identity
-                // before `TrustedProxiesLayer` runs, as for a localhost TCP client.
-                let service = tower::Layer::layer(
-                    &axum::middleware::from_fn(stamp_loopback_connect_info),
-                    service,
-                );
-                let make_service =
-                    axum::ServiceExt::<axum::extract::Request>::into_make_service_with_connect_info::<
-                        UdsConnectInfo,
-                    >(service);
+                let make_service = crate::accept_drain::PeerMakeService::new(service);
                 Box::pin(async move {
                     crate::http_server::serve(
                         crate::accept_drain::StopAcceptingOnShutdown::new(

@@ -569,6 +569,8 @@ pub(super) fn emit_query_surface(
     //   `(Type, i64)`, and the WHERE clause advances the `(cursor_key DESC, id
     //   DESC)` sort order exactly:
     //     WHERE (cursor_key, id) < (after_k, after_id)
+    //   On SQLite the payload holds the key as the database stores it
+    //   (`StoredCursor`), because one key can have more than one stored form.
     //
     // Without `cursor_key_type`: the cursor payload is `id` alone and the filter is
     //   `id < after_id`. This is correct when cursor_key values are monotonically
@@ -658,6 +660,22 @@ pub(super) fn emit_query_surface(
                     let mut conn = self.__autumn_acquire_read_conn().await?;
                     let mut query = #table_ident::table.into_boxed();
                     #tenant_query_filter
+                    ::autumn_web::backend_select! {
+                        pg => {},
+                        sqlite => {
+                            if let ::core::option::Option::Some(after) =
+                                req.decode::<::autumn_web::repository::StoredCursor>()
+                            {
+                                query = query.filter(::autumn_web::repository::keyset_before(
+                                    #table_ident::#cursor_key_ident,
+                                    #table_ident::id,
+                                    after.key,
+                                    after.id,
+                                ));
+                            }
+                        },
+                    }
+                    // On SQLite, this form is a cursor of an older release.
                     if let ::core::option::Option::Some((after_k, after_id)) =
                         req.decode::<(#key_type, i64)>()
                     {
@@ -673,20 +691,43 @@ pub(super) fn emit_query_surface(
                     // Apply soft-delete filter when enabled.
                     #[allow(unused_mut)]
                     let mut query = query #sd_filter;
-                    let items: ::std::vec::Vec<#model_name> = query
+                    let query = query
                         .order((#table_ident::#cursor_key_ident.desc(), #table_ident::id.desc()))
-                        .limit(req.fetch_limit())
-                        .select(#model_name::as_select())
-                        .load::<#model_name>(&mut conn)
-                        .await
-                        .map_err(::autumn_web::AutumnError::from)?;
-                    ::core::result::Result::Ok(
-                        ::autumn_web::pagination::CursorPage::from_overfetched(
-                            items,
-                            req,
-                            |row| (row.#cursor_key_ident.clone(), row.id),
-                        )
-                    )
+                        .limit(req.fetch_limit());
+                    ::autumn_web::backend_select! {
+                        pg => {
+                            let items: ::std::vec::Vec<#model_name> = query
+                                .select(#model_name::as_select())
+                                .load::<#model_name>(&mut conn)
+                                .await
+                                .map_err(::autumn_web::AutumnError::from)?;
+                            ::core::result::Result::Ok(
+                                ::autumn_web::pagination::CursorPage::from_overfetched(
+                                    items,
+                                    req,
+                                    |row| (row.#cursor_key_ident.clone(), row.id),
+                                )
+                            )
+                        },
+                        sqlite => {
+                            let items = query
+                                .select((#model_name::as_select(), #table_ident::#cursor_key_ident))
+                                .load::<(#model_name, ::autumn_web::repository::StoredKey)>(&mut conn)
+                                .await
+                                .map_err(::autumn_web::AutumnError::from)?;
+                            ::core::result::Result::Ok(
+                                ::autumn_web::pagination::CursorPage::from_overfetched(
+                                    items,
+                                    req,
+                                    |(row, key)| ::autumn_web::repository::StoredCursor {
+                                        key: key.clone(),
+                                        id: row.id,
+                                    },
+                                )
+                                .map(|(row, _)| row)
+                            )
+                        },
+                    }
                 }
             }
         } else {

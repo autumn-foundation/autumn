@@ -291,9 +291,8 @@ takes a path, not a call. It compiles, and the route runs uncached.
 
 - **Only a `GET` with status `200` is stored.** The query string is part of
   the key.
-- **Give each group its own store.** The key does not include the group's
-  prefix. With one store, `/products/1` and `/posts/1` are the same entry, and
-  the second one gets the first one's page.
+- **Groups can share one store.** The key is `http:` and the full path, with the
+  group's prefix. `store.invalidate("http:/products/1")` removes one page.
 - **The time to live belongs to the store.** A `RedisCache` has none, so a page
   there stays until you call `clear()` on the cache.
 - **A `#[repository]` write does not clear these pages.** They are stale for up

@@ -24,5 +24,7 @@ pub mod session_logout_race;
 pub mod step_up_return_to_redirect;
 #[cfg(all(feature = "db", feature = "test-support"))]
 pub mod tenant_scope_list_api;
+#[cfg(all(feature = "db", feature = "test-support", not(feature = "sqlite")))]
+pub mod update_policy_payload;
 pub mod upload_content_type_replay;
 pub mod ws_cross_site_hijack;

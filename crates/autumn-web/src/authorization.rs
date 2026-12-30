@@ -337,6 +337,10 @@ impl PolicyContext {
 /// policy with no overrides forbids every action until the
 /// developer explicitly allows one.
 ///
+/// [`Policy::can_update_payload`] is a second, optional check on the new
+/// values of an update. It allows by default, and runs only after the
+/// `"update"` action is allowed.
+///
 /// # Object safety
 ///
 /// Every method returns a [`BoxFuture`] so `dyn Policy<R>` is
@@ -379,6 +383,27 @@ pub trait Policy<R: Send + Sync + 'static>: Send + Sync + 'static {
     /// Decide whether the current user may *update* the resource.
     fn can_update<'a>(&'a self, _ctx: &'a PolicyContext, _resource: &'a R) -> BoxFuture<'a, bool> {
         Box::pin(async { false })
+    }
+
+    /// Decide whether the current user may make the proposed change to the
+    /// resource. Use it for a rule on the new values, such as "nobody gives
+    /// this record to another user". [`Policy::can_update`] sees the stored
+    /// record only.
+    ///
+    /// This is a second check, not a replacement: it runs only after the
+    /// `"update"` action is allowed. The default adds no rule.
+    ///
+    /// `payload` is the request's JSON as the client sent it, before the
+    /// model's validation. It holds only the fields that the client wants to
+    /// change, by their JSON names. If a field has a `#[serde(alias)]`, check
+    /// that name too.
+    fn can_update_payload<'a>(
+        &'a self,
+        _ctx: &'a PolicyContext,
+        _resource: &'a R,
+        _payload: &'a serde_json::Value,
+    ) -> BoxFuture<'a, bool> {
+        Box::pin(async { true })
     }
 
     /// Decide whether the current user may *delete* the resource.
@@ -940,6 +965,75 @@ where
     }
 }
 
+/// Decode the body of a generated, policy-backed write.
+///
+/// A policy looks a field up by its name in the JSON body. serde also decodes
+/// a struct from an array, where the fields have no names, so the policy
+/// would find nothing to refuse. Such a body is a `422`.
+///
+/// **Not part of the public API.**
+#[doc(hidden)]
+pub fn __decode_policy_payload<T: serde::de::DeserializeOwned>(
+    payload: &serde_json::Value,
+) -> crate::AutumnResult<T> {
+    if !payload.is_object() {
+        return Err(crate::AutumnError::unprocessable_msg(
+            "the request body must be a JSON object",
+        ));
+    }
+    serde_json::from_value(payload.clone())
+        .map_err(|err| crate::AutumnError::unprocessable_msg(err.to_string()))
+}
+
+/// Pre-update authorization helper for the
+/// `#[repository(policy = ...)]`-generated `PUT` endpoint.
+///
+/// **Not part of the public API** — call [`authorize_update_payload`] from
+/// user code.
+#[doc(hidden)]
+pub async fn __check_policy_update_payload_scoped<R>(
+    state: &crate::AppState,
+    session: &Session,
+    scopes: Option<&crate::auth::ApiTokenScopes>,
+    resource: &R,
+    payload: &serde_json::Value,
+) -> crate::AutumnResult<()>
+where
+    R: Send + Sync + 'static,
+{
+    let ctx = PolicyContext::from_request_parts(state, session, scopes).await;
+    check_update_payload(state, &ctx, resource, payload).await
+}
+
+/// `"update"` on the stored record first, then the rule on the new values.
+/// The first check goes through [`Policy::can`], so a policy that overrides
+/// `can` keeps its own `"update"` rule.
+async fn check_update_payload<R>(
+    state: &impl ProvideAuthorizationState,
+    ctx: &PolicyContext,
+    resource: &R,
+    payload: &serde_json::Value,
+) -> crate::AutumnResult<()>
+where
+    R: Send + Sync + 'static,
+{
+    let policy = state.policy_registry().policy::<R>().ok_or_else(|| {
+        crate::AutumnError::from(std::io::Error::other(format!(
+            "no policy registered for resource type {}",
+            std::any::type_name::<R>()
+        )))
+        .with_status(StatusCode::INTERNAL_SERVER_ERROR)
+    })?;
+
+    if policy.can("update", ctx, resource).await
+        && policy.can_update_payload(ctx, resource, payload).await
+    {
+        Ok(())
+    } else {
+        Err(state.forbidden_response().into_error())
+    }
+}
+
 /// Run a policy's `can_create` check before persisting a new record.
 ///
 /// Mirrors [`authorize`] but takes no resource argument: at create
@@ -1009,6 +1103,30 @@ where
     } else {
         Err(state.forbidden_response().into_error())
     }
+}
+
+/// Run a policy's `"update"` check and its [`Policy::can_update_payload`]
+/// check before a change to `resource` is written.
+///
+/// Use this in a hand-written update handler when the policy has a rule on
+/// the new values. `payload` is the proposed change as JSON. [`authorize`]
+/// with `"update"` checks the stored record only.
+///
+/// # Errors
+///
+/// Returns the configured deny response when the policy denies.
+/// Returns `500` when no policy is registered for `R`.
+pub async fn authorize_update_payload<R>(
+    state: &impl ProvideAuthorizationState,
+    session: &Session,
+    resource: &R,
+    payload: &serde_json::Value,
+) -> crate::AutumnResult<()>
+where
+    R: Send + Sync + 'static,
+{
+    let ctx = PolicyContext::from_request(state, session).await;
+    check_update_payload(state, &ctx, resource, payload).await
 }
 
 #[cfg(test)]
@@ -1591,6 +1709,96 @@ mod tests {
             .await
             .unwrap_err();
         assert_eq!(err.status(), StatusCode::FORBIDDEN);
+    }
+
+    #[tokio::test]
+    async fn authorize_update_payload_needs_both_checks() {
+        /// Its `"update"` rule is in `can`, not in `can_update`.
+        struct KeepOwnerPolicy;
+        impl Policy<Note> for KeepOwnerPolicy {
+            fn can<'a>(
+                &'a self,
+                action: &'a str,
+                ctx: &'a PolicyContext,
+                note: &'a Note,
+            ) -> BoxFuture<'a, bool> {
+                Box::pin(
+                    async move { action == "update" && ctx.user_id_i64() == Some(note.author_id) },
+                )
+            }
+            fn can_update_payload<'a>(
+                &'a self,
+                _ctx: &'a PolicyContext,
+                note: &'a Note,
+                payload: &'a serde_json::Value,
+            ) -> BoxFuture<'a, bool> {
+                Box::pin(async move {
+                    payload
+                        .get("author_id")
+                        .is_none_or(|owner| owner.as_i64() == Some(note.author_id))
+                })
+            }
+        }
+
+        let state =
+            crate::AppState::detached().with_forbidden_response(ForbiddenResponse::Forbidden403);
+        let note = Note { author_id: 1 };
+        let owner = session_with(Some("1"), None);
+        let edit = serde_json::json!({"title": "new"});
+
+        let err = authorize_update_payload(&state, &owner, &note, &edit)
+            .await
+            .unwrap_err();
+        assert_eq!(err.status(), StatusCode::INTERNAL_SERVER_ERROR);
+
+        state
+            .policy_registry()
+            .register_policy::<Note, _>(KeepOwnerPolicy);
+        authorize_update_payload(&state, &owner, &note, &edit)
+            .await
+            .expect("the owner edits their note");
+        // The generated `PUT` endpoint goes through this one.
+        __check_policy_update_payload_scoped(&state, &owner, None, &note, &edit)
+            .await
+            .expect("the owner edits their note");
+
+        let give_away = serde_json::json!({"author_id": 2});
+        let err = authorize_update_payload(&state, &owner, &note, &give_away)
+            .await
+            .unwrap_err();
+        assert_eq!(err.status(), StatusCode::FORBIDDEN);
+
+        let err = __check_policy_update_payload_scoped(&state, &owner, None, &note, &give_away)
+            .await
+            .unwrap_err();
+        assert_eq!(err.status(), StatusCode::FORBIDDEN);
+
+        let stranger = session_with(Some("2"), None);
+        let err = authorize_update_payload(&state, &stranger, &note, &edit)
+            .await
+            .unwrap_err();
+        assert_eq!(err.status(), StatusCode::FORBIDDEN);
+    }
+
+    #[test]
+    fn a_policy_payload_is_a_json_object() {
+        #[derive(Debug, serde::Deserialize)]
+        struct Change {
+            author_id: i64,
+        }
+
+        let change: Change =
+            __decode_policy_payload(&serde_json::json!({"author_id": 7})).expect("an object");
+        assert_eq!(change.author_id, 7);
+
+        // serde reads the struct from an array too, but it has no field names.
+        for body in [
+            serde_json::json!([7]),
+            serde_json::json!({"author_id": "x"}),
+        ] {
+            let err = __decode_policy_payload::<Change>(&body).unwrap_err();
+            assert_eq!(err.status(), StatusCode::UNPROCESSABLE_ENTITY);
+        }
     }
 
     #[tokio::test]

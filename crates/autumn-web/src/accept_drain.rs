@@ -28,8 +28,12 @@
 //! second guard, `http_server` defers the drain of a connection that has
 //! received no request, for up to `FRESH_CONN_GRACE` (2 s) or until its first request.
 
+use std::convert::Infallible;
+use std::net::SocketAddr;
+use std::task::{Context, Poll};
 use std::time::Duration;
 
+use axum::extract::ConnectInfo;
 use tokio_util::sync::CancellationToken;
 
 /// Delay before the graceful drain starts. It lets most accepted connections
@@ -73,61 +77,85 @@ where
     }
 }
 
-/// The TCP peer address as connect info for a [`StopAcceptingOnShutdown`]
-/// listener.
+/// Gives each connection the app service with its peer address as
+/// `ConnectInfo<SocketAddr>`.
 ///
-/// axum implements `Connected` for `SocketAddr` only on a bare
-/// `TcpListener`, and the orphan rules forbid that impl for the wrapper, so
-/// the TCP serve path carries this instead and [`stamp_tcp_peer`] re-stamps
-/// the `ConnectInfo<SocketAddr>` everything downstream reads — the same
-/// pattern the TLS path uses for its `TlsConnectInfo`.
-#[derive(Clone, Copy, Debug)]
-pub struct TcpPeer(std::net::SocketAddr);
+/// axum implements `Connected` for `SocketAddr` only on a bare `TcpListener`,
+/// and the orphan rules forbid that impl for [`StopAcceptingOnShutdown`]. This
+/// make-service reads the address itself, once per connection. A middleware
+/// that copies it from another connect-info type costs two boxed futures on
+/// every request.
+///
+/// A Unix socket has no peer address. Its requests get `127.0.0.1:0`, the same
+/// as a client on this host, so `ClientAddr`, trusted proxies and IP rules work.
+#[derive(Clone, Debug)]
+pub struct PeerMakeService<S> {
+    service: S,
+}
 
-impl
-    axum::extract::connect_info::Connected<
-        axum::serve::IncomingStream<'_, StopAcceptingOnShutdown<tokio::net::TcpListener>>,
-    > for TcpPeer
-{
-    fn connect_info(
-        stream: axum::serve::IncomingStream<'_, StopAcceptingOnShutdown<tokio::net::TcpListener>>,
-    ) -> Self {
-        Self(*stream.remote_addr())
+impl<S> PeerMakeService<S> {
+    pub(crate) const fn new(service: S) -> Self {
+        Self { service }
     }
 }
 
-impl
-    axum::extract::connect_info::Connected<
+impl<S: Clone> PeerMakeService<S> {
+    fn for_peer(&self, peer: SocketAddr) -> PeerService<S> {
+        tower::Layer::layer(&axum::Extension(ConnectInfo(peer)), self.service.clone())
+    }
+}
+
+/// The app service of one connection.
+type PeerService<S> = axum::middleware::AddExtension<S, ConnectInfo<SocketAddr>>;
+
+impl<S: Clone>
+    tower::Service<
         crate::http_server::IncomingStream<'_, StopAcceptingOnShutdown<tokio::net::TcpListener>>,
-    > for TcpPeer
+    > for PeerMakeService<S>
 {
-    fn connect_info(
+    type Response = PeerService<S>;
+    type Error = Infallible;
+    type Future = std::future::Ready<Result<Self::Response, Self::Error>>;
+
+    fn poll_ready(&mut self, _cx: &mut Context<'_>) -> Poll<Result<(), Self::Error>> {
+        Poll::Ready(Ok(()))
+    }
+
+    fn call(
+        &mut self,
         stream: crate::http_server::IncomingStream<
             '_,
             StopAcceptingOnShutdown<tokio::net::TcpListener>,
         >,
-    ) -> Self {
-        Self(*stream.remote_addr())
+    ) -> Self::Future {
+        std::future::ready(Ok(self.for_peer(*stream.remote_addr())))
     }
 }
 
-/// Re-stamp `ConnectInfo<SocketAddr>` from [`TcpPeer`], so the TCP serve path
-/// presents exactly the connect info it did before [`StopAcceptingOnShutdown`]
-/// wrapped its listener. Installed inside the connect-info layer, before
-/// `TrustedProxiesLayer`.
-pub async fn stamp_tcp_peer(
-    mut req: axum::extract::Request,
-    next: axum::middleware::Next,
-) -> axum::response::Response {
-    if let Some(axum::extract::ConnectInfo(TcpPeer(peer))) = req
-        .extensions()
-        .get::<axum::extract::ConnectInfo<TcpPeer>>()
-        .copied()
-    {
-        req.extensions_mut()
-            .insert(axum::extract::ConnectInfo(peer));
+#[cfg(unix)]
+impl<S: Clone>
+    tower::Service<
+        crate::http_server::IncomingStream<'_, StopAcceptingOnShutdown<tokio::net::UnixListener>>,
+    > for PeerMakeService<S>
+{
+    type Response = PeerService<S>;
+    type Error = Infallible;
+    type Future = std::future::Ready<Result<Self::Response, Self::Error>>;
+
+    fn poll_ready(&mut self, _cx: &mut Context<'_>) -> Poll<Result<(), Self::Error>> {
+        Poll::Ready(Ok(()))
     }
-    next.run(req).await
+
+    fn call(
+        &mut self,
+        _stream: crate::http_server::IncomingStream<
+            '_,
+            StopAcceptingOnShutdown<tokio::net::UnixListener>,
+        >,
+    ) -> Self::Future {
+        let loopback = SocketAddr::from((std::net::Ipv4Addr::LOCALHOST, 0));
+        std::future::ready(Ok(self.for_peer(loopback)))
+    }
 }
 
 /// The graceful-shutdown signal for `axum::serve`: resolves [`ACCEPT_SETTLE`]
@@ -227,5 +255,80 @@ mod tests {
         )
         .await;
         assert!(accepted.is_err(), "accept must stay pending once stopped");
+    }
+
+    /// Serve a router that answers with the `ConnectInfo` it sees.
+    fn echo_peer() -> PeerMakeService<axum::Router> {
+        PeerMakeService::new(axum::Router::new().route(
+            "/",
+            axum::routing::get(|ConnectInfo(peer): ConnectInfo<SocketAddr>| async move {
+                peer.to_string()
+            }),
+        ))
+    }
+
+    /// Send two keep-alive requests on `io` and return the two bodies.
+    async fn two_bodies<Io>(mut io: Io) -> Vec<String>
+    where
+        Io: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
+    {
+        io.write_all(b"GET / HTTP/1.1\r\nHost: t\r\n\r\n")
+            .await
+            .expect("first request");
+        io.write_all(b"GET / HTTP/1.1\r\nHost: t\r\nConnection: close\r\n\r\n")
+            .await
+            .expect("second request");
+        let mut raw = String::new();
+        io.read_to_string(&mut raw).await.expect("responses");
+        raw.split("HTTP/1.1 200 OK")
+            .skip(1)
+            .filter_map(|response| response.split_once("\r\n\r\n"))
+            .map(|(_, body)| body.to_owned())
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn each_tcp_connection_carries_its_own_peer_address() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind");
+        let addr = listener.local_addr().expect("addr");
+        let stop = CancellationToken::new();
+        let server = tokio::spawn(crate::http_server::serve(
+            StopAcceptingOnShutdown::new(listener, stop.clone()),
+            echo_peer(),
+            crate::http_server::HttpLimits::default(),
+            drain_signal(stop.clone()),
+        ));
+
+        for _ in 0..2 {
+            let client = tokio::net::TcpStream::connect(addr).await.expect("connect");
+            let peer = client.local_addr().expect("local addr").to_string();
+            assert_eq!(two_bodies(client).await, vec![peer.clone(), peer]);
+        }
+        stop.cancel();
+        server.await.expect("server task").expect("serve");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_unix_socket_request_carries_a_loopback_peer() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let path = dir.path().join("app.sock");
+        let listener = tokio::net::UnixListener::bind(&path).expect("bind");
+        let stop = CancellationToken::new();
+        let server = tokio::spawn(crate::http_server::serve(
+            StopAcceptingOnShutdown::new(listener, stop.clone()),
+            echo_peer(),
+            crate::http_server::HttpLimits::default(),
+            drain_signal(stop.clone()),
+        ));
+
+        let client = tokio::net::UnixStream::connect(&path)
+            .await
+            .expect("connect");
+        assert_eq!(two_bodies(client).await, vec!["127.0.0.1:0"; 2]);
+        stop.cancel();
+        server.await.expect("server task").expect("serve");
     }
 }

@@ -1,8 +1,8 @@
 //! Crate-import gate: a Rust fence in the reader-facing docs must not import a
 //! crate the reader's app does not depend on, when `autumn_web` re-exports it.
 //!
-//! `autumn new` writes a `Cargo.toml` with `autumn-web`, `maud` and
-//! `diesel_migrations`. A fence that says `use scoped_futures::ScopedFutureExt;`
+//! `autumn new` writes a `Cargo.toml` with `autumn-web`, `maud`,
+//! `diesel_migrations` and `mimalloc`. A fence that says `use scoped_futures::ScopedFutureExt;`
 //! fails in that app with `E0432: unresolved import`, against the reader's
 //! own file, although the framework hands them the same crate at
 //! `autumn_web::reexports::scoped_futures`. `scripts/check-docs-symbols.sh`

@@ -1519,13 +1519,16 @@ pub enum Commands {
 
     /// Measure and gate dev-loop latency for `autumn dev`.
     ///
-    /// Reports p50, p95, and maximum end-to-end latency for each change
-    /// class (Rust edit, CSS/Tailwind edit, static asset, config edit, etc.)
-    /// and compares the results against the accepted budget defined in
-    /// `docs/guide/dev-loop-latency.md`.
+    /// Runs `autumn dev` on a copy of an example, edits its files, and
+    /// reports p50, p95, and maximum end-to-end latency for each change
+    /// class (Rust edit, CSS/Tailwind edit, static asset, config edit, etc.).
+    /// Compares the results against the accepted budget defined in
+    /// `docs/guide/dev-loop-latency.md`. The CSS class needs the Tailwind CLI
+    /// (`autumn setup`).
     ///
     /// Use `--dry-run` to print the budget table without starting a server.
-    /// Use `--fail-on-regression` in CI to exit 1 when a budget is exceeded.
+    /// Use `--fail-on-regression` in CI to exit 1 when a budget is exceeded
+    /// or a class could not be measured.
     ///
     /// # Examples
     ///
@@ -1534,7 +1537,8 @@ pub enum Commands {
     ///   autumn dev-loop-bench --fail-on-regression
     #[command(name = "dev-loop-bench", verbatim_doc_comment)]
     DevLoopBench {
-        /// Example project to benchmark (path relative to workspace root).
+        /// Example project to benchmark, from the workspace root:
+        /// `examples/hello` or `examples/todo-app`.
         #[arg(long, default_value = "examples/hello")]
         example: String,
         /// Number of measurement runs per change class.
@@ -1546,7 +1550,8 @@ pub enum Commands {
         /// Emit machine-readable JSON to stdout instead of the human summary.
         #[arg(long)]
         json: bool,
-        /// Exit 1 if any change class exceeds its latency budget.
+        /// Exit 1 if any change class exceeds its latency budget or was not
+        /// measured.
         #[arg(long)]
         fail_on_regression: bool,
         /// Print the budget table and exit without starting a server.

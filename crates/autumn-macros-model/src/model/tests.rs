@@ -7046,6 +7046,26 @@ fn model_managed_arg_accepted_by_parse_attr_args() {
 }
 
 #[test]
+fn model_invalid_table_reports_an_error_instead_of_panicking() {
+    for table in [
+        "order-items",
+        "",
+        "123",
+        " orders",
+        "r#type",
+        "orders/*comment*/",
+    ] {
+        let generated = model_macro(
+            quote! { table = #table },
+            quote! { pub struct Order { #[id] pub id: i64 } },
+        )
+        .to_string();
+        assert!(generated.contains("compile_error"), "table: {table:?}");
+        assert!(generated.contains("`table` must be a valid Rust identifier"));
+    }
+}
+
+#[test]
 fn model_managed_and_table_accepted_together() {
     let args =
         parse_attr_args(quote! { table = "accounts", managed }).expect("both args must parse");

@@ -32,6 +32,33 @@
         ]
       },
       {
+        "kind": "form",
+        "key": "gen-new-task",
+        "action": {
+          "name": "task.add",
+          "fields": []
+        },
+        "child": {
+          "kind": "row",
+          "gap": "sm",
+          "children": [
+            {
+              "kind": "input",
+              "name": "title",
+              "label": "New task",
+              "value": "",
+              "error": null
+            },
+            {
+              "kind": "submit",
+              "label": "Add task",
+              "variant": "primary",
+              "disabled": false
+            }
+          ]
+        }
+      },
+      {
         "kind": "card",
         "title": "Today",
         "body": [

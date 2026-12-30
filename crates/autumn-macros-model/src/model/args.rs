@@ -52,7 +52,17 @@ pub(super) fn parse_attr_args(attr: TokenStream) -> syn::Result<ModelArgs> {
     syn::meta::parser(|meta| {
         if meta.path.is_ident("table") {
             let value: LitStr = meta.value()?.parse()?;
-            args.table = Some(value.value());
+            let table = value.value();
+            // Ident::new receives the original string, not a token stripped of trivia.
+            if table.starts_with("r#")
+                || !syn::parse_str::<syn::Ident>(&table).is_ok_and(|ident| ident == table.as_str())
+            {
+                return Err(syn::Error::new(
+                    value.span(),
+                    "`table` must be a valid Rust identifier without an `r#` prefix, e.g. `order_items`",
+                ));
+            }
+            args.table = Some(table);
             Ok(())
         } else if meta.path.is_ident("managed") {
             // The required form is a bare `managed` path. Both `managed = <expr>`

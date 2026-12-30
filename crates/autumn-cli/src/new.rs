@@ -16,6 +16,20 @@ pub mod templates {
     pub const CARGO_API_TOML: &str = include_str!("templates/Cargo.api.toml.tmpl");
     pub const README: &str = include_str!("templates/README.md.tmpl");
     pub const MAIN_RS: &str = include_str!("templates/main.rs.tmpl");
+    /// The global allocator, as each `main.rs` template holds it. Only a binary
+    /// can own it: `generate tauri-mobile` takes it out of the library.
+    pub const GLOBAL_ALLOCATOR: &str = "\
+// glibc malloc takes a lock when one thread frees memory that another thread
+// allocated, and async tasks move between threads. mimalloc does not.
+// To use the system allocator, delete this and the `mimalloc` dependency.
+#[global_allocator]
+static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
+";
+    /// The dependency of [`GLOBAL_ALLOCATOR`], as each `Cargo.toml` template
+    /// holds it.
+    pub const GLOBAL_ALLOCATOR_DEP: &str =
+        "# The global allocator in src/main.rs.\nmimalloc = \"0.1\"\n";
     /// JSON-first API flavor: `Json<...>` handlers, no `maud`/layout/HTML.
     pub const MAIN_API_RS: &str = include_str!("templates/main.api.rs.tmpl");
     pub const AUTUMN_TOML: &str = include_str!("templates/autumn.toml.tmpl");
@@ -332,7 +346,8 @@ fn generate_inner(
         main_rs = inject_managed_pg(&main_rs);
     } else if opts.with_daemon {
         // DB-free daemon: the `migrate` module is db-gated, so drop migrations.
-        main_rs = strip_migrations(&main_rs);
+        // It serves one desktop, and mimalloc would be its only C dependency.
+        main_rs = replace_anchor(&strip_migrations(&main_rs), templates::GLOBAL_ALLOCATOR, "");
     }
     fs::write(project_dir.join("src/main.rs"), main_rs)?;
 
@@ -1196,7 +1211,7 @@ fn render_cargo_toml(
             cargo_toml = inject_ui_member(&cargo_toml, project_name);
         }
         cargo_toml = cargo_toml.replace("diesel_migrations = \"2\"\n", "");
-        return cargo_toml;
+        return replace_anchor(&cargo_toml, templates::GLOBAL_ALLOCATOR_DEP, "");
     }
 
     let mut features = Vec::new();
@@ -1442,6 +1457,48 @@ mod tests {
     use super::*;
     use std::fs;
     use tempfile::TempDir;
+
+    #[test]
+    fn each_scaffold_main_sets_the_allocator_its_manifest_declares() {
+        for (main_rs, cargo_toml) in [
+            (templates::MAIN_RS, templates::CARGO_TOML),
+            (templates::MAIN_API_RS, templates::CARGO_API_TOML),
+        ] {
+            // A Windows checkout has CRLF templates.
+            let (main_rs, cargo_toml) = (
+                main_rs.replace("\r\n", "\n"),
+                cargo_toml.replace("\r\n", "\n"),
+            );
+            assert_eq!(main_rs.matches(templates::GLOBAL_ALLOCATOR).count(), 1);
+            assert!(cargo_toml.contains(templates::GLOBAL_ALLOCATOR_DEP));
+        }
+    }
+
+    #[test]
+    fn a_generated_app_declares_the_allocator_it_sets() {
+        let api = GenerateOptions {
+            with_api: true,
+            ..GenerateOptions::default()
+        };
+        for (name, opts, has_allocator) in [
+            ("alloc-default", GenerateOptions::default(), true),
+            ("alloc-api", api, true),
+            ("alloc-bundled", bundled_pg_opts(), true),
+            ("alloc-daemon", daemon_opts(), false),
+        ] {
+            let tmp = TempDir::new().unwrap();
+            generate_with(name, tmp.path(), opts).unwrap();
+            let read = |file: &str| fs::read_to_string(tmp.path().join(name).join(file)).unwrap();
+            let main_rs = read("src/main.rs");
+            let cargo_toml = read("Cargo.toml");
+            assert_eq!(
+                main_rs.contains("#[global_allocator]\nstatic GLOBAL: mimalloc::MiMalloc"),
+                has_allocator,
+                "{name}: {main_rs}"
+            );
+            assert_eq!(cargo_toml.contains("mimalloc"), has_allocator, "{name}");
+        }
+    }
 
     #[test]
     fn valid_name_simple() {

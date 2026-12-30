@@ -80,33 +80,6 @@ pub(super) fn spawn_replica_lag_monitor(
     }))
 }
 
-/// Stamp a loopback peer (`127.0.0.1`) on Unix-domain-socket requests.
-///
-/// A UDS connection has no TCP peer `SocketAddr`, so without this the
-/// trusted-proxy resolver and the [`ClientAddr`](crate::extract::ClientAddr)
-/// extractor resolve no client address — breaking any route or middleware that
-/// requires `ClientAddr` and any IP-based maintenance/rate-limit behavior. Local
-/// daemon requests are loopback-equivalent, so present them as a `127.0.0.1`
-/// connection (matching how an equivalent localhost TCP request is treated).
-/// Installed before `TrustedProxiesLayer` on the UDS serve path only.
-#[cfg(unix)]
-pub(super) async fn stamp_loopback_connect_info(
-    mut req: axum::extract::Request,
-    next: axum::middleware::Next,
-) -> axum::response::Response {
-    if req
-        .extensions()
-        .get::<axum::extract::ConnectInfo<std::net::SocketAddr>>()
-        .is_none()
-    {
-        let loopback =
-            std::net::SocketAddr::new(std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST), 0);
-        req.extensions_mut()
-            .insert(axum::extract::ConnectInfo(loopback));
-    }
-    next.run(req).await
-}
-
 /// Signal `autumn serve --daemon`'s supervisor that startup is complete.
 ///
 /// The CLI passes a path via `AUTUMN_SERVE_READY_FILE` and polls for it; we

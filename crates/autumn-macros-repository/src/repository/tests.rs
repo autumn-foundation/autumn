@@ -2002,6 +2002,36 @@ fn repository_macro_blind_update_still_validates_nothing() {
     );
 }
 
+/// A GET is never stored or replayed, so only the three mutating routes stop
+/// at a replay.
+#[cfg(feature = "api")]
+#[test]
+fn repository_macro_api_adds_the_replay_layer_only_to_mutating_routes() {
+    let generated = repository_macro(
+        quote! { Post, api = "/api/posts" },
+        quote! { pub trait PostRepository {} },
+    )
+    .to_string();
+
+    let layered = |handler: &str| {
+        let start = generated
+            .find(&format!("one_handler ({handler})"))
+            .unwrap_or_else(|| panic!("no route for {handler}"));
+        let rest = &generated[start..];
+        let end = rest.find("name :").unwrap_or(rest.len());
+        rest[..end].contains("IdempotencyReplayLayer")
+    };
+    for (handler, expected) in [
+        ("post_api_list", false),
+        ("post_api_get", false),
+        ("post_api_create", true),
+        ("post_api_update", true),
+        ("post_api_delete", true),
+    ] {
+        assert_eq!(layered(handler), expected, "{handler}");
+    }
+}
+
 #[cfg(feature = "api")]
 #[test]
 fn repository_macro_api_create_validates_before_save() {
@@ -2067,7 +2097,7 @@ fn repository_macro_api_update_validates() {
 fn repository_macro_api_policy_update_validates_after_policy_check() {
     // #1719 follow-up: on the policy-backed update handler, payload
     // validation (422) must run *after* the existence load (404) and the
-    // `__check_policy_scoped` authorization gate (403), so a policy-gated
+    // policy's authorization gate (403), so a policy-gated
     // PUT/PATCH with an invalid body still returns 404/403 before 422.
     // Validation-first here regressed the ordering (Codex P2).
     let generated = repository_macro(
@@ -2086,7 +2116,7 @@ fn repository_macro_api_policy_update_validates_after_policy_check() {
     let section = &rest[..end];
 
     let policy_at = section
-        .find("__check_policy_scoped")
+        .find("__check_policy_update_payload_scoped")
         .expect("policy update handler must run the scoped policy check");
     let validate_at = section
         .find("autumn_maybe_validate")
@@ -2207,7 +2237,7 @@ fn repository_macro_api_policy_update_validates_merged_model() {
     // The merged validation must run after the policy gate (403) so ordering
     // stays 404 -> 403 -> patch-422 -> merged-422.
     let policy_at = section
-        .find("__check_policy_scoped")
+        .find("__check_policy_update_payload_scoped")
         .expect("policy update handler must run the scoped policy check");
     assert!(
         policy_at < from_patch_at,

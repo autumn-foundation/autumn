@@ -213,6 +213,20 @@ pub(crate) fn emit_api_handlers(config: &RepoConfig, inputs: &ApiInputs<'_>) -> 
     } else {
         quote! {}
     };
+    // The update handler keeps the raw JSON value for `can_update_payload` in
+    // the same way, and decodes the patch from that value. So the policy
+    // checks the values that are written.
+    let update_payload_arg = if has_policy {
+        quote! {
+            ::autumn_web::prelude::Json(__autumn_patch_payload): ::autumn_web::prelude::Json<
+                ::autumn_web::reexports::serde_json::Value
+            >
+        }
+    } else {
+        quote! {
+            ::autumn_web::prelude::Json(patch): ::autumn_web::prelude::Json<#update_name>
+        }
+    };
     let policy_check_update_pre = if has_policy {
         quote! {
             let __existing = repo.on_primary().find_by_id(id).await?
@@ -658,15 +672,13 @@ pub(crate) fn emit_api_handlers(config: &RepoConfig, inputs: &ApiInputs<'_>) -> 
     };
     let create_body = if has_policy {
         quote! {
-            let new: #new_name = match ::autumn_web::reexports::serde_json::from_value(
-                __autumn_new_payload.clone(),
+            let new: #new_name = match ::autumn_web::authorization::__decode_policy_payload(
+                &__autumn_new_payload,
             ) {
                 ::core::result::Result::Ok(new) => new,
                 ::core::result::Result::Err(err) => {
                     return ::autumn_web::idempotency::IdempotencyReplayOr::Inner(
-                        ::core::result::Result::Err(
-                            ::autumn_web::AutumnError::unprocessable_msg(err.to_string())
-                        )
+                        ::core::result::Result::Err(err)
                     );
                 }
             };
@@ -761,6 +773,17 @@ pub(crate) fn emit_api_handlers(config: &RepoConfig, inputs: &ApiInputs<'_>) -> 
             }
         };
         quote! {
+            // An undecodable body is a 422 before the 404 and 403 checks.
+            let patch: #update_name = match ::autumn_web::authorization::__decode_policy_payload(
+                &__autumn_patch_payload,
+            ) {
+                ::core::result::Result::Ok(patch) => patch,
+                ::core::result::Result::Err(err) => {
+                    return ::autumn_web::idempotency::IdempotencyReplayOr::Inner(
+                        ::core::result::Result::Err(err)
+                    );
+                }
+            };
             let __existing = match repo.on_primary().find_by_id(id).await {
                 ::core::result::Result::Ok(::core::option::Option::Some(existing)) => existing,
                 ::core::result::Result::Ok(::core::option::Option::None) => {
@@ -775,12 +798,12 @@ pub(crate) fn emit_api_handlers(config: &RepoConfig, inputs: &ApiInputs<'_>) -> 
                 }
             };
             if let ::core::result::Result::Err(err) =
-                ::autumn_web::authorization::__check_policy_scoped::<#model_name>(
+                ::autumn_web::authorization::__check_policy_update_payload_scoped::<#model_name>(
                     &__autumn_state,
                     &__autumn_session,
                     __autumn_token_scopes.as_ref().map(|__e| &__e.0),
-                    "update",
                     &__existing,
+                    &__autumn_patch_payload,
                 )
                 .await
             {
@@ -789,7 +812,7 @@ pub(crate) fn emit_api_handlers(config: &RepoConfig, inputs: &ApiInputs<'_>) -> 
                 );
             }
             // #1719 follow-up (Codex P2): validate the patch only after the
-            // existence load (404) and the `__check_policy_scoped` gate
+            // existence load (404) and the policy gate
             // (403), so a policy-gated PUT/PATCH with an invalid body still
             // reports missing/unauthorized before unprocessable. Validation
             // is a pure check on the already-decoded `patch` and, like the
@@ -983,12 +1006,7 @@ pub(crate) fn emit_api_handlers(config: &RepoConfig, inputs: &ApiInputs<'_>) -> 
             ::autumn_web::Route {
                 method: ::autumn_web::reexports::http::Method::GET,
                 path: #api_path,
-                handler: ::autumn_web::reexports::axum::routing::MethodRouter::<
-                    ::autumn_web::AppState, ::core::convert::Infallible
-                >::layer(
-                    ::autumn_web::reexports::axum::routing::get(::autumn_web::__private::one_handler(#list_fn)),
-                    ::autumn_web::idempotency::IdempotencyReplayLayer,
-                ),
+                handler: ::autumn_web::reexports::axum::routing::get(::autumn_web::__private::one_handler(#list_fn)),
                 name: ::core::stringify!(#list_fn),
                 api_doc: ::autumn_web::openapi::ApiDoc {
                     method: "GET",
@@ -1053,12 +1071,7 @@ pub(crate) fn emit_api_handlers(config: &RepoConfig, inputs: &ApiInputs<'_>) -> 
             ::autumn_web::Route {
                 method: ::autumn_web::reexports::http::Method::GET,
                 path: #id_path,
-                handler: ::autumn_web::reexports::axum::routing::MethodRouter::<
-                    ::autumn_web::AppState, ::core::convert::Infallible
-                >::layer(
-                    ::autumn_web::reexports::axum::routing::get(::autumn_web::__private::one_handler(#get_fn)),
-                    ::autumn_web::idempotency::IdempotencyReplayLayer,
-                ),
+                handler: ::autumn_web::reexports::axum::routing::get(::autumn_web::__private::one_handler(#get_fn)),
                 name: ::core::stringify!(#get_fn),
                 api_doc: ::autumn_web::openapi::ApiDoc {
                     method: "GET",
@@ -1161,7 +1174,7 @@ pub(crate) fn emit_api_handlers(config: &RepoConfig, inputs: &ApiInputs<'_>) -> 
             #session_state_args
             ::autumn_web::extract::Path(id): ::autumn_web::extract::Path<i64>,
             repo: #pg_name,
-            ::autumn_web::prelude::Json(patch): ::autumn_web::prelude::Json<#update_name>,
+            #update_payload_arg,
         ) -> #update_return_type {
             #update_body
         }

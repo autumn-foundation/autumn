@@ -11,6 +11,7 @@
 //! | `p` | text only, plain | `Text`, toned by `data-view-tone` |
 //! | `a` | text only, `href` to this app, plain | `Link` |
 //! | `h1` to `h3`, `p`, `a` | as above, but the text is blank | dropped |
+//! | `button` | in a form host, no binding, text only, plain | that form's `Submit` |
 //! | `button` | one click binding, text only, plain | `Button` through the allowlist |
 //! | `div` | plain | its children: one as itself, several in a `Stack` |
 //! | island | | its children, in place |
@@ -30,8 +31,9 @@ use crate::{
 use autumn_constela::tree::Node;
 use autumn_constela::{Element, EvaluatedUi};
 
-use super::allow::bind;
+use super::allow::{Carrier, bind};
 use super::error::{LowerError, TreePath, codes, excerpt};
+use super::form::{FormOffer, submit};
 use super::host::{self, BUILTIN, Host, HostAction, MARKER, PROP_PREFIX, RESERVED};
 use super::lowering::Lowering;
 use super::web_only;
@@ -71,7 +73,10 @@ pub fn lower<A: Action>(ui: &EvaluatedUi, lowering: &Lowering<'_, A>) -> Result<
              place for; put its content in the body",
         ));
     }
-    let walker = Walker { lowering };
+    let walker = Walker {
+        lowering,
+        form: None,
+    };
     let mut views = Vec::new();
     for (index, node) in ui.body().iter().enumerate() {
         walker.lower_into(node, &TreePath::body(index), 0, &mut views)?;
@@ -175,7 +180,9 @@ impl std::io::Write for Budget {
 }
 
 pub(super) struct Walker<'l, 'a, A> {
-    lowering: &'l Lowering<'a, A>,
+    pub(super) lowering: &'l Lowering<'a, A>,
+    /// The offer of the form host the walk is in.
+    pub(super) form: Option<&'l FormOffer<'l>>,
 }
 
 impl<A: Action> Walker<'_, '_, A> {
@@ -262,6 +269,10 @@ impl<A: Action> Walker<'_, '_, A> {
             "button" if !element.events().is_empty() => {
                 return self.button(element, path).map(Some);
             }
+            "button" if plain(element, &["type", "disabled"]) => match self.form {
+                Some(form) => return submit(node, element, form, path).map(Some),
+                None => None,
+            },
             "div" if plain(element, &[]) => {
                 return Ok(one_or_stack(self.children(element, path, depth)?));
             }
@@ -330,7 +341,7 @@ impl<A: Action> Walker<'_, '_, A> {
         let Some(text) = text_only(element) else {
             return Err(unlowered("its children are not only text"));
         };
-        let bound = bind(self.lowering.actions, binding)
+        let bound = bind(self.lowering.actions, binding, Carrier::Button)
             .map_err(|(code, message)| LowerError::one(path.as_str(), code, message))?;
         let label = bound.label.map_or(text, str::to_owned);
         if is_blank(&label) {
@@ -431,6 +442,11 @@ impl<A: Action> Walker<'_, '_, A> {
                 }
                 Ok(stat(label, value))
             }
+            "form" => self.form(element, path, depth),
+            "input" => {
+                no_bindings(element, name, path)?;
+                self.input(element, path)
+            }
             "details" => {
                 no_bindings(element, name, path)?;
                 self.details(element, path, depth)
@@ -472,7 +488,7 @@ impl<A: Action> Walker<'_, '_, A> {
         let children = self.children(element, path, depth)?;
         let mut actions = Vec::new();
         for binding in element.events() {
-            let bound = bind(self.lowering.actions, binding)
+            let bound = bind(self.lowering.actions, binding, Carrier::Button)
                 .map_err(|(code, message)| LowerError::one(path.as_str(), code, message))?;
             actions.push((
                 binding.event(),
@@ -798,7 +814,7 @@ pub(super) fn tone(element: &Element, path: &TreePath) -> Result<Tone, LowerErro
 ///
 /// The destructive look is the app's to give, with its own label, so a
 /// document cannot ask for it.
-fn variant(element: &Element, path: &TreePath) -> Result<Variant, LowerError> {
+pub(super) fn variant(element: &Element, path: &TreePath) -> Result<Variant, LowerError> {
     match host::prop(element, "variant") {
         None | Some("primary") => Ok(Variant::Primary),
         Some("secondary") => Ok(Variant::Secondary),

@@ -5,4 +5,5 @@ http:      Axum 0.8.9 + Hyper 1.12
 db:        Diesel 2.3 + diesel-async 0.9
 db-pool:   Deadpool 0.13 (pool_size 20)
 html:      Maud 0.27
+allocator: mimalloc 0.1 (the `autumn new` default; the 2026-11-06 run used glibc malloc)
 postgres:  16 (benchmark container)

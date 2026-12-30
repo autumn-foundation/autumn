@@ -23,7 +23,7 @@ budget covers what the user can actually see.
 
 | Change class | p50 ms | p95 ms | max ms | Notes |
 |---|---:|---:|---:|---|
-| Initial dev boot to first route | 10 000 | 20 000 | 40 000 | Cold compile; varies widely by machine |
+| Initial dev boot to first route | 10 000 | 20 000 | 40 000 | The app is already built. The first clean compile has [its own budget](#cold-start-onboarding-budget) |
 | Rust route edit — `examples/hello` (no DB) | 3 000 | **5 000** | 10 000 | Warm incremental compile |
 | Rust route edit — database-backed example | 5 000 | **10 000** | 20 000 | Warm incremental compile + Diesel |
 | CSS/Tailwind edit to refreshed stylesheet | 500 | **1 000** | 2 000 | Tailwind rebuild only, no Rust compile |
@@ -32,8 +32,17 @@ budget covers what the user can actually see.
 | Custom `dev.watch_dirs` edit to restarted server | 3 000 | 8 000 | 15 000 | Same as config edit |
 | Markup edit in a UI crate to reloaded preview | 1 500 | **3 000** | 6 000 | `autumn dev --ui`: builds the UI crate only (autumn-ui and maud). See [UI Preview](ui-preview.md) |
 
-**Bolded p95 values are the enforced gates** referenced in the success metric
-and checked by `autumn dev-loop-bench --fail-on-regression`.
+**Bolded p95 values** are the targets of the success metric.
+
+`autumn dev-loop-bench --fail-on-regression` checks the p95 and max of each
+class that it measures. It does not check p50. One run measures six classes: the
+initial boot, the Rust route edit of the example, and the CSS, static asset,
+config and watch-dir edits. The weekly CI job uses `examples/hello`, so it does
+not gate the database-backed route edit. No run measures the UI crate markup
+edit, so nothing gates its budget.
+
+A class with no samples is `NOT MEASURED`. It never passes, and it fails the
+gate.
 
 ### Regression allowance
 
@@ -256,13 +265,15 @@ main development paths:
 | No-database | `examples/hello` | Rust toolchain, `cargo` |
 | Database-backed | `examples/todo-app` | Rust toolchain, `cargo`, running PostgreSQL |
 
+Run the benchmark from a checkout of this repository. The CSS class needs the
+Tailwind CLI, so run `autumn setup` once. The benchmark starts `autumn dev` on a
+free port by itself.
+
 ### Running `examples/hello` (no database)
 
 ```bash
 # From the workspace root
-cd examples/hello
-autumn dev          # leaves dev server running
-# In a second terminal, run the benchmark:
+autumn setup
 autumn dev-loop-bench --example examples/hello --runs 5
 ```
 
@@ -271,9 +282,7 @@ autumn dev-loop-bench --example examples/hello --runs 5
 ```bash
 # Start a local Postgres instance
 docker compose -f examples/todo-app/docker-compose.yml up -d
-# Apply migrations
-cd examples/todo-app && autumn migrate
-# In a second terminal:
+# From the workspace root. `autumn dev` applies the migrations.
 autumn dev-loop-bench --example examples/todo-app --runs 5
 ```
 
@@ -284,27 +293,41 @@ autumn dev-loop-bench --example examples/todo-app --runs 5
 `autumn dev-loop-bench` measures **user-visible end-to-end latency**, not
 internal watcher events or process-restart log timestamps.
 
-For each change class the tool:
+First the tool copies the example to a temporary directory and builds it there,
+untimed. The copy uses the local `autumn-web` and the workspace's `Cargo.lock`.
+It also gets the files that the edits need, such as a Tailwind input. The tool
+edits the copy only, never your working tree. Then, for each edit:
 
-1. Confirms the dev server is responding on `http://localhost:3000`.
+1. Waits until `autumn dev` has sent no reload for 1.5 seconds, so a late
+   reload from the last edit does not count for this one.
 2. Records a **save timestamp** immediately before writing the file change.
-3. Polls the relevant observable endpoint (HTTP route, stylesheet URL, etc.)
-   at 50 ms intervals until it observes a successful updated response or the
-   timeout (2× the `max_ms` budget) expires.
-4. Records an **observe timestamp** when the updated response is confirmed.
+3. Polls at 50 ms intervals until the live-reload endpoint reports a new
+   version and the page or asset shows the edit. The limit is 2× the `max_ms`
+   budget.
+4. Records an **observe timestamp**.
 5. `duration = observe_timestamp − save_timestamp`
 6. Repeats `--runs` times (default 5) and computes p50, p95, and max.
+
+An error or a timeout in any run makes the class `NOT MEASURED`. The report
+gives the reason, and the other classes are still measured.
+
+`autumn dev` waits 500 ms after a save for more file events, so no edit is
+faster than that. An open browser tab polls the live-reload endpoint every
+700 ms, so it can reload up to 700 ms after the measured time.
+
+The builds are incremental (`CARGO_INCREMENTAL=1`), as on a developer's
+machine. CI turns incremental builds off by default.
 
 **What counts as "observable":**
 
 | Change class | Observable result |
 |---|---|
-| Rust route edit | HTTP 200 response body contains the changed text |
-| CSS/Tailwind edit | `Content-Length` or `ETag` of the stylesheet URL changes |
-| Static asset edit | `ETag` of the asset URL changes |
-| Config/watch_dirs edit | HTTP 200 response after restart (liveness probe) |
-| UI crate markup edit | The preview's fixture page contains the changed text |
-| Initial boot | First HTTP 200 on root route |
+| Rust route edit | New reload version, and the HTTP 200 response body contains the changed text |
+| CSS/Tailwind edit | New reload version, and the stylesheet contains the new rule |
+| Static asset edit | New reload version, and the asset has the new content |
+| Config/watch_dirs edit | New reload version, which `autumn dev` sends after the old process stops, then HTTP 200 |
+| UI crate markup edit | Not measured yet |
+| Initial boot | First HTTP 200 on the example's page |
 
 ---
 
@@ -363,7 +386,7 @@ autumn dev-loop-bench --json
 
 ```bash
 autumn dev-loop-bench --fail-on-regression
-# exits 1 if any change class exceeds its budget
+# exits 1 if any change class exceeds its budget or is NOT MEASURED
 ```
 
 ---
@@ -677,7 +700,11 @@ alongside the warm/cold-start/scaling reports.
 
 A weekly CI job runs `autumn dev-loop-bench --fail-on-regression` against
 `examples/hello` and uploads the JSON report as a workflow artifact. The job
-runs on an `ubuntu-latest` GitHub Actions runner.
+runs on an `ubuntu-latest` GitHub Actions runner. It fails when a class exceeds
+its budget, when a class is `NOT MEASURED`, and when there is no report.
+
+A pull request that changes the benchmark also runs it once. That run fails
+only when a class is not measured. Its times do not gate.
 
 For checks that are **too flaky or expensive for every PR** (live browser
 polling, database-backed paths), the job is scheduled weekly and can be

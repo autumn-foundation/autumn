@@ -20,7 +20,7 @@
 //! Headings, text-only paragraphs, same-app links and plain `div`s lower to
 //! their views. A document asks for layout through host markers:
 //! `data-view="stack"`, `"row"`, `"card"`, `"list"`, `"item"`, `"empty"`,
-//! `"table"`, `"stat"` and `"details"` are built in, with props as
+//! `"table"`, `"stat"`, `"details"`, `"form"` and `"input"` are built in, with props as
 //! `data-view-<prop>` attributes, and an app adds its own names with
 //! [`Lowering::host`]. A table host and a details host read the ordinary
 //! markup inside them: `thead`, `tbody`, `tr`, `th`, `td` and `summary`.
@@ -33,8 +33,9 @@
 //! A button lowers only through the app's [`Allowlist`]. The document's
 //! action name never reaches the view: it selects an [`Offer`], and the
 //! button carries the app action that offer names, decoded by the app's own
-//! `Action::from_ref` and written back by its `to_ref`. A binding anywhere
-//! else refuses the document. A document's own
+//! `Action::from_ref` and written back by its `to_ref`. A form lowers through
+//! an offer too: [`Offer::input`] names each field a person types, and the
+//! document may not write one. A binding anywhere else refuses the document. A document's own
 //! action steps do not run on this path; the app's handler does.
 //!
 //! ```
@@ -80,7 +81,8 @@
 //!
 //! - It passes `View::check`.
 //! - Every `ActionRef` in it is `to_ref` of a value the app's decoder
-//!   produced from an offered action.
+//!   produced from an offered action. A `View::Form`'s is one without the
+//!   fields its inputs add.
 //! - Every `View::Button` an app host drew with a bound action has the
 //!   variant and label that action's offer fixes.
 //! - It is portable: it holds no `View::Raw`, from the document or from an
@@ -114,6 +116,7 @@
 
 mod allow;
 mod error;
+mod form;
 mod host;
 mod lowering;
 mod parts;

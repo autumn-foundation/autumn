@@ -421,7 +421,8 @@ fn task_item(task: &Task, viewer: Viewer) -> Item {
 }
 
 /// Why a title is refused, if it is.
-fn title_fault(title: &str) -> Option<&'static str> {
+#[must_use]
+pub fn title_fault(title: &str) -> Option<&'static str> {
     if autumn_view::is_blank(title) {
         Some("Enter what to do.")
     } else if title.chars().count() > MAX_TITLE_CHARS {

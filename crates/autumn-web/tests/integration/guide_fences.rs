@@ -97,8 +97,10 @@ mod page_cache {
     }
     // guide:end page-cache
 
+    use std::sync::Arc;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
+    use autumn_web::cache::Cache;
     use autumn_web::extract::{Path, State};
     use autumn_web::test::{TestApp, TestClient};
     use autumn_web::{AppState, get, routes};
@@ -132,6 +134,38 @@ mod page_cache {
         assert_eq!(body(&client, "/products/1").await, "product 1 run 1");
         assert_eq!(body(&client, "/products/2").await, "product 2 run 2");
         assert_eq!(body(&client, "/products/1?a=b").await, "product 1 run 3");
+    }
+
+    #[get("/{id}")]
+    async fn post(State(state): State<AppState>, Path(id): Path<i64>) -> String {
+        format!("post {id} run {}", next_run(&state))
+    }
+
+    /// Two groups on one store keep their own pages (#4255).
+    #[tokio::test]
+    async fn scoped_groups_can_share_one_store() {
+        let store: Arc<dyn Cache> = Arc::new(MokaCache::new(100, None));
+        let client = TestApp::new()
+            .scoped(
+                "/products",
+                CacheResponseLayer::from_shared(store.clone()),
+                routes![product],
+            )
+            .scoped(
+                "/posts",
+                CacheResponseLayer::from_shared(store.clone()),
+                routes![post],
+            )
+            .build();
+        client.state().insert_extension(Runs::default());
+
+        assert_eq!(body(&client, "/products/1").await, "product 1 run 1");
+        assert_eq!(body(&client, "/posts/1").await, "post 1 run 2");
+        assert_eq!(body(&client, "/products/1").await, "product 1 run 1");
+
+        store.invalidate("http:/posts/1");
+        assert_eq!(body(&client, "/posts/1").await, "post 1 run 3");
+        assert_eq!(body(&client, "/products/1").await, "product 1 run 1");
     }
 }
 

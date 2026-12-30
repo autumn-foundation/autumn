@@ -5,6 +5,12 @@ use {{crate_name}}::routes;
 
 const MIGRATIONS: EmbeddedMigrations = embed_migrations!();
 
+// glibc malloc takes a lock when one thread frees memory that another thread
+// allocated, and async tasks move between threads. mimalloc does not.
+// To use the system allocator, delete this and the `mimalloc` dependency.
+#[global_allocator]
+static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 #[autumn_web::main]
 async fn main() {
     autumn_web::app()

@@ -10,6 +10,8 @@ edition = "2024"
 # "mail" or "redis".
 autumn-web = "{{autumn_version}}"
 diesel_migrations = "2"
+# The global allocator in src/main.rs.
+mimalloc = "0.1"
 
 [features]
 # Flash messages carry one-shot notices across redirects; kept on for parity

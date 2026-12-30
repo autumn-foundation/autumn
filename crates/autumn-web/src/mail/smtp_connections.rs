@@ -94,6 +94,41 @@ impl SmtpServer {
     }
 }
 
+/// Why a message was not delivered.
+#[derive(Debug, thiserror::Error)]
+pub(super) enum SendError {
+    /// There was no connection that was ready for a message.
+    #[error(transparent)]
+    Connect(Error),
+    /// The message was offered to the server and not accepted.
+    #[error(transparent)]
+    Message(Error),
+}
+
+impl SendError {
+    /// Whether a working server refused this message or its recipient. Such
+    /// an error is not an outage, so the `smtp_mailer` breaker must not count
+    /// it as one (issue #4235).
+    ///
+    /// The other replies are about the server and stop every message:
+    /// `421` and `521` (no service), `454` and `530` to `538` (login or
+    /// encryption). A [`Connect`](Self::Connect) error always is.
+    pub(super) fn is_refusal_by_a_working_server(&self) -> bool {
+        let Self::Message(error) = self else {
+            return false;
+        };
+        error.status().is_some_and(
+            |code| matches!(u16::from(code), 450..=452 | 500..=520 | 522..=529 | 539..=599),
+        )
+    }
+
+    pub(super) fn into_inner(self) -> Error {
+        match self {
+            Self::Connect(error) | Self::Message(error) => error,
+        }
+    }
+}
+
 /// Sends messages to one server over connections it keeps open in between.
 pub(super) struct SmtpConnections {
     server: SmtpServer,
@@ -124,7 +159,7 @@ impl SmtpConnections {
     }
 
     /// Delivers `message`, over a kept connection when there is a good one.
-    pub(super) async fn send(&self, message: &Message) -> Result<(), Error> {
+    pub(super) async fn send(&self, message: &Message) -> Result<(), SendError> {
         let envelope = message.envelope();
         let content = message.formatted();
 
@@ -140,12 +175,15 @@ impl SmtpConnections {
                 // limit the messages of one session. The message was not
                 // accepted, so a new connection can offer it again.
                 Err(error) if error.is_transient() => {}
-                Err(error) => return Err(error),
+                Err(error) => return Err(SendError::Message(error)),
             }
         }
 
-        let mut connection = self.server.connect().await?;
-        connection.send(envelope, &content).await?;
+        let mut connection = self.server.connect().await.map_err(SendError::Connect)?;
+        connection
+            .send(envelope, &content)
+            .await
+            .map_err(SendError::Message)?;
         self.keep(connection);
         Ok(())
     }
@@ -231,10 +269,10 @@ mod tests {
     use tokio::net::{TcpListener, TcpStream};
 
     use super::*;
-    use crate::mail::{Mail, MailConfig, Mailer, SmtpConfig, Transport};
+    use crate::mail::{Mail, MailConfig, MailError, Mailer, SmtpConfig, Transport};
 
     /// What the mail server does apart from taking each message.
-    #[derive(Clone, Copy, PartialEq, Eq)]
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
     enum Quirk {
         None,
         /// Hangs up after each message, without a word.
@@ -243,6 +281,10 @@ mod tests {
         OneMessagePerConnection,
         /// Refuses the recipient `nobody@example.com` for good.
         RefusesNobody,
+        /// Gives this reply to each recipient `nobody@example.com`.
+        AnswersNobody(&'static str),
+        /// Gives this reply to each login.
+        AnswersLogin(&'static str),
         /// Never answers the content of a message to `slow@example.com`.
         StallsForSlow,
     }
@@ -307,7 +349,10 @@ mod tests {
                     "STAR" => "220 go ahead\r\n",
                     "AUTH" => {
                         self.record().logins += 1;
-                        "235 ok\r\n"
+                        match quirk {
+                            Quirk::AnswersLogin(reply) => reply,
+                            _ => "235 ok\r\n",
+                        }
                     }
                     "MAIL" => {
                         self.record().mail_from += 1;
@@ -323,10 +368,14 @@ mod tests {
                             .trim_start_matches("RCPT TO:<")
                             .trim_end_matches('>')
                             .to_owned();
-                        if quirk == Quirk::RefusesNobody && recipient == "nobody@example.com" {
-                            "550 5.1.1 no such user\r\n"
-                        } else {
-                            "250 ok\r\n"
+                        match quirk {
+                            Quirk::RefusesNobody if recipient == "nobody@example.com" => {
+                                "550 5.1.1 no such user\r\n"
+                            }
+                            Quirk::AnswersNobody(reply) if recipient == "nobody@example.com" => {
+                                reply
+                            }
+                            _ => "250 ok\r\n",
                         }
                     }
                     "DATA" => {
@@ -364,6 +413,24 @@ mod tests {
             let server = SmtpServer::new("127.0.0.1".to_owned(), Some(self.port), tls, None);
             SmtpConnections::new(server.unwrap())
         }
+
+        /// A mailer that logs in, with the process-wide breaker.
+        fn mailer(&self) -> Mailer {
+            Mailer::from_config(&MailConfig {
+                transport: Transport::Smtp,
+                from: Some("sender@example.com".to_owned()),
+                smtp: SmtpConfig {
+                    host: Some("127.0.0.1".to_owned()),
+                    port: Some(self.port),
+                    username: Some("app".to_owned()),
+                    // Any variable that is always set: the server takes every password.
+                    password_env: Some("PATH".to_owned()),
+                    tls: TlsMode::Disabled,
+                },
+                ..MailConfig::default()
+            })
+            .unwrap()
+        }
     }
 
     fn to(recipient: &str) -> Message {
@@ -385,20 +452,7 @@ mod tests {
         crate::circuit_breaker::global_registry().clear();
 
         let server = Server::start(Quirk::None).await;
-        let mailer = Mailer::from_config(&MailConfig {
-            transport: Transport::Smtp,
-            from: Some("sender@example.com".to_owned()),
-            smtp: SmtpConfig {
-                host: Some("127.0.0.1".to_owned()),
-                port: Some(server.port),
-                username: Some("app".to_owned()),
-                // Any variable that is always set: the server takes every password.
-                password_env: Some("PATH".to_owned()),
-                tls: TlsMode::Disabled,
-            },
-            ..MailConfig::default()
-        })
-        .unwrap();
+        let mailer = server.mailer();
         for recipient in ["a@example.com", "b@example.com", "c@example.com"] {
             let mail = Mail::builder().to(recipient).subject("test").text("body");
             mailer.send(mail.build().unwrap()).await.unwrap();
@@ -411,6 +465,71 @@ mod tests {
             seen.delivered,
             ["a@example.com", "b@example.com", "c@example.com"]
         );
+    }
+
+    /// Sends as many mails to `nobody@example.com` as the default breaker
+    /// needs to open. Then says whether a mail to a good address arrives.
+    async fn mail_works_after_failures(quirk: Quirk) -> bool {
+        crate::circuit_breaker::global_registry().clear();
+        let samples = crate::circuit_breaker::CircuitBreakerPolicy::default().minimum_sample_count;
+        let server = Server::start(quirk).await;
+        let mailer = server.mailer();
+        let mail = |recipient| {
+            let mail = Mail::builder().to(recipient).subject("test").text("body");
+            mail.build().unwrap()
+        };
+        for _ in 0..samples {
+            let error = mailer.send(mail("nobody@example.com")).await.unwrap_err();
+            assert!(matches!(error, MailError::Smtp(_)), "{error}");
+        }
+        let sent = mailer.send(mail("good@example.com")).await;
+        crate::circuit_breaker::global_registry().clear();
+        assert_eq!(
+            sent.is_ok(),
+            server.seen().delivered == ["good@example.com"]
+        );
+        sent.is_ok()
+    }
+
+    #[tokio::test]
+    #[allow(clippy::await_holding_lock)]
+    async fn refused_mails_do_not_stop_the_mailer() {
+        let _lock = crate::circuit_breaker::TEST_LOCK
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        for reply in [
+            "450 4.2.0 greylisted\r\n",
+            "451 4.7.1 try again later\r\n",
+            "452 4.2.2 mailbox full\r\n",
+            "501 5.1.3 bad address syntax\r\n",
+            "550 5.1.1 no such user\r\n",
+            "552 5.3.4 message too big\r\n",
+            "554 5.7.1 relay access denied\r\n",
+        ] {
+            assert!(
+                mail_works_after_failures(Quirk::AnswersNobody(reply)).await,
+                "{reply}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    #[allow(clippy::await_holding_lock)]
+    async fn a_server_that_takes_no_mail_opens_the_breaker() {
+        let _lock = crate::circuit_breaker::TEST_LOCK
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        for quirk in [
+            Quirk::AnswersNobody("421 4.3.2 shutting down\r\n"),
+            Quirk::AnswersNobody("454 4.7.0 temporary authentication failure\r\n"),
+            Quirk::AnswersNobody("521 5.3.2 this host takes no mail\r\n"),
+            Quirk::AnswersNobody("530 5.7.0 authentication required\r\n"),
+            Quirk::AnswersLogin("535 5.7.8 bad credentials\r\n"),
+            // The code of an unknown user, but no message was offered.
+            Quirk::AnswersLogin("550 5.7.1 account disabled\r\n"),
+        ] {
+            assert!(!mail_works_after_failures(quirk).await, "{quirk:?}");
+        }
     }
 
     #[tokio::test]
@@ -443,7 +562,8 @@ mod tests {
         let client = server.client(TlsMode::Disabled);
         client.send(&to("a@example.com")).await.unwrap();
         let error = client.send(&to("nobody@example.com")).await.unwrap_err();
-        assert!(error.is_permanent(), "{error}");
+        assert!(error.is_refusal_by_a_working_server(), "{error}");
+        assert!(error.into_inner().is_permanent());
         assert_eq!(server.seen().mail_from, 2);
 
         // The refused message closed its connection.

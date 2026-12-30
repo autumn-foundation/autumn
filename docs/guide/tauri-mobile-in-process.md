@@ -199,8 +199,8 @@ function**. When your `src/main.rs` still matches the stock scaffold shape
 (`#[autumn_web::main] async fn main() { ... }`), the generator rewrites it
 automatically:
 
-- `src/lib.rs` gets your entire former `main.rs` with the entry point renamed
-  to `pub async fn serve()`,
+- `src/lib.rs` gets your former `main.rs` with the entry point renamed to
+  `pub async fn serve()`,
 - `src/main.rs` shrinks to a thin caller, so desktop `cargo run` behavior is
   unchanged:
 
@@ -211,9 +211,14 @@ async fn main() {
 }
 ```
 
+The [allocator static](getting-started.md#the-memory-allocator) stays in
+`src/main.rs`. The device links only `src/lib.rs`, so it keeps the allocator of
+its OS.
+
 If you customised `main.rs` (or already have a `src/lib.rs`), the generator
 **skips the rewrite and warns** instead of guessing. Do the same two steps by
-hand: move the contents of `main.rs` into `src/lib.rs`, replace
+hand: move the contents of `main.rs` into `src/lib.rs`, except a
+`#[global_allocator]` static, replace
 `#[autumn_web::main] async fn main() {` with `pub async fn serve() {` (making
 any items `serve()` needs stay in the same file), and write the thin `main.rs`
 shown above.

@@ -195,7 +195,10 @@ remove them.
 The framework does not install a global allocator. To count bytes, install a
 counting allocator in your app and give Autumn a probe.
 
-1. Add a counting allocator to your app, for example `allocation-counter`.
+1. Add a counting allocator to your app, for example `allocation-counter`. A
+   program can have one global allocator, so delete the
+   [mimalloc static](getting-started.md#the-memory-allocator) that `autumn new`
+   put in `src/main.rs`.
 2. Write the probe:
 
    ```rust

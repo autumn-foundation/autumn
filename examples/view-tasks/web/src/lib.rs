@@ -257,7 +257,8 @@ async fn generated_page(
 /// The posted action must be one the page's allowlist offers (`403`
 /// otherwise) and must decode (`422`). The handler's own checks still apply:
 /// a read-only viewer is `403` and an unknown task `404`. The answer replaces
-/// the one region the app wraps the generated view in.
+/// the one region the app wraps the generated view in. A title the app refuses
+/// comes back in the form with the reason, and the focus stays in the form.
 #[post("/generated/action")]
 #[public]
 async fn generated_action(
@@ -274,12 +275,17 @@ async fn generated_action(
         .and_then(|action| offers.decode(&action).map_err(Refused::Offer))
         .map_err(Refused::into_error)?;
     let who = viewer(&headers);
+    let adds = matches!(action, TaskAction::Add(_));
+    let draft = generated::Draft::after(&action);
     let view = store(&state)?.with(|tasks| {
         handle(tasks, who, action).map_err(|err| Refused::Task(err).into_error())?;
         let document = generated::document()?;
-        generated::lower(document, tasks, who)
+        generated::lower(document, tasks, who, &draft)
     })?;
-    let outcome = ActionOutcome::new().replace(generated::region_key()?, view);
+    let mut outcome = ActionOutcome::new().replace(generated::region_key()?, view);
+    if adds {
+        outcome = outcome.effect(generated::focus_title()?);
+    }
     answer(&outcome, negotiate.format(), GENERATED_ACTION_PATH)
 }
 

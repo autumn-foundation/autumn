@@ -346,8 +346,8 @@ requests up to `server.shutdown_timeout_secs`.
 
 Open `src/main.rs`. The scaffold is small but deliberately not a bare
 hello-world — it shows the conventions you will follow as the app grows. Here
-is its skeleton, with the layout helper, the cookie-consent flow, and the
-asset-embedding hooks elided:
+is its skeleton, with the layout helper, the cookie-consent flow, the
+[memory allocator](#the-memory-allocator) and the asset-embedding hooks elided:
 
 ```rust
 use autumn_web::migrate::{EmbeddedMigrations, embed_migrations};
@@ -820,8 +820,8 @@ hand-writing queries. See the [repositories guide](repositories.md).
 
 Writing Diesel code by hand means naming Diesel directly. Add these alongside
 the dependencies `autumn new` already wrote — the scaffold depends only on
-`autumn-web`, `maud`, and `diesel_migrations`, because until now nothing in
-your code referred to Diesel's traits:
+`autumn-web`, `maud`, `diesel_migrations` and `mimalloc`, because until now
+nothing in your code referred to Diesel's traits:
 
 ```toml
 [dependencies]
@@ -1470,6 +1470,36 @@ Reach for these only with a measurement in hand. Autumn's own background work �
 the job runner, scheduled tasks, the mailer — shares this runtime, so a worker
 count set below what the machine offers throttles those alongside your
 handlers.
+
+### The memory allocator
+
+`autumn new` makes [mimalloc](https://crates.io/crates/mimalloc) the global
+allocator, in `src/main.rs`:
+
+```rust
+#[global_allocator]
+static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
+```
+
+An async task can start on one worker thread and finish on another, so memory is
+often freed by a thread that did not allocate it. The malloc in glibc takes a
+lock for that, and under load the worker threads wait for each other. mimalloc
+does not. At saturation on two cores, the benchmark app served 35% to 55% more
+requests per second on pages and JSON reads that run a query, and 5% to 10% more
+on writes. Its peak memory was 48 MiB, against 36 MiB.
+
+The choice is your app's. Autumn never sets an allocator, so nothing in the
+framework depends on this one. A `--daemon` app with no database keeps the
+system allocator:
+
+- To use the system allocator, delete the static and the `mimalloc` dependency.
+- To use another allocator, such as jemalloc, replace both.
+- An app from an older `autumn new` has no static. Add `mimalloc = "0.1"` to
+  `[dependencies]` and the two lines above to `src/main.rs`.
+
+Keep the static in `src/main.rs`, not in `src/lib.rs`: a program can have one
+global allocator, so a library that sets one takes the choice from every binary
+that links it.
 
 ### Escape hatch: mounting raw Axum routers
 

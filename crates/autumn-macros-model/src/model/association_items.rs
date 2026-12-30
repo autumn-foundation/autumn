@@ -658,19 +658,41 @@ pub(super) fn emit_association_items(
                                                     .eq(*__child_id),
                                             ))
                                             .collect();
-                                        if !__values.is_empty() {
-                                            ::autumn_web::reexports::diesel::insert_into(
-                                                #join_mod_ident::#join_table_ident::table
-                                            )
-                                            .values(__values)
-                                            .on_conflict((
-                                                #join_mod_ident::#join_table_ident::#fk_ident,
-                                                #join_mod_ident::#join_table_ident::#target_fk_ident,
-                                            ))
-                                            .do_nothing()
-                                            .execute(conn)
-                                            .await
-                                            .map_err(::autumn_web::AutumnError::from)?;
+                                        // Diesel has no multi-row `ON CONFLICT` insert for
+                                        // SQLite, so that arm inserts one link at a time.
+                                        ::autumn_web::backend_select! {
+                                            pg => {
+                                                if !__values.is_empty() {
+                                                    ::autumn_web::reexports::diesel::insert_into(
+                                                        #join_mod_ident::#join_table_ident::table
+                                                    )
+                                                    .values(__values)
+                                                    .on_conflict((
+                                                        #join_mod_ident::#join_table_ident::#fk_ident,
+                                                        #join_mod_ident::#join_table_ident::#target_fk_ident,
+                                                    ))
+                                                    .do_nothing()
+                                                    .execute(conn)
+                                                    .await
+                                                    .map_err(::autumn_web::AutumnError::from)?;
+                                                }
+                                            },
+                                            sqlite => {
+                                                for __value in __values {
+                                                    ::autumn_web::reexports::diesel::insert_into(
+                                                        #join_mod_ident::#join_table_ident::table
+                                                    )
+                                                    .values(__value)
+                                                    .on_conflict((
+                                                        #join_mod_ident::#join_table_ident::#fk_ident,
+                                                        #join_mod_ident::#join_table_ident::#target_fk_ident,
+                                                    ))
+                                                    .do_nothing()
+                                                    .execute(conn)
+                                                    .await
+                                                    .map_err(::autumn_web::AutumnError::from)?;
+                                                }
+                                            },
                                         }
                                         ::core::result::Result::Ok(())
                                     }

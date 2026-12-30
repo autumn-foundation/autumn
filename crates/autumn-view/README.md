@@ -84,7 +84,7 @@ shows the whole loop on the web, in tests and in a native GPUI window.
 The `constela` feature lowers an evaluated
 [Constela](../../docs/guide/constela.md) document to a `View`, so UI a
 language model wrote reaches every renderer above. It is phase 2, steps 2 to
-5, of ADR 0060 (amendments 1 to 3, 9 and 11). It turns on `wire` and the
+5, of ADR 0060 (amendments 1 to 3, 9, 11 and 12). It turns on `wire` and the
 autumn-constela crate, not `html`, and never autumn-web.
 
 ```text
@@ -94,8 +94,8 @@ autumn-constela crate, not `html`, and never autumn-web.
 ```
 
 - **Hosts.** A document asks for layout with `data-view` markers:
-  `stack`, `row`, `card`, `list`, `item`, `empty`, `table`, `stat` and
-  `details` are built in, with props as `data-view-<prop>` attributes. A table
+  `stack`, `row`, `card`, `list`, `item`, `empty`, `table`, `stat`,
+  `details`, `form` and `input` are built in, with props as `data-view-<prop>` attributes. A table
   and details read ordinary markup (`tr`, `td`, `summary`) inside them. An app adds its own with
   `Lowering::host`; a host draws a bound action with `Host::offer`, which
   keeps the look and label the app's offer fixes. The markers are plain data
@@ -104,7 +104,8 @@ autumn-constela crate, not `html`, and never autumn-web.
 - **Actions.** A button lowers only through the app's `Allowlist` of
   `Offer`s. The view carries the app's own action, decoded by its
   `Action::from_ref` and written back by `to_ref`. Payloads are flat objects of
-  at most 16 scalar fields. On the page's route, `Allowlist::decode` accepts
+  at most 16 scalar fields. `Offer::input` names a field a person types: only a
+  form carries that offer, and the document cannot write the field. On the page's route, `Allowlist::decode` accepts
   exactly the actions a lowered page can carry.
 - **No web-only markup.** Every other element, and markdown, refuses the
   document (`view.web_only`), so each page a model writes draws on every

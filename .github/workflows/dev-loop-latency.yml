@@ -1,13 +1,11 @@
 name: Dev-Loop Latency Gate
 
 # Scheduled weekly + manual trigger.
-# Per-PR: only the `--dry-run` budget table check runs (no live server needed).
-# Weekly / manual: the full measurement run executes against examples/hello.
-#
-# Checks that are too flaky or expensive for every PR (live browser polling,
-# database-backed paths) are gated behind the `workflow_dispatch` and
-# `schedule` triggers only.  They are excluded from per-PR required checks via
-# the `if: github.event_name != 'pull_request'` condition on the measure job.
+# Weekly / manual: the measurement runs against examples/hello, and its budgets
+# gate.
+# Per-PR, when the benchmark changes: the budget table, the unit tests, and one
+# run per change class. That run fails when a class gives no sample. Its times
+# do not gate, because one sample on a shared runner is too noisy.
 on:
   schedule:
     # Every Monday at 06:00 UTC
@@ -35,6 +33,9 @@ on:
     paths:
       # Re-run when the benchmark module, CLI plumbing, or docs change
       - "crates/autumn-cli/src/dev_loop_bench.rs"
+      - "crates/autumn-cli/src/dev_loop_fixture.rs"
+      - "crates/autumn-cli/src/latency_driver.rs"
+      - "crates/autumn-cli/src/dev.rs"
       - "crates/autumn-cli/src/main.rs"
       - "crates/autumn-cli/src/cli.rs"
       - "crates/autumn-cli/src/cli/**"
@@ -94,19 +95,25 @@ jobs:
       - uses: dtolnay/rust-toolchain@1.99.0
       - uses: ./.github/actions/kache
 
-      - name: Run dev_loop_bench unit tests
+      - name: Run the benchmark's unit tests
+        # `shell: bash` sets pipefail, so `tee` does not hide a failed test.
+        shell: bash
         run: |
-          cargo test -p autumn-cli \
-            dev_loop_bench \
+          cargo test -p autumn-cli --bin autumn \
+            -- dev_loop_bench dev_loop_fixture latency_driver \
             2>&1 | tee test-output.txt
-          grep -E "^test result:" test-output.txt
+          # Guard against a stale filter matching zero tests.
+          for module in dev_loop_bench dev_loop_fixture latency_driver; do
+            if ! grep -qE "^test ${module}::tests::.* \.\.\. ok" test-output.txt; then
+              echo "::error::No ${module} unit tests ran — the test filter may be stale."
+              exit 1
+            fi
+          done
 
-  # ── Live measurement (scheduled / manual only) ─────────────────────────────
+  # ── Live measurement (gates when scheduled or manual) ──────────────────────
   measure:
     name: Measure dev-loop latency (${{ inputs.example || 'examples/hello' }})
     runs-on: ubuntu-latest
-    # Only run live measurement on schedule or manual dispatch, not on PRs.
-    if: github.event_name != 'pull_request'
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@1.99.0
@@ -115,8 +122,14 @@ jobs:
       - name: Build CLI
         run: cargo build -p autumn-cli
 
+      # The CSS class needs the Tailwind CLI.
+      - name: Install Tailwind
+        run: ./target/debug/autumn setup
+
       - name: Run dev-loop benchmark
         id: bench
+        # `shell: bash` sets pipefail, so `tee` does not hide the exit code.
+        shell: bash
         env:
           AUTUMN_BENCH_TIMESTAMP: ${{ fromJSON('""') || '' }}
           AUTUMN_BENCH_RUST_VERSION: ${{ fromJSON('""') || '' }}
@@ -130,8 +143,8 @@ jobs:
           export AUTUMN_BENCH_TIMESTAMP="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
           export AUTUMN_BENCH_RUST_VERSION="$(rustc --version)"
           EXAMPLE="${{ inputs.example || 'examples/hello' }}"
-          RUNS="${{ inputs.runs || '5' }}"
-          FAIL="${{ inputs.fail_on_regression || 'true' }}"
+          RUNS="${{ inputs.runs || (github.event_name == 'pull_request' && '1' || '5') }}"
+          FAIL="${{ inputs.fail_on_regression || (github.event_name == 'pull_request' && 'false' || 'true') }}"
           FAIL_FLAG=""
           if [ "$FAIL" = "true" ]; then FAIL_FLAG="--fail-on-regression"; fi
           ./target/debug/autumn dev-loop-bench \
@@ -140,6 +153,14 @@ jobs:
             --output dev-loop-report.json \
             $FAIL_FLAG | tee dev-loop-summary.txt
           echo "example=$EXAMPLE" >> "$GITHUB_OUTPUT"
+
+      - name: Each class has samples
+        run: |
+          jq -e '(.results | length) == 6 and all(.results[]; .stats.sample_count > 0)' \
+            dev-loop-report.json > /dev/null || {
+            echo "::error::The benchmark did not measure every change class. See the step above."
+            exit 1
+          }
 
       - name: Upload JSON report
         uses: actions/upload-artifact@v7
@@ -165,11 +186,12 @@ jobs:
           echo "See [dev-loop-latency.md](https://github.com/${{ github.repository }}/blob/${{ github.sha }}/docs/guide/dev-loop-latency.md) for the budget matrix and methodology." >> "$GITHUB_STEP_SUMMARY"
 
       - name: Regression gate
-        if: ${{ inputs.fail_on_regression == 'true' || inputs.fail_on_regression == '' }}
+        if: ${{ github.event_name != 'pull_request' && (inputs.fail_on_regression == 'true' || inputs.fail_on_regression == '') }}
         run: |
-          ALL_PASSED=$(jq -r '.all_passed' dev-loop-report.json 2>/dev/null || echo "true")
+          # Fail closed: a missing or unparseable report must NOT pass the gate.
+          ALL_PASSED=$(jq -r '.all_passed' dev-loop-report.json 2>/dev/null || echo "false")
           if [ "$ALL_PASSED" != "true" ]; then
-            echo "::error::One or more dev-loop change classes exceeded the latency budget."
+            echo "::error::One or more dev-loop change classes exceeded the latency budget or were not measured."
             echo "::error::See the report artifact for per-class diagnostics and next actions."
             exit 1
           fi

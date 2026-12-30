@@ -1006,6 +1006,13 @@ name = "pdf_render"
 harness = false
 required-features = ["pdf"]
 
+# Agent readiness workload for profilers: an AI agent reads a guide, a
+# catalogue and a blog post as Markdown (`Accept: text/markdown`) through the
+# full router. See the file header.
+[[bench]]
+name = "agent_markdown"
+harness = false
+
 # User-submitted rich-text workload for profilers, driving
 # `markdown::render_user_content_html` through the real pulldown-cmark parse +
 # `SafeEvents` filter + `ammonia` allowlist-sanitizer pipeline (issue #1255) —
@@ -1413,6 +1420,13 @@ path = "tests/sqlite_typed_tenant_id.rs"
 [[test]]
 name = "sqlite_votable"
 path = "tests/sqlite_votable.rs"
+
+# `#[has_many(…, through = …)]` on the SQLite backend (issue #4249): the model
+# compiles, and `add_`, `remove_`, `set_` and the preload run on a file
+# database. The file is `#![cfg(feature = "sqlite")]`.
+[[test]]
+name = "sqlite_many_to_many"
+path = "tests/sqlite_many_to_many.rs"
 
 # SQLite golden suite for the double-entry money ledger (issue #1837). Runs
 # Docker-free on every push; the Postgres fork is
