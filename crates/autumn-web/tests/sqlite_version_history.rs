@@ -420,3 +420,52 @@ async fn bulk_writes_record_the_history_the_single_row_path_records() {
         assert_eq!(got, expected, "record {id}");
     }
 }
+
+/// Issue #4301: an update that sets no column returns the row. Its history
+/// entry has no column change.
+#[tokio::test]
+async fn an_update_with_no_fields_records_no_column_change_on_sqlite() {
+    let pool = boot_pool("vh_empty_update").await;
+    let repo = PgVhNoteRepository::with_pool_untracked(pool);
+    let created = repo
+        .save(&NewVhNote {
+            content: "v1".to_string(),
+        })
+        .await
+        .expect("insert");
+
+    let empty = UpdateVhNote::default();
+    let updated = repo.update(created.id, &empty).await.expect("update");
+    assert_eq!(updated, created);
+    let many = repo.update_many(&[created.id], &empty).await;
+    assert_eq!(many.expect("update_many"), std::slice::from_ref(&created));
+
+    let page = repo
+        .version_history(created.id, VersionFilter::default())
+        .await
+        .expect("history");
+    for entry in page.entries.iter().filter(|e| e.op == VersionOp::Update) {
+        assert!(entry.changes.is_empty(), "{:?}", entry.changes);
+    }
+}
+
+/// Issue #4301: the versioned tenant arm also reads the row back.
+#[tokio::test]
+async fn an_update_with_no_fields_returns_the_versioned_tenant_row_on_sqlite() {
+    let pool = boot_pool("vh_tenant_empty_update").await;
+    let repo = PgVhTenantNoteRepository::with_pool_untracked(pool);
+    let created = with_tenant(
+        "tenant-a",
+        repo.save(&NewVhTenantNote {
+            content: "v1".to_string(),
+        }),
+    )
+    .await
+    .expect("insert");
+
+    let empty = UpdateVhTenantNote::default();
+    let updated = with_tenant("tenant-a", repo.update(created.id, &empty)).await;
+    assert_eq!(updated.expect("update"), created);
+    let updated = repo.across_tenants().update(created.id, &empty).await;
+    assert_eq!(updated.expect("update across tenants"), created);
+}
