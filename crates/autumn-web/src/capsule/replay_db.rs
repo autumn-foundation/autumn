@@ -910,6 +910,7 @@ mod tests {
         assert!(is_housekeeping("SET TIME ZONE 'UTC'"));
         assert!(is_housekeeping("SET CLIENT_ENCODING TO 'UTF8'"));
         assert!(is_housekeeping("SET statement_timeout = 5000"));
+        assert!(is_housekeeping("SET statement_timeout = DEFAULT"));
         assert!(is_housekeeping(
             "SET statement_timeout = 0; SET autumn.capsule_request = 'req-1'"
         ));

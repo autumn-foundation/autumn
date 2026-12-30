@@ -2,7 +2,7 @@
 //!
 //! Tests that:
 //!  - `with_pool_untracked` is the new name of the raw pool escape hatch and
-//!    initialises repos with framework defaults (no timeout, 500ms slow
+//!    initialises repos with framework defaults (unset timeout, 500ms slow
 //!    threshold, unknown route label).
 //!  - The instrumentation getters (`__autumn_statement_timeout_ms`,
 //!    `__autumn_slow_threshold`, `__autumn_route_label`) are reachable and
@@ -68,13 +68,13 @@ async fn extract_repo(state: &AppState) -> PgShardNoteRepository {
 // ── with_pool_untracked defaults ────────────────────────────────────────────
 
 #[tokio::test]
-async fn with_pool_untracked_sets_zero_timeout() {
+async fn with_pool_untracked_leaves_the_timeout_unset() {
     let pool = make_pool("primary");
     let repo = PgShardNoteRepository::with_pool_untracked(pool);
     assert_eq!(
         repo.__autumn_statement_timeout_ms(),
-        0,
-        "with_pool_untracked: statement timeout must be 0 (no limit)"
+        None,
+        "with_pool_untracked: the timeout of the database role must apply"
     );
 }
 
@@ -125,8 +125,8 @@ async fn extractor_captures_state_slow_threshold() {
 }
 
 #[tokio::test]
-async fn extractor_sets_zero_timeout_when_no_override() {
+async fn extractor_leaves_the_timeout_unset_when_none_is_configured() {
     let state = AppState::for_test().with_pool(make_pool("primary"));
     let repo = extract_repo(&state).await;
-    assert_eq!(repo.__autumn_statement_timeout_ms(), 0);
+    assert_eq!(repo.__autumn_statement_timeout_ms(), None);
 }

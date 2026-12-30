@@ -378,7 +378,7 @@ const fn build_lock_repo(pool: Pool<AsyncPgConnection>) -> PgLockRecordRepositor
     PgLockRecordRepository {
         pool,
         __autumn_read_route: autumn_web::repository::ReadRoute::Primary,
-        __autumn_statement_timeout_ms: 0,
+        __autumn_statement_timeout_ms: None,
         __autumn_slow_threshold: std::time::Duration::from_millis(500),
         __autumn_route: None,
     }
@@ -388,7 +388,7 @@ const fn build_bulk_repo(pool: Pool<AsyncPgConnection>) -> PgBulkRecordRepositor
     PgBulkRecordRepository {
         pool,
         __autumn_read_route: autumn_web::repository::ReadRoute::Primary,
-        __autumn_statement_timeout_ms: 0,
+        __autumn_statement_timeout_ms: None,
         __autumn_slow_threshold: std::time::Duration::from_millis(500),
         __autumn_route: None,
     }
@@ -399,7 +399,7 @@ const fn build_hooked_repo(pool: Pool<AsyncPgConnection>) -> PgHookedRecordRepos
         pool,
         hooks: HookedRecordHooks,
         __autumn_read_route: autumn_web::repository::ReadRoute::Primary,
-        __autumn_statement_timeout_ms: 0,
+        __autumn_statement_timeout_ms: None,
         __autumn_slow_threshold: std::time::Duration::from_millis(500),
         __autumn_route: None,
     }
@@ -409,7 +409,7 @@ const fn build_zero_col_repo(pool: Pool<AsyncPgConnection>) -> PgZeroColRecordRe
     PgZeroColRecordRepository {
         pool,
         __autumn_read_route: autumn_web::repository::ReadRoute::Primary,
-        __autumn_statement_timeout_ms: 0,
+        __autumn_statement_timeout_ms: None,
         __autumn_slow_threshold: std::time::Duration::from_millis(500),
         __autumn_route: None,
     }
@@ -420,7 +420,7 @@ const fn build_tenant_bulk_repo(pool: Pool<AsyncPgConnection>) -> PgTenantBulkRe
         pool,
         across_tenants: false,
         __autumn_read_route: autumn_web::repository::ReadRoute::Primary,
-        __autumn_statement_timeout_ms: 0,
+        __autumn_statement_timeout_ms: None,
         __autumn_slow_threshold: std::time::Duration::from_millis(500),
         __autumn_route: None,
     }
@@ -431,7 +431,7 @@ const fn build_tenant_lock_repo(pool: Pool<AsyncPgConnection>) -> PgTenantLockRe
         pool,
         across_tenants: false,
         __autumn_read_route: autumn_web::repository::ReadRoute::Primary,
-        __autumn_statement_timeout_ms: 0,
+        __autumn_statement_timeout_ms: None,
         __autumn_slow_threshold: std::time::Duration::from_millis(500),
         __autumn_route: None,
     }
@@ -444,7 +444,7 @@ const fn build_hooked_versioned_repo(
         pool,
         hooks: HookedVersionedRecordHooks,
         __autumn_read_route: autumn_web::repository::ReadRoute::Primary,
-        __autumn_statement_timeout_ms: 0,
+        __autumn_statement_timeout_ms: None,
         __autumn_slow_threshold: std::time::Duration::from_millis(500),
         __autumn_route: None,
     }

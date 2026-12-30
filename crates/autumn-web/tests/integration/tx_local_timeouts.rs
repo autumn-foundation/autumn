@@ -337,16 +337,15 @@ mod tx_local_timeouts {
             });
     }
 
-    /// A connection whose session default is `statement_timeout = 50ms` (a
-    /// role or database default looks the same). With only the idle timeout
-    /// configured, the transaction keeps checkout's `0`: `DEFAULT` would bring
-    /// the 50ms back.
+    /// A connection whose session default is `statement_timeout = 5s` (a role
+    /// or database default looks the same). With only the idle timeout
+    /// configured, the transaction runs with that default.
     #[tokio::test]
     #[ignore = "requires Docker (testcontainers)"]
-    async fn unset_statement_timeout_stays_off_inside_tx() {
+    async fn unset_statement_timeout_is_the_session_default_inside_tx() {
         let base = pg_url().await;
         let sep = if base.contains('?') { '&' } else { '?' };
-        let url = format!("{base}{sep}options=-c%20statement_timeout%3D50ms");
+        let url = format!("{base}{sep}options=-c%20statement_timeout%3D5s");
         let client = client_at(url, None, Some(IDLE_TIMEOUT));
         client
             .get("/tx-settings")
@@ -354,7 +353,7 @@ mod tx_local_timeouts {
             .await
             .assert_status(200)
             .assert_json::<serde_json::Value, _>(|body| {
-                assert_eq!(body["statement"], "0");
+                assert_eq!(body["statement"], "5s");
                 assert_eq!(body["idle"], "2s");
             });
     }

@@ -330,7 +330,7 @@ const fn build_repo(pool: Pool<AsyncPgConnection>) -> PgFocRecordRepository {
     PgFocRecordRepository {
         pool,
         __autumn_read_route: ReadRoute::Primary,
-        __autumn_statement_timeout_ms: 0,
+        __autumn_statement_timeout_ms: None,
         __autumn_slow_threshold: std::time::Duration::from_millis(500),
         __autumn_route: None,
     }
@@ -340,7 +340,7 @@ const fn build_composite_repo(pool: Pool<AsyncPgConnection>) -> PgFocCompositeRe
     PgFocCompositeRepository {
         pool,
         __autumn_read_route: ReadRoute::Primary,
-        __autumn_statement_timeout_ms: 0,
+        __autumn_statement_timeout_ms: None,
         __autumn_slow_threshold: std::time::Duration::from_millis(500),
         __autumn_route: None,
     }
@@ -351,7 +351,7 @@ const fn build_hooked_repo(pool: Pool<AsyncPgConnection>) -> PgFocHookedRecordRe
         pool,
         hooks: FocHookedHooks,
         __autumn_read_route: ReadRoute::Primary,
-        __autumn_statement_timeout_ms: 0,
+        __autumn_statement_timeout_ms: None,
         __autumn_slow_threshold: std::time::Duration::from_millis(500),
         __autumn_route: None,
     }

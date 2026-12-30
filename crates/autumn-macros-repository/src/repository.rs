@@ -807,7 +807,7 @@ pub fn repository_macro(attr: TokenStream, item: TokenStream) -> TokenStream {
                         #tenant_init_field
                         #shards_none_field
                         __autumn_read_route: ::autumn_web::repository::ReadRoute::Primary,
-                        __autumn_statement_timeout_ms: 0,
+                        __autumn_statement_timeout_ms: ::core::option::Option::None,
                         __autumn_slow_threshold: ::std::time::Duration::from_millis(500),
                         __autumn_route: ::core::option::Option::None,
                         __autumn_broadcast: ::core::option::Option::Some(broadcast),
@@ -860,8 +860,8 @@ pub fn repository_macro(attr: TokenStream, item: TokenStream) -> TokenStream {
             /// request instrumentation.
             ///
             /// Statement timeout, slow-query threshold, and route metric labels
-            /// are reset to framework defaults (no timeout, 500 ms threshold,
-            /// no route label).  Prefer [`from_shard`](Self::from_shard) when
+            /// are reset to framework defaults (the timeout of the database role,
+            /// 500 ms threshold, no route label).  Prefer [`from_shard`](Self::from_shard) when
             /// you have a [`ShardedDb`](::autumn_web::sharding::ShardedDb)
             /// available; use this constructor only when you need an explicit
             /// pool without any request context:
@@ -883,7 +883,7 @@ pub fn repository_macro(attr: TokenStream, item: TokenStream) -> TokenStream {
                     #tenant_init_field
                     #shards_none_field
                     __autumn_read_route: ::autumn_web::repository::ReadRoute::Primary,
-                    __autumn_statement_timeout_ms: 0,
+                    __autumn_statement_timeout_ms: ::core::option::Option::None,
                     __autumn_slow_threshold: ::std::time::Duration::from_millis(500),
                     __autumn_route: ::core::option::Option::None,
                     #bcast_field_none
@@ -3675,10 +3675,11 @@ pub fn repository_macro(attr: TokenStream, item: TokenStream) -> TokenStream {
                 &self.pool
             }
 
-            /// Statement timeout in milliseconds (`0` = no limit).
+            /// Statement timeout in milliseconds (`Some(0)` = no limit, `None` =
+            /// not configured, so the timeout of the database role applies).
             /// Exposed for tests; not a public API.
             #[doc(hidden)]
-            pub fn __autumn_statement_timeout_ms(&self) -> u64 {
+            pub fn __autumn_statement_timeout_ms(&self) -> ::core::option::Option<u64> {
                 self.__autumn_statement_timeout_ms
             }
 
@@ -3775,8 +3776,6 @@ pub fn repository_macro(attr: TokenStream, item: TokenStream) -> TokenStream {
                     )
                 })?;
                 let timeout_ms = self.__autumn_statement_timeout_ms;
-                // Postgres statement_timeout is a signed 32-bit integer; cap to be safe.
-                let timeout_ms = timeout_ms.min(i32::MAX as u64);
 
                 // `SET statement_timeout` is Postgres session syntax; SQLite rejects
                 // it ("near \"SET\": syntax error"). SQLite also cannot enforce a
@@ -3788,7 +3787,7 @@ pub fn repository_macro(attr: TokenStream, item: TokenStream) -> TokenStream {
                 // `statement_timeout` is configured under the sqlite backend
                 // (`reject_sqlite_statement_timeout`, called from `create_pool`,
                 // `create_topology`, and `create_shard_topology` in db.rs). That guard
-                // means `timeout_ms` is always 0 by the time it reaches this arm, so
+                // means `timeout_ms` is unset or 0 by the time it reaches this arm, so
                 // the no-op below is correct rather than a silent gap. `busy_timeout`,
                 // installed at connection setup, still bounds lock waits; a real
                 // statement timeout is tracked by #1996/#1910.
@@ -3800,7 +3799,7 @@ pub fn repository_macro(attr: TokenStream, item: TokenStream) -> TokenStream {
                         .await
                         .map_err(|e| {
                             ::autumn_web::reexports::tracing::error!(
-                                "repository: failed to set statement_timeout to {timeout_ms}ms: {e}"
+                                "repository: failed to set statement_timeout to {timeout_ms:?} ms: {e}"
                             );
                             ::autumn_web::AutumnError::service_unavailable_msg(
                                 ::std::format!("Database initialization error: {e}")

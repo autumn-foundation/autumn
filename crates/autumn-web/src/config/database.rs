@@ -471,7 +471,8 @@ pub struct DatabaseConfig {
     #[serde(default)]
     pub auto_migrate_in_production: bool,
 
-    /// Optional database statement timeout. `"0s"` disables it.
+    /// Optional database statement timeout. `"0s"` disables it. Unset keeps
+    /// the timeout of the database role (`ALTER ROLE ... SET`), if it has one.
     ///
     /// Set as a session `SET` on checkout, and again as `SET LOCAL` at the
     /// start of each framework transaction, so a transaction pooler such as

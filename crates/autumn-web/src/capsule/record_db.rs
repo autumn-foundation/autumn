@@ -1749,6 +1749,9 @@ mod tests {
         assert!(is_session_housekeeping(
             "SET statement_timeout = 5000; SET autumn.capsule_request = 'abc'"
         ));
+        assert!(is_session_housekeeping(
+            "SET statement_timeout = DEFAULT; SET autumn.capsule_request = 'abc'"
+        ));
         assert!(is_session_housekeeping("  SET TIME ZONE 'UTC';  "));
 
         assert!(
@@ -1775,12 +1778,16 @@ mod tests {
             "SET LOCAL statement_timeout = 5000; \
              SET LOCAL idle_in_transaction_session_timeout = DEFAULT"
         ));
+        assert!(is_session_housekeeping(
+            "SET LOCAL statement_timeout = DEFAULT; \
+             SET LOCAL idle_in_transaction_session_timeout = 60000"
+        ));
         assert!(
             !is_session_housekeeping(
                 "SET LOCAL statement_timeout = DEFAULT; \
                  SET LOCAL idle_in_transaction_session_timeout = DEFAULT"
             ),
-            "the framework sends `0` for an unset statement timeout, never `DEFAULT`"
+            "the framework sends no pair when both timeouts are unset"
         );
         assert!(
             !is_session_housekeeping(

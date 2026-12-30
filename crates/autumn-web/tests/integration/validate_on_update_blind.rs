@@ -186,7 +186,7 @@ fn build_blind_repo(pool: Pool<AsyncPgConnection>) -> PgBlindHostRepository {
     PgBlindHostRepository {
         pool,
         __autumn_read_route: autumn_web::repository::ReadRoute::Primary,
-        __autumn_statement_timeout_ms: 0,
+        __autumn_statement_timeout_ms: None,
         __autumn_slow_threshold: std::time::Duration::from_millis(500),
         __autumn_route: None,
     }
@@ -196,7 +196,7 @@ fn build_lax_repo(pool: Pool<AsyncPgConnection>) -> PgLaxHostRepository {
     PgLaxHostRepository {
         pool,
         __autumn_read_route: autumn_web::repository::ReadRoute::Primary,
-        __autumn_statement_timeout_ms: 0,
+        __autumn_statement_timeout_ms: None,
         __autumn_slow_threshold: std::time::Duration::from_millis(500),
         __autumn_route: None,
     }
@@ -207,7 +207,7 @@ fn build_tenant_blind_repo(pool: Pool<AsyncPgConnection>) -> PgTenantBlindHostRe
         pool,
         across_tenants: false,
         __autumn_read_route: autumn_web::repository::ReadRoute::Primary,
-        __autumn_statement_timeout_ms: 0,
+        __autumn_statement_timeout_ms: None,
         __autumn_slow_threshold: std::time::Duration::from_millis(500),
         __autumn_route: None,
     }

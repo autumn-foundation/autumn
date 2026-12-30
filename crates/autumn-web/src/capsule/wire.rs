@@ -621,10 +621,10 @@ pub fn is_session_housekeeping(sql: &str) -> bool {
 
 /// Whether `sql` is the `SET LOCAL` pair a framework transaction opens with
 /// (`crate::db::TxTimeouts::set_local_sql`, #3057): exactly
-/// `statement_timeout` with an integer value, then
-/// `idle_in_transaction_session_timeout` with an integer value or `DEFAULT`.
-/// The framework never sends `DEFAULT` for the statement timeout (an unset
-/// one is `0`), so an application pair that does stays on the tape.
+/// `statement_timeout`, then `idle_in_transaction_session_timeout`, each with
+/// an integer value or `DEFAULT` for an unset one. The framework sends no pair
+/// when both are unset, so an application pair with two `DEFAULT`s stays on
+/// the tape.
 ///
 /// Only that exact pair counts. A single `SET LOCAL statement_timeout` stays
 /// the application's (#2202). The values depend on the config, so a tape
@@ -638,19 +638,23 @@ fn is_framework_tx_timeouts(sql: &str) -> bool {
     let [statement, idle] = statements.as_slice() else {
         return false;
     };
-    let is_local_int_setting = |statement: &str, name: &str, allow_default: bool| {
+    let value = |statement, name| {
         strip_keyword(statement, "SET")
             .and_then(|rest| strip_keyword(rest, "LOCAL"))
             .and_then(|rest| strip_keyword_exact(rest, name))
             .and_then(|rest| rest.strip_prefix('='))
-            .is_some_and(|value| {
-                let value = value.trim();
-                (allow_default && value.eq_ignore_ascii_case("DEFAULT"))
-                    || (!value.is_empty() && value.bytes().all(|b| b.is_ascii_digit()))
-            })
+            .map(str::trim)
     };
-    is_local_int_setting(statement, "statement_timeout", false)
-        && is_local_int_setting(idle, "idle_in_transaction_session_timeout", true)
+    let (Some(statement), Some(idle)) = (
+        value(statement, "statement_timeout"),
+        value(idle, "idle_in_transaction_session_timeout"),
+    ) else {
+        return false;
+    };
+    let is_int = |value: &str| !value.is_empty() && value.bytes().all(|b| b.is_ascii_digit());
+    let is_default = |value: &str| value.eq_ignore_ascii_case("DEFAULT");
+    (is_int(statement) && (is_int(idle) || is_default(idle)))
+        || (is_default(statement) && is_int(idle))
 }
 
 /// Whether one statement is a session setting replay reproduces on its own.

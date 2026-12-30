@@ -1321,7 +1321,8 @@ pool_size = 10               # default, max connections per role
 # replica_pool_size = 5
 replica_fallback = "fail_readiness"  # or "primary"
 connect_timeout_secs = 5     # default
-# statement_timeout = "30s"  # prod default; "0s" = off
+# statement_timeout = "30s"  # prod default; "0s" = off. To use the timeout of the
+#                            # database role, see connection-poolers.md
 # idle_in_transaction_timeout = "60s" # prod default; "0s" = off
 # migration_lock_timeout = "5s"       # default; "0s" = off
 # migration_lock_retries = 5          # default

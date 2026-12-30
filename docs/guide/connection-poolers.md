@@ -23,6 +23,7 @@ session state between transactions. The table below shows what that breaks.
 | Transaction advisory locks (scheduler tick table, counter cache, positions) | Works | Works | Works |
 | Session advisory locks: `Lock` ([distributed locks](distributed-locks.md)), migration lock, ISR coordinator, `autumn-search` Postgres backend | Works | **Broken.** The unlock can run on a different server session, so the lock leaks. | Works, but pins the connection |
 | `database.statement_timeout` (a `SET` on each checkout) | Works | **Broken.** The `SET` applies to a different session, or to another client. | Works, but pins every connection |
+| No `database.statement_timeout` (`SET statement_timeout = DEFAULT` on each checkout) | Works. The timeout of the role applies. | Works. The timeout of the role applies. | Works, but pins every connection |
 | Prepared statements (diesel-async caches them) | Works | Works only with PgBouncer 1.21 or later and `max_prepared_statements` above `0` | Works. Some forms pin the connection. |
 | `LISTEN` (shard directory invalidation) | Works | **Broken.** Notifications do not arrive. | Pins the connection |
 
@@ -35,12 +36,22 @@ benefit for that client.
 2. Run `autumn migrate` with a direct URL, not the pooler URL. The migration
    lock is a session advisory lock. For the same reason, set
    `database.auto_migrate = false` when `database.url` is a pooler URL.
-3. In transaction mode, do not set `database.statement_timeout`. Set the
+3. In transaction mode, leave `database.statement_timeout` unset and set the
    timeout on the database role:
 
    ```sql
    ALTER ROLE app SET statement_timeout = '5s';
    ```
+
+   The `prod` profile sets `30s` when the key is not in your config, and that
+   value wins over the role. Clear it with an empty environment variable:
+
+   ```bash
+   AUTUMN_DATABASE__STATEMENT_TIMEOUT=""
+   ```
+
+   Do not use `"0s"` for this. It turns the timeout off, also the one of the
+   role.
 
 4. In transaction mode, do not use `Lock` on the pooled URL. Do not use a
    shard directory listener on it.

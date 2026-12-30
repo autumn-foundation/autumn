@@ -1193,7 +1193,9 @@ Notes:
   transaction pooler (`PgBouncer` in transaction mode) keeps these. It drops
   the session `SET` that applies outside a transaction. To bound those
   statements too, set the timeout on the app's database role:
-  `ALTER ROLE app SET statement_timeout = '30s'`. Run migrations with a
+  `ALTER ROLE app SET statement_timeout = '30s'`. A role timeout applies only
+  when `database.statement_timeout` is unset, and `prod` sets it. Clear it with
+  `AUTUMN_DATABASE__STATEMENT_TIMEOUT=""`. Run migrations with a
   different role, because the migrator does not change `statement_timeout`.
   A route's `StatementTimeout` applies to the transactions of that request.
   SQLite builds do not get these defaults, and refuse a nonzero value.

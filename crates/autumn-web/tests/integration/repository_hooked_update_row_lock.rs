@@ -251,7 +251,7 @@ async fn hooked_update_keeps_a_concurrent_update_of_another_column() {
         pool,
         hooks: HookedLockPlainHooks(gate.clone()),
         __autumn_read_route: autumn_web::repository::ReadRoute::Primary,
-        __autumn_statement_timeout_ms: 0,
+        __autumn_statement_timeout_ms: None,
         __autumn_slow_threshold: Duration::from_millis(500),
         __autumn_route: None,
     };
@@ -298,7 +298,7 @@ async fn hooked_versioned_update_keeps_a_concurrent_update_of_another_column() {
         pool,
         hooks: HookedLockVersionedHooks(gate.clone()),
         __autumn_read_route: autumn_web::repository::ReadRoute::Primary,
-        __autumn_statement_timeout_ms: 0,
+        __autumn_statement_timeout_ms: None,
         __autumn_slow_threshold: Duration::from_millis(500),
         __autumn_route: None,
     };
@@ -345,7 +345,7 @@ async fn hooked_tenant_update_keeps_a_concurrent_update_of_another_column() {
         pool,
         hooks: HookedLockTenantHooks(gate.clone()),
         __autumn_read_route: autumn_web::repository::ReadRoute::Primary,
-        __autumn_statement_timeout_ms: 0,
+        __autumn_statement_timeout_ms: None,
         __autumn_slow_threshold: Duration::from_millis(500),
         __autumn_route: None,
         across_tenants: false,

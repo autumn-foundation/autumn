@@ -1335,6 +1335,42 @@ async fn custom_pool_provider_preserves_configured_replica_topology() {
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
 }
 
+// A handler that holds a control connection needs a second one for the directory
+// lookup, so a pool of one is refused at boot.
+#[cfg(not(feature = "sqlite"))]
+#[tokio::test]
+async fn directory_routing_needs_two_control_connections() {
+    use super::database::{DirectoryListener, resolve_shard_set};
+
+    let resolve = async |pool_size| {
+        let mut config = AutumnConfig::default();
+        config.database.primary_url = Some(crate::test_urls::primary("control"));
+        config.database.pool_size = pool_size;
+        config.database.shards = vec![crate::config::ShardConfig {
+            name: "shard0".to_owned(),
+            primary_url: crate::test_urls::primary("shard0"),
+            ..Default::default()
+        }];
+        let topology = crate::db::create_topology(&config.database)
+            .expect("lazy pools build")
+            .expect("a URL is set");
+        resolve_shard_set(
+            &config,
+            None,
+            None,
+            DirectoryRouting::Enabled,
+            DirectoryListener::Skip,
+            Some(&topology),
+        )
+        .await
+        .map(|set| set.expect("one shard is configured").iter().count())
+    };
+
+    let error = resolve(1).await.expect_err("one connection can deadlock");
+    assert!(error.contains("at least 2"), "{error}");
+    assert_eq!(resolve(2).await, Ok(1));
+}
+
 // A custom provider can build a SQLite pool without the built-in factories, so
 // `setup_database` enforces the `statement_timeout` guard at dispatch. It runs only for
 // an established pool: `Ok(None)` is the supported no-database mode and must still boot.

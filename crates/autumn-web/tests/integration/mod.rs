@@ -431,6 +431,12 @@ mod ready_db_ping;
 // A Postgres schema and a role per boundary. Docker.
 #[cfg(all(feature = "db", not(feature = "sqlite")))]
 mod boundary_roles_pg;
+#[cfg(all(
+    feature = "test-support",
+    feature = "postgres",
+    not(feature = "sqlite")
+))]
+mod role_statement_timeout;
 mod route_groups;
 // `test-support` exposes the monitor-step hook the test drives; the Docker
 // sweep enables it, so the test still runs there.
