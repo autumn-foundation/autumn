@@ -2147,6 +2147,7 @@ jobs:
             --test sqlite_upsert_isolation \
             --test sqlite_typed_tenant_id \
             --test sqlite_votable \
+            --test sqlite_many_to_many \
             --test sqlite_derivation \
             --test sqlite_derivation_wide_sum \
             --test sqlite_money_ledger \
