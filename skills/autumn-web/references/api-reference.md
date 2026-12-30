@@ -1446,6 +1446,12 @@ to a downloadable PDF `IntoResponse` built on `Download`.
   only if the store still has it (default: `load`, then `save`). In a custom
   store, override it with one atomic write, or a request that runs during a
   logout can bring the old session back. A wrapper store must forward it.
+- **(next)**: `Policy::can_update_payload(ctx, resource, payload)` checks the
+  new values of an update, as `can_create_payload` does for a new record.
+  `can_update` sees the stored record only, so add this to stop an owner from
+  putting a record under another user's name. The generated `PUT` calls it
+  after `can_update`; the default adds no rule. In a hand-written handler, call
+  `authorize_update_payload`.
 - **(next, ADR 0061)**: `autumn_web::job::JobId`.
   `JobAdminBackend::{retry, discard, cancel}` take `&JobId`;
   `JobAdminRecord::id` is one.

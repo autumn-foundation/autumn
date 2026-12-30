@@ -1,0 +1,27 @@
+$ cargo test -p autumn-web --test integration_tests update_policy_payload -- --ignored
+(can_update_payload is on the trait, and the generated route does not call it yet)
+running 3 tests
+test update_policy_payload::a_policy_can_refuse_to_give_a_record_to_another_user ... FAILED
+test update_policy_payload::a_policy_without_the_payload_rule_works_as_before ... ok
+test update_policy_payload::the_payload_rule_does_not_replace_can_update ... ok
+
+failures:
+
+---- update_policy_payload::a_policy_can_refuse_to_give_a_record_to_another_user stdout ----
+
+thread 'update_policy_payload::a_policy_can_refuse_to_give_a_record_to_another_user' (26248) panicked at crates/autumn-web/tests/integration/security/update_policy_payload.rs:162:10:
+assertion `left == right` failed: expected status 404, got 200 OK.
+Body: {"id":1,"author_id":1,"body":"forged"}
+  left: 200
+ right: 404
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    update_policy_payload::a_policy_can_refuse_to_give_a_record_to_another_user
+
+test result: FAILED. 2 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.16s
+
+An array body on trunk-dev. `can_create_payload` refuses "published": true:
+POST {"title":"a","published":true}   404 Not Found
+POST ["b",true]                       201 Created {"id":2,"title":"b","published":true}
