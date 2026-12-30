@@ -362,7 +362,7 @@ fn the_inputs_of_an_offer_are_checked_at_startup() {
         Err(ConfigError::BadInput(_))
     ));
     assert!(matches!(
-        offer().input("title", "x".repeat(5000)),
+        offer().input("title", "x".repeat(autumn_view::action::MAX_VALUE_LEN + 1)),
         Err(ConfigError::BadInput(_))
     ));
     assert_eq!(

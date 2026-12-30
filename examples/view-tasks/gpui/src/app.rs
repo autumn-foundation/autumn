@@ -12,8 +12,8 @@ use std::time::Duration;
 use autumn_view::wire::{self, Limits};
 use autumn_view::{ActionOutcome, ActionRef, Key, Space, View};
 use gpui::{
-    ClickEvent, Context, Entity, FocusHandle, FontWeight, IntoElement, Render, Role, Styled,
-    Subscription, Task, Window, div, prelude::*, px, rgb,
+    App, ClickEvent, Context, Entity, FocusHandle, FontWeight, IntoElement, Render, Role,
+    ScrollHandle, Styled, Subscription, Task, Window, div, prelude::*, px, rgb,
 };
 
 use crate::apply::{self, Next, apply};
@@ -91,15 +91,31 @@ impl Screen {
     }
 }
 
-/// The text field that draws one input.
-pub struct Slot {
-    /// The field.
-    pub field: Entity<Field>,
-    /// Keeps the window listening to it.
-    _events: Subscription,
+/// What the client keeps for one control between frames.
+pub enum Slot {
+    /// An input.
+    Text {
+        /// The text field that draws it.
+        field: Entity<Field>,
+        /// Keeps the window listening to it.
+        _events: Subscription,
+    },
+    /// A select or a checkbox: what has the focus while the user is on it.
+    Focus(FocusHandle),
 }
 
-/// The text fields on screen, by the key of their form and their name.
+impl Slot {
+    /// What has the focus while the user is on the control.
+    #[must_use]
+    pub fn focus_handle(&self, cx: &App) -> FocusHandle {
+        match self {
+            Self::Text { field, .. } => field.read(cx).focus_handle().clone(),
+            Self::Focus(handle) => handle.clone(),
+        }
+    }
+}
+
+/// The controls on screen, by the key of their form and their name.
 pub type Fields = HashMap<(Key, Key), Slot>;
 
 /// The actions the screen on show runs by itself. Dropping a task stops it.
@@ -118,6 +134,7 @@ struct Notice {
 }
 
 /// The window's root view.
+#[allow(clippy::struct_excessive_bools)] // Each one is a fact of its own.
 pub struct Client {
     source: Source,
     theme: Theme,
@@ -141,8 +158,14 @@ pub struct Client {
     fields: Fields,
     /// The details that are open.
     open: HashSet<Key>,
+    /// The select whose options show.
+    choosing: Option<(Key, Key)>,
     /// The input that takes the focus in the next frame.
     focus_next: Option<(Key, Key)>,
+    /// How far the screen is scrolled.
+    scroll: ScrollHandle,
+    /// The focus has just moved, so the next frame scrolls to it.
+    reveal: bool,
     /// Keep an error above the screen while the screen is loaded again.
     keep_error: bool,
 }
@@ -183,7 +206,10 @@ impl Client {
             focus,
             fields: Fields::new(),
             open: HashSet::new(),
+            choosing: None,
             focus_next: None,
+            scroll: ScrollHandle::new(),
+            reveal: false,
             keep_error: false,
         };
         client.load(path, cx);
@@ -249,43 +275,74 @@ impl Client {
         }
     }
 
-    /// Give each input on screen its text field, with the text the tree
-    /// holds, and drop the fields of inputs that are gone. An input that is
-    /// still there keeps its field, and so the focus.
+    /// Give each control on screen its slot, with the text the tree holds,
+    /// and drop the slots of controls that are gone. A control that is still
+    /// there keeps its slot, and so the focus.
     fn sync_fields(&mut self, cx: &mut Context<Self>) {
+        self.choosing = None;
         let Screen::Ready(Loaded { view, .. }) = &self.screen else {
             self.fields.clear();
             return;
         };
         let mut old = std::mem::take(&mut self.fields);
-        for (form, input) in apply::inputs(view) {
-            let View::Input {
-                name,
-                label,
-                value,
-                error,
-            } = input
-            else {
+        for (form, control) in apply::inputs(view) {
+            let Some((name, _)) = control.control() else {
                 continue;
             };
             let key = (form.clone(), name.clone());
-            let slot = old.remove(&key).unwrap_or_else(|| {
-                let theme = self.theme.clone();
-                let field = cx.new(|cx| Field::new(value, theme, cx));
-                let (form, name) = key.clone();
-                let events = cx.subscribe(&field, move |client, _, event, cx| {
-                    client.field_event(&form, &name, event, cx);
+            let typed = matches!(control, View::Input { .. });
+            let slot = old
+                .remove(&key)
+                .filter(|slot| typed == matches!(slot, Slot::Text { .. }))
+                .unwrap_or_else(|| {
+                    if !typed {
+                        return Slot::Focus(cx.focus_handle().tab_stop(true));
+                    }
+                    let theme = self.theme.clone();
+                    let field = cx.new(|cx| Field::new(theme, cx));
+                    let (form, name) = key.clone();
+                    let events = cx.subscribe(&field, move |client, _, event, cx| {
+                        client.field_event(&form, &name, event, cx);
+                    });
+                    Slot::Text {
+                        field,
+                        _events: events,
+                    }
                 });
-                Slot {
-                    field,
-                    _events: events,
-                }
-            });
-            slot.field.update(cx, |field, cx| {
-                field.show(label, error.as_deref(), value, cx);
-            });
+            if let Slot::Text { field, .. } = &slot {
+                field.update(cx, |field, cx| field.show(control, cx));
+            }
             self.fields.insert(key, slot);
         }
+    }
+
+    /// Set the select or the checkbox `name` of the form keyed `form`, and
+    /// close the options that showed.
+    pub fn set(
+        &mut self,
+        form: &Key,
+        name: &Key,
+        value: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.choosing = None;
+        if let Screen::Ready(Loaded { view, .. }) = &mut self.screen {
+            view.fill(form, name, value);
+        }
+        // The option that had the focus is gone.
+        if let Some(slot) = self.fields.get(&(form.clone(), name.clone())) {
+            window.focus(&slot.focus_handle(cx), cx);
+        }
+        cx.notify();
+    }
+
+    /// Show the options of the select `name` of the form keyed `form`, or
+    /// hide them.
+    pub fn choose(&mut self, form: &Key, name: &Key, cx: &mut Context<Self>) {
+        let select = (form.clone(), name.clone());
+        self.choosing = (self.choosing.as_ref() != Some(&select)).then_some(select);
+        cx.notify();
     }
 
     /// Keep the tree equal to what the user typed, so a submit reads the
@@ -424,7 +481,7 @@ impl Client {
             Err(reason) => {
                 // Once for a run of failures.
                 if !self.refreshes.stale {
-                    eprintln!("refresh {action} failed: {reason}");
+                    eprintln!("refresh {} failed: {reason}", action.name());
                 }
                 self.refreshes.stale = true;
             }
@@ -436,10 +493,10 @@ impl Client {
     fn start(&mut self, action: &ActionRef, resumed: bool, cx: &mut Context<Self>) {
         let (session, agent) = match &self.source {
             Source::File(_) => {
-                eprintln!("action (offline, not sent): {action}");
+                eprintln!("action (offline, not sent): {}", action.name());
                 self.notice = Some(Notice {
                     error: false,
-                    text: format!("Offline: would run {action}"),
+                    text: format!("Offline: would run {}", action.name()),
                 });
                 cx.notify();
                 return;
@@ -447,10 +504,11 @@ impl Client {
             Source::Remote { session, agent, .. } => (Arc::clone(session), agent.clone()),
         };
         if self.loading || self.acting {
-            eprintln!("busy, dropped: {action}");
+            eprintln!("busy, dropped: {}", action.name());
             return;
         }
-        let label = action.to_string();
+        // The name alone: a field can hold a password.
+        let label = action.name().to_owned();
         // Built now, on the UI thread: the action goes to the route of the
         // screen it was pressed on, whatever loads while it is in flight.
         let request = self.screen.action_request(&lock(&session), action);
@@ -766,7 +824,12 @@ impl Client {
                 )
                 .into_any_element(),
             Screen::Ready(shown) => {
-                Painter::new(t, &self.fields, &self.open, cx).view(&shown.view, "0")
+                let mut painter =
+                    Painter::new(t, &self.fields, &self.open, self.choosing.as_ref(), cx);
+                if self.reveal {
+                    painter = painter.revealing(&self.scroll);
+                }
+                painter.view(&shown.view, "0")
             }
         }
     }
@@ -775,15 +838,24 @@ impl Client {
 impl Render for Client {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if let Some(slot) = self.focus_next.take().and_then(|key| self.fields.get(&key)) {
-            let focus = slot.field.read(cx).focus_handle().clone();
+            let focus = slot.focus_handle(cx);
             window.focus(&focus, cx);
+            self.reveal = true;
         }
+        let body = self.body(cx);
+        self.reveal = false;
         let t = &self.theme;
         div()
             .id("root")
             .track_focus(&self.focus)
-            .on_action(cx.listener(|_, _: &FocusNext, window, cx| window.focus_next(cx)))
-            .on_action(cx.listener(|_, _: &FocusPrev, window, cx| window.focus_prev(cx)))
+            .on_action(cx.listener(|client, _: &FocusNext, window, cx| {
+                client.reveal = true;
+                window.focus_next(cx);
+            }))
+            .on_action(cx.listener(|client, _: &FocusPrev, window, cx| {
+                client.reveal = true;
+                window.focus_prev(cx);
+            }))
             .size_full()
             .flex()
             .flex_col()
@@ -792,19 +864,24 @@ impl Render for Client {
             .when_some(t.font.clone(), Styled::font_family)
             .child(self.status_bar())
             .child(
-                div().id("scroll").flex_1().overflow_y_scroll().child(
-                    div().flex().flex_row().justify_center().child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap(px(space(Space::Md)))
-                            .w_full()
-                            .max_w(px(self.column_px()))
-                            .p(px(space(Space::Xl)))
-                            .children(self.notice(cx))
-                            .child(self.body(cx)),
+                div()
+                    .id("scroll")
+                    .flex_1()
+                    .overflow_y_scroll()
+                    .track_scroll(&self.scroll)
+                    .child(
+                        div().flex().flex_row().justify_center().child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .gap(px(space(Space::Md)))
+                                .w_full()
+                                .max_w(px(self.column_px()))
+                                .p(px(space(Space::Xl)))
+                                .children(self.notice(cx))
+                                .child(body),
+                        ),
                     ),
-                ),
             )
     }
 }

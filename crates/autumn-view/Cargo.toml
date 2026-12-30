@@ -59,5 +59,10 @@ name = "constela"
 path = "tests/constela/main.rs"
 required-features = ["constela"]
 
+[[test]]
+name = "controls"
+path = "tests/controls.rs"
+required-features = ["html", "wire"]
+
 [lints]
 workspace = true

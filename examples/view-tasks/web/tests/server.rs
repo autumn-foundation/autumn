@@ -810,3 +810,109 @@ async fn the_generated_form_adds_a_task_and_explains_a_refusal() {
         .await
         .assert_status(422);
 }
+
+#[tokio::test]
+async fn the_record_form_draws_every_admin_field_but_no_secret() {
+    let client = client();
+    let page = client.get("/members/1/edit").send().await;
+    page.assert_status(200)
+        .assert_body_contains("Edit Member")
+        .assert_body_contains("Name *")
+        .assert_body_contains(r#"type="number""#)
+        .assert_body_contains(r#"type="date""#)
+        .assert_body_contains(r#"type="datetime-local""#)
+        .assert_body_contains(r#"type="checkbox""#)
+        .assert_body_contains("<textarea")
+        .assert_body_contains("This field cannot be changed after creation.")
+        .assert_body_contains("Leave blank to keep current")
+        .assert_body_contains("Save Changes");
+    for secret in ["sk-sample-ada", "stored-hash"] {
+        assert!(!page.text().contains(secret), "{secret} is in the page");
+    }
+    client
+        .get("/members/new")
+        .send()
+        .await
+        .assert_status(200)
+        .assert_body_contains("New Member")
+        .assert_body_contains(">Create<");
+    client
+        .get("/members/9/edit")
+        .send()
+        .await
+        .assert_status(404);
+}
+
+#[tokio::test]
+async fn the_record_form_saves_what_a_user_may_write() {
+    let client = client();
+    let token = token(&client).await;
+    let saved = client
+        .post("/members/action")
+        .header("accept", "application/json")
+        .header("content-type", "application/json")
+        .header("x-csrf-token", &token)
+        .json(&serde_json::json!({ "name": "record.update", "fields": [
+            ["_id", "1"],
+            ["name", "Ada P."],
+            ["role", "editor"],
+            ["bio", "One.\nTwo."],
+            ["seats", "3"],
+            ["joined-on", "2025-03-09"],
+            ["password", ""],
+            // Neither one is a control of the edit form.
+            ["username", "root"],
+            ["api-key", "sk-forged"],
+        ]}))
+        .send()
+        .await;
+    saved.assert_status(200);
+    let outcome: Value = saved.json();
+    assert_eq!(outcome["effects"][0]["path"], "/members");
+    let page = client.get("/members/1/edit").send().await.text();
+    assert!(page.contains(r#"value="Ada P.""#), "{page}");
+    assert!(page.contains("One.\nTwo."), "{page}");
+    assert!(page.contains(">ada<"), "{page}");
+    // The box was not checked, so nothing was sent for it.
+    assert!(!page.contains(" checked"), "{page}");
+}
+
+#[tokio::test]
+async fn the_record_form_comes_back_with_each_reason() {
+    let client = client();
+    let token = token(&client).await;
+    let refused = client
+        .post("/members/action")
+        .header("hx-request", "true")
+        .header("x-csrf-token", &token)
+        .form(
+            "_action=record.create&f.name=Cy&f.username=&f.role=&f.active=true&f.seats=two\
+             &f.joined-on=soon&f.api-key=sk-typed&f.password=hunter2&f.settings=%7Bbroken",
+        )
+        .send()
+        .await;
+    refused
+        .assert_status(200)
+        .assert_body_contains("Fill in this field.")
+        .assert_body_contains("Choose an option.")
+        .assert_body_contains("Enter a whole number.")
+        .assert_body_contains("Enter a date as YYYY-MM-DD.")
+        .assert_body_contains("This is not valid JSON")
+        .assert_body_contains("{broken")
+        .assert_body_contains(r#"value="Cy""#);
+    let html = refused.text();
+    assert!(html.contains(" checked"), "{html}");
+    for secret in ["sk-typed", "hunter2"] {
+        assert!(!html.contains(secret), "{secret} came back");
+    }
+    // The first field to correct has the focus.
+    let focused = html.split("autofocus").next().unwrap_or_default();
+    assert!(
+        focused
+            .rsplit('<')
+            .next()
+            .unwrap_or_default()
+            .contains("username"),
+        "{html}"
+    );
+}

@@ -54,14 +54,15 @@ impl Default for Limits {
 }
 
 impl Limits {
-    /// Bounds for an action a client posts: 256 KiB, depth 8.
+    /// Bounds for an action a client posts: 1 MiB, depth 8.
     ///
     /// The bytes leave room for the largest [`ActionRef`]: `MAX_FIELDS`
-    /// values of `MAX_VALUE_LEN` bytes each, percent-encoded as a form.
+    /// fields with `MAX_VALUES_LEN` bytes of values, percent-encoded as a
+    /// form.
     #[must_use]
     pub const fn action() -> Self {
         Self {
-            max_bytes: 256 << 10,
+            max_bytes: 1 << 20,
             max_depth: 8,
             max_nodes: 0,
         }
@@ -438,7 +439,8 @@ mod tests {
     fn the_largest_action_fits_the_action_limits() {
         // Three bytes per byte is the most percent-encoding writes.
         let names = "f.=&".len() + crate::key::MAX_KEY_LEN;
-        let form = crate::action::MAX_FIELDS * (3 * crate::action::MAX_VALUE_LEN + names)
+        let form = crate::action::MAX_FIELDS * names
+            + 3 * crate::action::MAX_VALUES_LEN
             + "_action=".len()
             + crate::key::MAX_KEY_LEN;
         assert!(form <= Limits::action().max_bytes, "{form}");

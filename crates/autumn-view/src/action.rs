@@ -44,10 +44,17 @@ pub struct ActionRef {
 pub const DEFAULT_ACTION_PATH: &str = "/_view/action";
 
 /// The largest number of fields one action carries.
-pub const MAX_FIELDS: usize = 16;
+pub const MAX_FIELDS: usize = 32;
 
-/// The longest field value, in bytes.
-pub const MAX_VALUE_LEN: usize = 4096;
+/// The longest field value, in bytes. It holds one full
+/// [`Format::Area`](crate::Format::Area).
+pub const MAX_VALUE_LEN: usize = 48 << 10;
+
+/// The most bytes the values of one action hold together.
+pub const MAX_VALUES_LEN: usize = 256 << 10;
+
+/// What a checked checkbox sends.
+pub(crate) const CHECKED: &str = "true";
 
 const fn name_byte(b: u8) -> bool {
     b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'-' | b'_' | b'.')
@@ -73,8 +80,8 @@ impl ActionRef {
     /// # Errors
     ///
     /// [`KeyError`] when the field name breaks the name rule, the value is
-    /// longer than [`MAX_VALUE_LEN`], or the action already has
-    /// [`MAX_FIELDS`] fields.
+    /// longer than [`MAX_VALUE_LEN`], the values are together longer than
+    /// [`MAX_VALUES_LEN`], or the action already has [`MAX_FIELDS`] fields.
     pub fn with(
         mut self,
         field: impl Into<String>,
@@ -85,6 +92,11 @@ impl ActionRef {
         check(&field, name_byte)?;
         if value.len() > MAX_VALUE_LEN {
             return Err(KeyError::TooLong(value.len()));
+        }
+        let others = self.fields.iter().filter(|(name, _)| *name != field);
+        let total = others.map(|(_, value)| value.len()).sum::<usize>() + value.len();
+        if total > MAX_VALUES_LEN {
+            return Err(KeyError::TooLong(total));
         }
         if let Some(slot) = self.fields.iter_mut().find(|(name, _)| *name == field) {
             slot.1 = value;
@@ -110,6 +122,13 @@ impl ActionRef {
             .iter()
             .find(|(name, _)| name == field)
             .map(|(_, value)| value.as_str())
+    }
+
+    /// Whether the [`View::Checkbox`](crate::View::Checkbox) `field` was
+    /// checked. An unchecked one sends no field, as in an HTML form.
+    #[must_use]
+    pub fn checked(&self, field: &str) -> bool {
+        self.get(field) == Some(CHECKED)
     }
 
     /// Every field, in order.
@@ -342,6 +361,29 @@ mod tests {
                 .and_then(|a| a.with("v", "x".repeat(MAX_VALUE_LEN + 1)))
                 .is_err()
         );
+    }
+
+    #[test]
+    fn the_values_of_an_action_are_bounded_together() {
+        let big = || "x".repeat(MAX_VALUE_LEN);
+        let mut action = ActionRef::new("a").expect("valid");
+        for field in ["a", "b", "c", "d", "e"] {
+            action = action.with(field, big()).expect("five fit");
+        }
+        assert!(action.clone().with("f", big()).is_err());
+        // A value that replaces one does not count twice.
+        assert!(action.with("e", big()).is_ok());
+    }
+
+    #[test]
+    fn a_checkbox_is_checked_only_by_its_own_value() {
+        let action = ActionRef::new("a")
+            .and_then(|a| a.with("on", "true"))
+            .and_then(|a| a.with("off", "false"))
+            .expect("valid");
+        assert!(action.checked("on"));
+        assert!(!action.checked("off"));
+        assert!(!action.checked("missing"));
     }
 
     #[test]

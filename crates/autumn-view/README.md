@@ -59,6 +59,11 @@ assert_eq!(screen.click("Add task").field("title"), Some("Water the plants"));
 # Ok::<(), Box<dyn std::error::Error>>(())
 ```
 
+`Input::format` asks for a text area, a password, a number or a date.
+`select` and `checkbox` are the other controls. A checked box sends `true`, and
+an unchecked one sends no field, so read it with `ActionRef::checked`. A format
+is not a check: a client can post any text.
+
 The server validates. It answers with the form again and an error on the
 input, and `Effect::Focus` puts the caret back in it. Typed text stays until
 an outcome replaces the region around the form.
@@ -75,8 +80,8 @@ fails, answer with an outcome that says so. htmx does not swap an error reply.
 
 ## What the proof of concept leaves out
 
-The autumn-web action route (ADR 0060, decision 8), inputs other than one line
-of text, and effects with a result, such as a confirm. `examples/view-tasks`
+The autumn-web action route (ADR 0060, decision 8), file
+uploads, and effects with a result, such as a confirm. `examples/view-tasks`
 shows the whole loop on the web, in tests and in a native GPUI window.
 
 ## Model-written UI
@@ -104,7 +109,7 @@ autumn-constela crate, not `html`, and never autumn-web.
 - **Actions.** A button lowers only through the app's `Allowlist` of
   `Offer`s. The view carries the app's own action, decoded by its
   `Action::from_ref` and written back by `to_ref`. Payloads are flat objects of
-  at most 16 scalar fields. `Offer::input` names a field a person types: only a
+  at most 32 scalar fields. `Offer::input` names a field a person types: only a
   form carries that offer, and the document cannot write the field. On the page's route, `Allowlist::decode` accepts
   exactly the actions a lowered page can carry.
 - **No web-only markup.** Every other element, and markdown, refuses the

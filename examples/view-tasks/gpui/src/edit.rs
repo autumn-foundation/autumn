@@ -1,4 +1,4 @@
-//! One line of text under a caret: what a key press does to it.
+//! The text of an input under a caret: what a key press does to it.
 //!
 //! It knows no window, so the tests type into it directly. Offsets are byte
 //! offsets on `char` boundaries. The platform's input methods count UTF-16
@@ -6,13 +6,15 @@
 
 use std::ops::Range;
 
-use autumn_view::MAX_INPUT_LEN;
+use autumn_view::Format;
 use unicode_segmentation::UnicodeSegmentation;
 
 /// The text, the selection, and the part an input method is composing.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Line {
     text: String,
+    /// What the text is: whether it keeps line breaks, and how long it gets.
+    format: Format,
     /// Where the selection starts, and where the caret is. The caret can be
     /// before the start.
     anchor: usize,
@@ -27,21 +29,22 @@ pub enum Move {
     Left,
     /// One character on.
     Right,
-    /// To the start.
+    /// To the start of the line.
     Home,
-    /// To the end.
+    /// To the end of the line.
     End,
 }
 
 impl Line {
-    /// A line that holds `text`, with the caret at its end. Line breaks are
-    /// dropped, as a browser drops them from a one-line input.
+    /// `text` as an input of `format` holds it, with the caret at its end.
+    /// Only [`Format::Area`] keeps line breaks, as in a browser.
     #[must_use]
-    pub fn new(text: &str) -> Self {
-        let text = one_line(text);
+    pub fn new(text: &str, format: Format) -> Self {
+        let text = breaks(text, format);
         let end = text.len();
         Self {
             text,
+            format,
             anchor: end,
             caret: end,
             marked: None,
@@ -98,8 +101,10 @@ impl Line {
             Move::Right if !select && !selection.is_empty() => selection.end,
             Move::Left => self.before(self.caret),
             Move::Right => self.after(self.caret),
-            Move::Home => 0,
-            Move::End => self.text.len(),
+            Move::Home => self.text[..self.caret].rfind('\n').map_or(0, |at| at + 1),
+            Move::End => self.text[self.caret..]
+                .find('\n')
+                .map_or(self.text.len(), |at| self.caret + at),
         };
         self.place(target, select);
     }
@@ -135,16 +140,16 @@ impl Line {
     }
 
     /// Put `new` in place of `range`, or of the composed text, or of the
-    /// selection. The caret goes after it. Line breaks are dropped, and so is
-    /// what goes past [`MAX_INPUT_LEN`]. Returns the range `new` takes.
+    /// selection. The caret goes after it. What goes past
+    /// [`Format::max_len`] is dropped. Returns the range `new` takes.
     pub fn insert(&mut self, range: Option<Range<usize>>, new: &str) -> Range<usize> {
         let range = range
             .or_else(|| self.marked.take())
             .unwrap_or_else(|| self.selection());
         let range = self.floor(range.start)..self.floor(range.end.max(range.start));
         let kept = utf16_len(&self.text) - utf16_len(&self.text[range.clone()]);
-        let mut room = MAX_INPUT_LEN.saturating_sub(kept);
-        let new: String = one_line(new)
+        let mut room = self.format.max_len().saturating_sub(kept);
+        let new: String = breaks(new, self.format)
             .chars()
             .take_while(|c| {
                 let fits = c.len_utf16() <= room;
@@ -219,9 +224,37 @@ impl Line {
     }
 }
 
-fn one_line(text: &str) -> String {
-    text.replace(['\r', '\n'], "")
+/// `text` with the line breaks an input of `format` keeps, each one a `\n`.
+fn breaks(text: &str, format: Format) -> String {
+    if format == Format::Area {
+        text.replace("\r\n", "\n").replace('\r', "\n")
+    } else {
+        text.replace(['\r', '\n'], "")
+    }
 }
+
+/// What a password shows: one dot for each character a reader counts.
+#[must_use]
+pub fn dots(text: &str) -> String {
+    text.graphemes(true).map(|_| DOT).collect()
+}
+
+/// The offset in [`dots`] of the offset `at` in `text`.
+#[must_use]
+pub fn to_dots(text: &str, at: usize) -> usize {
+    let at = text.floor_char_boundary(at);
+    text[..at].graphemes(true).count() * DOT.len_utf8()
+}
+
+/// The offset in `text` of the offset `at` in [`dots`].
+#[must_use]
+pub fn from_dots(text: &str, at: usize) -> usize {
+    text.grapheme_indices(true)
+        .nth(at / DOT.len_utf8())
+        .map_or(text.len(), |(at, _)| at)
+}
+
+const DOT: char = '•';
 
 fn utf16_len(text: &str) -> usize {
     text.chars().map(char::len_utf16).sum()
@@ -241,11 +274,47 @@ fn from_utf16(text: &str, units: usize) -> usize {
 
 #[cfg(test)]
 mod tests {
+    use autumn_view::{MAX_AREA_LEN, MAX_INPUT_LEN};
+
     use super::*;
+
+    fn line(text: &str) -> Line {
+        Line::new(text, Format::Line)
+    }
+
+    #[test]
+    fn a_text_area_keeps_line_breaks_and_moves_inside_a_line() {
+        let mut area = Line::new("one\r\ntwo", Format::Area);
+        assert_eq!(area.text(), "one\ntwo");
+        area.go(Move::Home, false);
+        assert_eq!(area.caret(), 4);
+        area.go(Move::Left, false);
+        area.go(Move::Home, true);
+        assert_eq!(area.selected(), "one");
+        area.go(Move::End, false);
+        assert_eq!(area.caret(), 3);
+        area.insert(None, "\n\rx");
+        assert_eq!(area.text(), "one\n\nx\ntwo");
+        area.select_all();
+        area.insert(None, &"x".repeat(MAX_AREA_LEN + 1));
+        assert_eq!(area.text().len(), MAX_AREA_LEN);
+    }
+
+    #[test]
+    fn a_password_shows_a_dot_for_each_character() {
+        let text = "a🇫🇷e\u{301}";
+        assert_eq!(dots(text), "•••");
+        assert_eq!(to_dots(text, 1), 3);
+        assert_eq!(to_dots(text, text.len()), 9);
+        assert_eq!(from_dots(text, 0), 0);
+        assert_eq!(from_dots(text, 3), 1);
+        assert_eq!(from_dots(text, 6), 9);
+        assert_eq!(from_dots(text, 99), text.len());
+    }
 
     #[test]
     fn typing_goes_in_at_the_caret_and_replaces_a_selection() {
-        let mut line = Line::new("ac");
+        let mut line = line("ac");
         line.go(Move::Left, false);
         line.insert(None, "b");
         assert_eq!((line.text(), line.caret()), ("abc", 2));
@@ -258,7 +327,7 @@ mod tests {
     #[test]
     fn keys_move_and_delete_whole_characters() {
         // A flag is two scalars, and "é" here is a letter and an accent.
-        let mut line = Line::new("a🇫🇷e\u{301}");
+        let mut line = line("a🇫🇷e\u{301}");
         line.backspace();
         assert_eq!(line.text(), "a🇫🇷");
         line.go(Move::Left, false);
@@ -274,7 +343,7 @@ mod tests {
 
     #[test]
     fn a_selection_grows_back_and_collapses_to_the_side_of_the_key() {
-        let mut line = Line::new("abcd");
+        let mut line = line("abcd");
         line.go(Move::Left, true);
         line.go(Move::Left, true);
         assert_eq!((line.selected(), line.reversed()), ("cd", true));
@@ -290,8 +359,8 @@ mod tests {
 
     #[test]
     fn line_breaks_and_text_past_the_limit_are_dropped() {
-        assert_eq!(Line::new("a\r\nb").text(), "ab");
-        let mut line = Line::new(&"x".repeat(MAX_INPUT_LEN - 1));
+        assert_eq!(line("a\r\nb").text(), "ab");
+        let mut line = line(&"x".repeat(MAX_INPUT_LEN - 1));
         // Two units do not fit in one.
         line.insert(None, "🙂");
         assert_eq!(utf16_len(line.text()), MAX_INPUT_LEN - 1);
@@ -306,7 +375,7 @@ mod tests {
 
     #[test]
     fn a_server_value_over_the_limit_stays_and_only_shrinks() {
-        let mut line = Line::new(&"x".repeat(MAX_INPUT_LEN + 2));
+        let mut line = line(&"x".repeat(MAX_INPUT_LEN + 2));
         line.insert(None, "y");
         assert_eq!(line.text().len(), MAX_INPUT_LEN + 2);
         line.backspace();
@@ -315,7 +384,7 @@ mod tests {
 
     #[test]
     fn composed_text_is_replaced_until_it_is_accepted() {
-        let mut line = Line::new("A🙂Z");
+        let mut line = line("A🙂Z");
         let range = line.range_from_utf16(&(1..3));
         assert_eq!(range, 1..5);
         line.compose(Some(range), "é🙂", Some(1..3));
@@ -330,7 +399,7 @@ mod tests {
 
     #[test]
     fn offsets_past_the_end_or_inside_a_character_are_safe() {
-        let mut line = Line::new("é");
+        let mut line = line("é");
         line.place(1, false);
         assert_eq!(line.caret(), 0);
         line.place(99, false);
