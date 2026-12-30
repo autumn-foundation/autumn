@@ -115,6 +115,8 @@ fn a_control_takes_only_what_it_can_send() {
     assert!(!view.fill(&k("post"), &k("status"), "gone"));
     assert!(!view.fill(&k("post"), &k("pinned"), "yes"));
     assert!(!view.fill(&k("post"), &k("nothing"), "x"));
+    // What a control refuses leaves it as it was.
+    assert_eq!(view, post());
     assert!(view.fill(&k("post"), &k("status"), "live"));
     let action = view.submission().expect("a form").expect("encodes");
     assert_eq!(action.get("status"), Some("live"));
@@ -279,6 +281,8 @@ fn a_password_never_reaches_the_page_or_the_wire() {
         hint: None,
         error: None,
     };
+    let json = encode(&form_of([raw.clone()])).expect("encodes");
+    assert!(!json.contains("hunter2"), "{json}");
     let page = html(&form_of([raw]));
     assert!(!page.contains("hunter2"), "{page}");
     assert!(page.contains(r#"autocomplete="new-password""#), "{page}");

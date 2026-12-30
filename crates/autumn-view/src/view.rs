@@ -200,24 +200,20 @@ pub enum View {
         child: Box<Self>,
     },
     /// Text a user types, inside a [`View::Form`].
+    #[cfg_attr(feature = "wire", serde(serialize_with = "input_on_wire"))]
     Input {
         /// The action field the text is sent as, unique in its form.
         name: Key,
         /// The visible label, and the accessible name.
         label: String,
         /// What the text is.
-        #[cfg_attr(
-            feature = "wire",
-            serde(default, skip_serializing_if = "Format::is_line")
-        )]
+        #[cfg_attr(feature = "wire", serde(default))]
         format: Format,
-        /// The text it starts with.
+        /// The text it starts with. No renderer shows a password's, and it is
+        /// never encoded.
         value: String,
         /// A remark that helps the user fill it in, shown with the input.
-        #[cfg_attr(
-            feature = "wire",
-            serde(default, skip_serializing_if = "Option::is_none")
-        )]
+        #[cfg_attr(feature = "wire", serde(default))]
         hint: Option<String>,
         /// Why the last text was refused, shown with the input.
         error: Option<String>,
@@ -706,8 +702,11 @@ impl View {
                 return offered;
             }
             Self::Checkbox { checked, .. } => {
-                *checked = text == CHECKED;
-                return *checked || text == "false";
+                let offered = matches!(text, CHECKED | "false");
+                if offered {
+                    *checked = text == CHECKED;
+                }
+                return offered;
             }
             _ => {}
         }
@@ -974,6 +973,45 @@ impl<'a> Checker<'a> {
         }
         Ok(())
     }
+}
+
+/// Write a [`View::Input`] with no value when it is a password, so a secret
+/// does not reach a client however the node was built.
+#[cfg(feature = "wire")]
+#[allow(clippy::ref_option, clippy::trivially_copy_pass_by_ref)] // serde passes references.
+fn input_on_wire<S: serde::Serializer>(
+    name: &Key,
+    label: &str,
+    format: &Format,
+    value: &str,
+    hint: &Option<String>,
+    error: &Option<String>,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    #[derive(serde::Serialize)]
+    struct Fields<'a> {
+        name: &'a Key,
+        label: &'a str,
+        #[serde(skip_serializing_if = "Format::is_line")]
+        format: Format,
+        value: &'a str,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        hint: Option<&'a str>,
+        error: Option<&'a str>,
+    }
+    let fields = Fields {
+        name,
+        label,
+        format: *format,
+        value: if *format == Format::Password {
+            ""
+        } else {
+            value
+        },
+        hint: hint.as_deref(),
+        error: error.as_deref(),
+    };
+    serde::Serialize::serialize(&fields, serializer)
 }
 
 /// Check a control and count what it can send.
