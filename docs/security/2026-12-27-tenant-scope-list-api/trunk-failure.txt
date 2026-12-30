@@ -1,0 +1,51 @@
+running 4 tests
+test tenant_scope_list_api::an_owner_filter_does_not_cross_tenants ... FAILED
+test tenant_scope_list_api::a_tenant_admin_lists_only_their_own_tenant ... FAILED
+test tenant_scope_list_api::the_list_fails_closed_without_a_tenant ... FAILED
+test tenant_scope_list_api::the_list_hides_soft_deleted_rows ... FAILED
+
+failures:
+
+---- tenant_scope_list_api::an_owner_filter_does_not_cross_tenants stdout ----
+
+thread 'tenant_scope_list_api::an_owner_filter_does_not_cross_tenants' (18260) panicked at crates/autumn-web/tests/integration/security/tenant_scope_list_api.rs:253:5:
+assertion `left == right` failed: {"content":[{"author_id":7,"deleted_at":null,"id":1,"tenant_id":"tenant-a","title":"tenant-a-sentinel-scope-list"},{"author_id":7,"deleted_at":null,"id":2,"tenant_id":"tenant-b","title":"tenant b doc"}],"has_next":false,"has_previous":false,"page":1,"size":20,"total_elements":2,"total_pages":1}
+  left: ["tenant-a-sentinel-scope-list", "tenant b doc"]
+ right: ["tenant b doc"]
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- tenant_scope_list_api::a_tenant_admin_lists_only_their_own_tenant stdout ----
+
+thread 'tenant_scope_list_api::a_tenant_admin_lists_only_their_own_tenant' (18259) panicked at crates/autumn-web/tests/integration/security/tenant_scope_list_api.rs:232:5:
+assertion `left == right` failed: tenant B's admin read another tenant's rows: {"content":[{"author_id":1,"deleted_at":null,"id":1,"tenant_id":"tenant-a","title":"tenant-a-sentinel-scope-list"},{"author_id":2,"deleted_at":null,"id":2,"tenant_id":"tenant-b","title":"tenant b doc"}],"has_next":false,"has_previous":false,"page":1,"size":20,"total_elements":2,"total_pages":1}
+  left: ["tenant-a-sentinel-scope-list", "tenant b doc"]
+ right: ["tenant b doc"]
+
+---- tenant_scope_list_api::the_list_fails_closed_without_a_tenant stdout ----
+
+thread 'tenant_scope_list_api::the_list_fails_closed_without_a_tenant' (18528) panicked at crates/autumn-web/tests/integration/security/tenant_scope_list_api.rs:290:5:
+assertion `left == right` failed: {"content":[{"author_id":1,"deleted_at":null,"id":1,"tenant_id":"tenant-a","title":"tenant-a-sentinel-scope-list"}],"has_next":false,"has_previous":false,"page":1,"size":20,"total_elements":1,"total_pages":1}
+  left: 200
+ right: 500
+
+---- tenant_scope_list_api::the_list_hides_soft_deleted_rows stdout ----
+
+thread 'tenant_scope_list_api::the_list_hides_soft_deleted_rows' (18650) panicked at crates/autumn-web/tests/integration/security/tenant_scope_list_api.rs:273:5:
+assertion `left == right` failed: {"content":[{"author_id":2,"deleted_at":null,"id":2,"tenant_id":"tenant-b","title":"live"},{"author_id":2,"deleted_at":"2026-12-27T11:11:38.46371","id":1,"tenant_id":"tenant-b","title":"trashed"}],"has_next":false,"has_previous":false,"page":1,"size":20,"total_elements":2,"total_pages":1}
+  left: ["live", "trashed"]
+ right: ["live"]
+
+
+failures:
+    tenant_scope_list_api::a_tenant_admin_lists_only_their_own_tenant
+    tenant_scope_list_api::an_owner_filter_does_not_cross_tenants
+    tenant_scope_list_api::the_list_fails_closed_without_a_tenant
+    tenant_scope_list_api::the_list_hides_soft_deleted_rows
+
+test result: FAILED. 0 passed; 4 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.81s
+
+error: test failed, to rerun pass `-p autumn-web --test tmp_warden`
+
+real	1m49.978s
+user	4m5.799s
+sys	0m22.487s

@@ -1,0 +1,9 @@
+running 4 tests
+test tenant_scope_list_api::an_owner_filter_does_not_cross_tenants ... ok
+test tenant_scope_list_api::a_tenant_admin_lists_only_their_own_tenant ... ok
+test tenant_scope_list_api::the_list_fails_closed_without_a_tenant ... ok
+test tenant_scope_list_api::the_list_hides_soft_deleted_rows ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.74s
+
+

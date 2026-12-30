@@ -124,6 +124,31 @@ Register alongside the policy: `.scope::<Post, _>(PostScope)`. When a
 `#[repository(api = "/posts", scope = PostScope)]` repository is mounted,
 its `GET /posts` endpoint invokes the registered scope automatically.
 
+### Scopes on a tenant-scoped or soft-delete repository
+
+A scope writes its own query, so that query has no tenant or soft-delete
+predicate unless you add one. The generated `GET /posts` endpoint applies the
+repository's own rules to the rows the scope returns:
+
+- On a `tenant_scoped` repository it keeps only the current tenant's rows. With
+  no tenant it fails, as the finders do. The model needs a `tenant_id` field.
+- On a `soft_delete` repository it drops the deleted rows.
+
+Add the tenant filter to the scope as well. The database then reads only that
+tenant's rows, and `Post::scope(&ctx).load(..)` in your own handler needs it:
+that call returns exactly what the scope returns.
+
+```rust,ignore
+let Some(tenant) = TenantId::current() else {
+    return Ok(Vec::new());
+};
+posts::table
+    .filter(posts::tenant_id.eq(tenant.as_str()))
+    .load(conn)
+    .await
+    .map_err(Into::into)
+```
+
 ### `Post::scope(&ctx).load(&mut db).await?` in hand-written handlers
 
 The `Scoped` blanket trait adds a `T::scope(&ctx)` method to every
