@@ -1501,7 +1501,11 @@ autumn generate scaffold Todo title:String rank:position
     1`, or `0` for the first row) — every new row appends to the end of its
     list;
   - a delete trigger (and, under `--soft-delete`, a soft-delete trigger)
-    compacts the remaining rows so no gap is left.
+    compacts the remaining rows so no gap is left. One statement that
+    deletes several rows, also through a foreign key with `ON DELETE CASCADE`,
+    leaves no gap either. A Postgres app from before this change needs a
+    migration: see the [migration guides](../migrations/README.md)
+    (issue #4300).
 
   The column's own `DEFAULT 0` is a placeholder only, immediately corrected
   by the trigger inside the same statement/transaction as the insert — it
@@ -1554,9 +1558,9 @@ refused — a constant default would give every new row the same value,
 which is exactly the invariant this feature exists to maintain (compare
 `lock_version`, where a constant default is correct).
 
-**Not yet wired:** `tenant_scoped`, `versioned = true`, and `dependent(...)`
-repositories — `position(...)` is refused up front in combination with any
-of them (matching `retention(...)`'s own posture on the same three). A
+**Not yet wired:** `tenant_scoped` and `versioned = true` repositories —
+`position(...)` is refused up front in combination with either of them.
+`position(...)` and `dependent(...)` work together. A
 `--sharded` scaffold gets the column, migration triggers, and `#[position]`
 attribute, but no `move_*` methods and no HTML buttons — a move only
 reaches the pool/shard it happens to be given, so

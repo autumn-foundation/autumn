@@ -67,6 +67,7 @@ mod migrate_down;
 mod migrate_sqlite;
 mod offsite_backup;
 mod platform_support_policy;
+mod position_triggers_postgres;
 mod posture_gate;
 mod replay;
 mod replica_restore;
