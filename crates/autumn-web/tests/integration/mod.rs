@@ -622,6 +622,10 @@ mod sim_test_smoke;
 mod sim_testapp_jobs;
 #[cfg(feature = "sla")]
 mod sla_obligation_macro;
+#[cfg(feature = "db")]
+mod soft_delete_cascade_batch;
+#[cfg(all(feature = "db", feature = "test-support"))]
+mod soft_delete_cascade_profile;
 mod sqlite_ci_coverage;
 mod sqlite_postgres_free;
 #[cfg(feature = "db")]
