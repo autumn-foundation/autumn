@@ -11,6 +11,7 @@
 //!
 //! It never panics and never recurses deeper than [`MAX_DEPTH`].
 
+use std::borrow::Cow;
 use std::fmt::Write as _;
 
 /// Maximum element depth the converter descends into. Deeper content is
@@ -93,23 +94,25 @@ pub fn html_to_markdown_at(html: &str, path: Option<&str>) -> String {
 
 const ROOT: usize = 0;
 
-enum Kind {
+/// Names, attributes and text borrow from the page. They are copied only
+/// where decoding or lowercasing changes them.
+enum Kind<'a> {
     Element {
-        name: String,
-        attrs: Vec<(String, String)>,
+        name: Cow<'a, str>,
+        attrs: Vec<(Cow<'a, str>, Cow<'a, str>)>,
     },
-    Text(String),
+    Text(Cow<'a, str>),
 }
 
-struct Node {
-    kind: Kind,
+struct Node<'a> {
+    kind: Kind<'a>,
     children: Vec<usize>,
 }
 
 /// An arena tree. Nodes refer to children by index, so dropping a deep tree
 /// never recurses.
-struct Doc {
-    nodes: Vec<Node>,
+struct Doc<'a> {
+    nodes: Vec<Node<'a>>,
     /// The document's `<base href>`, as an `http` or `https` URL. One the
     /// page's origin resolves sits on [`PAGE_ORIGIN`].
     base: Option<url::Url>,
@@ -123,7 +126,7 @@ struct Doc {
 /// real link names it.
 const PAGE_ORIGIN: &str = "http://autumn.invalid";
 
-impl Doc {
+impl Doc<'_> {
     /// The first `<base>` with an `href`, as a browser picks it, and
     /// whether it was scheme-relative. A path-relative one resolves against
     /// the page `path`, and is not used without it. A scheme other than
@@ -164,7 +167,7 @@ impl Doc {
 
     /// `raw` resolved against the document base, as a browser follows it.
     /// An absolute URL, or any URL without a base, is unchanged.
-    fn resolve<'a>(&self, raw: &'a str) -> std::borrow::Cow<'a, str> {
+    fn resolve<'a>(&self, raw: &'a str) -> Cow<'a, str> {
         let Some(base) = &self.base else {
             return raw.into();
         };
@@ -205,7 +208,7 @@ impl Doc {
             Kind::Element { attrs, .. } => attrs
                 .iter()
                 .find(|(k, _)| k == key)
-                .map(|(_, v)| v.as_str()),
+                .map(|(_, v)| v.as_ref()),
             Kind::Text(_) => None,
         }
     }
@@ -268,7 +271,7 @@ impl Doc {
             match &self.nodes[n].kind {
                 Kind::Text(t) => out.push_str(t),
                 Kind::Element { name, .. } => {
-                    if n != id && (is_hidden(self, n) || DROP.contains(&name.as_str())) {
+                    if n != id && (is_hidden(self, n) || DROP.contains(&name.as_ref())) {
                         continue;
                     }
                     stack.extend(self.nodes[n].children.iter().rev());
@@ -276,6 +279,20 @@ impl Doc {
             }
         }
         out
+    }
+}
+
+impl<'a> Doc<'a> {
+    /// Add a node below the innermost open element of `stack`.
+    fn push(&mut self, stack: &[usize], kind: Kind<'a>) -> usize {
+        let id = self.nodes.len();
+        self.nodes.push(Node {
+            kind,
+            children: Vec::new(),
+        });
+        let parent = *stack.last().unwrap_or(&ROOT);
+        self.nodes[parent].children.push(id);
+        id
     }
 }
 
@@ -386,13 +403,13 @@ fn is_heading(name: &str) -> bool {
 const WALL: &[&str] = &["select", "template"];
 
 #[allow(clippy::too_many_lines)] // one tokenizer loop; splitting it hides the state
-fn parse(html: &str) -> Doc {
+fn parse(html: &str) -> Doc<'_> {
     let mut doc = Doc {
         base: None,
         base_scheme_relative: false,
         nodes: vec![Node {
             kind: Kind::Element {
-                name: "#root".to_owned(),
+                name: Cow::Borrowed("#root"),
                 attrs: Vec::new(),
             },
             children: Vec::new(),
@@ -406,25 +423,14 @@ fn parse(html: &str) -> Doc {
     let bytes = html.as_bytes();
     let mut i = 0;
 
-    let push = |doc: &mut Doc, stack: &[usize], kind: Kind| -> usize {
-        let id = doc.nodes.len();
-        doc.nodes.push(Node {
-            kind,
-            children: Vec::new(),
-        });
-        let parent = *stack.last().unwrap_or(&ROOT);
-        doc.nodes[parent].children.push(id);
-        id
-    };
-
     while i < bytes.len() {
         if bytes[i] != b'<' {
-            let end = memchr(b'<', &bytes[i..]).map_or(bytes.len(), |n| i + n);
+            let end = html[i..].find('<').map_or(bytes.len(), |n| i + n);
             let text = decode_entities(&html[i..end], false);
             // Past the depth limit, text joins the last kept element, unless
             // a dropped tag around it hides its content.
             if !text.is_empty() && !dropped.hides() {
-                push(&mut doc, &stack, Kind::Text(text));
+                doc.push(&stack, Kind::Text(text));
             }
             i = end;
             continue;
@@ -442,7 +448,7 @@ fn parse(html: &str) -> Doc {
             TagRead::Tag(tag) => tag,
             TagRead::Text => {
                 // A lone `<` is text.
-                push(&mut doc, &stack, Kind::Text("<".to_owned()));
+                doc.push(&stack, Kind::Text(Cow::Borrowed("<")));
                 i += 1;
                 continue;
             }
@@ -458,7 +464,7 @@ fn parse(html: &str) -> Doc {
         if tag.end {
             // `</select>` and `</template>` close their own wall; any other
             // end tag stops at the innermost one.
-            let walled = !WALL.contains(&tag.name.as_str());
+            let walled = !WALL.contains(&tag.name.as_ref());
             if !dropped.is_empty() {
                 let wall = dropped.wall().filter(|_| walled);
                 match (dropped.last(&tag.name), wall) {
@@ -477,7 +483,7 @@ fn parse(html: &str) -> Doc {
         // `<select>` closes it, as in a browser; a nested `<select>` is then
         // dropped.
         if matches!(
-            tag.name.as_str(),
+            tag.name.as_ref(),
             "input" | "keygen" | "textarea" | "select"
         ) {
             let in_dropped = dropped
@@ -506,7 +512,7 @@ fn parse(html: &str) -> Doc {
         // An omitted `</head>`: a tag that cannot be in the head (`<body>`,
         // `<main>`, ...) closes it, as in a browser. Inside a `<template>`
         // the head is not the insertion point, so the template keeps it.
-        if !HEAD_CONTENT.contains(&tag.name.as_str())
+        if !HEAD_CONTENT.contains(&tag.name.as_ref())
             && dropped.wall().is_none()
             && let Some(pos) = stack
                 .iter()
@@ -547,7 +553,7 @@ fn parse(html: &str) -> Doc {
         // A `<button>` or an `<a>` closes one that is still open, as in a
         // browser: they never nest. The search stops at a table cell or a
         // template, which a browser's scope does too.
-        if matches!(tag.name.as_str(), "button" | "a") {
+        if matches!(tag.name.as_ref(), "button" | "a") {
             if let Some(pos) = dropped.last(&tag.name) {
                 dropped.truncate(pos);
             } else if let Some(pos) = stack
@@ -557,7 +563,7 @@ fn parse(html: &str) -> Doc {
                         n == tag.name || matches!(n, "td" | "th" | "caption" | "table" | "template")
                     })
                 })
-                .filter(|&pos| pos > 0 && doc.name(stack[pos]) == Some(tag.name.as_str()))
+                .filter(|&pos| pos > 0 && doc.name(stack[pos]) == Some(tag.name.as_ref()))
             {
                 stack.truncate(pos);
                 dropped.clear();
@@ -569,7 +575,7 @@ fn parse(html: &str) -> Doc {
         // "clear the stack back to a table context" does: the row stays in
         // the table, not in the paragraph.
         if matches!(
-            tag.name.as_str(),
+            tag.name.as_ref(),
             "tr" | "tbody" | "thead" | "tfoot" | "caption" | "colgroup"
         ) && let Some(pos) = stack.iter().rposition(|&id| {
             doc.name(id).is_some_and(|n| {
@@ -605,16 +611,16 @@ fn parse(html: &str) -> Doc {
         // Browsers ignore `/>` on an HTML element: `<template/>` stays open
         // to `</template>`, and `<script/>` runs to `</script>`. Only a foreign
         // root (`<svg/>`, `<math/>`) closes itself.
-        let raw = RAW_TEXT.contains(&tag.name.as_str());
-        let is_void = VOID.contains(&tag.name.as_str())
-            || (tag.self_closing && matches!(tag.name.as_str(), "svg" | "math"));
+        let raw = RAW_TEXT.contains(&tag.name.as_ref());
+        let is_void = VOID.contains(&tag.name.as_ref())
+            || (tag.self_closing && matches!(tag.name.as_ref(), "svg" | "math"));
         if !is_void && (stack.len() > MAX_DEPTH || !dropped.is_empty()) {
             if raw {
                 // Skip the raw text: its content is never markup.
                 let body_end = raw_text_end(&html[i..], &tag.name).map_or(bytes.len(), |n| i + n);
                 i = body_end + end_tag_len(&html[body_end..]);
             } else {
-                let hides = DROP.contains(&tag.name.as_str())
+                let hides = DROP.contains(&tag.name.as_ref())
                     || (tag.name == "dialog" && !tag.attrs.iter().any(|(k, _)| k == "open"))
                     || tag.attrs.iter().any(|(k, v)| {
                         k == "hidden" || (k == "aria-hidden" && v.eq_ignore_ascii_case("true"))
@@ -628,8 +634,7 @@ fn parse(html: &str) -> Doc {
             continue;
         }
         let name = tag.name.clone();
-        let id = push(
-            &mut doc,
+        let id = doc.push(
             &stack,
             Kind::Element {
                 name: tag.name,
@@ -643,14 +648,9 @@ fn parse(html: &str) -> Doc {
                 let text = if name == "title" || name == "textarea" {
                     decode_entities(content, false)
                 } else {
-                    content.to_owned()
+                    Cow::Borrowed(content)
                 };
-                let tid = doc.nodes.len();
-                doc.nodes.push(Node {
-                    kind: Kind::Text(text),
-                    children: Vec::new(),
-                });
-                doc.nodes[id].children.push(tid);
+                doc.push(&[id], Kind::Text(text));
             }
             i = body_end + end_tag_len(&html[body_end..]);
         } else if !is_void {
@@ -660,9 +660,9 @@ fn parse(html: &str) -> Doc {
     doc
 }
 
-struct Tag {
-    name: String,
-    attrs: Vec<(String, String)>,
+struct Tag<'a> {
+    name: Cow<'a, str>,
+    attrs: Vec<(Cow<'a, str>, Cow<'a, str>)>,
     end: bool,
     self_closing: bool,
     /// Bytes consumed, including `<` and `>`.
@@ -670,8 +670,8 @@ struct Tag {
 }
 
 /// Result of [`read_tag`].
-enum TagRead {
-    Tag(Tag),
+enum TagRead<'a> {
+    Tag(Tag<'a>),
     /// Not a tag: the `<` is text. The scan stopped at or before the next
     /// `<`, so the parse stays linear.
     Text,
@@ -680,7 +680,7 @@ enum TagRead {
 }
 
 /// Read one tag at the start of `s` (which starts with `<`).
-fn read_tag(s: &str) -> TagRead {
+fn read_tag(s: &str) -> TagRead<'_> {
     let b = s.as_bytes();
     let mut i = 1;
     let end = b.get(i) == Some(&b'/');
@@ -694,7 +694,7 @@ fn read_tag(s: &str) -> TagRead {
     if i == name_start || !b[name_start].is_ascii_alphabetic() {
         return TagRead::Text;
     }
-    let name = s[name_start..i].to_ascii_lowercase();
+    let name = lowercase(&s[name_start..i]);
     let mut attrs = Vec::new();
     let mut self_closing = false;
     loop {
@@ -722,11 +722,11 @@ fn read_tag(s: &str) -> TagRead {
         {
             i += 1;
         }
-        let key = s[key_start..i].to_ascii_lowercase();
+        let key = lowercase(&s[key_start..i]);
         while i < b.len() && b[i].is_ascii_whitespace() {
             i += 1;
         }
-        let mut value = String::new();
+        let mut value = Cow::Borrowed("");
         if b.get(i) == Some(&b'=') {
             i += 1;
             while i < b.len() && b[i].is_ascii_whitespace() {
@@ -734,7 +734,7 @@ fn read_tag(s: &str) -> TagRead {
             }
             match b.get(i) {
                 Some(&q @ (b'"' | b'\'')) => {
-                    let Some(close) = memchr(q, &b[i + 1..]) else {
+                    let Some(close) = s[i + 1..].find(char::from(q)) else {
                         return TagRead::Eof;
                     };
                     value = decode_entities(&s[i + 1..i + 1 + close], true);
@@ -764,8 +764,13 @@ fn read_tag(s: &str) -> TagRead {
     })
 }
 
-fn memchr(needle: u8, hay: &[u8]) -> Option<usize> {
-    hay.iter().position(|&c| c == needle)
+/// `s` in ASCII lowercase, copied only when it holds an uppercase letter.
+fn lowercase(s: &str) -> Cow<'_, str> {
+    if s.bytes().any(|b| b.is_ascii_uppercase()) {
+        Cow::Owned(s.to_ascii_lowercase())
+    } else {
+        Cow::Borrowed(s)
+    }
 }
 
 /// Bytes from the comment body `body` (after `<!--`) through the comment's
@@ -811,32 +816,30 @@ fn raw_text_end(hay: &str, name: &str) -> Option<usize> {
     if name == "plaintext" {
         return None;
     }
-    let close = format!("</{name}");
+    let b = hay.as_bytes();
     let mut from = 0;
-    while let Some(n) = find_ascii_ci(&hay[from..], &close) {
+    while let Some(n) = hay[from..].find('<') {
         let at = from + n;
-        match hay.as_bytes().get(at + close.len()) {
-            None | Some(b'>' | b'/' | b' ' | b'\t' | b'\n' | b'\r' | b'\x0c') => return Some(at),
-            Some(_) => from = at + close.len(),
+        let end = at + 2 + name.len();
+        if b.get(at + 1) == Some(&b'/')
+            && b.get(at + 2..end)
+                .is_some_and(|tag| tag.eq_ignore_ascii_case(name.as_bytes()))
+            && matches!(
+                b.get(end),
+                None | Some(b'>' | b'/' | b' ' | b'\t' | b'\n' | b'\r' | b'\x0c')
+            )
+        {
+            return Some(at);
         }
+        from = at + 1;
     }
     None
 }
 
-/// Find `needle` (ASCII) in `hay`, ignoring ASCII case.
-fn find_ascii_ci(hay: &str, needle: &str) -> Option<usize> {
-    let h = hay.as_bytes();
-    let n = needle.as_bytes();
-    if n.len() > h.len() {
-        return None;
-    }
-    (0..=h.len() - n.len()).find(|&i| h[i..i + n.len()].eq_ignore_ascii_case(n))
-}
-
 /// Decode HTML character references. Unknown names stay as written.
-fn decode_entities(s: &str, in_attribute: bool) -> String {
+fn decode_entities(s: &str, in_attribute: bool) -> Cow<'_, str> {
     if !s.contains('&') {
-        return s.to_owned();
+        return Cow::Borrowed(s);
     }
     let mut out = String::with_capacity(s.len());
     let mut rest = s;
@@ -850,7 +853,7 @@ fn decode_entities(s: &str, in_attribute: bool) -> String {
         rest = &rest[used..];
     }
     out.push_str(rest);
-    out
+    Cow::Owned(out)
 }
 
 /// Decode the character reference at the start of `s` (just after the `&`)
@@ -927,7 +930,20 @@ fn numeric_reference(code: u32) -> char {
 }
 
 fn collapse_ws(s: &str) -> String {
-    s.split_ascii_whitespace().collect::<Vec<_>>().join(" ")
+    let mut out = String::with_capacity(s.len());
+    push_collapsed(&mut out, s);
+    out
+}
+
+/// Append `s` to `out` with each run of whitespace as one space, and none at
+/// its edges.
+fn push_collapsed(out: &mut String, s: &str) {
+    for (k, word) in s.split_ascii_whitespace().enumerate() {
+        if k > 0 {
+            out.push(' ');
+        }
+        out.push_str(word);
+    }
 }
 
 // ── Writer ──────────────────────────────────────────────────────────────────
@@ -957,31 +973,31 @@ fn close_kept(doc: &Doc, stack: &mut Vec<usize>, dropped: &mut Dropped, name: &s
 /// an end tag in constant time, and each tag leaves the stack once, so a
 /// page of unmatched end tags still parses in linear time.
 #[derive(Default)]
-struct Dropped {
-    names: Vec<String>,
+struct Dropped<'a> {
+    names: Vec<Cow<'a, str>>,
     /// Per open tag: whether it hides its content (hidden, or a `DROP`
     /// element), as the writer would at a shallower depth.
     hides: Vec<bool>,
     /// How many open tags hide their content.
     hiding: usize,
-    at: std::collections::HashMap<String, Vec<usize>>,
+    at: std::collections::HashMap<Cow<'a, str>, Vec<usize>>,
     /// Where the open `WALL` tags sit, innermost last.
     walls: Vec<usize>,
     /// Where the open `SCOPE` tags sit, innermost last.
     scopes: Vec<usize>,
 }
 
-impl Dropped {
+impl<'a> Dropped<'a> {
     const fn is_empty(&self) -> bool {
         self.names.is_empty()
     }
 
-    fn push(&mut self, name: String, hides: bool) {
+    fn push(&mut self, name: Cow<'a, str>, hides: bool) {
         let pos = self.names.len();
-        if WALL.contains(&name.as_str()) {
+        if WALL.contains(&name.as_ref()) {
             self.walls.push(pos);
         }
-        if SCOPE.contains(&name.as_str()) {
+        if SCOPE.contains(&name.as_ref()) {
             self.scopes.push(pos);
         }
         self.at.entry(name.clone()).or_default().push(pos);
@@ -1108,7 +1124,10 @@ impl Writer {
     fn flush(&mut self) {
         let text = tidy_inline(&self.line);
         self.line.clear();
-        if !text.is_empty() {
+        if text.is_empty() {
+            return;
+        }
+        if text.contains('\n') {
             // A `<br>` starts a new Markdown line, which can start a block
             // too, so each line is escaped, not only the first. Its leading
             // spaces go: a browser collapses them, and an indented `#` is
@@ -1118,6 +1137,8 @@ impl Writer {
                 .map(|line| escape_line_start(line.trim_start_matches(' ').to_owned()))
                 .collect();
             self.blocks.push(lines.join("\n"));
+        } else {
+            self.blocks.push(escape_line_start(text));
         }
     }
 
@@ -1131,10 +1152,10 @@ impl Writer {
     fn node(&mut self, doc: &Doc, id: usize, depth: usize) {
         let (name, _) = match &doc.nodes[id].kind {
             Kind::Text(t) => {
-                self.line.push_str(&escape_inline(t));
+                push_escaped(&mut self.line, t);
                 return;
             }
-            Kind::Element { name, attrs } => (name.as_str(), attrs),
+            Kind::Element { name, attrs } => (name.as_ref(), attrs),
         };
         if is_hidden(doc, id) || DROP.contains(&name) {
             return;
@@ -1325,7 +1346,14 @@ impl Writer {
         let lead = edge(sub.line.chars().next());
         let trail = edge(sub.line.chars().last());
         sub.flush();
-        let text = sub.blocks.join(" ").replace("  \n", " ").replace('\n', " ");
+        let mut text = if sub.blocks.len() > 1 {
+            sub.blocks.join(" ")
+        } else {
+            sub.blocks.pop().unwrap_or_default()
+        };
+        if text.contains('\n') {
+            text = text.replace("  \n", " ").replace('\n', " ");
+        }
         (lead, text, trail)
     }
 
@@ -1333,7 +1361,9 @@ impl Writer {
     fn sub_block(doc: &Doc, id: usize, depth: usize) -> String {
         let mut sub = Self::default();
         sub.children(doc, id, depth);
-        sub.finish().trim_end().to_owned()
+        let mut text = sub.finish();
+        text.truncate(text.trim_end().len());
+        text
     }
 
     /// A list as blocks: its items, and what a browser shows between them.
@@ -1689,25 +1719,47 @@ fn is_hidden(doc: &Doc, id: usize) -> bool {
 
 /// Collapse inline whitespace; keep the hard breaks that `<br>` wrote.
 fn tidy_inline(s: &str) -> String {
-    s.split("  \n")
-        .map(collapse_ws)
-        .collect::<Vec<_>>()
-        .join("  \n")
-        .trim_matches(|c: char| c == ' ' || c == '\n')
-        .to_owned()
+    if !s.contains('\n') {
+        return collapse_ws(s);
+    }
+    let mut out = String::with_capacity(s.len());
+    for (k, line) in s.split("  \n").enumerate() {
+        if k > 0 {
+            out.push_str("  \n");
+        }
+        push_collapsed(&mut out, line);
+    }
+    let edge = |c: char| c == ' ' || c == '\n';
+    out.truncate(out.trim_end_matches(edge).len());
+    let lead = out.len() - out.trim_start_matches(edge).len();
+    out.drain(..lead);
+    out
 }
 
 /// Escape Markdown syntax in text. `<` is escaped too, so decoded text
 /// never becomes raw HTML in a Markdown renderer.
 pub(super) fn escape_inline(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
-    for c in s.chars() {
-        if matches!(c, '\\' | '*' | '_' | '`' | '[' | ']' | '<' | '~') {
+    push_escaped(&mut out, s);
+    out
+}
+
+/// Append [`escape_inline`] of `s` to `out`.
+fn push_escaped(out: &mut String, s: &str) {
+    let mut from = 0;
+    for (i, b) in s.bytes().enumerate() {
+        let escaped = match b {
+            b'\\' | b'*' | b'_' | b'`' | b'[' | b']' | b'<' | b'~' => true,
+            b'&' => starts_reference(&s[i + 1..]),
+            _ => false,
+        };
+        if escaped {
+            out.push_str(&s[from..i]);
             out.push('\\');
+            from = i;
         }
-        out.push(c);
     }
-    escape_entity_like(&out)
+    out.push_str(&s[from..]);
 }
 
 /// A link or image URL that is safe to write, percent-encoded for a
@@ -1725,27 +1777,31 @@ fn safe_url(raw: &str, link: bool) -> Option<String> {
     if url.is_empty() {
         return link.then(String::new);
     }
+    // What a scheme is read from: `url` up to the first of `ends`, without
+    // whitespace and control characters.
+    let head = |ends: &[char]| -> String {
+        url.chars()
+            .filter(|c| !c.is_ascii_whitespace() && !c.is_control())
+            .take_while(|c| !ends.contains(c))
+            .collect()
+    };
     // A character reference the decoder left (`javascript&colon;`) still
     // spells a scheme once a Markdown renderer decodes it, so a reference
     // (`&name;`, `&#…;`) before the first `/`, `?` or `#` is refused. A
-    // plain `&`, as in `R&D/guide`, decodes to nothing and stays.
-    let head: String = url
-        .chars()
-        .filter(|c| !c.is_ascii_whitespace() && !c.is_control())
-        .take_while(|c| !matches!(c, '/' | '?' | '#'))
-        .collect();
-    // The `#` of a numeric reference (`&#58;`) is no fragment here, so the
-    // reference check reads on to the first `/` or `?`.
-    let reference_head: String = url
-        .chars()
-        .filter(|c| !c.is_ascii_whitespace() && !c.is_control())
-        .take_while(|c| !matches!(c, '/' | '?'))
-        .collect();
-    if has_reference(&reference_head) {
+    // plain `&`, as in `R&D/guide`, decodes to nothing and stays. The `#` of
+    // a numeric reference (`&#58;`) is no fragment here, so this check reads
+    // on to the first `/` or `?`.
+    if url.contains('&') && has_reference(&head(&['/', '?'])) {
         return None;
     }
     // Whatever comes before a `:` there is a scheme, however long.
-    let scheme = head.split_once(':').map(|(s, _)| s.to_ascii_lowercase());
+    let scheme = if url.contains(':') {
+        head(&['/', '?', '#'])
+            .split_once(':')
+            .map(|(s, _)| s.to_ascii_lowercase())
+    } else {
+        None
+    };
     let special = match scheme.as_deref() {
         None | Some("http" | "https") => true,
         Some("mailto") if link => false,
@@ -1770,7 +1826,7 @@ fn safe_url(raw: &str, link: bool) -> Option<String> {
 /// entity-shaped `&` escaped, so it reads back as written. It checks no
 /// scheme; use it for URLs Autumn builds itself.
 pub(super) fn link_destination(url: &str) -> String {
-    escape_entity_like(&encode_destination(url))
+    escape_entity_like(&encode_destination(url)).into_owned()
 }
 
 /// Percent-encode what would end or break a Markdown link destination.
@@ -1800,14 +1856,18 @@ fn encode_destination(url: &str) -> String {
 /// `true` when `s` holds a character reference a Markdown renderer would
 /// decode: `&`, then letters, digits or `#`, then `;`.
 fn has_reference(s: &str) -> bool {
-    s.match_indices('&').any(|(i, _)| {
-        let rest = &s[i + 1..];
-        let len = rest
-            .bytes()
-            .take_while(|b| b.is_ascii_alphanumeric() || *b == b'#')
-            .count();
-        len > 0 && rest.as_bytes().get(len) == Some(&b';')
-    })
+    s.match_indices('&')
+        .any(|(i, _)| starts_reference(&s[i + 1..]))
+}
+
+/// `true` when `rest`, the text after an `&`, completes a character
+/// reference: letters, digits or `#`, then `;`.
+fn starts_reference(rest: &str) -> bool {
+    let len = rest
+        .bytes()
+        .take_while(|b| b.is_ascii_alphanumeric() || *b == b'#')
+        .count();
+    len > 0 && rest.as_bytes().get(len) == Some(&b';')
 }
 
 /// The URL of the first candidate in a `srcset`: past leading whitespace
@@ -1822,25 +1882,18 @@ fn first_srcset_url(srcset: &str) -> Option<&str> {
 
 /// Escape `&` where it starts text a renderer would read as an entity
 /// (`&lt;`, `&#60;`).
-fn escape_entity_like(s: &str) -> String {
-    if !s.contains('&') {
-        return s.to_owned();
+fn escape_entity_like(s: &str) -> Cow<'_, str> {
+    if !has_reference(s) {
+        return Cow::Borrowed(s);
     }
     let mut out = String::with_capacity(s.len() + 4);
     for (i, c) in s.char_indices() {
-        if c == '&' {
-            let rest = &s[i + 1..];
-            let name_len = rest
-                .bytes()
-                .take_while(|b| b.is_ascii_alphanumeric() || *b == b'#')
-                .count();
-            if name_len > 0 && rest.as_bytes().get(name_len) == Some(&b';') {
-                out.push('\\');
-            }
+        if c == '&' && starts_reference(&s[i + 1..]) {
+            out.push('\\');
         }
         out.push(c);
     }
-    out
+    Cow::Owned(out)
 }
 
 /// Escape a marker at the start of a paragraph line that Markdown would
@@ -1874,6 +1927,56 @@ mod tests {
 
     fn md(html: &str) -> String {
         html_to_markdown(html)
+    }
+
+    /// A page is mostly plain text and lowercase names. Those borrow from it,
+    /// so the parse makes no copy per tag, attribute and text.
+    #[test]
+    fn the_tree_copies_only_what_decoding_or_lowercasing_changes() {
+        fn copies<'a>(doc: &'a Doc<'_>) -> Vec<&'a str> {
+            let mut out: Vec<&'a Cow<'_, str>> = Vec::new();
+            for node in &doc.nodes {
+                match &node.kind {
+                    Kind::Element { name, attrs } => {
+                        out.push(name);
+                        out.extend(attrs.iter().flat_map(|(key, value)| [key, value]));
+                    }
+                    Kind::Text(text) => out.push(text),
+                }
+            }
+            out.into_iter()
+                .filter(|value| matches!(value, Cow::Owned(_)))
+                .map(AsRef::as_ref)
+                .collect()
+        }
+
+        let plain = r#"<main><p class="lead" hidden>One <a href="/two">two</a></p></main>"#;
+        assert_eq!(copies(&parse(plain)), Vec::<&str>::new());
+        let changed = r#"<P TITLE="a &amp; b">c &lt; d</P>"#;
+        assert_eq!(copies(&parse(changed)), ["p", "title", "a & b", "c < d"]);
+    }
+
+    /// One pass escapes Markdown syntax and entity-shaped text. A `\\` it
+    /// writes never makes or breaks a reference.
+    #[test]
+    fn escapes_sit_right_beside_references() {
+        assert_eq!(escape_inline("*&lt;*"), r"\*\&lt;\*");
+        assert_eq!(escape_inline("&a_b;"), r"&a\_b;");
+        assert_eq!(escape_inline("&&#60;&;é~"), r"&\&#60;&;é\~");
+        assert_eq!(escape_inline("&lt"), "&lt");
+    }
+
+    /// The end tag of a raw-text element is found in any case, past text that
+    /// only looks like it.
+    #[test]
+    fn raw_text_ends_at_its_own_end_tag() {
+        assert_eq!(
+            md("<script>a < b </ </scripture> <</SCRIPT >After"),
+            "After\n"
+        );
+        assert_eq!(raw_text_end("x</script", "script"), Some(1));
+        assert_eq!(raw_text_end("x</scrip", "script"), None);
+        assert_eq!(raw_text_end("x</plaintext>", "plaintext"), None);
     }
 
     #[test]

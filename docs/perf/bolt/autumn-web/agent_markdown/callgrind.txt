@@ -4,35 +4,35 @@
 
               Ir   share  function
 
-         388,659    9.4%  _int_free
-         384,184    9.3%  _int_malloc
-         342,594    8.3%  autumn_web::aeo::markdown::parse
-         315,306    7.7%  autumn_web::aeo::markdown::read_tag
-         269,486    6.5%  malloc
-         187,839    4.6%  free
-         182,161    4.4%  __memcpy_avx_unaligned_erms
-         176,877    4.3%  <alloc::vec::Vec as alloc::vec::spec_from_iter_nested::SpecFromIterNested>::from_iter
-         166,305    4.0%  <core::str::lossy::Utf8Chunks as core::iter::traits::iterator::Iterator>::next
-         151,988    3.7%  autumn_web::aeo::markdown::escape_inline
-         124,417    3.0%  alloc::str::join_generic_copy
-         111,694    2.7%  malloc_consolidate
-          99,156    2.4%  core::slice::memchr::memchr_aligned
-          85,156    2.1%  <core::str::pattern::StrSearcher>::new
-          75,460    1.8%  autumn_web::aeo::markdown::decode_entities
-          62,194    1.5%  <alloc::raw_vec::RawVecInner>::finish_grow
-          60,855    1.5%  <core::str::pattern::StrSearcher as core::str::pattern::Searcher>::next_match
-          57,839    1.4%  unlink_chunk.isra.0
-          54,534    1.3%  __rustc::__rdl_alloc
-          53,171    1.3%  autumn_web::aeo::markdown::escape_entity_like
-          46,484    1.1%  <autumn_web::aeo::markdown::Writer>::flush
-          44,213    1.1%  <autumn_web::aeo::markdown::Writer>::node'2
-          43,182    1.0%  __memcmp_avx2_movbe
-          34,634    0.8%  core::ptr::drop_glue
-          33,659    0.8%  realloc
-          31,767    0.8%  autumn_web::aeo::markdown::encode_destination
-          31,605    0.8%  _int_free_merge_chunk
-          29,250    0.7%  <alloc::string::String as core::iter::traits::collect::FromIterator>::from_iter
-          27,821    0.7%  _int_realloc
-          26,822    0.7%  <alloc::raw_vec::RawVecInner>::reserve::do_reserve_and_handle
+         279,741   12.0%  autumn_web::aeo::markdown::parse
+         238,095   10.2%  autumn_web::aeo::markdown::read_tag
+         176,595    7.6%  core::slice::memchr::memchr_aligned
+         152,839    6.6%  <autumn_web::aeo::markdown::Writer>::flush
+         145,179    6.2%  __memcpy_avx_unaligned_erms
+         139,084    6.0%  _int_malloc
+         116,011    5.0%  _int_free
+          92,493    4.0%  autumn_web::aeo::markdown::push_escaped
+          76,181    3.3%  malloc
+          67,328    2.9%  autumn_web::aeo::markdown::decode_entities
+          53,069    2.3%  <alloc::raw_vec::RawVecInner>::finish_grow
+          52,597    2.3%  free
+          39,634    1.7%  <autumn_web::aeo::markdown::Writer>::node'2
+          37,956    1.6%  __memcmp_avx2_movbe
+          35,863    1.5%  <autumn_web::aeo::markdown::Doc>::push
+          32,219    1.4%  core::ptr::drop_glue
+          31,767    1.4%  autumn_web::aeo::markdown::encode_destination
+          28,437    1.2%  <str>::find
+          27,795    1.2%  malloc_consolidate
+          26,214    1.1%  autumn_web::aeo::markdown::html_to_markdown_at
+          24,361    1.0%  _int_free_merge_chunk
+          23,258    1.0%  core::fmt::write
+          23,198    1.0%  <alloc::string::String as core::iter::traits::collect::FromIterator>::from_iter
+          23,088    1.0%  realloc
+          22,858    1.0%  autumn_web::aeo::markdown::safe_url
+          19,904    0.9%  <alloc::raw_vec::RawVec>::grow_one
+          19,834    0.9%  <alloc::string::String as core::fmt::Write>::write_str
+          18,602    0.8%  <alloc::raw_vec::RawVecInner>::reserve::do_reserve_and_handle
+          18,346    0.8%  autumn_web::aeo::markdown::longest_backtick_run
+          18,010    0.8%  _int_realloc
 
-       4,120,428  100.0%  TOTAL
+       2,333,419  100.0%  TOTAL

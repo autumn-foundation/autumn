@@ -34,13 +34,13 @@ use autumn_web::test::{TestApp, TestClient};
 const PATHS: [&str; 3] = ["/guide", "/products", "/blog/roasting"];
 
 fn page(title: &str, description: &str, body: &str) -> String {
-    let icons: String = (0..6)
-        .map(|n| {
-            format!(
-                r#"<a href="/section-{n}" class="flex items-center gap-2 rounded px-3 py-2 text-sm font-medium text-stone-700 hover:bg-stone-100"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" class="h-5 w-5"><path stroke-linecap="round" d="M2.25 12l8.954-8.955c.44-.439 1.152-.439 1.591 0L21.75 12M4.5 9.75v10.125c0 .621.504 1.125 1.125 1.125H9.75"/></svg><span>Section {n}</span></a>"#
-            )
-        })
-        .collect();
+    let mut icons = String::new();
+    for n in 0..6 {
+        let _ = write!(
+            icons,
+            r#"<a href="/section-{n}" class="flex items-center gap-2 rounded px-3 py-2 text-sm font-medium text-stone-700 hover:bg-stone-100"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" class="h-5 w-5"><path stroke-linecap="round" d="M2.25 12l8.954-8.955c.44-.439 1.152-.439 1.591 0L21.75 12M4.5 9.75v10.125c0 .621.504 1.125 1.125 1.125H9.75"/></svg><span>Section {n}</span></a>"#
+        );
+    }
     format!(
         r#"<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>{title} · Café Müller</title><meta name="description" content="{description}"><link rel="stylesheet" href="/static/css/autumn.css"><link rel="icon" href="/static/favicon.svg"><script src="/static/js/htmx.min.js" defer></script><script>(function () {{ var t = localStorage.getItem("theme"); if (t === "dark" || (!t && window.matchMedia("(prefers-color-scheme: dark)").matches)) {{ document.documentElement.classList.add("dark"); }} }})();</script><script type="application/ld+json">{{"@context":"https://schema.org","@type":"WebPage","name":"{title}","description":"{description}","publisher":{{"@type":"Organization","name":"Café Müller","url":"https://shop.example.com"}}}}</script></head><body class="bg-stone-50 text-stone-900 antialiased"><header class="border-b bg-white"><nav class="mx-auto flex max-w-5xl gap-4 p-4" aria-label="Main">{icons}</nav></header><main id="content" class="mx-auto max-w-5xl p-6">{body}</main><footer class="border-t p-6 text-sm text-stone-500"><p>© Café Müller. Prices include VAT.</p></footer></body></html>"#
     )
