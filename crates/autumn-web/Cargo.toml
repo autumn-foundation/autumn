@@ -1408,6 +1408,13 @@ path = "tests/sqlite_typed_tenant_id.rs"
 name = "sqlite_votable"
 path = "tests/sqlite_votable.rs"
 
+# `#[has_many(…, through = …)]` on the SQLite backend (issue #4249): the model
+# compiles, and `add_`, `remove_`, `set_` and the preload run on a file
+# database. The file is `#![cfg(feature = "sqlite")]`.
+[[test]]
+name = "sqlite_many_to_many"
+path = "tests/sqlite_many_to_many.rs"
+
 # SQLite golden suite for the double-entry money ledger (issue #1837). Runs
 # Docker-free on every push; the Postgres fork is
 # `tests/integration/money_ledger_postgres.rs`, which the CI Docker sweep picks
