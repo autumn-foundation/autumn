@@ -121,6 +121,14 @@ All background job enqueues (to Redis or PostgreSQL durable queues) in [JobClien
 ### SMTP Mailer
 Outgoing SMTP transport sends in [SmtpTransport](file:///c:/Users/markm/autumn/autumn/src/mail.rs) are wrapped in a circuit breaker named `"smtp_mailer"`. If the mail server goes down, mail sends fail fast immediately.
 
+- **Failures**: A lost connection, a timeout, a TLS error or a failed login.
+  Also a reply that is about the server and not about the mail: `421`, `454`,
+  `521` and `530` to `538`.
+- **Successes**: A delivered mail. Also a mail that a working server refuses,
+  such as `550` for an unknown address or `450` to `452` for greylisting or a
+  full mailbox. That send returns an error, but the breaker stays closed for
+  the other mails.
+
 ---
 
 ## Actuator Visibility
