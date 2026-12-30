@@ -2047,7 +2047,8 @@ fn build_tailwind_command_for(tailwind: &Path, app_dir: &Path) -> Command {
     cmd
 }
 
-fn find_tailwind_cli() -> Option<PathBuf> {
+/// The Tailwind CLI from `autumn setup`, else the one on `PATH`.
+pub fn find_tailwind_cli() -> Option<PathBuf> {
     // The tolerant resolver: a manifest saved with an error must fail the
     // build, not end the dev loop.
     let local = try_resolve_target_directory().map(|dir| {

@@ -4,11 +4,11 @@ use crate::{
     a11y, aeo, agents, alert, assets, build, cache_audit, canary, canary_verdict, capacity,
     capacity_driver, capsule, check, cold_start_driver, config, console, contracts, credentials,
     data, data_flow, db, db_pull, dev, dev_loop_bench, doctor, edge, edge_bundle, exit,
-    experiments, export, flags, fleet, generate, i18n, iroh, jobs, lifecycle, load_shed,
-    logs_triage, maintenance, migrate, monitor, new, openapi, overload_driver, patch_check, plugin,
-    plugin_sandbox, posture, retention, routes, routes_audit, sbom, scaling_driver, schema,
-    schema_org, search, seed, serve, service, setup, shard, slo, starters, test_cmd, token,
-    upgrade, webhook,
+    experiments, export, flags, fleet, generate, i18n, iroh, jobs, latency_driver, lifecycle,
+    load_shed, logs_triage, maintenance, migrate, monitor, new, openapi, overload_driver,
+    patch_check, plugin, plugin_sandbox, posture, retention, routes, routes_audit, sbom,
+    scaling_driver, schema, schema_org, search, seed, serve, service, setup, shard, slo, starters,
+    test_cmd, token, upgrade, webhook,
 };
 
 use super::api_args::{ContractsSubcommands, OpenApiSubcommands};
@@ -1439,7 +1439,7 @@ pub fn run_command(command: Commands) -> Result<(), exit::Exit> {
             } else if cold_start {
                 cold_start_driver::run_cold_start(runs, sink, mode, include_db)
             } else {
-                dev_loop_bench::run(&example, runs, sink, mode)
+                latency_driver::run_latency(&example, runs, sink, mode)
             };
             exit::Exit::check(exit_code)?;
         }
