@@ -2796,6 +2796,30 @@ mod tests {
             .expect("shards configured")
     }
 
+    #[test]
+    fn the_directory_router_keeps_an_unset_timeout_apart_from_zero() {
+        use std::time::Duration;
+
+        let config = DatabaseConfig {
+            primary_url: Some(crate::test_urls::primary("control")),
+            ..Default::default()
+        };
+        let router = DirectoryShardRouter::new(
+            crate::db::create_pool(&config)
+                .expect("a lazy pool builds")
+                .expect("a URL is set"),
+        );
+        assert_eq!(router.statement_timeout_ms, None);
+        let router = router.with_configured_timeout(Some(Duration::ZERO));
+        assert_eq!(router.statement_timeout_ms, Some(0));
+        let router = router.with_configured_timeout(Some(Duration::MAX));
+        assert_eq!(router.statement_timeout_ms, Some(i32::MAX as u64));
+        let router = router.with_configured_timeout(None);
+        assert_eq!(router.statement_timeout_ms, None);
+        let router = router.with_statement_timeout_ms(700);
+        assert_eq!(router.statement_timeout_ms, Some(700));
+    }
+
     #[tokio::test]
     async fn an_injected_database_fault_fails_the_directory_lookup() {
         use crate::fault_injection::{FaultKind, FaultRule, FaultTarget, with_faults};

@@ -331,7 +331,7 @@ const DB_IGNORED: &[Run] = &[
     // idle connection, run only in these Docker tests of the consolidated
     // binary. Check the count.
     ran(
-        r#"cargo llvm-cov --no-report -p autumn-web --features "$PG_FEATURES" --test integration_tests -- --ignored checkout_session_timeout:: tx_local_timeouts::"#,
+        r#"cargo llvm-cov --no-report -p autumn-web --features "$PG_FEATURES" --test integration_tests -- --ignored checkout_session_timeout:: role_statement_timeout:: tx_local_timeouts::"#,
         "session timeouts",
     ),
     // Issue #2555: the Postgres `TestDb::reset_table` runs only in this

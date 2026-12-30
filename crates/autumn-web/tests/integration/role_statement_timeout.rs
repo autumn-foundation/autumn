@@ -17,7 +17,7 @@ use autumn_web::config::{AutumnConfig, DatabaseConfig, ShardConfig};
 use autumn_web::db::{Db, Pool, StatementTimeout, create_pool};
 use autumn_web::prelude::*;
 use autumn_web::sharding::{
-    DirectoryShardRouter, HashShardRouter, ShardKey, ShardRouter as _, create_shard_set,
+    DirectoryShardRouter, HashShardRouter, ShardKey, ShardRouter as _, Shards, create_shard_set,
 };
 use autumn_web::test::{TestApp, TestClient};
 use diesel_async::{
@@ -157,6 +157,23 @@ async fn through_db_with_route_timeout(mut db: Db) -> AutumnResult<String> {
     Ok(current(&mut db).await?)
 }
 
+#[get("/directory")]
+async fn through_directory(shards: Shards) -> &'static str {
+    // The lookup sets the timeout before it reads the directory table, so the
+    // result of the read does not matter here.
+    let _ = shards.db_for("tenant").await;
+    "looked up"
+}
+
+fn shard0() -> ShardConfig {
+    ShardConfig {
+        name: "shard0".to_owned(),
+        // Port 1 refuses at once: no test needs the shard itself.
+        primary_url: "postgres://127.0.0.1:1/shard0".to_owned(),
+        ..Default::default()
+    }
+}
+
 fn client(pool: &Pool<AsyncPgConnection>, statement_timeout: Option<Duration>) -> TestClient {
     let mut config = AutumnConfig::default();
     config.database.statement_timeout = statement_timeout;
@@ -264,11 +281,7 @@ async fn the_directory_lookup_keeps_the_timeout_of_the_role() {
     let (_container, pool) = role_pool("directory").await;
     let shards = create_shard_set(
         &DatabaseConfig {
-            shards: vec![ShardConfig {
-                name: "shard0".to_owned(),
-                primary_url: "postgres://localhost/shard0".to_owned(),
-                ..Default::default()
-            }],
+            shards: vec![shard0()],
             ..Default::default()
         },
         Arc::new(HashShardRouter),
@@ -291,6 +304,33 @@ async fn the_directory_lookup_keeps_the_timeout_of_the_role() {
     ] {
         leave_a_session_value(&pool).await;
         let _ = router.route(ShardKey::Str("tenant"), &shards).await;
+        assert_eq!(left_behind(&pool).await, expected);
+    }
+}
+
+/// The app's own directory router, built from the config.
+#[tokio::test]
+#[ignore = "requires Docker (testcontainers)"]
+async fn directory_routing_uses_the_configured_timeout() {
+    let (_container, pool) = role_pool("directory_app").await;
+    for (configured, expected) in [
+        (None, ROLE_TIMEOUT),
+        (Some(Duration::ZERO), "0"),
+        (Some(Duration::from_millis(700)), "700ms"),
+    ] {
+        let mut config = AutumnConfig::default();
+        config.database.statement_timeout = configured;
+        config.database.directory_shard_router = true;
+        config.database.shards = vec![shard0()];
+        config.database.connect_timeout_secs = 1;
+        let client = TestApp::new()
+            .routes(routes![through_directory])
+            .config(config)
+            .with_db(pool.clone())
+            .build();
+
+        leave_a_session_value(&pool).await;
+        body(&client, "/directory").await;
         assert_eq!(left_behind(&pool).await, expected);
     }
 }
