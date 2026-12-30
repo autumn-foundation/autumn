@@ -24,6 +24,10 @@
 //! empty (passing) binary. Run explicitly:
 //! `cargo test -p autumn-web --features sqlite --test sqlite_crud_basic`.
 #![cfg(feature = "sqlite")]
+#![allow(
+    clippy::float_cmp,
+    reason = "the generated code of `CrudScore` compares its `f32` field"
+)]
 
 use autumn_web::config::DatabaseConfig;
 use autumn_web::db::{RuntimeConnection, create_pool};
@@ -325,4 +329,245 @@ async fn cursor_page_walks_ties_on_sqlite() {
         }
     }
     assert_eq!(pages, [vec![4, 6], vec![5, 3], vec![2, 7], vec![1]]);
+}
+
+mod stored_key_schema {
+    autumn_web::reexports::diesel::table! {
+        crud_stamps (id) {
+            id -> Int8,
+            title -> Text,
+            created_at -> TimestamptzSqlite,
+        }
+    }
+    autumn_web::reexports::diesel::table! {
+        crud_scores (id) {
+            id -> Int8,
+            score -> Float4,
+        }
+    }
+    autumn_web::reexports::diesel::table! {
+        crud_ranks (id) {
+            id -> Int8,
+            rank -> Int4,
+        }
+    }
+}
+use stored_key_schema::{crud_ranks, crud_scores, crud_stamps};
+
+#[autumn_web::model]
+pub struct CrudStamp {
+    #[id]
+    pub id: i64,
+    pub title: String,
+    #[default]
+    pub created_at: autumn_web::time::Timestamp,
+}
+
+#[autumn_web::repository(
+    CrudStamp,
+    cursor_key = created_at,
+    cursor_key_type = autumn_web::time::Timestamp
+)]
+pub trait CrudStampRepository {}
+
+#[autumn_web::model]
+pub struct CrudScore {
+    #[id]
+    pub id: i64,
+    pub score: f32,
+}
+
+#[autumn_web::repository(CrudScore, cursor_key = score, cursor_key_type = f32)]
+pub trait CrudScoreRepository {}
+
+#[autumn_web::model]
+pub struct CrudRank {
+    #[id]
+    pub id: i64,
+    pub rank: i32,
+}
+
+#[autumn_web::repository(CrudRank, cursor_key = rank, cursor_key_type = i32)]
+pub trait CrudRankRepository {}
+
+/// What `autumn schema diff --backend sqlite` writes for [`CrudStamp`].
+const CRUD_STAMPS: &str = "CREATE TABLE crud_stamps (\
+     id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, \
+     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)";
+
+async fn execute(pool: &SqlitePool, sql: &str) {
+    let mut conn = pool.get().await.expect("checkout");
+    diesel::sql_query(sql)
+        .execute(&mut conn)
+        .await
+        .expect("statement runs");
+}
+
+/// The ids of each page, from the first page to the last.
+async fn walk_stamps(repo: &PgCrudStampRepository, size: u32) -> Vec<Vec<i64>> {
+    use autumn_web::pagination::CursorRequest;
+    let mut pages = Vec::new();
+    let mut cursor = None;
+    loop {
+        let page = repo
+            .cursor_page(&CursorRequest::new(cursor, size))
+            .await
+            .expect("cursor_page");
+        pages.push(page.content.iter().map(|row| row.id).collect());
+        cursor = page.next_cursor;
+        assert!(pages.len() <= 20, "the feed never ends: {pages:?}");
+        if cursor.is_none() {
+            return pages;
+        }
+    }
+}
+
+/// `CURRENT_TIMESTAMP` stores no offset, and a bound `Timestamp` has one. The
+/// two are different text for one instant (#4246).
+#[tokio::test]
+async fn cursor_page_does_not_repeat_rows_the_database_stamped() {
+    let pool = boot_pool("crud_stamps_default", CRUD_STAMPS).await;
+    let repo = PgCrudStampRepository::with_pool_untracked(pool.clone());
+    for title in ["a", "b", "c", "d", "e"] {
+        let title = title.into();
+        repo.save(&NewCrudStamp { title }).await.expect("save");
+    }
+    // One second for all the rows, so the test does not depend on the clock.
+    execute(
+        &pool,
+        "UPDATE crud_stamps SET created_at = '2026-12-27 07:14:49'",
+    )
+    .await;
+    assert_eq!(
+        walk_stamps(&repo, 2).await,
+        [vec![5, 4], vec![3, 2], vec![1]]
+    );
+    assert_eq!(walk_stamps(&repo, 1).await.concat(), [5, 4, 3, 2, 1]);
+}
+
+/// One table can hold a layout for each writer: the default, the app, an
+/// import. Each row comes back once, in the order the database gives them.
+#[tokio::test]
+async fn cursor_page_returns_each_row_once_over_mixed_layouts() {
+    let pool = boot_pool("crud_stamps_mixed", CRUD_STAMPS).await;
+    execute(
+        &pool,
+        "INSERT INTO crud_stamps (title, created_at) VALUES \
+         ('default', '2026-12-27 07:14:49'), \
+         ('app', '2026-12-27 07:14:49+00:00'), \
+         ('default', '2026-12-27 07:14:49'), \
+         ('app', '2026-12-27 07:14:49.500000+00:00'), \
+         ('import', '2026-12-27T07:14:49Z'), \
+         ('later', '2026-12-28 00:00:00')",
+    )
+    .await;
+    let repo = PgCrudStampRepository::with_pool_untracked(pool);
+    for size in [1, 2, 3, 7] {
+        assert_eq!(
+            walk_stamps(&repo, size).await.concat(),
+            [6, 5, 4, 2, 3, 1],
+            "page size {size}"
+        );
+    }
+}
+
+/// A client can hold a cursor from before the upgrade. It carries the key and
+/// the id, and not the stored value.
+#[tokio::test]
+async fn cursor_page_reads_a_cursor_of_an_older_release() {
+    use autumn_web::pagination::{Cursor, CursorRequest};
+    let pool = boot_pool("crud_stamps_old_cursor", CRUD_STAMPS).await;
+    execute(
+        &pool,
+        "INSERT INTO crud_stamps (title, created_at) VALUES \
+         ('a', '2026-12-27 07:14:49+00:00'), \
+         ('b', '2026-12-27 07:14:49+00:00'), \
+         ('c', '2026-12-27 07:14:49+00:00')",
+    )
+    .await;
+    let repo = PgCrudStampRepository::with_pool_untracked(pool);
+    let key: autumn_web::time::Timestamp = "2026-12-27T07:14:49Z".parse().expect("timestamp");
+    let token = Cursor::encode(&(key, 2_i64)).expect("encode");
+    let page = repo
+        .cursor_page(&CursorRequest::new(Some(token), 5))
+        .await
+        .expect("cursor_page");
+    assert_eq!(page.content.iter().map(|r| r.id).collect::<Vec<_>>(), [1]);
+}
+
+/// Raw SQL stores `0.1` as an `f64`. The model reads it as an `f32`, which is
+/// a different number.
+#[tokio::test]
+async fn cursor_page_does_not_repeat_a_rounded_float() {
+    use autumn_web::pagination::CursorRequest;
+    let pool = boot_pool(
+        "crud_scores",
+        "CREATE TABLE crud_scores (\
+             id INTEGER PRIMARY KEY AUTOINCREMENT, score REAL NOT NULL)",
+    )
+    .await;
+    execute(
+        &pool,
+        "INSERT INTO crud_scores (score) VALUES (0.1), (0.1), (0.7), (0.7)",
+    )
+    .await;
+    let repo = PgCrudScoreRepository::with_pool_untracked(pool);
+    let mut ids = Vec::new();
+    let mut cursor = None;
+    for _ in 0..10 {
+        let page = repo
+            .cursor_page(&CursorRequest::new(cursor, 1))
+            .await
+            .expect("cursor_page");
+        ids.extend(page.content.iter().map(|row| row.id));
+        cursor = page.next_cursor;
+        if cursor.is_none() {
+            break;
+        }
+    }
+    assert_eq!(ids, [4, 3, 2, 1]);
+}
+
+/// A 32-bit key and a julian day in a timestamp column. `SQLite` stores both
+/// as a number that is not of the declared type.
+#[tokio::test]
+async fn cursor_page_binds_a_key_by_its_stored_type() {
+    use autumn_web::pagination::CursorRequest;
+    let pool = boot_pool(
+        "crud_ranks",
+        "CREATE TABLE crud_ranks (\
+             id INTEGER PRIMARY KEY AUTOINCREMENT, rank INTEGER NOT NULL)",
+    )
+    .await;
+    execute(&pool, "INSERT INTO crud_ranks (rank) VALUES (1), (2), (2)").await;
+    let repo = PgCrudRankRepository::with_pool_untracked(pool);
+    let first = repo
+        .cursor_page(&CursorRequest::new(None, 1))
+        .await
+        .expect("page 1");
+    let rest = repo
+        .cursor_page(&CursorRequest::new(first.next_cursor, 5))
+        .await
+        .expect("page 2");
+    assert_eq!(first.content[0].id, 3);
+    assert_eq!(
+        rest.content.iter().map(|r| r.id).collect::<Vec<_>>(),
+        [2, 1]
+    );
+
+    let pool = boot_pool(
+        "crud_stamps_julian",
+        "CREATE TABLE crud_stamps (\
+             id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, \
+             created_at TIMESTAMP NOT NULL)",
+    )
+    .await;
+    execute(
+        &pool,
+        "INSERT INTO crud_stamps (title, created_at) VALUES \
+         ('a', 2461401.8019), ('b', 2461401.8019), ('c', 2461402.5)",
+    )
+    .await;
+    let repo = PgCrudStampRepository::with_pool_untracked(pool);
+    assert_eq!(walk_stamps(&repo, 1).await.concat(), [3, 2, 1]);
 }

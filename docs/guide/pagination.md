@@ -132,6 +132,14 @@ WHERE clause becomes the full two-part predicate:
 WHERE (created_at, id) < ($after_k, $after_id)
 ```
 
+On SQLite the cursor holds the key as the database stores it, not as the model
+reads it. SQLite compares stored values, and one key can have more than one
+stored form: `DEFAULT CURRENT_TIMESTAMP` writes `2026-12-27 07:14:49`, and
+Autumn binds the same `Timestamp` as `2026-12-27 07:14:49+00:00`. With the
+stored form, each row comes back once, whoever wrote it. Rows sort as SQLite
+sorts the stored values, so an import with a different layout, such as
+`2026-12-27T07:14:49Z`, can sort out of time order.
+
 > **Constraint:** `cursor_key` must be declared on a **non-nullable** column.
 > In SQL, comparisons involving `NULL` (`<`, `=`) evaluate to `UNKNOWN`, so
 > a nullable sort key silently drops rows from all keyset pagination queries.
