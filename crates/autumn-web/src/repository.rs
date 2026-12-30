@@ -33,6 +33,9 @@ mod skip_invalid;
 
 #[doc(hidden)]
 pub use keyset::{KeysetBefore, keyset_before};
+#[cfg(feature = "sqlite")]
+#[doc(hidden)]
+pub use keyset::{StoredCursor, StoredKey};
 pub use scoped_query::{NamedScope, ScopedQuery};
 #[doc(hidden)]
 pub use scoped_query::{
