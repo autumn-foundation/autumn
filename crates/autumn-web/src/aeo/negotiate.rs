@@ -772,7 +772,7 @@ async fn to_markdown(res: Response, config: &NegotiateConfig, page: Option<&str>
         let html = bytes.clone();
         let page = page.map(ToOwned::to_owned);
         match crate::time::spawn_blocking(move || {
-            super::markdown::html_to_markdown_at(&String::from_utf8_lossy(&html), page.as_deref())
+            super::markdown::html_to_markdown_at(&page_text(&html), page.as_deref())
         })
         .await
         {
@@ -780,7 +780,7 @@ async fn to_markdown(res: Response, config: &NegotiateConfig, page: Option<&str>
             Err(_) => return Response::from_parts(parts, Body::from(bytes)),
         }
     } else {
-        super::markdown::html_to_markdown_at(&String::from_utf8_lossy(&bytes), page)
+        super::markdown::html_to_markdown_at(&page_text(&bytes), page)
     };
     markdown_headers(
         &mut parts.headers,
@@ -788,6 +788,13 @@ async fn to_markdown(res: Response, config: &NegotiateConfig, page: Option<&str>
         Some(super::markdown::estimate_tokens(&markdown)),
     );
     Response::from_parts(parts, Body::from(markdown))
+}
+
+/// The page as text, with U+FFFD for bytes that are not UTF-8.
+/// `from_utf8_lossy` alone reads byte by byte; the check reads whole words of
+/// ASCII, and nearly every page passes it.
+fn page_text(bytes: &[u8]) -> std::borrow::Cow<'_, str> {
+    std::str::from_utf8(bytes).map_or_else(|_| String::from_utf8_lossy(bytes), Into::into)
 }
 
 /// How long Markdown conversion waits for an HTML body. A body in memory is
