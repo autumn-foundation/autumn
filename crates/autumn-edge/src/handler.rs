@@ -86,6 +86,14 @@
 //! let _ = edge_get(handler);
 //! ```
 
+use std::future::Future;
+use std::pin::Pin;
+use std::sync::Arc;
+
+use axum::extract::Request;
+use axum::handler::Handler;
+use axum::response::Response;
+
 use crate::route::EdgeState;
 
 mod sealed {
@@ -311,12 +319,42 @@ impl_edge_extract_for_handler_arity!(
 /// `HEAD` is served by the same handler — axum's `MethodRouter` routes it to
 /// the `GET` service and strips the body — so the edge lane needs no separate
 /// registration for it.
+///
+/// axum compiles its service stack once for each handler type, and each
+/// `async fn` is a type of its own. This gives axum one type, so the stack
+/// compiles once per crate and not once per route.
 pub fn edge_get<H, T>(handler: H) -> axum::routing::MethodRouter<EdgeState>
 where
     H: EdgeHandler<T> + axum::handler::Handler<T, EdgeState>,
     T: 'static,
 {
-    axum::routing::get(handler)
+    axum::routing::get(OneEdgeHandler::new(handler))
+}
+
+type HandlerFuture = Pin<Box<dyn Future<Output = Response> + Send>>;
+
+/// An edge handler behind one type.
+#[derive(Clone)]
+struct OneEdgeHandler(Arc<dyn Fn(Request, EdgeState) -> HandlerFuture + Send + Sync>);
+
+impl OneEdgeHandler {
+    fn new<H, T>(handler: H) -> Self
+    where
+        H: Handler<T, EdgeState>,
+        T: 'static,
+    {
+        Self(Arc::new(move |request, state| {
+            Box::pin(handler.clone().call(request, state))
+        }))
+    }
+}
+
+impl Handler<(), EdgeState> for OneEdgeHandler {
+    type Future = HandlerFuture;
+
+    fn call(self, request: Request, state: EdgeState) -> Self::Future {
+        (self.0)(request, state)
+    }
 }
 
 #[cfg(test)]
@@ -480,5 +518,31 @@ mod tests {
                 .expect("dispatch is infallible");
             assert_eq!(response.status(), http::StatusCode::OK, "{method}");
         }
+    }
+
+    /// Two handlers of different types share one array, so axum sees one type.
+    #[test]
+    fn each_handler_keeps_its_own_answer_behind_one_type() {
+        use tower::ServiceExt as _;
+
+        let handlers = [
+            OneEdgeHandler::new(nullary),
+            OneEdgeHandler::new(with_path),
+            OneEdgeHandler::new(with_query),
+        ];
+        let answers = handlers.map(|handler| {
+            let router = axum::Router::new()
+                .route("/{name}", axum::routing::get(handler))
+                .with_state(EdgeState);
+            let request = http::Request::get("/ada?k=v")
+                .body(axum::body::Body::empty())
+                .expect("request");
+            let response = futures::executor::block_on(router.oneshot(request)).expect("dispatch");
+            let body = futures::executor::block_on(axum::body::to_bytes(response.into_body(), 64))
+                .expect("body");
+            String::from_utf8(body.to_vec()).expect("utf-8")
+        });
+        assert_eq!(answers[..2], ["ok", "ada"]);
+        assert!(answers[2].contains("k=v"), "{}", answers[2]);
     }
 }

@@ -3221,25 +3221,63 @@ where
     // Mirrors diesel-async 0.9's default `TransactionManager::transaction`, but
     // drives the boxed future directly: its `AsyncFnOnce` bounds reject
     // `ScopedBoxFuture`.
+    //
+    // This function compiles again for each closure, so it holds only the code
+    // that depends on `f`. The rest is in helpers that compile once.
+    begin_scoped(conn).await?;
+    let result = f(&mut *conn).await;
+    let end = TxEnd::of(&result);
+    match end_scoped(conn, end).await {
+        Ok(()) => result,
+        Err(end_error) => Err(end_error.into()),
+    }
+}
+
+/// How a transaction ends.
+#[derive(Clone, Copy)]
+enum TxEnd {
+    Commit,
+    Rollback,
+}
+
+impl TxEnd {
+    const fn of<T, E>(result: &Result<T, E>) -> Self {
+        match result {
+            Ok(_) => Self::Commit,
+            Err(_) => Self::Rollback,
+        }
+    }
+}
+
+/// Open a transaction and set its local timeouts. A failure leaves none open.
+async fn begin_scoped<C>(conn: &mut C) -> Result<(), diesel::result::Error>
+where
+    C: diesel_async::AsyncConnection + Send,
+{
     use diesel_async::TransactionManager as _;
 
     C::TransactionManager::begin_transaction(conn).await?;
     if let Err(set_error) = apply_tx_timeouts(conn).await {
-        return match C::TransactionManager::rollback_transaction(conn).await {
-            Ok(()) | Err(diesel::result::Error::BrokenTransactionManager) => Err(set_error.into()),
-            Err(rollback_error) => Err(rollback_error.into()),
-        };
+        end_scoped(conn, TxEnd::Rollback).await?;
+        return Err(set_error);
     }
-    match f(&mut *conn).await {
-        Ok(value) => {
-            C::TransactionManager::commit_transaction(conn).await?;
-            Ok(value)
-        }
-        Err(user_error) => match C::TransactionManager::rollback_transaction(conn).await {
+    Ok(())
+}
+
+/// Commit or roll back the transaction that [`begin_scoped`] opened.
+async fn end_scoped<C>(conn: &mut C, end: TxEnd) -> Result<(), diesel::result::Error>
+where
+    C: diesel_async::AsyncConnection + Send,
+{
+    use diesel_async::TransactionManager as _;
+
+    match end {
+        TxEnd::Commit => C::TransactionManager::commit_transaction(conn).await,
+        TxEnd::Rollback => match C::TransactionManager::rollback_transaction(conn).await {
             // A broken transaction manager means the rollback error is a
-            // consequence of the original error; surface the original.
-            Ok(()) | Err(diesel::result::Error::BrokenTransactionManager) => Err(user_error),
-            Err(rollback_error) => Err(rollback_error.into()),
+            // consequence of the original error; the caller surfaces the original.
+            Err(diesel::result::Error::BrokenTransactionManager) => Ok(()),
+            other => other,
         },
     }
 }
@@ -3351,71 +3389,97 @@ where
     crate::backend_select! {
         pg => { scoped_transaction(conn, f).await },
         sqlite => {{
-            // Begin through the transaction manager so its depth counter goes 0 -> 1.
-            // Reaching the inner `SqliteConnection` needs the concrete
-            // `RuntimeConnection`, hence no generic connection here.
-            use diesel::connection::{AnsiTransactionManager, TransactionManager};
-
-            // Take the write lock up front. A concurrent writer queues here on
-            // `busy_timeout` instead of failing a deferred snapshot upgrade. With
-            // the depth counter at 1, a nested transaction/savepoint inside `f`
-            // becomes a SAVEPOINT (Postgres parity) instead of a raw nested BEGIN.
-            conn.spawn_blocking(|inner| {
-                AnsiTransactionManager::begin_transaction_sql(inner, "BEGIN IMMEDIATE")
-            })
-            .await
-            .map_err(E::from)?;
+            begin_immediate(conn).await?;
 
             // Without `catch_unwind`, a panic would skip the rollback and deadpool
             // could recycle the connection with an open write transaction.
             let outcome = AssertUnwindSafe(f(&mut *conn)).catch_unwind().await;
             match outcome {
-                Ok(Ok(value)) => {
-                    // Commit through the manager. If `COMMIT` fails (e.g. a deferred-FK
-                    // violation) the connection stays marked in-transaction, so deadpool
-                    // discards it instead of recycling an open write transaction.
-                    conn.spawn_blocking(|inner| {
-                        <AnsiTransactionManager as TransactionManager<
-                            diesel::SqliteConnection,
-                        >>::commit_transaction(inner)
-                    })
-                    .await
-                    .map_err(E::from)?;
-                    Ok(value)
-                }
-                Ok(Err(user_error)) => {
-                    if let Err(e) = conn
-                        .spawn_blocking(|inner| {
-                            <AnsiTransactionManager as TransactionManager<
-                                diesel::SqliteConnection,
-                            >>::rollback_transaction(inner)
-                        })
-                        .await
-                    {
-                        tracing::warn!(
-                            "failed to roll back immediate transaction after error: {e}"
-                        );
+                Ok(result) => {
+                    let end = TxEnd::of(&result);
+                    match end_immediate(conn, end).await {
+                        Ok(()) => result,
+                        Err(commit_error) => Err(commit_error.into()),
                     }
-                    Err(user_error)
                 }
                 Err(panic) => {
-                    if let Err(e) = conn
-                        .spawn_blocking(|inner| {
-                            <AnsiTransactionManager as TransactionManager<
-                                diesel::SqliteConnection,
-                            >>::rollback_transaction(inner)
-                        })
-                        .await
-                    {
-                        tracing::error!(
-                            "failed to roll back immediate transaction during panic: {e}"
-                        );
-                    }
+                    rollback_after_panic(conn).await;
                     std::panic::resume_unwind(panic);
                 }
             }
         }},
     }
+}
+
+/// Open a transaction that takes the `SQLite` write lock up front.
+///
+/// It begins through the transaction manager, so the depth counter goes 0 -> 1.
+/// Reaching the inner `SqliteConnection` needs the concrete
+/// `RuntimeConnection`, hence no generic connection here.
+///
+/// A concurrent writer queues here on `busy_timeout` instead of failing a
+/// deferred snapshot upgrade. With the depth counter at 1, a nested
+/// transaction/savepoint becomes a SAVEPOINT (Postgres parity) instead of a raw
+/// nested BEGIN.
+#[cfg(feature = "sqlite")]
+async fn begin_immediate(conn: &mut RuntimeConnection) -> Result<(), diesel::result::Error> {
+    conn.spawn_blocking(|inner| {
+        diesel::connection::AnsiTransactionManager::begin_transaction_sql(inner, "BEGIN IMMEDIATE")
+    })
+    .await
+}
+
+/// Commit or roll back the transaction that [`begin_immediate`] opened.
+///
+/// A rollback failure is logged and not returned, because the caller has the
+/// original error.
+#[cfg(feature = "sqlite")]
+async fn end_immediate(
+    conn: &mut RuntimeConnection,
+    end: TxEnd,
+) -> Result<(), diesel::result::Error> {
+    use diesel::connection::{AnsiTransactionManager, TransactionManager};
+
+    match end {
+        // Commit through the manager. If `COMMIT` fails (e.g. a deferred-FK
+        // violation) the connection stays marked in-transaction, so deadpool
+        // discards it instead of recycling an open write transaction.
+        TxEnd::Commit => {
+            conn.spawn_blocking(|inner| {
+                <AnsiTransactionManager as TransactionManager<
+                    diesel::SqliteConnection,
+                >>::commit_transaction(inner)
+            })
+            .await
+        }
+        TxEnd::Rollback => {
+            if let Err(e) = rollback_immediate(conn).await {
+                tracing::warn!("failed to roll back immediate transaction after error: {e}");
+            }
+            Ok(())
+        }
+    }
+}
+
+/// Roll back after the closure panicked. A failure is logged, because the
+/// caller resumes the panic.
+#[cfg(feature = "sqlite")]
+async fn rollback_after_panic(conn: &mut RuntimeConnection) {
+    if let Err(e) = rollback_immediate(conn).await {
+        tracing::error!("failed to roll back immediate transaction during panic: {e}");
+    }
+}
+
+#[cfg(feature = "sqlite")]
+async fn rollback_immediate(conn: &mut RuntimeConnection) -> Result<(), diesel::result::Error> {
+    use diesel::connection::{AnsiTransactionManager, TransactionManager};
+
+    conn.spawn_blocking(|inner| {
+        <AnsiTransactionManager as TransactionManager<
+            diesel::SqliteConnection,
+        >>::rollback_transaction(inner)
+    })
+    .await
 }
 
 /// Run `f` inside a Postgres `SAVEPOINT` on a connection already inside a
