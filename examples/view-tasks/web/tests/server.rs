@@ -821,6 +821,7 @@ async fn the_record_form_draws_every_admin_field_but_no_secret() {
         .assert_body_contains(r#"type="number""#)
         .assert_body_contains(r#"type="date""#)
         .assert_body_contains(r#"type="datetime-local""#)
+        .assert_body_contains(r#"value="2026-02-01T09:30""#)
         .assert_body_contains(r#"type="checkbox""#)
         .assert_body_contains("<textarea")
         .assert_body_contains("This field cannot be changed after creation.")

@@ -20,6 +20,10 @@ const CREATE: &str = "record.create";
 const UPDATE: &str = "record.update";
 /// The action field that names the record. No control has a `_` in its name.
 const ID: &str = "_id";
+/// How a date control writes its value.
+const DATE: &str = "%Y-%m-%d";
+/// How a date and time control writes its value.
+const DATE_TIME: &str = "%Y-%m-%dT%H:%M";
 /// What stands for a value the server does not show.
 const MASK: &str = "••••••••";
 
@@ -275,6 +279,8 @@ impl RecordForm<'_> {
             (None, _) => String::new(),
             // A required JSON column can hold `null` itself.
             (Some(Value::Null), kind) if !(field.required && is_json(kind)) => String::new(),
+            (Some(Value::String(text)), AdminFieldKind::Date) => local(text, DATE),
+            (Some(Value::String(text)), AdminFieldKind::DateTime) => local(text, DATE_TIME),
             // A JSON text keeps its quotes, so a save reads the same value.
             (Some(Value::String(text)), kind) if !is_json(kind) => text.clone(),
             (Some(value), _) => value.to_string(),
@@ -320,6 +326,17 @@ const fn format_of(kind: &AdminFieldKind) -> Format {
     }
 }
 
+/// A stored date or time as its control writes it. An offset is dropped and
+/// the clock is kept, so a save with no change does not move the time. A text
+/// that is no date stays as it is.
+fn local(text: &str, format: &str) -> String {
+    let Ok(pieces) = jiff::fmt::temporal::Pieces::parse(text) else {
+        return text.to_owned();
+    };
+    let time = pieces.time().unwrap_or_else(jiff::civil::Time::midnight);
+    pieces.date().to_datetime(time).strftime(format).to_string()
+}
+
 /// The value sent for `field`, or why it is refused.
 fn value(field: &AdminField, sent: &ActionRef) -> Result<Value, String> {
     if matches!(field.kind, AdminFieldKind::Boolean) {
@@ -345,10 +362,10 @@ fn value(field: &AdminField, sent: &ActionRef) -> Result<Value, String> {
             .and_then(serde_json::Number::from_f64)
             .map(Value::Number)
             .ok_or_else(|| "Enter a number.".to_owned()),
-        AdminFieldKind::Date => jiff::civil::Date::strptime("%Y-%m-%d", trimmed)
+        AdminFieldKind::Date => jiff::civil::Date::strptime(DATE, trimmed)
             .map(|_| trimmed.into())
             .map_err(|_| "Enter a date as YYYY-MM-DD.".to_owned()),
-        AdminFieldKind::DateTime => jiff::civil::DateTime::strptime("%Y-%m-%dT%H:%M", trimmed)
+        AdminFieldKind::DateTime => jiff::civil::DateTime::strptime(DATE_TIME, trimmed)
             .map(|_| trimmed.into())
             .map_err(|_| "Enter a date and time as YYYY-MM-DDTHH:MM.".to_owned()),
         AdminFieldKind::Json => {
@@ -363,7 +380,23 @@ fn value(field: &AdminField, sent: &ActionRef) -> Result<Value, String> {
 
 #[cfg(test)]
 mod tests {
+    use super::{DATE, DATE_TIME, local};
     use crate::members::{self, Members};
+
+    #[test]
+    fn a_stored_time_shows_its_own_clock() {
+        for text in [
+            "2026-02-01T09:30",
+            "2026-02-01T09:30:00",
+            "2026-02-01T09:30:12.5Z",
+            "2026-02-01T09:30:00+05:30",
+        ] {
+            assert_eq!(local(text, DATE_TIME), "2026-02-01T09:30", "{text}");
+            assert_eq!(local(text, DATE), "2026-02-01", "{text}");
+        }
+        assert_eq!(local("2026-02-01", DATE), "2026-02-01");
+        assert_eq!(local("soon", DATE), "soon");
+    }
 
     #[test]
     fn both_forms_are_views_every_client_can_draw() {

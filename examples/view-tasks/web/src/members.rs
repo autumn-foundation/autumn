@@ -164,7 +164,7 @@ impl Default for Members {
             "seats": 12,
             "discount": 7.5,
             "joined_on": "2025-03-09",
-            "next_review": "2026-02-01T09:30",
+            "next_review": "2026-02-01T09:30:00Z",
             "api_key": "sk-sample-ada",
             "password": "stored-hash",
             "settings": { "theme": "dark", "digest": ["mon", "thu"] },
