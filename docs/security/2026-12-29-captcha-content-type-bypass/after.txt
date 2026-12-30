@@ -1,0 +1,10 @@
+$ cargo test -p autumn-web --test integration_tests captcha_content_type_bypass
+
+test captcha_content_type_bypass::a_changed_content_type_does_not_skip_the_captcha ... ok
+test captcha_content_type_bypass::a_good_token_passes_for_every_form_content_type ... ok
+
+test result: ok. 2 passed; 0 failed
+
+$ cargo test -p autumn-web --lib -- media_type security::captcha security::submit_token
+
+test result: ok. 88 passed; 0 failed

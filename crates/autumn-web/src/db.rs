@@ -1621,6 +1621,23 @@ where
     })
 }
 
+/// The SQLSTATE of the database error in `error`'s chain. `SQLite` has none.
+pub(crate) fn database_sqlstate(error: &AutumnError) -> Option<diesel::result::SqlState> {
+    match error.downcast_chain_ref::<diesel::result::Error>()? {
+        diesel::result::Error::DatabaseError(_, info) => info.sqlstate(),
+        _ => None,
+    }
+}
+
+/// Whether a healthy Postgres raises `state` because of the values of a row.
+///
+/// The classes are data errors (22, for example a value too long for its
+/// column, or a NUL), constraint violations (23) and program limits (54, for
+/// example a unique key too long for its index).
+pub(crate) fn is_row_sqlstate(state: diesel::result::SqlState) -> bool {
+    matches!(state.class().as_str(), "22" | "23" | "54")
+}
+
 /// Walk `err`'s source chain looking for a `tokio_postgres` SQLSTATE matching
 /// `predicate`, downcasting each link to [`tokio_postgres::Error`] and
 /// [`tokio_postgres::error::DbError`] in turn. Shared by [`is_query_canceled`]

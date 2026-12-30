@@ -190,6 +190,14 @@ webhooks — pass through without any CAPTCHA check.  This means:
 
 Only classic HTML form submissions — the intended target — are verified.
 
+The check covers every request that `Form<T>` reads as a form, which is any
+`Content-Type` that starts with `application/x-www-form-urlencoded`.
+
+With autumn-web's `multipart` feature on, `ChangesetForm<T>` also reads
+`multipart/form-data`. A client can then post the same fields as multipart
+and skip the challenge. For a form with no file upload that must be
+challenged, take `Form<T>` in the handler: it refuses multipart with 415.
+
 ### URL-encoded webhook payloads (Slack slash commands, etc.)
 
 Some webhook senders — most notably Slack slash commands — deliver payloads as

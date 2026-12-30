@@ -387,6 +387,7 @@ macro_rules! embed_locales {
 pub mod system_info;
 pub use plugin::{Plugin, Plugins};
 
+mod one_handler;
 pub(crate) mod route_group;
 pub mod route_listing;
 
@@ -1023,6 +1024,7 @@ pub mod __private {
                 `Option<TenantId>`); a `String` tenant_id goes away in a later release"
     )]
     pub const fn string_tenant_id_field() {}
+
     #[cfg(feature = "db")]
     pub use crate::db::is_retryable_txn_error;
     #[cfg(feature = "db")]
@@ -1037,6 +1039,7 @@ pub mod __private {
     pub use crate::db::set_session_timeout;
     #[cfg(feature = "db")]
     pub use crate::ledger::LedgeredTableDescriptor;
+    pub use crate::one_handler::one_handler;
     #[cfg(feature = "db")]
     pub use crate::repository::position_advisory_lock;
     #[cfg(feature = "db")]

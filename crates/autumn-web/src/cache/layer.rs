@@ -36,12 +36,13 @@
 //! Do not build the layer inside `#[intercept(...)]`. That attribute takes a
 //! path. It drops a call without an error, and the route runs uncached.
 
+use std::borrow::Cow;
 use std::convert::Infallible;
 use std::sync::Arc;
 use std::task::{Context, Poll};
 
-use axum::body::Body;
-use axum::http::{Method, StatusCode};
+use axum::body::{Body, Bytes};
+use axum::http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode};
 use http::Request;
 use http_body_util::BodyExt;
 use tower::{Layer, Service};
@@ -49,51 +50,148 @@ use tower::{Layer, Service};
 use super::Cache;
 
 /// A cached HTTP response: status, headers, and body bytes.
-#[derive(Clone, serde::Deserialize, serde::Serialize)]
+///
+/// An in-process store keeps this value and clones it for each hit, so the
+/// body and the header values are shared, not copied. A store that keeps bytes
+/// (Redis) keeps it as JSON, in the shape of [`StoredResponse`].
+#[derive(Clone)]
 struct CachedResponse {
+    status: StatusCode,
+    headers: HeaderMap,
+    body: Bytes,
+}
+
+/// The JSON shape of a [`CachedResponse`].
+///
+/// Each byte string is a JSON string when it is UTF-8, else an array of
+/// numbers ([`text_or_bytes`]). A reader takes both forms: an entry written by
+/// an older release has only arrays, and it stays valid.
+#[derive(serde::Deserialize, serde::Serialize)]
+struct StoredResponse<'a> {
     status: u16,
-    headers: Vec<CachedHeader>,
-    body: Vec<u8>,
+    headers: Vec<StoredHeader<'a>>,
+    #[serde(with = "text_or_bytes")]
+    body: Cow<'a, [u8]>,
 }
 
-#[derive(Clone, serde::Deserialize, serde::Serialize)]
-struct CachedHeader {
-    name: String,
-    value: Vec<u8>,
+#[derive(serde::Deserialize, serde::Serialize)]
+struct StoredHeader<'a> {
+    name: Cow<'a, str>,
+    #[serde(with = "text_or_bytes")]
+    value: Cow<'a, [u8]>,
 }
 
-fn cached_response_from_parts(
-    parts: &http::response::Parts,
-    body: &bytes::Bytes,
-) -> CachedResponse {
-    let headers = parts
-        .headers
-        .iter()
-        .map(|(name, value)| CachedHeader {
-            name: name.as_str().to_owned(),
-            value: value.as_bytes().to_vec(),
+/// Bytes as a JSON string when they are UTF-8, else as an array of numbers.
+///
+/// An array takes three to four times the size of the text, and a reader
+/// parses each number, so a page is worth the check.
+mod text_or_bytes {
+    use std::borrow::Cow;
+    use std::fmt;
+
+    use serde::de::{Deserializer, SeqAccess, Visitor};
+    use serde::ser::Serializer;
+
+    pub(super) fn serialize<S: Serializer>(
+        bytes: &impl AsRef<[u8]>,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        let bytes = bytes.as_ref();
+        match std::str::from_utf8(bytes) {
+            Ok(text) => serializer.serialize_str(text),
+            Err(_) => serializer.collect_seq(bytes),
+        }
+    }
+
+    pub(super) fn deserialize<'de, 'a, D: Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<Cow<'a, [u8]>, D::Error> {
+        deserializer.deserialize_any(TextOrBytes).map(Cow::Owned)
+    }
+
+    struct TextOrBytes;
+
+    impl<'de> Visitor<'de> for TextOrBytes {
+        type Value = Vec<u8>;
+
+        fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+            f.write_str("a string or an array of bytes")
+        }
+
+        fn visit_str<E>(self, text: &str) -> Result<Self::Value, E> {
+            Ok(text.as_bytes().to_vec())
+        }
+
+        fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+            let mut bytes = Vec::new();
+            while let Some(byte) = seq.next_element()? {
+                bytes.push(byte);
+            }
+            Ok(bytes)
+        }
+    }
+}
+
+impl serde::Serialize for CachedResponse {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        StoredResponse {
+            status: self.status.as_u16(),
+            headers: self
+                .headers
+                .iter()
+                .map(|(name, value)| StoredHeader {
+                    name: Cow::Borrowed(name.as_str()),
+                    value: Cow::Borrowed(value.as_bytes()),
+                })
+                .collect(),
+            body: Cow::Borrowed(&self.body),
+        }
+        .serialize(serializer)
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for CachedResponse {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        use serde::de::Error as _;
+
+        let stored = StoredResponse::deserialize(deserializer)?;
+        let mut headers = HeaderMap::with_capacity(stored.headers.len());
+        for header in stored.headers {
+            headers.append(
+                HeaderName::from_bytes(header.name.as_bytes()).map_err(D::Error::custom)?,
+                HeaderValue::from_bytes(&header.value).map_err(D::Error::custom)?,
+            );
+        }
+        Ok(Self {
+            status: StatusCode::from_u16(stored.status).map_err(D::Error::custom)?,
+            headers,
+            body: Bytes::from(stored.body.into_owned()),
         })
-        .collect();
+    }
+}
+
+/// Build the entry for a response. The bytes are copied: the originals can be
+/// a small slice of a large read buffer, which the entry would keep alive.
+fn cached_response_from_parts(parts: &http::response::Parts, body: &Bytes) -> CachedResponse {
+    let mut headers = HeaderMap::with_capacity(parts.headers.len());
+    for (name, value) in &parts.headers {
+        if let Ok(value) = HeaderValue::from_bytes(value.as_bytes()) {
+            headers.append(name.clone(), value);
+        }
+    }
 
     CachedResponse {
-        status: parts.status.as_u16(),
+        status: parts.status,
         headers,
-        body: body.to_vec(),
+        body: Bytes::copy_from_slice(body),
     }
 }
 
-fn cached_response_into_response(cached: CachedResponse) -> Option<axum::response::Response> {
-    let status = StatusCode::from_u16(cached.status).ok()?;
-    let mut builder = axum::response::Response::builder().status(status);
-    let headers = builder.headers_mut()?;
-
-    for cached_header in cached.headers {
-        let name = http::HeaderName::from_bytes(cached_header.name.as_bytes()).ok()?;
-        let value = http::HeaderValue::from_bytes(&cached_header.value).ok()?;
-        headers.append(name, value);
-    }
-
-    builder.body(Body::from(cached.body)).ok()
+fn cached_response_into_response(cached: CachedResponse) -> axum::response::Response {
+    let mut response = axum::response::Response::new(Body::from(cached.body));
+    *response.status_mut() = cached.status;
+    *response.headers_mut() = cached.headers;
+    response
 }
 
 /// Tower layer that caches HTTP GET responses.
@@ -218,9 +316,8 @@ where
             super::get_cached::<CachedResponse>(store.as_ref(), cache_key_str)
         };
 
-        if let Some(cached) = cache_hit
-            && let Some(resp) = cached_response_into_response(cached)
-        {
+        if let Some(cached) = cache_hit {
+            let resp = cached_response_into_response(cached);
             return Box::pin(async move { Ok(resp) });
         }
 
@@ -262,6 +359,7 @@ where
 mod tests {
     use super::*;
     use crate::cache::RawCacheBytes;
+    use proptest::strategy::Strategy as _;
     use std::collections::HashMap;
     use std::sync::Mutex;
     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -450,6 +548,138 @@ mod tests {
             1,
             "raw-byte backends should cache HTTP responses"
         );
+    }
+
+    async fn get_page<S>(svc: &mut S, uri: &str) -> (http::HeaderMap, Bytes)
+    where
+        S: Service<Request<Body>, Response = axum::response::Response, Error = Infallible>,
+    {
+        let req = Request::get(uri).body(Body::empty()).expect("a request");
+        let resp = svc.ready().await.expect("ready").call(req).await;
+        let (parts, body) = resp.expect("infallible").into_parts();
+        assert_eq!(parts.status, StatusCode::OK);
+        let body = body.collect().await.expect("a whole body").to_bytes();
+        (parts.headers, body)
+    }
+
+    fn never_called() -> impl Service<
+        Request<Body>,
+        Response = axum::response::Response,
+        Error = Infallible,
+        Future = impl std::future::Future<Output = Result<axum::response::Response, Infallible>> + Send,
+    > + Clone
+    + Send
+    + 'static {
+        tower::service_fn(|_req: Request<Body>| async { panic!("the page is in the cache") })
+    }
+
+    #[tokio::test]
+    async fn an_entry_of_an_older_release_is_still_served() {
+        let store = Arc::new(RawOnlyCache::default());
+        store.insert_raw_bytes(
+            "http:/old",
+            br#"{"status":200,"headers":[{"name":"x-old","value":[121,101,115]}],"body":[104,105,255]}"#
+                .to_vec(),
+            None,
+        );
+        let mut svc = CacheResponseLayer::from_shared(store).layer(never_called());
+
+        let (headers, body) = get_page(&mut svc, "/old").await;
+        assert_eq!(headers["x-old"], "yes");
+        assert_eq!(body.as_ref(), b"hi\xff");
+    }
+
+    #[tokio::test]
+    async fn a_text_page_is_stored_as_text() {
+        const PAGE: &str = "<p class=\"x\">caf\u{e9}\n\u{0}</p>";
+        let store = Arc::new(RawOnlyCache::default());
+        let mut svc = CacheResponseLayer::from_shared(store.clone()).layer(tower::service_fn(
+            |_req: Request<Body>| async {
+                Ok::<_, Infallible>(
+                    axum::response::Response::builder()
+                        .header("set-cookie", "a=1")
+                        .header("set-cookie", "b=2")
+                        .header(
+                            "x-latin-1",
+                            HeaderValue::from_bytes(b"\xe9").expect("a value"),
+                        )
+                        .body(Body::from(PAGE))
+                        .expect("a response"),
+                )
+            },
+        ));
+        let miss = get_page(&mut svc, "/text").await;
+
+        let stored: serde_json::Value =
+            serde_json::from_slice(&store.entries.lock().expect("lock")["http:/text"])
+                .expect("the entry is JSON");
+        assert_eq!(
+            stored,
+            serde_json::json!({
+                "status": 200,
+                "headers": [
+                    { "name": "set-cookie", "value": "a=1" },
+                    { "name": "set-cookie", "value": "b=2" },
+                    { "name": "x-latin-1", "value": [0xe9] },
+                ],
+                "body": PAGE,
+            })
+        );
+
+        let mut cached = CacheResponseLayer::from_shared(store).layer(never_called());
+        assert_eq!(get_page(&mut cached, "/text").await, miss);
+    }
+
+    /// A store entry that is JSON but not a response is a miss, not an error.
+    #[tokio::test]
+    async fn an_unreadable_entry_is_a_miss() {
+        for entry in [
+            r#"{"status":99,"headers":[],"body":"x"}"#,
+            r#"{"status":200,"headers":[{"name":"a b","value":"x"}],"body":"x"}"#,
+            r#"{"status":200,"headers":[{"name":"a","value":"x\ny"}],"body":"x"}"#,
+            r#"{"status":200,"headers":[],"body":7}"#,
+            r#"{"status":200,"headers":[],"body":[256]}"#,
+        ] {
+            let store = Arc::new(RawOnlyCache::default());
+            store.insert_raw_bytes("http:/bad", entry.as_bytes().to_vec(), None);
+            let counter = Arc::new(AtomicUsize::new(0));
+            let mut svc = CacheResponseLayer::from_shared(store)
+                .layer(counting_service(counter.clone(), "fresh"));
+            let (_, body) = get_page(&mut svc, "/bad").await;
+            assert_eq!(body.as_ref(), b"fresh", "{entry}");
+            assert_eq!(counter.load(Ordering::SeqCst), 1, "{entry}");
+        }
+    }
+
+    #[tokio::test]
+    async fn in_process_hits_share_one_body() {
+        let store = super::super::MokaCache::new(100, None);
+        let mut svc = CacheResponseLayer::from_cache(store)
+            .layer(counting_service(Arc::new(AtomicUsize::new(0)), "hello"));
+        get_page(&mut svc, "/shared").await;
+        let (_, first) = get_page(&mut svc, "/shared").await;
+        let (_, second) = get_page(&mut svc, "/shared").await;
+        assert_eq!(first.as_ref(), b"hello");
+        assert_eq!(first.as_ptr(), second.as_ptr(), "a hit copied the body");
+    }
+
+    proptest::proptest! {
+        #[test]
+        fn any_body_survives_a_byte_store(
+            body in proptest::prop_oneof![
+                proptest::collection::vec(proptest::prelude::any::<u8>(), 0..200),
+                proptest::prelude::any::<String>().prop_map(String::into_bytes),
+            ],
+        ) {
+            let entry = CachedResponse {
+                status: StatusCode::OK,
+                headers: HeaderMap::new(),
+                body: Bytes::from(body.clone()),
+            };
+            let json = serde_json::to_vec(&entry).expect("the entry encodes");
+            let read: CachedResponse = serde_json::from_slice(&json).expect("the entry decodes");
+            proptest::prop_assert_eq!(read.body.as_ref(), body.as_slice());
+        }
     }
 
     #[tokio::test]

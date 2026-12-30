@@ -210,6 +210,44 @@ pub fn data_version(conn: &mut SqliteConnection) -> Result<i32, SqliteError> {
         })
 }
 
+/// Wait for the write that is in flight, then run `read` while no other
+/// connection can write.
+///
+/// A commit is in the `-wal` before it is visible: with `synchronous = FULL`,
+/// `SQLite` syncs its frames first and publishes them after. Only the write lock
+/// says that no commit is between the two. The lock is held for `read` alone,
+/// so `read` must be short.
+///
+/// Returns `None` when the writer kept its lock past the busy timeout.
+///
+/// # Errors
+///
+/// Returns the error of `read`, or [`SqliteError::Query`] when a statement
+/// fails for a reason other than a busy database.
+pub fn with_writers_out<T>(
+    conn: &mut SqliteConnection,
+    read: impl FnOnce(&mut SqliteConnection) -> Result<T, SqliteError>,
+) -> Result<Option<T>, SqliteError> {
+    if let Err(e) = conn.batch_execute("BEGIN IMMEDIATE") {
+        // diesel gives no code for SQLITE_BUSY, only its message.
+        let detail = e.to_string();
+        if detail.contains("database is locked") {
+            return Ok(None);
+        }
+        return Err(SqliteError::Query {
+            op: "BEGIN IMMEDIATE",
+            detail,
+        });
+    }
+    let answer = read(conn);
+    conn.batch_execute("ROLLBACK")
+        .map_err(|e| SqliteError::Query {
+            op: "ROLLBACK",
+            detail: e.to_string(),
+        })?;
+    answer.map(Some)
+}
+
 /// Run `PRAGMA integrity_check` and fail unless `SQLite` answers exactly `ok`.
 ///
 /// # Errors
@@ -261,6 +299,57 @@ mod tests {
         )
         .expect("seed");
         (db, conn)
+    }
+
+    #[test]
+    fn with_writers_out_reads_while_no_other_connection_can_write() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let (db, mut conn) = seeded(dir.path());
+        let mut writer = open(&db).expect("open");
+        writer
+            .batch_execute("PRAGMA busy_timeout = 0;")
+            .expect("no wait");
+        let insert = "INSERT INTO t (v) VALUES ('c');";
+
+        let refused = with_writers_out(&mut conn, |_| Ok(writer.batch_execute(insert).is_err()))
+            .expect("the read runs");
+        assert_eq!(refused, Some(true), "a write must wait for the read");
+        writer
+            .batch_execute(insert)
+            .expect("the lock is free again");
+
+        writer.batch_execute("BEGIN IMMEDIATE").expect("begin");
+        let skipped = with_writers_out(&mut conn, |_| Ok(())).expect("a busy file is no error");
+        assert_eq!(skipped, None, "a writer that keeps its lock skips the read");
+    }
+
+    #[test]
+    fn with_writers_out_reports_a_transaction_that_does_not_start_or_end() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let (_db, mut conn) = seeded(dir.path());
+
+        conn.batch_execute("BEGIN").expect("begin");
+        let start = with_writers_out(&mut conn, |_| Ok(()));
+        assert!(
+            matches!(
+                &start,
+                Err(SqliteError::Query {
+                    op: "BEGIN IMMEDIATE",
+                    ..
+                })
+            ),
+            "{start:?}"
+        );
+        conn.batch_execute("ROLLBACK").expect("rollback");
+
+        let end = with_writers_out(&mut conn, |conn| {
+            conn.batch_execute("COMMIT").expect("commit");
+            Ok(())
+        });
+        assert!(
+            matches!(&end, Err(SqliteError::Query { op: "ROLLBACK", .. })),
+            "{end:?}"
+        );
     }
 
     #[test]

@@ -449,20 +449,13 @@ struct PgEnqueueError(#[source] diesel::result::Error);
 /// its own transaction. Such an error is not an outage, so the `job_queue`
 /// breaker must not count it as one (issue #3995).
 ///
-/// The classes are data errors (22), constraint violations (23) and program
-/// limits (54, for example a unique key too long for its index). `25P02` is
-/// a caller's transaction that an earlier statement aborted. Every other
-/// error is a possible outage, also one with no SQLSTATE.
+/// The row errors are those of [`crate::db::is_row_sqlstate`]. `25P02` is a
+/// caller's transaction that an earlier statement aborted. Every other error
+/// is a possible outage, also one with no SQLSTATE.
 #[cfg(feature = "postgres")]
 pub(super) fn pg_refused_the_row(error: &AutumnError) -> bool {
-    let Some(diesel::result::Error::DatabaseError(_, info)) =
-        error.downcast_chain_ref::<diesel::result::Error>()
-    else {
-        return false;
-    };
-    info.sqlstate().is_some_and(|state| {
-        matches!(state.class().as_str(), "22" | "23" | "54") || state.as_str() == "25P02"
-    })
+    crate::db::database_sqlstate(error)
+        .is_some_and(|state| crate::db::is_row_sqlstate(state) || state.as_str() == "25P02")
 }
 
 /// A job's due time as it reaches the Postgres INSERT.

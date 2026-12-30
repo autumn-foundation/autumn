@@ -2,6 +2,7 @@ pub mod auth_dos;
 pub mod auth_timing_test;
 #[cfg(feature = "reporting")]
 pub mod capsule_password_change_fields;
+pub mod captcha_content_type_bypass;
 pub mod cookie_tossing;
 pub mod csrf_cookie_tossing;
 pub mod csrf_empty_bypass;
@@ -21,6 +22,8 @@ pub mod session_exhaustion;
 pub mod session_fixation;
 pub mod session_logout_race;
 pub mod step_up_return_to_redirect;
+#[cfg(all(feature = "db", feature = "test-support"))]
+pub mod tenant_scope_list_api;
 #[cfg(all(feature = "db", feature = "test-support", not(feature = "sqlite")))]
 pub mod update_policy_payload;
 pub mod upload_content_type_replay;

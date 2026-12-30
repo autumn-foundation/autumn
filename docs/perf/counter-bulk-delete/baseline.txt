@@ -1,0 +1,165 @@
+=== 2000 actions, POSTS=4000 COMMENTS=146804 ===
+TOTAL calls=8606 buffers=11277241 temp=0 wal_records=17520 wal_bytes=43589642
+buffers=5597844 (49.6%) calls=29 (0.3%) disk=0 rows=1162 wal_records=1869 wal_bytes=284644 (0.7%) | UPDATE "cb_users" SET "comment_count" = "comment_count" - (SELECT COUNT(*) FROM "cb_comments" AS __autumn_cc_child WHERE __autumn_cc_child."author_id" = "cb_users"."id" AND __autumn_cc_child."id" IN ((ids))) WHERE "cb_users"."id" IN (SELECT __autumn_cc_child."author_id" FROM "cb_comments" AS __autumn_cc_child WHERE __autumn_cc_child."id" IN ((ids)) AND __autumn_cc_child."author_id" IS NOT NULL AND
+buffers=5575493 (49.4%) calls=29 (0.3%) disk=12 rows=1045 wal_records=7864 wal_bytes=37887592 (86.9%) | UPDATE "cb_posts" SET "comment_count" = "comment_count" - (SELECT COUNT(*) FROM "cb_comments" AS __autumn_cc_child WHERE __autumn_cc_child."post_id" = "cb_posts"."id" AND __autumn_cc_child."id" IN ((ids))) WHERE "cb_posts"."id" IN (SELECT __autumn_cc_child."post_id" FROM "cb_comments" AS __autumn_cc_child WHERE __autumn_cc_child."id" IN ((ids)) AND __autumn_cc_child."post_id" IS NOT NULL AND __aut
+buffers=53794 (0.5%) calls=1515 (17.6%) disk=0 rows=15910 wal_records=604 wal_bytes=1318620 (3.0%) | SELECT "cb_comments"."id", "cb_comments"."tenant_id", "cb_comments"."post_id", "cb_comments"."author_id", "cb_comments"."body", "cb_comments"."created_at" FROM "cb_comments" WHERE ("cb_comments"."post_id" = $1) ORDER BY "cb_comments"."created_at" DESC, "cb_comments"."id" DESC LIMIT $2
+buffers=12680 (0.1%) calls=1 (0.0%) disk=0 rows=1 wal_records=58 wal_bytes=5321 (0.0%) | UPDATE "cb_posts" SET "comment_count" = "comment_count" - (SELECT COUNT(*) FROM "cb_comments" AS __autumn_cc_child WHERE __autumn_cc_child."post_id" = "cb_posts"."id" AND __autumn_cc_child."id" IN ($1)) WHERE "cb_posts"."id" IN (SELECT __autumn_cc_child."post_id" FROM "cb_comments" AS __autumn_cc_child WHERE __autumn_cc_child."id" IN ($2) AND __autumn_cc_child."post_id" IS NOT NULL AND __autumn_cc
+buffers=8377 (0.1%) calls=453 (5.3%) disk=0 rows=453 wal_records=3124 wal_bytes=2790599 (6.4%) | INSERT INTO "cb_comments" ("tenant_id", "post_id", "author_id", "body") VALUES ($1, $2, $3, $4) RETURNING "cb_comments"."id", "cb_comments"."tenant_id", "cb_comments"."post_id", "cb_comments"."author_id", "cb_comments"."body", "cb_comments"."created_at"
+buffers=6040 (0.1%) calls=1 (0.0%) disk=0 rows=1 wal_records=18 wal_bytes=1132 (0.0%) | UPDATE "cb_users" SET "comment_count" = "comment_count" - (SELECT COUNT(*) FROM "cb_comments" AS __autumn_cc_child WHERE __autumn_cc_child."author_id" = "cb_users"."id" AND __autumn_cc_child."id" IN ($1)) WHERE "cb_users"."id" IN (SELECT __autumn_cc_child."author_id" FROM "cb_comments" AS __autumn_cc_child WHERE __autumn_cc_child."id" IN ($2) AND __autumn_cc_child."author_id" IS NOT NULL AND __aut
+buffers=6017 (0.1%) calls=2000 (23.2%) disk=0 rows=2000 wal_records=128 wal_bytes=7624 (0.0%) | SELECT "cb_posts"."id", "cb_posts"."tenant_id", "cb_posts"."title", "cb_posts"."body", "cb_posts"."comment_count" FROM "cb_posts" WHERE ("cb_posts"."id" = $1) LIMIT $2
+buffers=4953 (0.0%) calls=29 (0.3%) disk=0 rows=1204 wal_records=1202 wal_bytes=882988 (2.0%) | SELECT "id" AS id FROM "cb_comments" WHERE "id" IN ((ids)) ORDER BY "id" FOR UPDATE
+buffers=4550 (0.0%) calls=23 (0.3%) disk=0 rows=1135 wal_records=1135 wal_bytes=61290 (0.1%) | DELETE FROM "cb_comments" WHERE ("cb_comments"."id" = ANY($1))
+buffers=3610 (0.0%) calls=453 (5.3%) disk=0 rows=453 wal_records=766 wal_bytes=236437 (0.5%) | UPDATE "cb_posts" SET "comment_count" = "comment_count" + $1 WHERE "cb_posts"."id" = $2
+buffers=2805 (0.0%) calls=453 (5.3%) disk=0 rows=453 wal_records=486 wal_bytes=42006 (0.1%) | UPDATE "cb_users" SET "comment_count" = "comment_count" + $1 WHERE "cb_users"."id" = $2
+buffers=235 (0.0%) calls=21 (0.2%) disk=0 rows=21 wal_records=52 wal_bytes=25851 (0.1%) | UPDATE "cb_posts" SET "comment_count" = "comment_count" + $1 WHERE "cb_posts"."id" IN (SELECT __autumn_cc_child."post_id" FROM "cb_comments" AS __autumn_cc_child WHERE __autumn_cc_child."id" = $2 AND __autumn_cc_child."post_id" IS NOT NULL FOR UPDATE)
+buffers=210 (0.0%) calls=21 (0.2%) disk=0 rows=21 wal_records=34 wal_bytes=2312 (0.0%) | UPDATE "cb_users" SET "comment_count" = "comment_count" + $1 WHERE "cb_users"."id" IN (SELECT __autumn_cc_child."author_id" FROM "cb_comments" AS __autumn_cc_child WHERE __autumn_cc_child."id" = $2 AND __autumn_cc_child."author_id" IS NOT NULL FOR UPDATE)
+buffers=181 (0.0%) calls=9 (0.1%) disk=0 rows=9 wal_records=10 wal_bytes=553 (0.0%) | DELETE FROM "cb_posts" WHERE ("cb_posts"."id" = $1)
+buffers=161 (0.0%) calls=9 (0.1%) disk=0 rows=70 wal_records=70 wal_bytes=20022 (0.0%) | SELECT id FROM "cb_comments" WHERE "post_id" = $1 ORDER BY id FOR UPDATE
+buffers=161 (0.0%) calls=9 (0.1%) disk=0 rows=70 wal_records=70 wal_bytes=3780 (0.0%) | DELETE FROM "cb_comments" WHERE "post_id" = $1
+buffers=84 (0.0%) calls=21 (0.2%) disk=0 rows=21 wal_records=21 wal_bytes=1134 (0.0%) | DELETE FROM "cb_comments" WHERE ("cb_comments"."id" = $1)
+buffers=39 (0.0%) calls=9 (0.1%) disk=0 rows=9 wal_records=9 wal_bytes=17737 (0.0%) | SELECT "cb_posts"."id", "cb_posts"."tenant_id", "cb_posts"."title", "cb_posts"."body", "cb_posts"."comment_count" FROM "cb_posts" WHERE ("cb_posts"."id" = $1) LIMIT $2 FOR UPDATE
+buffers=7 (0.0%) calls=1 (0.0%) disk=0 rows=1 wal_records=0 wal_bytes=0 (0.0%) | SELECT "id" AS id FROM "cb_comments" WHERE "id" IN ($1) ORDER BY "id" FOR UPDATE
+buffers=0 (0.0%) calls=1 (0.0%) disk=0 rows=0 wal_records=0 wal_bytes=0 (0.0%) | SET CLIENT_ENCODING TO 'UTF8'
+buffers=0 (0.0%) calls=1 (0.0%) disk=0 rows=0 wal_records=0 wal_bytes=0 (0.0%) | SET TIME ZONE 'UTC'
+buffers=0 (0.0%) calls=2506 (29.1%) disk=0 rows=0 wal_records=0 wal_bytes=0 (0.0%) | SET statement_timeout = 0
+buffers=0 (0.0%) calls=506 (5.9%) disk=0 rows=0 wal_records=0 wal_bytes=0 (0.0%) | BEGIN
+buffers=0 (0.0%) calls=506 (5.9%) disk=0 rows=0 wal_records=0 wal_bytes=0 (0.0%) | COMMIT
+cb_comments seq_scan=5 seq_tup_read=675202 idx_scan=2731365 idx_tup_fetch=5744150 n_tup_ins=453 n_tup_upd=7340 n_tup_del=1226
+cb_posts seq_scan=31 seq_tup_read=123879 idx_scan=2966 idx_tup_fetch=2952 n_tup_ins=0 n_tup_upd=5121 n_tup_del=9
+cb_users seq_scan=31 seq_tup_read=62000 idx_scan=939 idx_tup_fetch=939 n_tup_ins=0 n_tup_upd=3637 n_tup_del=0
+posts=3991 md5=88b07fe69ce9e6742a65fc45e3747dce users=2000 md5=3803ac8af6f2f9ba6faac35ff1fe2c7c comments=146031 md5=404cd08f3ee12284e1c5b28a340d27fc wrong counters=0
+pages bytes=154156 md5=35e342cdf75e391a5327c452a26d5ad3
+--- one delete_many ---
+ids=1 plain: TOTAL calls=8 buffers=18699 temp=0 wal_records=4 wal_bytes=250
+ids=1 tenant: TOTAL calls=7 buffers=18699 temp=0 wal_records=5 wal_bytes=311
+ids=10 plain: TOTAL calls=7 buffers=180769 temp=0 wal_records=47 wal_bytes=6876
+ids=10 tenant: TOTAL calls=7 buffers=180771 temp=0 wal_records=50 wal_bytes=11229
+ids=100 plain: TOTAL calls=7 buffers=333075 temp=0 wal_records=439 wal_bytes=98520
+    buffers=168707 (50.7%) calls=1 (14.3%) disk=0 rows=85 wal_records=136 wal_bytes=39472 (40.1%) | UPDATE "cb_posts" SET "comment_count" = "comment_count" - (SELECT COUNT(*) FROM "cb_comments" AS __autumn_cc_child WHERE __autumn_cc_child."post_id" = "cb_posts"."id" AND __autumn_cc_child."id" IN ((ids))) WHERE "cb_posts"."id" IN (SELECT __autumn_cc_child."post_id" FROM "cb_comments" AS __autumn_cc_child WHERE __autumn_cc_child."id" IN ((ids)) AND __autumn_cc_child."post_id" IS NOT NULL AND __aut
+    buffers=163578 (49.1%) calls=1 (14.3%) disk=0 rows=84 wal_records=105 wal_bytes=7655 (7.8%) | UPDATE "cb_users" SET "comment_count" = "comment_count" - (SELECT COUNT(*) FROM "cb_comments" AS __autumn_cc_child WHERE __autumn_cc_child."author_id" = "cb_users"."id" AND __autumn_cc_child."id" IN ((ids))) WHERE "cb_users"."id" IN (SELECT __autumn_cc_child."author_id" FROM "cb_comments" AS __autumn_cc_child WHERE __autumn_cc_child."id" IN ((ids)) AND __autumn_cc_child."author_id" IS NOT NULL AND
+    buffers=395 (0.1%) calls=1 (14.3%) disk=0 rows=99 wal_records=99 wal_bytes=46047 (46.7%) | SELECT "id" AS id FROM "cb_comments" WHERE "id" IN ((ids)) ORDER BY "id" FOR UPDATE
+    buffers=395 (0.1%) calls=1 (14.3%) disk=0 rows=99 wal_records=99 wal_bytes=5346 (5.4%) | DELETE FROM "cb_comments" WHERE ("cb_comments"."id" = ANY($1))
+    buffers=0 (0.0%) calls=1 (14.3%) disk=0 rows=0 wal_records=0 wal_bytes=0 (0.0%) | BEGIN
+    buffers=0 (0.0%) calls=1 (14.3%) disk=0 rows=0 wal_records=0 wal_bytes=0 (0.0%) | COMMIT
+    buffers=0 (0.0%) calls=1 (14.3%) disk=0 rows=0 wal_records=0 wal_bytes=0 (0.0%) | SET statement_timeout = 0
+ids=100 tenant: TOTAL calls=7 buffers=335956 temp=0 wal_records=576 wal_bytes=125046
+    buffers=170723 (50.8%) calls=1 (14.3%) disk=0 rows=86 wal_records=261 wal_bytes=65140 (52.1%) | UPDATE "cb_posts" SET "comment_count" = "comment_count" - (SELECT COUNT(*) FROM "cb_comments" AS __autumn_cc_child WHERE __autumn_cc_child."post_id" = "cb_posts"."id" AND __autumn_cc_child."id" IN ((ids)) AND "cb_posts"."tenant_id" IS NOT DISTINCT FROM __autumn_cc_child."tenant_id") WHERE "cb_posts"."id" IN (SELECT __autumn_cc_child."post_id" FROM "cb_comments" AS __autumn_cc_child WHERE __autumn_
+    buffers=164447 (48.9%) calls=1 (14.3%) disk=0 rows=92 wal_records=119 wal_bytes=8705 (7.0%) | UPDATE "cb_users" SET "comment_count" = "comment_count" - (SELECT COUNT(*) FROM "cb_comments" AS __autumn_cc_child WHERE __autumn_cc_child."author_id" = "cb_users"."id" AND __autumn_cc_child."id" IN ((ids)) AND "cb_users"."tenant_id" IS NOT DISTINCT FROM __autumn_cc_child."tenant_id") WHERE "cb_users"."id" IN (SELECT __autumn_cc_child."author_id" FROM "cb_comments" AS __autumn_cc_child WHERE __aut
+    buffers=394 (0.1%) calls=1 (14.3%) disk=0 rows=96 wal_records=100 wal_bytes=46017 (36.8%) | SELECT "id" AS id FROM "cb_comments" WHERE "id" IN ((ids)) ORDER BY "id" FOR UPDATE
+    buffers=392 (0.1%) calls=1 (14.3%) disk=0 rows=96 wal_records=96 wal_bytes=5184 (4.1%) | DELETE FROM "cb_comments" WHERE ("cb_comments"."id" = ANY($1))
+    buffers=0 (0.0%) calls=1 (14.3%) disk=0 rows=0 wal_records=0 wal_bytes=0 (0.0%) | BEGIN
+    buffers=0 (0.0%) calls=1 (14.3%) disk=0 rows=0 wal_records=0 wal_bytes=0 (0.0%) | COMMIT
+    buffers=0 (0.0%) calls=1 (14.3%) disk=0 rows=0 wal_records=0 wal_bytes=0 (0.0%) | SET statement_timeout = 0
+ids=1000 plain: TOTAL calls=7 buffers=376011 temp=0 wal_records=4691 wal_bytes=786498
+ids=1000 tenant: TOTAL calls=7 buffers=379118 temp=0 wal_records=4860 wal_bytes=634220
+posts=3991 md5=bc0afae006e2ba8a5735b037ca2cae38 users=2000 md5=561dc8c5465d1d158f59191ca65b660c comments=143846 md5=5c3a66a8eff3923284afdbe237e8345f wrong counters=0
+=== 2000 actions, POSTS=16000 COMMENTS=522566 ===
+TOTAL calls=8626 buffers=61368577 temp=0 wal_records=32317 wal_bytes=145663705
+buffers=37985113 (61.9%) calls=31 (0.4%) disk=855224 rows=1116 wal_records=21540 wal_bytes=136463152 (93.7%) | UPDATE "cb_posts" SET "comment_count" = "comment_count" - (SELECT COUNT(*) FROM "cb_comments" AS __autumn_cc_child WHERE __autumn_cc_child."post_id" = "cb_posts"."id" AND __autumn_cc_child."id" IN ((ids))) WHERE "cb_posts"."id" IN (SELECT __autumn_cc_child."post_id" FROM "cb_comments" AS __autumn_cc_child WHERE __autumn_cc_child."id" IN ((ids)) AND __autumn_cc_child."post_id" IS NOT NULL AND __aut
+buffers=23298553 (38.0%) calls=31 (0.4%) disk=556123 rows=1311 wal_records=2984 wal_bytes=858569 (0.6%) | UPDATE "cb_users" SET "comment_count" = "comment_count" - (SELECT COUNT(*) FROM "cb_comments" AS __autumn_cc_child WHERE __autumn_cc_child."author_id" = "cb_users"."id" AND __autumn_cc_child."id" IN ((ids))) WHERE "cb_users"."id" IN (SELECT __autumn_cc_child."author_id" FROM "cb_comments" AS __autumn_cc_child WHERE __autumn_cc_child."id" IN ((ids)) AND __autumn_cc_child."author_id" IS NOT NULL AND
+buffers=48214 (0.1%) calls=1515 (17.6%) disk=9092 rows=16540 wal_records=289 wal_bytes=295569 (0.2%) | SELECT "cb_comments"."id", "cb_comments"."tenant_id", "cb_comments"."post_id", "cb_comments"."author_id", "cb_comments"."body", "cb_comments"."created_at" FROM "cb_comments" WHERE ("cb_comments"."post_id" = $1) ORDER BY "cb_comments"."created_at" DESC, "cb_comments"."id" DESC LIMIT $2
+buffers=9008 (0.0%) calls=453 (5.3%) disk=969 rows=453 wal_records=3001 wal_bytes=6402696 (4.4%) | INSERT INTO "cb_comments" ("tenant_id", "post_id", "author_id", "body") VALUES ($1, $2, $3, $4) RETURNING "cb_comments"."id", "cb_comments"."tenant_id", "cb_comments"."post_id", "cb_comments"."author_id", "cb_comments"."body", "cb_comments"."created_at"
+buffers=6884 (0.0%) calls=31 (0.4%) disk=1412 rows=1352 wal_records=1205 wal_bytes=876628 (0.6%) | SELECT "id" AS id FROM "cb_comments" WHERE "id" IN ((ids)) ORDER BY "id" FOR UPDATE
+buffers=6003 (0.0%) calls=2000 (23.2%) disk=1358 rows=2000 wal_records=53 wal_bytes=3073 (0.0%) | SELECT "cb_posts"."id", "cb_posts"."tenant_id", "cb_posts"."title", "cb_posts"."body", "cb_posts"."comment_count" FROM "cb_posts" WHERE ("cb_posts"."id" = $1) LIMIT $2
+buffers=5707 (0.0%) calls=23 (0.3%) disk=686 rows=1141 wal_records=1141 wal_bytes=61614 (0.0%) | DELETE FROM "cb_comments" WHERE ("cb_comments"."id" = ANY($1))
+buffers=4320 (0.0%) calls=453 (5.3%) disk=34 rows=453 wal_records=1050 wal_bytes=358349 (0.2%) | UPDATE "cb_posts" SET "comment_count" = "comment_count" + $1 WHERE "cb_posts"."id" = $2
+buffers=2794 (0.0%) calls=453 (5.3%) disk=5 rows=453 wal_records=479 wal_bytes=43963 (0.0%) | UPDATE "cb_users" SET "comment_count" = "comment_count" + $1 WHERE "cb_users"."id" = $2
+buffers=460 (0.0%) calls=9 (0.1%) disk=49 rows=211 wal_records=214 wal_bytes=100956 (0.1%) | SELECT id FROM "cb_comments" WHERE "post_id" = $1 ORDER BY id FOR UPDATE
+buffers=460 (0.0%) calls=9 (0.1%) disk=5 rows=211 wal_records=211 wal_bytes=11394 (0.0%) | DELETE FROM "cb_comments" WHERE "post_id" = $1
+buffers=341 (0.0%) calls=9 (0.1%) disk=4 rows=9 wal_records=9 wal_bytes=486 (0.0%) | DELETE FROM "cb_posts" WHERE ("cb_posts"."id" = $1)
+buffers=326 (0.0%) calls=22 (0.3%) disk=20 rows=22 wal_records=76 wal_bytes=141798 (0.1%) | UPDATE "cb_posts" SET "comment_count" = "comment_count" + $1 WHERE "cb_posts"."id" IN (SELECT __autumn_cc_child."post_id" FROM "cb_comments" AS __autumn_cc_child WHERE __autumn_cc_child."id" = $2 AND __autumn_cc_child."post_id" IS NOT NULL FOR UPDATE)
+buffers=242 (0.0%) calls=22 (0.3%) disk=11 rows=22 wal_records=34 wal_bytes=2270 (0.0%) | UPDATE "cb_users" SET "comment_count" = "comment_count" + $1 WHERE "cb_users"."id" IN (SELECT __autumn_cc_child."author_id" FROM "cb_comments" AS __autumn_cc_child WHERE __autumn_cc_child."id" = $2 AND __autumn_cc_child."author_id" IS NOT NULL FOR UPDATE)
+buffers=110 (0.0%) calls=22 (0.3%) disk=0 rows=22 wal_records=22 wal_bytes=1188 (0.0%) | DELETE FROM "cb_comments" WHERE ("cb_comments"."id" = $1)
+buffers=42 (0.0%) calls=9 (0.1%) disk=0 rows=9 wal_records=9 wal_bytes=42000 (0.0%) | SELECT "cb_posts"."id", "cb_posts"."tenant_id", "cb_posts"."title", "cb_posts"."body", "cb_posts"."comment_count" FROM "cb_posts" WHERE ("cb_posts"."id" = $1) LIMIT $2 FOR UPDATE
+buffers=0 (0.0%) calls=1 (0.0%) disk=0 rows=0 wal_records=0 wal_bytes=0 (0.0%) | SET TIME ZONE 'UTC'
+buffers=0 (0.0%) calls=12 (0.1%) disk=0 rows=0 wal_records=0 wal_bytes=0 (0.0%) | SET CLIENT_ENCODING TO 'UTF8'
+buffers=0 (0.0%) calls=2507 (29.1%) disk=0 rows=0 wal_records=0 wal_bytes=0 (0.0%) | SET statement_timeout = 0
+buffers=0 (0.0%) calls=507 (5.9%) disk=0 rows=0 wal_records=0 wal_bytes=0 (0.0%) | BEGIN
+buffers=0 (0.0%) calls=507 (5.9%) disk=0 rows=0 wal_records=0 wal_bytes=0 (0.0%) | COMMIT
+cb_comments seq_scan=0 seq_tup_read=0 idx_scan=12206053 idx_tup_fetch=24127420 n_tup_ins=453 n_tup_upd=0 n_tup_del=1374
+cb_posts seq_scan=31 seq_tup_read=495873 idx_scan=2967 idx_tup_fetch=2952 n_tup_ins=0 n_tup_upd=1591 n_tup_del=9
+cb_users seq_scan=31 seq_tup_read=248000 idx_scan=940 idx_tup_fetch=937 n_tup_ins=0 n_tup_upd=1786 n_tup_del=0
+posts=15991 md5=da97f0c59bdf44bb20615da69f92e421 users=8000 md5=2a84e1d536b1d90286ec19842b52ab52 comments=521645 md5=eb1fceaa7ba0f2d750eddb47a12e4155 wrong counters=0
+pages bytes=166289 md5=23e9a02a5673c7ccee5b7375eb773b99
+--- one delete_many ---
+ids=1 plain: TOTAL calls=8 buffers=98784 temp=0 wal_records=4 wal_bytes=8375
+ids=1 tenant: TOTAL calls=7 buffers=98781 temp=0 wal_records=6 wal_bytes=370
+ids=10 plain: TOTAL calls=7 buffers=962929 temp=0 wal_records=45 wal_bytes=8020
+ids=10 tenant: TOTAL calls=7 buffers=962943 temp=0 wal_records=66 wal_bytes=25001
+ids=100 plain: TOTAL calls=7 buffers=1196308 temp=0 wal_records=533 wal_bytes=290021
+    buffers=614832 (51.4%) calls=1 (14.3%) disk=75922 rows=95 wal_records=207 wal_bytes=253888 (87.5%) | UPDATE "cb_posts" SET "comment_count" = "comment_count" - (SELECT COUNT(*) FROM "cb_comments" AS __autumn_cc_child WHERE __autumn_cc_child."post_id" = "cb_posts"."id" AND __autumn_cc_child."id" IN ((ids))) WHERE "cb_posts"."id" IN (SELECT __autumn_cc_child."post_id" FROM "cb_comments" AS __autumn_cc_child WHERE __autumn_cc_child."id" IN ((ids)) AND __autumn_cc_child."post_id" IS NOT NULL AND __aut
+    buffers=580476 (48.5%) calls=1 (14.3%) disk=50797 rows=98 wal_records=126 wal_bytes=9003 (3.1%) | UPDATE "cb_users" SET "comment_count" = "comment_count" - (SELECT COUNT(*) FROM "cb_comments" AS __autumn_cc_child WHERE __autumn_cc_child."author_id" = "cb_users"."id" AND __autumn_cc_child."id" IN ((ids))) WHERE "cb_users"."id" IN (SELECT __autumn_cc_child."author_id" FROM "cb_comments" AS __autumn_cc_child WHERE __autumn_cc_child."id" IN ((ids)) AND __autumn_cc_child."author_id" IS NOT NULL AND
+    buffers=500 (0.0%) calls=1 (14.3%) disk=109 rows=100 wal_records=100 wal_bytes=21730 (7.5%) | SELECT "id" AS id FROM "cb_comments" WHERE "id" IN ((ids)) ORDER BY "id" FOR UPDATE
+    buffers=500 (0.0%) calls=1 (14.3%) disk=110 rows=100 wal_records=100 wal_bytes=5400 (1.9%) | DELETE FROM "cb_comments" WHERE ("cb_comments"."id" = ANY($1))
+    buffers=0 (0.0%) calls=1 (14.3%) disk=0 rows=0 wal_records=0 wal_bytes=0 (0.0%) | BEGIN
+    buffers=0 (0.0%) calls=1 (14.3%) disk=0 rows=0 wal_records=0 wal_bytes=0 (0.0%) | COMMIT
+    buffers=0 (0.0%) calls=1 (14.3%) disk=0 rows=0 wal_records=0 wal_bytes=0 (0.0%) | SET statement_timeout = 0
+ids=100 tenant: TOTAL calls=8 buffers=1192409 temp=0 wal_records=718 wal_bytes=322851
+    buffers=611947 (51.3%) calls=1 (12.5%) disk=65008 rows=97 wal_records=359 wal_bytes=268327 (83.1%) | UPDATE "cb_posts" SET "comment_count" = "comment_count" - (SELECT COUNT(*) FROM "cb_comments" AS __autumn_cc_child WHERE __autumn_cc_child."post_id" = "cb_posts"."id" AND __autumn_cc_child."id" IN ((ids)) AND "cb_posts"."tenant_id" IS NOT DISTINCT FROM __autumn_cc_child."tenant_id") WHERE "cb_posts"."id" IN (SELECT __autumn_cc_child."post_id" FROM "cb_comments" AS __autumn_cc_child WHERE __autumn_
+    buffers=579466 (48.6%) calls=1 (12.5%) disk=50689 rows=97 wal_records=161 wal_bytes=11248 (3.5%) | UPDATE "cb_users" SET "comment_count" = "comment_count" - (SELECT COUNT(*) FROM "cb_comments" AS __autumn_cc_child WHERE __autumn_cc_child."author_id" = "cb_users"."id" AND __autumn_cc_child."id" IN ((ids)) AND "cb_users"."tenant_id" IS NOT DISTINCT FROM __autumn_cc_child."tenant_id") WHERE "cb_users"."id" IN (SELECT __autumn_cc_child."author_id" FROM "cb_comments" AS __autumn_cc_child WHERE __aut
+    buffers=498 (0.0%) calls=1 (12.5%) disk=102 rows=99 wal_records=99 wal_bytes=37930 (11.7%) | SELECT "id" AS id FROM "cb_comments" WHERE "id" IN ((ids)) ORDER BY "id" FOR UPDATE
+    buffers=498 (0.0%) calls=1 (12.5%) disk=109 rows=99 wal_records=99 wal_bytes=5346 (1.7%) | DELETE FROM "cb_comments" WHERE ("cb_comments"."id" = ANY($1))
+    buffers=0 (0.0%) calls=1 (12.5%) disk=0 rows=0 wal_records=0 wal_bytes=0 (0.0%) | BEGIN
+    buffers=0 (0.0%) calls=1 (12.5%) disk=0 rows=0 wal_records=0 wal_bytes=0 (0.0%) | COMMIT
+    buffers=0 (0.0%) calls=1 (12.5%) disk=0 rows=0 wal_records=0 wal_bytes=0 (0.0%) | SET CLIENT_ENCODING TO 'UTF8'
+    buffers=0 (0.0%) calls=1 (12.5%) disk=0 rows=0 wal_records=0 wal_bytes=0 (0.0%) | SET statement_timeout = 0
+ids=1000 plain: TOTAL calls=8 buffers=1303356 temp=0 wal_records=5881 wal_bytes=2329510
+ids=1000 tenant: TOTAL calls=8 buffers=1302002 temp=0 wal_records=6101 wal_bytes=1852691
+posts=15991 md5=3c558d93e4a00cc286b879711d0262f2 users=8000 md5=9953013cfe1a45b4071f56f6c75c358f comments=519428 md5=6a4c420e67f157cea3dafb6702072200 wrong counters=0
+=== 2000 actions, POSTS=64000 COMMENTS=2105880 ===
+TOTAL calls=8649 buffers=391577824 temp=0 wal_records=85099 wal_bytes=554025476
+buffers=273334763 (69.8%) calls=29 (0.3%) disk=5593528 rows=1139 wal_records=5155 wal_bytes=9235894 (1.7%) | UPDATE "cb_posts" SET "comment_count" = "comment_count" - (SELECT COUNT(*) FROM "cb_comments" AS __autumn_cc_child WHERE __autumn_cc_child."post_id" = "cb_posts"."id" AND __autumn_cc_child."id" IN ((ids))) WHERE "cb_posts"."id" IN (SELECT __autumn_cc_child."post_id" FROM "cb_comments" AS __autumn_cc_child WHERE __autumn_cc_child."id" IN ((ids)) AND __autumn_cc_child."post_id" IS NOT NULL AND __aut
+buffers=117750894 (30.1%) calls=29 (0.3%) disk=10315497 rows=1326 wal_records=71369 wal_bytes=527549924 (95.2%) | UPDATE "cb_users" SET "comment_count" = "comment_count" - (SELECT COUNT(*) FROM "cb_comments" AS __autumn_cc_child WHERE __autumn_cc_child."author_id" = "cb_users"."id" AND __autumn_cc_child."id" IN ((ids))) WHERE "cb_users"."id" IN (SELECT __autumn_cc_child."author_id" FROM "cb_comments" AS __autumn_cc_child WHERE __autumn_cc_child."id" IN ((ids)) AND __autumn_cc_child."author_id" IS NOT NULL AND
+buffers=266644 (0.1%) calls=1 (0.0%) disk=10217 rows=1 wal_records=45 wal_bytes=2922 (0.0%) | UPDATE "cb_posts" SET "comment_count" = "comment_count" - (SELECT COUNT(*) FROM "cb_comments" AS __autumn_cc_child WHERE __autumn_cc_child."post_id" = "cb_posts"."id" AND __autumn_cc_child."id" IN ($1)) WHERE "cb_posts"."id" IN (SELECT __autumn_cc_child."post_id" FROM "cb_comments" AS __autumn_cc_child WHERE __autumn_cc_child."id" IN ($2) AND __autumn_cc_child."post_id" IS NOT NULL AND __autumn_cc
+buffers=128541 (0.0%) calls=1 (0.0%) disk=0 rows=1 wal_records=41 wal_bytes=2425 (0.0%) | UPDATE "cb_users" SET "comment_count" = "comment_count" - (SELECT COUNT(*) FROM "cb_comments" AS __autumn_cc_child WHERE __autumn_cc_child."author_id" = "cb_users"."id" AND __autumn_cc_child."id" IN ($1)) WHERE "cb_users"."id" IN (SELECT __autumn_cc_child."author_id" FROM "cb_comments" AS __autumn_cc_child WHERE __autumn_cc_child."id" IN ($2) AND __autumn_cc_child."author_id" IS NOT NULL AND __aut
+buffers=59273 (0.0%) calls=1515 (17.5%) disk=45294 rows=16079 wal_records=689 wal_bytes=4337415 (0.8%) | SELECT "cb_comments"."id", "cb_comments"."tenant_id", "cb_comments"."post_id", "cb_comments"."author_id", "cb_comments"."body", "cb_comments"."created_at" FROM "cb_comments" WHERE ("cb_comments"."post_id" = $1) ORDER BY "cb_comments"."created_at" DESC, "cb_comments"."id" DESC LIMIT $2
+buffers=9170 (0.0%) calls=453 (5.2%) disk=1118 rows=453 wal_records=2868 wal_bytes=9755571 (1.8%) | INSERT INTO "cb_comments" ("tenant_id", "post_id", "author_id", "body") VALUES ($1, $2, $3, $4) RETURNING "cb_comments"."id", "cb_comments"."tenant_id", "cb_comments"."post_id", "cb_comments"."author_id", "cb_comments"."body", "cb_comments"."created_at"
+buffers=6832 (0.0%) calls=29 (0.3%) disk=2240 rows=1341 wal_records=1316 wal_bytes=1822241 (0.3%) | SELECT "id" AS id FROM "cb_comments" WHERE "id" IN ((ids)) ORDER BY "id" FOR UPDATE
+buffers=6001 (0.0%) calls=2000 (23.1%) disk=2621 rows=2000 wal_records=23 wal_bytes=1313 (0.0%) | SELECT "cb_posts"."id", "cb_posts"."tenant_id", "cb_posts"."title", "cb_posts"."body", "cb_posts"."comment_count" FROM "cb_posts" WHERE ("cb_posts"."id" = $1) LIMIT $2
+buffers=5710 (0.0%) calls=23 (0.3%) disk=841 rows=1142 wal_records=1142 wal_bytes=61668 (0.0%) | DELETE FROM "cb_comments" WHERE ("cb_comments"."id" = ANY($1))
+buffers=4763 (0.0%) calls=453 (5.2%) disk=57 rows=453 wal_records=1205 wal_bytes=581577 (0.1%) | UPDATE "cb_posts" SET "comment_count" = "comment_count" + $1 WHERE "cb_posts"."id" = $2
+buffers=3183 (0.0%) calls=453 (5.2%) disk=6 rows=453 wal_records=655 wal_bytes=139449 (0.0%) | UPDATE "cb_users" SET "comment_count" = "comment_count" + $1 WHERE "cb_users"."id" = $2
+buffers=438 (0.0%) calls=9 (0.1%) disk=176 rows=200 wal_records=218 wal_bytes=232372 (0.0%) | SELECT id FROM "cb_comments" WHERE "post_id" = $1 ORDER BY id FOR UPDATE
+buffers=438 (0.0%) calls=9 (0.1%) disk=97 rows=200 wal_records=200 wal_bytes=10800 (0.0%) | DELETE FROM "cb_comments" WHERE "post_id" = $1
+buffers=366 (0.0%) calls=24 (0.3%) disk=24 rows=24 wal_records=88 wal_bytes=192375 (0.0%) | UPDATE "cb_posts" SET "comment_count" = "comment_count" + $1 WHERE "cb_posts"."id" IN (SELECT __autumn_cc_child."post_id" FROM "cb_comments" AS __autumn_cc_child WHERE __autumn_cc_child."id" = $2 AND __autumn_cc_child."post_id" IS NOT NULL FOR UPDATE)
+buffers=333 (0.0%) calls=9 (0.1%) disk=3 rows=9 wal_records=9 wal_bytes=486 (0.0%) | DELETE FROM "cb_posts" WHERE ("cb_posts"."id" = $1)
+buffers=302 (0.0%) calls=24 (0.3%) disk=15 rows=24 wal_records=43 wal_bytes=39345 (0.0%) | UPDATE "cb_users" SET "comment_count" = "comment_count" + $1 WHERE "cb_users"."id" IN (SELECT __autumn_cc_child."author_id" FROM "cb_comments" AS __autumn_cc_child WHERE __autumn_cc_child."id" = $2 AND __autumn_cc_child."author_id" IS NOT NULL FOR UPDATE)
+buffers=120 (0.0%) calls=24 (0.3%) disk=0 rows=24 wal_records=24 wal_bytes=1296 (0.0%) | DELETE FROM "cb_comments" WHERE ("cb_comments"."id" = $1)
+buffers=45 (0.0%) calls=9 (0.1%) disk=0 rows=9 wal_records=9 wal_bytes=58403 (0.0%) | SELECT "cb_posts"."id", "cb_posts"."tenant_id", "cb_posts"."title", "cb_posts"."body", "cb_posts"."comment_count" FROM "cb_posts" WHERE ("cb_posts"."id" = $1) LIMIT $2 FOR UPDATE
+buffers=8 (0.0%) calls=1 (0.0%) disk=4 rows=1 wal_records=0 wal_bytes=0 (0.0%) | SELECT "id" AS id FROM "cb_comments" WHERE "id" IN ($1) ORDER BY "id" FOR UPDATE
+buffers=0 (0.0%) calls=1 (0.0%) disk=0 rows=0 wal_records=0 wal_bytes=0 (0.0%) | SET TIME ZONE 'UTC'
+buffers=0 (0.0%) calls=2509 (29.0%) disk=0 rows=0 wal_records=0 wal_bytes=0 (0.0%) | SET statement_timeout = 0
+buffers=0 (0.0%) calls=26 (0.3%) disk=0 rows=0 wal_records=0 wal_bytes=0 (0.0%) | SET CLIENT_ENCODING TO 'UTF8'
+buffers=0 (0.0%) calls=509 (5.9%) disk=0 rows=0 wal_records=0 wal_bytes=0 (0.0%) | BEGIN
+buffers=0 (0.0%) calls=509 (5.9%) disk=0 rows=0 wal_records=0 wal_bytes=0 (0.0%) | COMMIT
+cb_comments seq_scan=0 seq_tup_read=0 idx_scan=92919757 idx_tup_fetch=111495128 n_tup_ins=453 n_tup_upd=0 n_tup_del=1366
+cb_posts seq_scan=30 seq_tup_read=1919885 idx_scan=2969 idx_tup_fetch=2950 n_tup_ins=0 n_tup_upd=1617 n_tup_del=9
+cb_users seq_scan=30 seq_tup_read=960000 idx_scan=942 idx_tup_fetch=942 n_tup_ins=0 n_tup_upd=1804 n_tup_del=0
+posts=63991 md5=ffba6278fb0b1025d8573dd52d6332a0 users=32000 md5=d5bcdf78f98ce151c513f4daf821cb40 comments=2104967 md5=b08f897ac2d4c1e1a3908a804ab98ddd wrong counters=0
+pages bytes=176459 md5=85fe826559248be05cea688be1f0754a
+--- one delete_many ---
+ids=1 plain: TOTAL calls=8 buffers=395178 temp=0 wal_records=6 wal_bytes=939
+ids=1 tenant: TOTAL calls=7 buffers=395178 temp=0 wal_records=8 wal_bytes=1537
+ids=10 plain: TOTAL calls=7 buffers=3851353 temp=0 wal_records=56 wal_bytes=57068
+ids=10 tenant: TOTAL calls=7 buffers=3851366 temp=0 wal_records=83 wal_bytes=82034
+ids=100 plain: TOTAL calls=8 buffers=4742787 temp=0 wal_records=609 wal_bytes=550128
+    buffers=2430651 (51.2%) calls=1 (12.5%) disk=1778580 rows=99 wal_records=269 wal_bytes=504800 (91.8%) | UPDATE "cb_posts" SET "comment_count" = "comment_count" - (SELECT COUNT(*) FROM "cb_comments" AS __autumn_cc_child WHERE __autumn_cc_child."post_id" = "cb_posts"."id" AND __autumn_cc_child."id" IN ((ids))) WHERE "cb_posts"."id" IN (SELECT __autumn_cc_child."post_id" FROM "cb_comments" AS __autumn_cc_child WHERE __autumn_cc_child."id" IN ((ids)) AND __autumn_cc_child."post_id" IS NOT NULL AND __aut
+    buffers=2311136 (48.7%) calls=1 (12.5%) disk=1718664 rows=100 wal_records=140 wal_bytes=10101 (1.8%) | UPDATE "cb_users" SET "comment_count" = "comment_count" - (SELECT COUNT(*) FROM "cb_comments" AS __autumn_cc_child WHERE __autumn_cc_child."author_id" = "cb_users"."id" AND __autumn_cc_child."id" IN ((ids))) WHERE "cb_users"."id" IN (SELECT __autumn_cc_child."author_id" FROM "cb_comments" AS __autumn_cc_child WHERE __autumn_cc_child."id" IN ((ids)) AND __autumn_cc_child."author_id" IS NOT NULL AND
+    buffers=500 (0.0%) calls=1 (12.5%) disk=190 rows=100 wal_records=100 wal_bytes=29827 (5.4%) | SELECT "id" AS id FROM "cb_comments" WHERE "id" IN ((ids)) ORDER BY "id" FOR UPDATE
+    buffers=500 (0.0%) calls=1 (12.5%) disk=199 rows=100 wal_records=100 wal_bytes=5400 (1.0%) | DELETE FROM "cb_comments" WHERE ("cb_comments"."id" = ANY($1))
+    buffers=0 (0.0%) calls=1 (12.5%) disk=0 rows=0 wal_records=0 wal_bytes=0 (0.0%) | BEGIN
+    buffers=0 (0.0%) calls=1 (12.5%) disk=0 rows=0 wal_records=0 wal_bytes=0 (0.0%) | COMMIT
+    buffers=0 (0.0%) calls=1 (12.5%) disk=0 rows=0 wal_records=0 wal_bytes=0 (0.0%) | SET CLIENT_ENCODING TO 'UTF8'
+    buffers=0 (0.0%) calls=1 (12.5%) disk=0 rows=0 wal_records=0 wal_bytes=0 (0.0%) | SET statement_timeout = 0
+ids=100 tenant: TOTAL calls=8 buffers=4759552 temp=0 wal_records=832 wal_bytes=607776
+    buffers=2435225 (51.2%) calls=1 (12.5%) disk=1778154 rows=100 wal_records=423 wal_bytes=563171 (92.7%) | UPDATE "cb_posts" SET "comment_count" = "comment_count" - (SELECT COUNT(*) FROM "cb_comments" AS __autumn_cc_child WHERE __autumn_cc_child."post_id" = "cb_posts"."id" AND __autumn_cc_child."id" IN ((ids)) AND "cb_posts"."tenant_id" IS NOT DISTINCT FROM __autumn_cc_child."tenant_id") WHERE "cb_posts"."id" IN (SELECT __autumn_cc_child."post_id" FROM "cb_comments" AS __autumn_cc_child WHERE __autumn_
+    buffers=2323327 (48.8%) calls=1 (12.5%) disk=1718723 rows=99 wal_records=208 wal_bytes=17466 (2.9%) | UPDATE "cb_users" SET "comment_count" = "comment_count" - (SELECT COUNT(*) FROM "cb_comments" AS __autumn_cc_child WHERE __autumn_cc_child."author_id" = "cb_users"."id" AND __autumn_cc_child."id" IN ((ids)) AND "cb_users"."tenant_id" IS NOT DISTINCT FROM __autumn_cc_child."tenant_id") WHERE "cb_users"."id" IN (SELECT __autumn_cc_child."author_id" FROM "cb_comments" AS __autumn_cc_child WHERE __aut
+    buffers=500 (0.0%) calls=1 (12.5%) disk=169 rows=100 wal_records=101 wal_bytes=21739 (3.6%) | SELECT "id" AS id FROM "cb_comments" WHERE "id" IN ((ids)) ORDER BY "id" FOR UPDATE
+    buffers=500 (0.0%) calls=1 (12.5%) disk=193 rows=100 wal_records=100 wal_bytes=5400 (0.9%) | DELETE FROM "cb_comments" WHERE ("cb_comments"."id" = ANY($1))
+    buffers=0 (0.0%) calls=1 (12.5%) disk=0 rows=0 wal_records=0 wal_bytes=0 (0.0%) | BEGIN
+    buffers=0 (0.0%) calls=1 (12.5%) disk=0 rows=0 wal_records=0 wal_bytes=0 (0.0%) | COMMIT
+    buffers=0 (0.0%) calls=1 (12.5%) disk=0 rows=0 wal_records=0 wal_bytes=0 (0.0%) | SET CLIENT_ENCODING TO 'UTF8'
+    buffers=0 (0.0%) calls=1 (12.5%) disk=0 rows=0 wal_records=0 wal_bytes=0 (0.0%) | SET statement_timeout = 0
+ids=1000 plain: TOTAL calls=8 buffers=4988176 temp=0 wal_records=6630 wal_bytes=5259930
+ids=1000 tenant: TOTAL calls=8 buffers=4958509 temp=0 wal_records=7561 wal_bytes=4876758
+posts=63991 md5=bda3f063a8019c08d61facae6d3ef8e2 users=32000 md5=d4d86d42cb504917b2088216252b1dfc comments=2102747 md5=80e020aae15e2103c72bb202c5f89eff wrong counters=0

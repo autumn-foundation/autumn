@@ -1686,6 +1686,33 @@ fn repository_macro_api_list_paginates_by_default() {
 
 #[cfg(feature = "api")]
 #[test]
+fn repository_macro_api_scope_list_applies_the_repository_rules() {
+    // The scope writes its own query, so the handler applies the tenant and
+    // soft-delete rules to its rows, before it counts them for the page.
+    let generate = |attr: proc_macro2::TokenStream| {
+        repository_macro(attr, quote! { pub trait PostRepository {} }).to_string()
+    };
+    let retain = "Post :: __autumn_preload_retain (records) ?";
+    for flag in ["tenant_scoped", "soft_delete"] {
+        let flag = quote::format_ident!("{flag}");
+        let generated = generate(quote! {
+            Post, api = "/api/posts", policy = PostPolicy, scope = PostScope, #flag
+        });
+        let section = list_handler_section(&generated);
+        let kept = section
+            .find(retain)
+            .unwrap_or_else(|| panic!("{flag}: scope rows must be filtered: {section}"));
+        let paged = section.find("paginate_in_memory").expect("a page");
+        assert!(kept < paged, "{flag}: filter before the page: {section}");
+    }
+    let generated = generate(quote! {
+        Post, api = "/api/posts", policy = PostPolicy, scope = PostScope
+    });
+    assert!(!list_handler_section(&generated).contains(retain));
+}
+
+#[cfg(feature = "api")]
+#[test]
 fn repository_macro_api_list_cursor_mode_uses_cursor_page() {
     // #1237: declaring `cursor_key` opts the list endpoint into keyset mode,
     // reusing the generated `cursor_page()` + `CursorPage`.

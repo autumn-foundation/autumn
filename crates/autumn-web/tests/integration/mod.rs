@@ -105,6 +105,8 @@ mod config_runtime_drift;
 mod constela;
 mod cost_deferral_durable;
 mod cost_metering;
+#[cfg(all(feature = "db", feature = "test-support"))]
+mod counter_bulk_delete_profile;
 #[cfg(feature = "db")]
 mod cursor_page_profile;
 #[cfg(feature = "acme")]
@@ -348,6 +350,7 @@ mod offline_sync_pg;
 mod offline_sync_push_batching_perf;
 #[cfg(feature = "offline-sync")]
 mod offline_sync_store;
+mod one_handler_type;
 #[cfg(feature = "openapi")]
 mod openapi;
 #[cfg(all(feature = "db", feature = "openapi"))]

@@ -278,10 +278,35 @@ pub(crate) fn emit_api_handlers(config: &RepoConfig, inputs: &ApiInputs<'_>) -> 
     } else {
         quote! {}
     };
+    // The model's own copy of the finders' tenant and soft-delete predicates.
+    // It fails when a tenant-scoped repository has no tenant context.
+    let scope_repository_rules = if config.tenant_scoped || config.soft_delete {
+        quote! {
+            let records = #model_name::__autumn_preload_retain(records)?;
+        }
+    } else {
+        quote! {}
+    };
+    // The tenant rule reads the `tenant_id` field. A model may leave the
+    // column out, and then the rule would keep every row.
+    let scope_tenant_field_assertion = if config.tenant_scoped && config.scope_type.is_some() {
+        quote! {
+            const _: () = ::core::assert!(
+                <#model_name as ::autumn_web::tenancy::ModelTenantIdMeta>::HAS_MANUAL_TENANT_ID,
+                "`scope = ...` with `api = ...` on a `tenant_scoped` repository needs a \
+                 `tenant_id` field on the model: the generated list endpoint uses it to keep \
+                 other tenants' rows out"
+            );
+        }
+    } else {
+        quote! {}
+    };
     // List endpoint behavior, in order of precedence:
     //
     // 1. `scope = SomeScope`: invoke the registered scope. The most efficient
-    //    form — the scope filters at the SQL level via Diesel.
+    //    form — the scope filters at the SQL level via Diesel. The scope writes
+    //    its own query, so the repository's `tenant_scoped` and `soft_delete`
+    //    rules are applied to the rows it returns.
     // 2. `policy = SomePolicy` without `scope`: load every record, then filter
     //    through `Policy::can_show` per row. Slower than (1) on large tables,
     //    but it closes the "policy guards show/update/delete but list returns
@@ -305,6 +330,7 @@ pub(crate) fn emit_api_handlers(config: &RepoConfig, inputs: &ApiInputs<'_>) -> 
             ).await;
             let mut __conn = repo.__autumn_acquire_read_conn().await?;
             let records = __scope.list(&__ctx, &mut __conn).await?;
+            #scope_repository_rules
             Ok(::autumn_web::pagination::Page::paginate_in_memory(records, &__autumn_page_req))
         }
     } else if has_policy {
@@ -914,37 +940,37 @@ pub(crate) fn emit_api_handlers(config: &RepoConfig, inputs: &ApiInputs<'_>) -> 
         }
     };
     let create_handler_expr = if has_policy {
-        quote! { ::autumn_web::reexports::axum::routing::post(#create_fn) }
+        quote! { ::autumn_web::reexports::axum::routing::post(::autumn_web::__private::one_handler(#create_fn)) }
     } else {
         quote! {
             ::autumn_web::reexports::axum::routing::MethodRouter::<
                 ::autumn_web::AppState, ::core::convert::Infallible
             >::layer(
-                ::autumn_web::reexports::axum::routing::post(#create_fn),
+                ::autumn_web::reexports::axum::routing::post(::autumn_web::__private::one_handler(#create_fn)),
                 ::autumn_web::idempotency::IdempotencyReplayLayer,
             )
         }
     };
     let update_handler_expr = if has_policy {
-        quote! { ::autumn_web::reexports::axum::routing::put(#update_fn) }
+        quote! { ::autumn_web::reexports::axum::routing::put(::autumn_web::__private::one_handler(#update_fn)) }
     } else {
         quote! {
             ::autumn_web::reexports::axum::routing::MethodRouter::<
                 ::autumn_web::AppState, ::core::convert::Infallible
             >::layer(
-                ::autumn_web::reexports::axum::routing::put(#update_fn),
+                ::autumn_web::reexports::axum::routing::put(::autumn_web::__private::one_handler(#update_fn)),
                 ::autumn_web::idempotency::IdempotencyReplayLayer,
             )
         }
     };
     let delete_handler_expr = if has_policy {
-        quote! { ::autumn_web::reexports::axum::routing::delete(#delete_fn) }
+        quote! { ::autumn_web::reexports::axum::routing::delete(::autumn_web::__private::one_handler(#delete_fn)) }
     } else {
         quote! {
             ::autumn_web::reexports::axum::routing::MethodRouter::<
                 ::autumn_web::AppState, ::core::convert::Infallible
             >::layer(
-                ::autumn_web::reexports::axum::routing::delete(#delete_fn),
+                ::autumn_web::reexports::axum::routing::delete(::autumn_web::__private::one_handler(#delete_fn)),
                 ::autumn_web::idempotency::IdempotencyReplayLayer,
             )
         }
@@ -956,6 +982,7 @@ pub(crate) fn emit_api_handlers(config: &RepoConfig, inputs: &ApiInputs<'_>) -> 
         #api_sink_assertion
         #policy_type_assertion
         #scope_type_assertion
+        #scope_tenant_field_assertion
 
         #list_authority_items
         #get_authority_items
@@ -982,7 +1009,7 @@ pub(crate) fn emit_api_handlers(config: &RepoConfig, inputs: &ApiInputs<'_>) -> 
                 handler: ::autumn_web::reexports::axum::routing::MethodRouter::<
                     ::autumn_web::AppState, ::core::convert::Infallible
                 >::layer(
-                    ::autumn_web::reexports::axum::routing::get(#list_fn),
+                    ::autumn_web::reexports::axum::routing::get(::autumn_web::__private::one_handler(#list_fn)),
                     ::autumn_web::idempotency::IdempotencyReplayLayer,
                 ),
                 name: ::core::stringify!(#list_fn),
@@ -1052,7 +1079,7 @@ pub(crate) fn emit_api_handlers(config: &RepoConfig, inputs: &ApiInputs<'_>) -> 
                 handler: ::autumn_web::reexports::axum::routing::MethodRouter::<
                     ::autumn_web::AppState, ::core::convert::Infallible
                 >::layer(
-                    ::autumn_web::reexports::axum::routing::get(#get_fn),
+                    ::autumn_web::reexports::axum::routing::get(::autumn_web::__private::one_handler(#get_fn)),
                     ::autumn_web::idempotency::IdempotencyReplayLayer,
                 ),
                 name: ::core::stringify!(#get_fn),

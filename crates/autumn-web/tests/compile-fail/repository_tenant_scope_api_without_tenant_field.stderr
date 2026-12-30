@@ -1,0 +1,11 @@
+error[E0080]: evaluation panicked: `scope = ...` with `api = ...` on a `tenant_scoped` repository needs a `tenant_id` field on the model: the generated list endpoint uses it to keep other tenants' rows out
+  --> tests/compile-fail/repository_tenant_scope_api_without_tenant_field.rs:34:1
+   |
+34 | / #[autumn_web::repository(
+35 | |     NoTenantFieldNote,
+36 | |     table = "no_tenant_field_notes",
+37 | |     tenant_scoped,
+...  |
+40 | |     scope = NoteScope
+41 | | )]
+   | |__^ evaluation of `_` failed here

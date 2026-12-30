@@ -444,6 +444,11 @@ pub trait Policy<R: Send + Sync + 'static>: Send + Sync + 'static {
 /// written list handlers can use the [`Scoped`] blanket trait to
 /// invoke `Post::scope(&ctx).load(&mut db).await?`.
 ///
+/// The scope's query has no tenant or soft-delete predicate unless it adds
+/// one. The generated endpoint of a `tenant_scoped` or `soft_delete`
+/// repository applies those rules to the rows the scope returns. [`Scoped`]
+/// does not: it returns exactly what the scope returns.
+///
 /// The `db` feature gates the connection parameter — without it,
 /// the trait still exists but `list` takes no connection (use
 /// `ctx.pool` to acquire one if needed).

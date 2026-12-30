@@ -438,7 +438,9 @@ pub fn static_get_macro(attr: TokenStream, item: TokenStream) -> TokenStream {
             ::autumn_web::Route {
                 method: ::autumn_web::reexports::http::Method::GET,
                 path: #path,
-                handler: ::autumn_web::reexports::axum::routing::get(#fn_name),
+                handler: ::autumn_web::reexports::axum::routing::get(
+                    ::autumn_web::__private::one_handler(#fn_name)
+                ),
                 name: ::core::stringify!(#fn_name),
                 api_doc: ::autumn_web::openapi::ApiDoc {
                     method: "GET",

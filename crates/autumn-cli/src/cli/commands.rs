@@ -15,7 +15,7 @@ use super::fleet_args::{FleetCommands, ShardCommands};
 use super::generate_args::GenerateCommands;
 use super::migrate_args::MigrateCommands;
 use super::ops_args::{
-    AlertCommands, CanaryCommands, LogsCommands, MaintenanceCommands, SloCommands,
+    AlertCommands, CanaryCommands, LoadShedCommands, LogsCommands, MaintenanceCommands, SloCommands,
 };
 use super::plugin_args::PluginSubcommands;
 use super::project_args::{AssetsCommands, ConfigCommands, CredentialsCommands};
@@ -1249,6 +1249,15 @@ pub enum Commands {
     ///   autumn canary status
     #[command(subcommand, verbatim_doc_comment)]
     Canary(CanaryCommands),
+
+    /// Check the load-shedding ceiling against real traffic.
+    ///
+    /// # Examples
+    ///
+    ///   autumn load-shed replay --log shop-1.log
+    ///   autumn load-shed replay --log shop-1.log --limit 64
+    #[command(subcommand, verbatim_doc_comment)]
+    LoadShed(LoadShedCommands),
 
     /// Read application logs.
     ///

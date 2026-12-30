@@ -871,6 +871,55 @@ fn a_restore_spans_many_wal_indexes_in_one_generation() {
     assert_eq!(values(&read_rows(&restored)), expected);
 }
 
+/// Starts a write of `value` on a second connection, and commits it after
+/// `hold`. Returns once the write holds the write lock.
+fn write_in_flight(db: &Path, value: &'static str, hold: Duration) -> std::thread::JoinHandle<()> {
+    let db = db.to_path_buf();
+    let (locked, wait) = std::sync::mpsc::channel();
+    let writer = std::thread::spawn(move || {
+        let mut conn = open_app_db(&db);
+        conn.batch_execute("BEGIN IMMEDIATE").expect("begin");
+        insert(&mut conn, &[value]);
+        locked.send(()).expect("the test waits");
+        std::thread::sleep(hold);
+        conn.batch_execute("COMMIT").expect("commit");
+    });
+    wait.recv().expect("the write starts");
+    writer
+}
+
+/// A write that is in flight when a checkpoint is due must ship like any other
+/// one. A new generation for it uploads the whole database again.
+#[test]
+fn a_write_in_flight_at_a_checkpoint_costs_no_new_generation() {
+    // The replicator waits a second for a lock. One write ends within it, and
+    // the other one does not.
+    for hold in [Duration::from_millis(300), Duration::from_millis(2_500)] {
+        let mut h = Harness::new();
+        let mut tight = settings(&h.db);
+        tight.max_wal_bytes = 1; // a checkpoint is due on every tick
+        h.rebuild(tight);
+        prime(&mut h, 0);
+
+        insert(&mut h.conn, &["before"]);
+        let writer = write_in_flight(&h.db, "in-flight", hold);
+        h.tick(100).expect("tick");
+        writer.join().expect("the writer ends");
+        insert(&mut h.conn, &["after"]);
+        let next = h.tick(200).expect("tick");
+
+        assert!(!next.snapshot_taken, "held for {hold:?}: {next:?}");
+        assert!(next.checkpointed, "held for {hold:?}: {next:?}");
+        assert_eq!(generations_on(&h).len(), 1, "held for {hold:?}");
+        h.destroy_database();
+        let restored = h.restore_to(None);
+        assert_eq!(
+            values(&read_rows(&restored)),
+            ["before", "in-flight", "after"]
+        );
+    }
+}
+
 // ─── AC: safe against a live app ─────────────────────────────────────────────
 
 #[test]
