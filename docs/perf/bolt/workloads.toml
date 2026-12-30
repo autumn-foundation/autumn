@@ -61,6 +61,14 @@ args = ["--bench", "--profile-time", "1"]
 
 [[workload]]
 package = "autumn-web"
+bench = "agent_markdown"
+mode = "marginal"
+args = ["--requests", "{n}"]
+callgrind_n = 300
+dhat_n = 120
+
+[[workload]]
+package = "autumn-web"
 bench = "app_boot"
 mode = "whole"
 env = [

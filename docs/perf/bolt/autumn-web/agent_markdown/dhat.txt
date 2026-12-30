@@ -1,0 +1,30 @@
+# Bolt profile: autumn-web/agent_markdown
+# unit: per iteration (N-iteration run minus zero-iteration run, divided by N)
+# tool: valgrind --tool=dhat, by first workspace frame
+
+bytes allocated: 529,746
+blocks allocated: 6,523
+peak live bytes (whole run): 1,048,778
+
+         bytes      blocks  site
+
+       162,762       1,841  <autumn_web::aeo::markdown::Writer>::flush
+       137,606         739  autumn_web::aeo::markdown::parse
+        63,728       1,446  autumn_web::aeo::markdown::read_tag
+        32,588          45  <autumn_web::aeo::markdown::Writer>::finish
+        23,850           3  autumn_web::aeo::negotiate::to_markdown::{closure#0}
+        15,290         686  autumn_web::aeo::markdown::decode_entities
+        14,670         300  <autumn_web::aeo::markdown::Writer>::node
+        11,828          26  autumn_web::aeo::markdown::html_to_markdown_at
+         9,512         172  <autumn_web::aeo::markdown::Writer>::list
+         9,426           4  agent_markdown::read::{closure#0}
+         7,551         253  autumn_web::aeo::markdown::escape_entity_like
+         6,549         206  autumn_web::aeo::markdown::escape_inline
+         5,638          76  <autumn_web::aeo::markdown::Writer>::table
+         5,525         267  <autumn_web::aeo::markdown::Writer>::inline_parts
+         2,560           5  <http::header::map::HeaderMap>::try_reserve_one
+         2,560           4  <autumn_web::security::headers::SecurityHeadersFuture as core::future::future::Future>::poll
+         2,537          67  autumn_web::aeo::markdown::collapse_ws
+         2,383         145  autumn_web::aeo::markdown::safe_url
+         1,606          21  <autumn_web::aeo::markdown::Writer>::sub_block
+         1,310          43  <autumn_web::aeo::markdown::Doc>::text_of

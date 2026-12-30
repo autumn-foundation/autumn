@@ -1000,6 +1000,13 @@ name = "pdf_render"
 harness = false
 required-features = ["pdf"]
 
+# Agent readiness workload for profilers: an AI agent reads a guide, a
+# catalogue and a blog post as Markdown (`Accept: text/markdown`) through the
+# full router. See the file header.
+[[bench]]
+name = "agent_markdown"
+harness = false
+
 # User-submitted rich-text workload for profilers, driving
 # `markdown::render_user_content_html` through the real pulldown-cmark parse +
 # `SafeEvents` filter + `ammonia` allowlist-sanitizer pipeline (issue #1255) —

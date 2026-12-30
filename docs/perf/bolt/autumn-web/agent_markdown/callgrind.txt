@@ -1,0 +1,38 @@
+# Bolt profile: autumn-web/agent_markdown
+# unit: per iteration (N-iteration run minus zero-iteration run, divided by N)
+# tool: valgrind --tool=callgrind, self cost by function
+
+              Ir   share  function
+
+         388,659    9.4%  _int_free
+         384,184    9.3%  _int_malloc
+         342,594    8.3%  autumn_web::aeo::markdown::parse
+         315,306    7.7%  autumn_web::aeo::markdown::read_tag
+         269,486    6.5%  malloc
+         187,839    4.6%  free
+         182,161    4.4%  __memcpy_avx_unaligned_erms
+         176,877    4.3%  <alloc::vec::Vec as alloc::vec::spec_from_iter_nested::SpecFromIterNested>::from_iter
+         166,305    4.0%  <core::str::lossy::Utf8Chunks as core::iter::traits::iterator::Iterator>::next
+         151,988    3.7%  autumn_web::aeo::markdown::escape_inline
+         124,417    3.0%  alloc::str::join_generic_copy
+         111,694    2.7%  malloc_consolidate
+          99,156    2.4%  core::slice::memchr::memchr_aligned
+          85,156    2.1%  <core::str::pattern::StrSearcher>::new
+          75,460    1.8%  autumn_web::aeo::markdown::decode_entities
+          62,194    1.5%  <alloc::raw_vec::RawVecInner>::finish_grow
+          60,855    1.5%  <core::str::pattern::StrSearcher as core::str::pattern::Searcher>::next_match
+          57,839    1.4%  unlink_chunk.isra.0
+          54,534    1.3%  __rustc::__rdl_alloc
+          53,171    1.3%  autumn_web::aeo::markdown::escape_entity_like
+          46,484    1.1%  <autumn_web::aeo::markdown::Writer>::flush
+          44,213    1.1%  <autumn_web::aeo::markdown::Writer>::node'2
+          43,182    1.0%  __memcmp_avx2_movbe
+          34,634    0.8%  core::ptr::drop_glue
+          33,659    0.8%  realloc
+          31,767    0.8%  autumn_web::aeo::markdown::encode_destination
+          31,605    0.8%  _int_free_merge_chunk
+          29,250    0.7%  <alloc::string::String as core::iter::traits::collect::FromIterator>::from_iter
+          27,821    0.7%  _int_realloc
+          26,822    0.7%  <alloc::raw_vec::RawVecInner>::reserve::do_reserve_and_handle
+
+       4,120,428  100.0%  TOTAL
