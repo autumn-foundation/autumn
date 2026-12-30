@@ -44,7 +44,7 @@ use crate::{AppState, AutumnError, AutumnResult};
 
 mod smtp_connections;
 
-use smtp_connections::{SmtpConnections, SmtpServer};
+use smtp_connections::{SendError, SmtpConnections, SmtpServer};
 
 /// Mail transport selected by `[mail].transport`.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
@@ -2692,13 +2692,18 @@ impl MailTransport for SmtpTransport {
 
             let message = lettre_message(&mail)?;
             let res = self.connections.send(&message).await;
-            if res.is_ok() {
+            // The rule of the HTTP client, where a 4xx is a success: the
+            // server answered, and the next message can be fine.
+            let server_works = res
+                .as_ref()
+                .map_or_else(SendError::is_refusal_by_a_working_server, |()| true);
+            if server_works {
                 guard.success();
             } else {
                 guard.failure();
             }
 
-            res.map_err(Into::into)
+            res.map_err(|error| error.into_inner().into())
         })
     }
 }
