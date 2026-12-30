@@ -702,6 +702,70 @@ autumn search reindex --profile prod
 
 **Automation:** `manual` — the change is in stored data, not in source code.
 
+### Repositories: replace the delete trigger of each `position` list on Postgres
+
+One `DELETE` that removed two or more rows of a `position` list left a gap in
+the list, so **Move up** and **Move down** could change nothing that the user
+sees ([#4300](https://github.com/autumn-foundation/autumn/issues/4300)). This
+happened with `on_delete = delete_all`, with a foreign key that has
+`ON DELETE CASCADE`, and with your own SQL. A bulk soft delete in one `UPDATE`
+had the same fault.
+
+The generator now writes a delete trigger that runs once for each statement.
+The trigger is in the migration of your app, so an existing app needs a new
+migration. SQLite is not affected, and no Rust code changes.
+
+Create one for each table with a `position` column:
+
+```bash
+autumn generate migration fix_cards_rank_compact
+```
+
+Put this in its `up.sql`. Replace `cards`, `rank` and `board_id` (the scope
+column) with your names, also inside the function names. The last statement
+closes the gaps that are there now.
+
+```sql
+CREATE OR REPLACE FUNCTION cards_rank_compact() RETURNS TRIGGER AS $$
+DECLARE
+  autumn_gap RECORD;
+BEGIN
+  FOR autumn_gap IN SELECT "board_id" AS list, MIN("rank") AS first FROM autumn_removed GROUP BY "board_id" ORDER BY hashtext("board_id"::text), "board_id" LOOP
+    PERFORM pg_advisory_xact_lock(hashtext('cards_rank_assign'), hashtext(autumn_gap.list::text));
+    UPDATE "cards" SET "rank" = autumn_kept.place FROM (
+      SELECT id, autumn_gap.first + ROW_NUMBER() OVER (ORDER BY "rank", id) - 1 AS place
+      FROM "cards" WHERE "board_id" = autumn_gap.list AND "rank" >= autumn_gap.first
+    ) AS autumn_kept WHERE "cards".id = autumn_kept.id AND "cards"."rank" <> autumn_kept.place;
+  END LOOP;
+  RETURN NULL;
+END;
+$$ LANGUAGE plpgsql;
+DROP TRIGGER cards_rank_compact_trg ON "cards";
+CREATE TRIGGER cards_rank_compact_trg AFTER DELETE ON "cards" REFERENCING OLD TABLE AS autumn_removed FOR EACH STATEMENT EXECUTE FUNCTION cards_rank_compact();
+
+UPDATE "cards" SET "rank" = kept.place FROM (
+  SELECT id, ROW_NUMBER() OVER (PARTITION BY "board_id" ORDER BY "rank", id) - 1 AS place FROM "cards"
+) AS kept WHERE "cards".id = kept.id AND "cards"."rank" <> kept.place;
+```
+
+The `down.sql` can stay empty: the first migration drops the function with the
+table.
+
+For a list with no scope, or a table with `--soft-delete`, the SQL differs.
+Generate the same model with the new CLI in a scratch app, and copy these
+parts from its `up.sql`:
+
+- The function `cards_rank_compact` and its trigger. Drop the old trigger
+  first, as above.
+- For a soft-delete table, also the function `cards_rank_compact_soft`. Its
+  trigger does not change.
+
+Change each `CREATE FUNCTION` to `CREATE OR REPLACE FUNCTION`. In the last
+statement, leave out `PARTITION BY "board_id"` for a list with no scope, and
+add `WHERE deleted_at IS NULL` after `FROM "cards"` for a soft-delete table.
+
+**Automation:** `manual` — the change is in the database, not in source code.
+
 ### Models: `list()` ignores `?sort=` and `?filter[..]` on a `#[serde(skip)]` column
 
 **Why:** A visitor chooses these keys. A member who could write the hidden

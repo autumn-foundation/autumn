@@ -447,12 +447,15 @@ fn position_triggers_postgres_unscoped_assign_and_compact() {
         "got:\n{up}"
     );
     assert!(
-        up.contains(
-            "UPDATE \"tasks\" SET \"rank\" = \"rank\" - 1 WHERE TRUE AND \"rank\" > OLD.\"rank\";"
-        ),
+        up.contains("FROM \"tasks\" WHERE TRUE AND \"rank\" >= autumn_gap.first"),
         "got:\n{up}"
     );
-    assert!(up.contains("AFTER DELETE ON \"tasks\""), "got:\n{up}");
+    assert!(
+        up.contains(
+            "AFTER DELETE ON \"tasks\" REFERENCING OLD TABLE AS autumn_removed FOR EACH STATEMENT"
+        ),
+        "one statement can remove several rows, so compaction runs per statement (#4300): {up}"
+    );
     assert!(
         !up.contains("compact_soft"),
         "no deleted_at column, so no soft-delete trigger: {up}"
@@ -538,10 +541,9 @@ fn position_triggers_postgres_scoped_advisory_lock_keys_on_scope_value() {
     );
     assert!(
         up.contains(
-            "pg_advisory_xact_lock(hashtext('tasks_rank_assign'), hashtext(OLD.\"board_id\"::text))"
-        ),
-        "the compact trigger's lock must use the same scope key (from OLD, since it \
-             runs after the row is gone): {up}"
+            "pg_advisory_xact_lock(hashtext('tasks_rank_assign'), hashtext(autumn_gap.list::text))"
+        ) && up.contains("SELECT \"board_id\" AS list, MIN(\"rank\") AS first FROM autumn_removed"),
+        "the compact trigger's lock must use the same scope key, from the removed rows: {up}"
     );
 }
 
@@ -557,7 +559,7 @@ fn position_triggers_postgres_scoped_uses_scope_column() {
         "got:\n{up}"
     );
     assert!(
-        up.contains("\"board_id\" = OLD.\"board_id\" AND \"rank\" > OLD.\"rank\""),
+        up.contains("\"board_id\" = autumn_gap.list AND \"rank\" >= autumn_gap.first"),
         "got:\n{up}"
     );
 }
@@ -672,7 +674,11 @@ fn position_triggers_postgres_soft_delete_adds_compaction_trigger() {
     );
     assert!(
         up.contains("AFTER UPDATE OF deleted_at ON \"tasks\""),
-        "got:\n{up}"
+        "an edit of another column must not run it: {up}"
+    );
+    assert!(
+        up.contains("FROM autumn_removed WHERE deleted_at IS NULL"),
+        "a purge of an already deleted row must not shift the live rows: {up}"
     );
 }
 
