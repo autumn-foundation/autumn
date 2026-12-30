@@ -108,6 +108,7 @@ edition = "2024"
 autumn-web = "0.12"
 maud = { version = "0.27", features = ["axum"] }
 diesel_migrations = "2"
+mimalloc = "0.1"
 
 [dev-dependencies]
 tokio = { version = "1", features = ["rt", "macros"] }
@@ -116,8 +117,9 @@ tokio = { version = "1", features = ["rt", "macros"] }
 This is a standard Rust project manifest. The generated file also has a
 `[features]` section, build profiles and comments. `autumn-web` re-exports Axum
 and Tokio, so you don't manage those crates directly. `maud` renders the HTML,
-`diesel_migrations` puts your migrations into the binary, and `tokio` runs the
-async tests.
+`diesel_migrations` puts your migrations into the binary,
+[`mimalloc`](../getting-started.md#the-memory-allocator) is the memory allocator,
+and `tokio` runs the async tests.
 
 ### `src/main.rs`
 

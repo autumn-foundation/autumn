@@ -29,6 +29,12 @@
 //!
 //! The timers also run during a graceful drain.
 //!
+//! The connection task sleeps until the deadline it last armed, and a phase
+//! change wakes it only when the new deadline is earlier. A later deadline
+//! needs no wake: the armed timer fires first, and the task then arms the
+//! later one. So a request on a keep-alive connection registers no timer and
+//! wakes no task.
+//!
 //! # Drain of a fresh connection
 //!
 //! A connection that has received no request is not closed at the drain signal. Its
@@ -414,7 +420,7 @@ async fn drive_connection<C: std::future::Future>(
     loop {
         let shutting_down = grace_until.is_some();
         let waiting_fresh = fresh_until.is_some();
-        let deadline = timers.as_ref().and_then(|t| t.deadline(grace_until));
+        let deadline = timers.as_ref().and_then(|t| t.arm(grace_until));
         // `biased`: read bytes already in the socket before a shutdown acts.
         tokio::select! {
             biased;
@@ -444,7 +450,7 @@ async fn drive_connection<C: std::future::Future>(
             // The timers also run during a drain, so a slow client
             // cannot hold the drain open.
             () = sleep_until(deadline), if deadline.is_some() => {
-                match timers.as_ref().and_then(|t| t.expired()) {
+                match timers.as_ref().and_then(|t| t.expired(grace_until)) {
                     // A slow head: close now. No response is lost.
                     Some(Expiry::Head) => break,
                     // Still open after the grace period: close now.
@@ -472,7 +478,7 @@ impl Drop for CloseOnDrop {
     }
 }
 
-/// Resolves when the connection phase changes. Never without timers.
+/// Resolves when a deadline moved before the armed one. Never without timers.
 async fn changed(timers: Option<&ConnTimers>) {
     match timers {
         Some(timers) => timers.changed.notified().await,
@@ -530,6 +536,8 @@ struct PhaseState {
     scan: Scan,
     /// Set while a request head (HTTP/1) or a header block (HTTP/2) is open.
     header_block_since: Option<Instant>,
+    /// The deadline the connection task sleeps until. `None`: no timer.
+    armed: Option<Instant>,
 }
 
 /// The HTTP/2 client preface.
@@ -583,7 +591,7 @@ struct LineScan {
     len: usize,
     /// The field name, lowercase. Only the first bytes: a longer name is
     /// not a name the scan reads.
-    name: Vec<u8>,
+    name: Kept<{ H1_NAME_KEEP + 1 }>,
     in_value: bool,
     field: Field,
     /// `Content-Length` (decimal) or the chunk size (hexadecimal).
@@ -592,7 +600,46 @@ struct LineScan {
     in_extension: bool,
     /// The last bytes of a `Transfer-Encoding` value, lowercase, without
     /// spaces and tabs.
-    tail: Vec<u8>,
+    tail: Kept<{ b"chunked".len() }>,
+}
+
+/// Up to `N` bytes, stored inline.
+#[derive(Debug)]
+struct Kept<const N: usize> {
+    bytes: [u8; N],
+    len: usize,
+}
+
+impl<const N: usize> Default for Kept<N> {
+    fn default() -> Self {
+        Self {
+            bytes: [0; N],
+            len: 0,
+        }
+    }
+}
+
+impl<const N: usize> Kept<N> {
+    fn as_slice(&self) -> &[u8] {
+        &self.bytes[..self.len]
+    }
+
+    /// Keep `byte` if there is room.
+    fn push_first(&mut self, byte: u8) {
+        if let Some(slot) = self.bytes.get_mut(self.len) {
+            *slot = byte;
+            self.len += 1;
+        }
+    }
+
+    /// Keep `byte`, and drop the oldest one if there is no room.
+    fn push_last(&mut self, byte: u8) {
+        if self.len == N {
+            self.bytes.copy_within(1.., 0);
+            self.len -= 1;
+        }
+        self.push_first(byte);
+    }
 }
 
 /// A field this scan reads.
@@ -698,6 +745,12 @@ impl H1Scan {
                     };
                 }
                 H1State::Head | H1State::ChunkSize | H1State::Trailers => {
+                    if self.skips_to_line_end() {
+                        let Some(end) = bytes.iter().position(|byte| *byte == b'\n') else {
+                            return;
+                        };
+                        bytes = &bytes[end..];
+                    }
                     let byte = bytes[0];
                     bytes = &bytes[1..];
                     if matches!(self.state, H1State::Head) && self.position == HeadPosition::Before
@@ -719,6 +772,20 @@ impl H1Scan {
                 }
             }
         }
+    }
+
+    /// The rest of the line does not frame a message: the request line after
+    /// its first byte, or the value of a field the scan does not read. The
+    /// line already counts a byte, so it cannot look like the blank line.
+    const fn skips_to_line_end(&self) -> bool {
+        matches!(self.state, H1State::Head)
+            && match self.position {
+                HeadPosition::Before => false,
+                HeadPosition::RequestLine => self.line.len > 0,
+                HeadPosition::Fields => {
+                    self.line.in_value && matches!(self.line.field, Field::Other)
+                }
+            }
     }
 
     /// Stop the scan at a value hyper rejects. Fail open: the head timer
@@ -747,10 +814,7 @@ impl H1Scan {
                         _ if blank => {}
                         Field::ContentLength => line.number.push(byte, 10),
                         Field::TransferEncoding => {
-                            if line.tail.len() == b"chunked".len() {
-                                line.tail.remove(0);
-                            }
-                            line.tail.push(byte.to_ascii_lowercase());
+                            line.tail.push_last(byte.to_ascii_lowercase());
                         }
                         Field::Other => {}
                     }
@@ -761,8 +825,8 @@ impl H1Scan {
                         b"transfer-encoding" => Field::TransferEncoding,
                         _ => Field::Other,
                     };
-                } else if line.name.len() <= H1_NAME_KEEP {
-                    line.name.push(byte.to_ascii_lowercase());
+                } else {
+                    line.name.push_first(byte.to_ascii_lowercase());
                 }
             }
             H1State::ChunkSize if !line.in_extension && !blank => {
@@ -803,7 +867,7 @@ impl H1Scan {
                     None => self.stop(head_since),
                 },
                 // `chunked` must be the last coding.
-                Field::TransferEncoding => self.chunked = line.tail == b"chunked",
+                Field::TransferEncoding => self.chunked = line.tail.as_slice() == b"chunked",
                 Field::Other => {}
             },
             H1State::ChunkSize => match line.number.finish() {
@@ -926,6 +990,7 @@ impl ConnTimers {
                 },
                 scan: Scan::Preface { matched: 0 },
                 header_block_since: None,
+                armed: None,
             }),
             changed: Notify::new(),
             header_read_timeout: limits.header_read_timeout,
@@ -934,14 +999,22 @@ impl ConnTimers {
     }
 
     fn update(&self, f: impl FnOnce(&mut PhaseState)) {
-        {
-            let mut state = self
-                .state
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            f(&mut state);
+        let mut state = self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        f(&mut state);
+        let wake = self.is_due_before_armed(&state);
+        drop(state);
+        if wake {
+            self.changed.notify_one();
         }
-        self.changed.notify_one();
+    }
+
+    /// The armed timer fires too late for the deadline in `state`.
+    fn is_due_before_armed(&self, state: &PhaseState) -> bool {
+        self.next_expiry(state)
+            .is_some_and(|(deadline, _)| state.armed.is_none_or(|armed| deadline < armed))
     }
 
     /// Bytes arrived. On HTTP/1, the first byte after an idle period starts
@@ -956,9 +1029,10 @@ impl ConnTimers {
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let block_before = state.header_block_since.is_some();
         state.scan(bytes);
-        let changed = block_before != state.header_block_since.is_some();
+        let wake =
+            block_before != state.header_block_since.is_some() && self.is_due_before_armed(&state);
         drop(state);
-        if changed {
+        if wake {
             self.changed.notify_one();
         }
     }
@@ -996,14 +1070,26 @@ impl ConnTimers {
         });
     }
 
+    /// [`deadline`](Self::deadline), recorded as the one the connection task
+    /// sleeps until. One lock covers both. So a phase change on another
+    /// thread is in this deadline, or it is compared with this deadline and
+    /// wakes the task if it is earlier.
+    fn arm(&self, grace_until: Option<Instant>) -> Option<Instant> {
+        let mut state = self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        state.armed = self
+            .next_expiry(&state)
+            .map(|next| after_grace(next, grace_until));
+        state.armed
+    }
+
     /// When the connection must close. A slow head closes at once. During a
     /// shutdown grace (`grace_until`), an idle close waits for the grace.
     fn deadline(&self, grace_until: Option<Instant>) -> Option<Instant> {
         self.deadline_and_expiry()
-            .map(|(deadline, expiry)| match (expiry, grace_until) {
-                (Expiry::Idle, Some(grace)) => deadline.max(grace),
-                _ => deadline,
-            })
+            .map(|next| after_grace(next, grace_until))
     }
 
     fn deadline_and_expiry(&self) -> Option<(Instant, Expiry)> {
@@ -1011,6 +1097,10 @@ impl ConnTimers {
             .state
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
+        self.next_expiry(&state)
+    }
+
+    fn next_expiry(&self, state: &PhaseState) -> Option<(Instant, Expiry)> {
         let phase = match state.phase {
             // With no head timeout, the idle timeout bounds the wait.
             Phase::Head { since } => self
@@ -1041,11 +1131,20 @@ impl ConnTimers {
     }
 
     /// The expired timer, if any. The loop checks it again on wake, because
-    /// the phase can change while the timer sleeps.
-    fn expired(&self) -> Option<Expiry> {
+    /// the deadline can move later while the timer sleeps.
+    fn expired(&self, grace_until: Option<Instant>) -> Option<Expiry> {
         self.deadline_and_expiry()
-            .filter(|(deadline, _)| *deadline <= Instant::now())
+            .filter(|next| after_grace(*next, grace_until) <= Instant::now())
             .map(|(_, expiry)| expiry)
+    }
+}
+
+/// The deadline of `next` during a shutdown grace: an idle close waits for
+/// the grace, a slow head does not.
+fn after_grace((deadline, expiry): (Instant, Expiry), grace_until: Option<Instant>) -> Instant {
+    match (expiry, grace_until) {
+        (Expiry::Idle, Some(grace)) => deadline.max(grace),
+        _ => deadline,
     }
 }
 
@@ -1209,7 +1308,7 @@ where
             Error = Infallible,
         >,
 {
-    type Response = axum::response::Response;
+    type Response = axum::http::Response<TrackedBody>;
     type Error = Infallible;
     type Future = TrackedFuture<S::Future>;
 
@@ -1256,27 +1355,23 @@ impl<F> std::future::Future for TrackedFuture<F>
 where
     F: std::future::Future<Output = Result<axum::response::Response, Infallible>>,
 {
-    type Output = Result<axum::response::Response, Infallible>;
+    type Output = Result<axum::http::Response<TrackedBody>, Infallible>;
 
     fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
         let this = self.project();
         let response = std::task::ready!(this.inner.poll(cx))?;
-        Poll::Ready(Ok(match this.guard.take() {
-            Some(guard) => response.map(|body| {
-                axum::body::Body::new(TrackedBody {
-                    inner: body,
-                    _guard: guard,
-                })
-            }),
-            None => response,
-        }))
+        let guard = this.guard.take();
+        Poll::Ready(Ok(response.map(|inner| TrackedBody {
+            inner,
+            _guard: guard,
+        })))
     }
 }
 
 /// A response body that ends the in-flight mark when dropped.
 struct TrackedBody {
     inner: axum::body::Body,
-    _guard: InFlight,
+    _guard: Option<InFlight>,
 }
 
 impl http_body::Body for TrackedBody {
@@ -1308,6 +1403,7 @@ mod tests {
             phase: Phase::Busy { in_flight: 0 },
             scan: Scan::Preface { matched: 0 },
             header_block_since: None,
+            armed: None,
         }
     }
 
@@ -1812,6 +1908,246 @@ mod tests {
             done.is_ok(),
             "the drain must end after the fresh-connection grace"
         );
+    }
+
+    /// The production limits: a head timer and a longer idle timer.
+    fn both_timers() -> Arc<ConnTimers> {
+        Arc::new(ConnTimers::new(&HttpLimits {
+            header_read_timeout: Some(Duration::from_secs(10)),
+            keep_alive_timeout: Some(Duration::from_secs(75)),
+            ..HttpLimits::default()
+        }))
+    }
+
+    /// `true` when the connection task was woken since the last call.
+    fn woken(timers: &ConnTimers) -> bool {
+        use futures::FutureExt as _;
+        timers.changed.notified().now_or_never().is_some()
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_keep_alive_request_does_not_wake_its_connection_task() {
+        let timers = both_timers();
+        let armed = timers.arm(None).expect("the head timer");
+        for _ in 0..3 {
+            timers.on_read(b"GET / HTTP/1.1\r\nHost: t\r\n\r\n");
+            timers.request_started();
+            tokio::time::advance(Duration::from_millis(5)).await;
+            timers.request_finished();
+            assert!(!woken(&timers), "the armed timer still covers the deadline");
+            assert!(timers.deadline(None).expect("idle") >= armed);
+        }
+    }
+
+    /// One event on a connection, for the property test below.
+    #[derive(Debug, Clone)]
+    enum Event {
+        Read(&'static [u8]),
+        RequestStarted,
+        RequestFinished,
+        Advance(u64),
+        DrainStarts(u64),
+    }
+
+    fn any_event() -> impl proptest::strategy::Strategy<Value = Event> {
+        use proptest::prelude::*;
+        prop_oneof![
+            prop::sample::select(vec![
+                b"GET / HTTP/1.1\r\nHost: t\r\n\r\n".as_slice(),
+                b"GET / HT",
+                b"POST / HTTP/1.1\r\nContent-Length: 4\r\n\r\n",
+                b"body",
+                b"\r\n\r\n",
+            ])
+            .prop_map(Event::Read),
+            Just(Event::RequestStarted),
+            Just(Event::RequestFinished),
+            (0_u64..90_000).prop_map(Event::Advance),
+            (0_u64..30_000).prop_map(Event::DrainStarts),
+        ]
+    }
+
+    proptest::proptest! {
+        /// A skipped wake never lets the task sleep past a deadline.
+        #[test]
+        fn a_sleeping_connection_task_never_misses_a_deadline(
+            events in proptest::collection::vec(any_event(), 1..40)
+        ) {
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .enable_time()
+                .start_paused(true)
+                .build()
+                .expect("runtime");
+            let missed = runtime.block_on(async {
+                let timers = both_timers();
+                let mut grace = None;
+                let mut armed = timers.arm(grace);
+                for event in events {
+                    match event {
+                        Event::Read(bytes) => timers.on_read(bytes),
+                        Event::RequestStarted => timers.request_started(),
+                        Event::RequestFinished => timers.request_finished(),
+                        Event::Advance(ms) => {
+                            tokio::time::advance(Duration::from_millis(ms)).await;
+                        }
+                        Event::DrainStarts(ms) => {
+                            grace = Some(Instant::now() + Duration::from_millis(ms));
+                            armed = timers.arm(grace);
+                        }
+                    }
+                    let fired = armed.is_some_and(|at| at <= Instant::now());
+                    if woken(&timers) || fired {
+                        armed = timers.arm(grace);
+                    }
+                    let covered = timers
+                        .deadline(grace)
+                        .is_none_or(|due| armed.is_some_and(|at| at <= due));
+                    if !covered {
+                        return Some((armed, timers.deadline(grace)));
+                    }
+                }
+                None
+            });
+            proptest::prop_assert_eq!(missed, None);
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_deadline_before_the_armed_one_wakes_the_connection_task() {
+        let timers = both_timers();
+        timers.request_started();
+        timers.request_finished();
+        let idle = timers.arm(None).expect("the idle timer");
+        // The first byte of a head: due in 10 s, not in 75 s.
+        timers.on_read(b"GET");
+        assert!(woken(&timers), "the head timer is due before the idle one");
+        assert!(timers.arm(None).expect("the head timer") < idle);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_idle_deadline_wakes_a_task_that_sleeps_without_a_timer() {
+        let timers = both_timers();
+        timers.request_started();
+        assert!(timers.arm(None).is_none(), "no timer applies to a handler");
+        timers.request_finished();
+        assert!(woken(&timers), "nothing is armed for the idle period");
+    }
+
+    /// One request on a connection costs one poll of the connection.
+    #[tokio::test(start_paused = true)]
+    async fn the_loop_polls_the_connection_once_per_request() {
+        let timers = both_timers();
+        let polls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let next = Arc::new(Notify::new());
+        let conn = {
+            let (timers, polls, next) =
+                (Arc::clone(&timers), Arc::clone(&polls), Arc::clone(&next));
+            let mut requests = Box::pin(async move {
+                loop {
+                    next.notified().await;
+                    timers.on_read(b"GET / HTTP/1.1\r\n\r\n");
+                    timers.request_started();
+                    timers.request_finished();
+                }
+            });
+            std::future::poll_fn(move |cx| {
+                polls.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                std::future::Future::poll(requests.as_mut(), cx)
+            })
+        };
+        let (signal_tx, _signal_rx) = watch::channel(());
+        let state = ConnState {
+            timers: Some(Arc::clone(&timers)),
+            first_request: Arc::default(),
+        };
+        let task = tokio::spawn(async move {
+            let conn = std::pin::pin!(conn);
+            drive_connection(conn, |_| {}, &signal_tx, &state).await;
+        });
+        let settle = || async {
+            for _ in 0..20 {
+                tokio::task::yield_now().await;
+            }
+        };
+        settle().await;
+        let before = polls.load(std::sync::atomic::Ordering::Relaxed);
+        for _ in 0..10 {
+            next.notify_one();
+            settle().await;
+        }
+        assert_eq!(
+            polls.load(std::sync::atomic::Ordering::Relaxed) - before,
+            10,
+            "a request must not make the connection task wake itself"
+        );
+        task.abort();
+    }
+
+    /// The timers still close a connection that goes quiet after requests
+    /// that never woke the task.
+    #[tokio::test(start_paused = true)]
+    async fn an_idle_connection_still_closes_at_its_own_deadline() {
+        let timers = both_timers();
+        let drained = Arc::new(Notify::new());
+        let (signal_tx, _signal_rx) = watch::channel(());
+        let task = {
+            let state = ConnState {
+                timers: Some(Arc::clone(&timers)),
+                first_request: Arc::default(),
+            };
+            let drained = Arc::clone(&drained);
+            tokio::spawn(async move {
+                let conn = std::pin::pin!(std::future::pending::<()>());
+                drive_connection(conn, |_| drained.notify_one(), &signal_tx, &state).await;
+            })
+        };
+        tokio::time::sleep(Duration::from_secs(7)).await;
+        timers.request_started();
+        timers.request_finished();
+        let idle_since = Instant::now();
+        drained.notified().await;
+        assert_eq!(idle_since.elapsed().as_secs(), 75);
+        task.await.expect("the task ends after the grace");
+    }
+
+    /// A timer armed for a head can fire during the drain, after that head
+    /// completed. The connection is idle by then and keeps its grace.
+    #[tokio::test(start_paused = true)]
+    async fn an_idle_connection_keeps_its_shutdown_grace() {
+        let timers = idle_timers();
+        let idle = timers.deadline(None).expect("the idle timer");
+        let grace = idle + Duration::from_secs(5);
+        tokio::time::sleep_until(idle).await;
+        assert_eq!(timers.expired(None), Some(Expiry::Idle));
+        assert_eq!(timers.expired(Some(grace)), None);
+        tokio::time::sleep_until(grace).await;
+        assert_eq!(timers.expired(Some(grace)), Some(Expiry::Idle));
+    }
+
+    /// The scan answers the same for every way a read can split the bytes.
+    #[test]
+    fn http1_scan_does_not_depend_on_read_boundaries() {
+        let bytes: &[u8] = b"POST /a:b HTTP/1.1\r\nCookie: a=1; content-length: 9\r\n\
+            X-A-Very-Long-Header-Name-Indeed: v\r\nContent-Length: 0003\r\n\r\nabc\
+            POST /c HTTP/1.1\r\nTransfer-Encoding: gzip , chunked\r\n\r\n\
+            2;x=y\r\nhi\r\n0\r\nT: v\r\n\r\nGET /partial";
+        let open_after = |chunk: usize| {
+            let mut scan = state();
+            for part in bytes.chunks(chunk) {
+                scan.scan(part);
+            }
+            let Scan::Http1(h1) = &scan.scan else {
+                panic!("HTTP/1 bytes");
+            };
+            (scan.header_block_since.is_some(), h1.position)
+        };
+        for chunk in 1..=bytes.len() {
+            assert_eq!(
+                open_after(chunk),
+                (true, HeadPosition::RequestLine),
+                "reads of {chunk} bytes"
+            );
+        }
     }
 
     /// Spawn `serve` with the given limits and a stop token as the signal.

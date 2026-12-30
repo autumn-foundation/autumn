@@ -7,6 +7,10 @@ use autumn_web::routes;
 
 const MIGRATIONS: EmbeddedMigrations = embed_migrations!();
 
+// The allocator that `autumn new` writes into an app.
+#[global_allocator]
+static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 #[autumn_web::main]
 async fn main() {
     autumn_web::app()

@@ -983,12 +983,7 @@ pub(crate) fn emit_api_handlers(config: &RepoConfig, inputs: &ApiInputs<'_>) -> 
             ::autumn_web::Route {
                 method: ::autumn_web::reexports::http::Method::GET,
                 path: #api_path,
-                handler: ::autumn_web::reexports::axum::routing::MethodRouter::<
-                    ::autumn_web::AppState, ::core::convert::Infallible
-                >::layer(
-                    ::autumn_web::reexports::axum::routing::get(::autumn_web::__private::one_handler(#list_fn)),
-                    ::autumn_web::idempotency::IdempotencyReplayLayer,
-                ),
+                handler: ::autumn_web::reexports::axum::routing::get(::autumn_web::__private::one_handler(#list_fn)),
                 name: ::core::stringify!(#list_fn),
                 api_doc: ::autumn_web::openapi::ApiDoc {
                     method: "GET",
@@ -1053,12 +1048,7 @@ pub(crate) fn emit_api_handlers(config: &RepoConfig, inputs: &ApiInputs<'_>) -> 
             ::autumn_web::Route {
                 method: ::autumn_web::reexports::http::Method::GET,
                 path: #id_path,
-                handler: ::autumn_web::reexports::axum::routing::MethodRouter::<
-                    ::autumn_web::AppState, ::core::convert::Infallible
-                >::layer(
-                    ::autumn_web::reexports::axum::routing::get(::autumn_web::__private::one_handler(#get_fn)),
-                    ::autumn_web::idempotency::IdempotencyReplayLayer,
-                ),
+                handler: ::autumn_web::reexports::axum::routing::get(::autumn_web::__private::one_handler(#get_fn)),
                 name: ::core::stringify!(#get_fn),
                 api_doc: ::autumn_web::openapi::ApiDoc {
                     method: "GET",

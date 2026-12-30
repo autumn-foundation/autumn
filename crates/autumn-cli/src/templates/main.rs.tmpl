@@ -4,6 +4,12 @@ use autumn_web::prelude::*;
 
 const MIGRATIONS: EmbeddedMigrations = embed_migrations!();
 
+// glibc malloc takes a lock when one thread frees memory that another thread
+// allocated, and async tasks move between threads. mimalloc does not.
+// To use the system allocator, delete this and the `mimalloc` dependency.
+#[global_allocator]
+static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 // Bump this when the cookie policy changes (e.g. a new analytics vendor is
 // added). A visitor's prior consent recorded under an older version is
 // treated as revoked — see `autumn_web::consent::Consent::needs_prompt` — so

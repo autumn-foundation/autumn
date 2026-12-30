@@ -191,12 +191,11 @@ pub fn route_macro(
         || has_step_up_guard(&input_fn)
         || has_throttle_guard(&input_fn);
     let intercepted_route = !interceptors.is_empty();
-    let mut handler_expr = build_handler_expr(
-        &routing_fn,
-        &handler_name,
-        &interceptors,
-        !body_guarded_replay && !intercepted_route,
-    );
+    // The idempotency layer stores and replays only POST, PUT, PATCH and
+    // DELETE, so a GET route has no replay to serve.
+    let serves_replay = http_method != "GET" && !body_guarded_replay && !intercepted_route;
+    let mut handler_expr =
+        build_handler_expr(&routing_fn, &handler_name, &interceptors, serves_replay);
     if edge.is_some() {
         // The wire keeps only ALLOWED_REQUEST_HEADERS before the capsule
         // dispatches. The native mount keeps the same set, so a `HeaderMap`
@@ -1343,6 +1342,37 @@ mod tests {
             generated.contains("IdempotencyReplayLayer"),
             "plain handler text must not be mistaken for a generated replay stop: {generated}"
         );
+    }
+
+    #[test]
+    fn route_macro_adds_the_replay_layer_only_to_a_mutating_route() {
+        let layered = |method: &str, routing_fn: &str| {
+            route_macro(
+                method,
+                routing_fn,
+                quote! { "/items" },
+                quote! {
+                    async fn items() -> &'static str {
+                        "items"
+                    }
+                },
+            )
+            .to_string()
+            .contains("IdempotencyReplayLayer")
+        };
+
+        assert!(!layered("GET", "get"), "a GET is never stored or replayed");
+        for (method, routing_fn) in [
+            ("POST", "post"),
+            ("PUT", "put"),
+            ("PATCH", "patch"),
+            ("DELETE", "delete"),
+        ] {
+            assert!(
+                layered(method, routing_fn),
+                "{method} must stop at a replay"
+            );
+        }
     }
 
     #[test]

@@ -14,14 +14,15 @@
 //! connection that was not checked out for [`IDLE_CHECK_AFTER`]. The pool
 //! replaces a connection that fails it.
 
-use std::future::Future as _;
-use std::task::Poll;
+use std::future::Future;
+use std::pin::Pin;
+use std::task::{Context, Poll};
 use std::time::Duration;
 
 use deadpool::managed::{Hook, HookError};
 use diesel::QueryResult;
 use diesel::connection::{InstrumentationEvent, StrQueryHelper};
-use diesel_async::pooled_connection::AsyncDieselConnectionManager;
+use diesel_async::pooled_connection::{AsyncDieselConnectionManager, PoolError};
 use diesel_async::{AsyncConnection, AsyncPgConnection, SimpleAsyncConnection as _};
 
 use super::PG_TIMEOUT_MAX_MS;
@@ -91,6 +92,20 @@ where
     Ok(())
 }
 
+/// The hook result for a connection that was in use a moment ago.
+///
+/// Zero-sized, so the box the pool needs does not allocate. Under load almost
+/// every checkout takes this path.
+struct NoCheckNeeded;
+
+impl Future for NoCheckNeeded {
+    type Output = Result<(), HookError<PoolError>>;
+
+    fn poll(self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<Self::Output> {
+        Poll::Ready(Ok(()))
+    }
+}
+
 /// The `post_recycle` hook that checks a connection which was idle for
 /// [`IDLE_CHECK_AFTER`].
 ///
@@ -101,11 +116,10 @@ pub(super) fn idle_check_hook(
     limit: Duration,
 ) -> Hook<AsyncDieselConnectionManager<AsyncPgConnection>> {
     Hook::async_fn(move |conn: &mut AsyncPgConnection, metrics| {
-        let idle = metrics.last_used();
+        if metrics.last_used() < IDLE_CHECK_AFTER {
+            return Box::pin(NoCheckNeeded);
+        }
         Box::pin(async move {
-            if idle < IDLE_CHECK_AFTER {
-                return Ok(());
-            }
             let failure =
                 match tokio::time::timeout(limit, conn.batch_execute(IDLE_CHECK_SQL)).await {
                     Ok(Ok(())) => return Ok(()),

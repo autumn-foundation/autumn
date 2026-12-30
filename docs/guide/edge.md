@@ -115,6 +115,10 @@ autumn-edge = "0.12"
 autumn-web = { version = "0.12", features = ["edge"] }
 ```
 
+Move `diesel_migrations` and `mimalloc`, which `autumn new` wrote, to the second
+table too. They are for the origin binary. Keep `maud` in `[dependencies]` if an
+edge handler uses `html!`.
+
 ### What an edge handler may use
 
 | Available | Not available |
