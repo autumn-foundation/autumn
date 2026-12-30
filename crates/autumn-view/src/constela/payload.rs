@@ -19,8 +19,8 @@ use serde::de::{self, MapAccess, Visitor};
 
 /// The longest payload the lowering parses, in bytes.
 ///
-/// Sixteen fields of a few hundred bytes each fit. `ActionRef` caps a value
-/// at 4096 bytes, but a button's payload is an id or two.
+/// Fields of a few hundred bytes each fit. `ActionRef` allows a value more,
+/// but a button's payload is an id or two.
 pub const MAX_PAYLOAD_BYTES: usize = 8 * 1024;
 
 /// Why a payload was refused. The message names the rule it breaks.
@@ -202,10 +202,10 @@ mod tests {
     fn repeats_trailing_input_and_too_many_fields_are_refused() {
         assert!(fields(r#"{"a":1,"a":2}"#).is_err());
         assert!(fields(r#"{"a":1} {}"#).is_err());
-        let sixteen: Vec<String> = (0..MAX_FIELDS).map(|i| format!(r#""f{i}":1"#)).collect();
-        assert!(fields(&format!("{{{}}}", sixteen.join(","))).is_ok());
-        let seventeen: Vec<String> = (0..=MAX_FIELDS).map(|i| format!(r#""f{i}":1"#)).collect();
-        assert!(fields(&format!("{{{}}}", seventeen.join(","))).is_err());
+        let most: Vec<String> = (0..MAX_FIELDS).map(|i| format!(r#""f{i}":1"#)).collect();
+        assert!(fields(&format!("{{{}}}", most.join(","))).is_ok());
+        let over: Vec<String> = (0..=MAX_FIELDS).map(|i| format!(r#""f{i}":1"#)).collect();
+        assert!(fields(&format!("{{{}}}", over.join(","))).is_err());
     }
 
     #[test]

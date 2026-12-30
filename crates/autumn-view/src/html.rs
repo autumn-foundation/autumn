@@ -35,11 +35,11 @@ use autumn_ui::widgets::{
 };
 use maud::{Markup, PreEscaped, html};
 
-use crate::action::ActionRef;
+use crate::action::{ActionRef, CHECKED};
 use crate::key::{Key, KeyError};
 use crate::outcome::{ActionOutcome, Effect, Pending};
 use crate::token::{Level, Space, Tone, Variant};
-use crate::view::{MAX_INPUT_LEN, TableRow, View, ViewError, accessible_name};
+use crate::view::{Choice, Format, TableRow, View, ViewError, accessible_name};
 
 /// The form field that holds an action's name.
 pub const ACTION_FIELD: &str = "_action";
@@ -93,6 +93,7 @@ pub const VIEW_CSS: &str = "\
 .autumn-view-table th{color:var(--text-muted);font-weight:var(--font-weight-medium)}
 .autumn-view-form .autumn-field{margin-bottom:0}
 .autumn-view-form .autumn-field__input{box-sizing:border-box}
+.autumn-view-form textarea.autumn-field__input{resize:vertical;font-family:inherit}
 .autumn-view-form .autumn-view-row{align-items:flex-end}
 .autumn-view-row>.autumn-field{flex:1 1 12rem}
 ";
@@ -226,7 +227,9 @@ impl std::error::Error for FormError {
 ///
 /// `_action` holds the name and each `f.<field>` holds a field. Other pairs
 /// are ignored: htmx, a CSRF helper or an enclosing form may add their own.
-/// A name or field sent twice is refused rather than guessed at.
+/// A name or field sent twice is refused rather than guessed at. Values are
+/// taken as they are: htmx reads a text area with each line break as one `\n`,
+/// as [`View::submission`] writes it.
 ///
 /// # Errors
 ///
@@ -327,18 +330,7 @@ fn node<'a>(view: &'a View, context: Context<'a>) -> Result<Markup, ViewError> {
                 }
             }
         }
-        View::Input {
-            name,
-            label,
-            value,
-            error,
-        } => {
-            let form = context
-                .form
-                .ok_or_else(|| ViewError::OutsideForm(label.clone()))?;
-            let focus = context.focus == Some((form, name));
-            field(form, name, label, value, error.as_deref(), focus)
-        }
+        View::Input { .. } | View::Select { .. } | View::Checkbox { .. } => control(view, context)?,
         View::Submit {
             label,
             variant,
@@ -500,40 +492,179 @@ fn nodes<'a>(views: &'a [View], context: Context<'a>) -> Result<Markup, ViewErro
     Ok(PreEscaped(out))
 }
 
-/// An input with its label and error, in the classes and with the ARIA
+/// An input, a select or a checkbox.
+fn control<'a>(view: &'a View, context: Context<'a>) -> Result<Markup, ViewError> {
+    Ok(match view {
+        View::Input {
+            name,
+            label,
+            format,
+            value,
+            hint,
+            error,
+        } => {
+            let parts = Field::new(name, label, hint.as_deref(), error.as_deref(), context)?;
+            field(&parts, &text_input(&parts, *format, value))
+        }
+        View::Select {
+            name,
+            label,
+            options,
+            value,
+            error,
+        } => {
+            let parts = Field::new(name, label, None, error.as_deref(), context)?;
+            field(&parts, &select(&parts, options, value))
+        }
+        View::Checkbox {
+            name,
+            label,
+            checked,
+        } => checkbox(&Field::new(name, label, None, None, context)?, *checked),
+        _ => Markup::default(),
+    })
+}
+
+/// What the markup of every control in a form needs.
+struct Field<'a> {
+    /// The control's id.
+    id: String,
+    /// The form field it sends.
+    name: String,
+    label: &'a str,
+    hint: Option<&'a str>,
+    error: Option<&'a str>,
+    /// Whether it takes the focus when it is swapped in.
+    focus: bool,
+}
+
+impl<'a> Field<'a> {
+    fn new(
+        name: &'a Key,
+        label: &'a str,
+        hint: Option<&'a str>,
+        error: Option<&'a str>,
+        context: Context<'a>,
+    ) -> Result<Self, ViewError> {
+        let form = context
+            .form
+            .ok_or_else(|| ViewError::OutsideForm(label.to_owned()))?;
+        Ok(Self {
+            // Neither key holds `_`, so each id is unique for the pair, and
+            // an error never has the id of another input.
+            id: format!("view-input-{form}_{name}"),
+            name: format!("{FIELD_PREFIX}{name}"),
+            label,
+            hint,
+            error,
+            focus: context.focus == Some((form, name)),
+        })
+    }
+
+    fn error_id(&self) -> String {
+        format!("{}_error", self.id)
+    }
+
+    fn hint_id(&self) -> String {
+        format!("{}_hint", self.id)
+    }
+
+    const fn class(&self) -> &'static str {
+        if self.error.is_some() {
+            "autumn-field__input autumn-field__input--invalid"
+        } else {
+            "autumn-field__input"
+        }
+    }
+
+    fn invalid(&self) -> Option<&'static str> {
+        self.error.map(|_| "true")
+    }
+
+    /// The ids of the error and the hint, for `aria-describedby`.
+    fn described_by(&self) -> Option<String> {
+        let ids: Vec<String> = [
+            self.error.map(|_| self.error_id()),
+            self.hint.map(|_| self.hint_id()),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
+        (!ids.is_empty()).then(|| ids.join(" "))
+    }
+}
+
+/// A control with its label, error and hint, in the classes and with the ARIA
 /// attributes of autumn-web's form fields.
 ///
-/// The error sits above the input, so the input stays level with a button
-/// beside it.
-fn field(
-    form: &Key,
-    name: &Key,
-    label: &str,
-    value: &str,
-    error: Option<&str>,
-    focus: bool,
-) -> Markup {
-    // Neither key holds `_`, so each id is unique for the pair, and an error
-    // never has the id of another input.
-    let id = format!("view-input-{form}_{name}");
-    let error_id = format!("{id}_error");
-    let class = if error.is_some() {
-        "autumn-field__input autumn-field__input--invalid"
-    } else {
-        "autumn-field__input"
-    };
+/// The error and the hint sit above the control, so the control stays level
+/// with a button beside it.
+fn field(parts: &Field<'_>, control: &Markup) -> Markup {
     html! {
         div class="autumn-field" {
-            label for=(id) class="autumn-field__label" { (label) }
-            @if let Some(error) = error {
-                div id=(error_id) role="alert" class="autumn-field__errors" {
+            label for=(parts.id) class="autumn-field__label" { (parts.label) }
+            @if let Some(error) = parts.error {
+                div id=(parts.error_id()) role="alert" class="autumn-field__errors" {
                     p class="autumn-field__error" { (error) }
                 }
             }
-            input type="text" id=(id) name={ (FIELD_PREFIX) (name) } value=(value)
-                maxlength=(MAX_INPUT_LEN) class=(class) autofocus[focus]
-                aria-invalid=[error.map(|_| "true")]
-                aria-describedby=[error.map(|_| error_id.as_str())];
+            @if let Some(hint) = parts.hint {
+                p id=(parts.hint_id()) class="autumn-field__hint" { (hint) }
+            }
+            (control)
+        }
+    }
+}
+
+/// The control of an input. A password's value stays out of the page.
+fn text_input(parts: &Field<'_>, format: Format, value: &str) -> Markup {
+    let (kind, step) = match format {
+        Format::Area => {
+            // A parser drops the first line break of a text area, so one more
+            // keeps a value that starts with one.
+            return html! {
+                textarea id=(parts.id) name=(parts.name) rows="5" maxlength=(format.max_len())
+                    class=(parts.class()) autofocus[parts.focus] aria-invalid=[parts.invalid()]
+                    aria-describedby=[parts.described_by()] { "\n" (value) }
+            };
+        }
+        Format::Line => ("text", None),
+        Format::Password => ("password", None),
+        Format::Integer => ("number", Some("1")),
+        Format::Decimal => ("number", Some("any")),
+        Format::Date => ("date", None),
+        Format::DateTime => ("datetime-local", None),
+    };
+    let secret = format == Format::Password;
+    let value = if secret { "" } else { value };
+    // `maxlength` counts only for the types that hold free text.
+    let max = matches!(format, Format::Line | Format::Password).then(|| format.max_len());
+    html! {
+        input type=(kind) id=(parts.id) name=(parts.name) value=(value) step=[step]
+            maxlength=[max] autocomplete=[secret.then_some("new-password")]
+            class=(parts.class()) autofocus[parts.focus] aria-invalid=[parts.invalid()]
+            aria-describedby=[parts.described_by()];
+    }
+}
+
+fn select(parts: &Field<'_>, options: &[Choice], value: &str) -> Markup {
+    html! {
+        select id=(parts.id) name=(parts.name) class=(parts.class()) autofocus[parts.focus]
+            aria-invalid=[parts.invalid()] aria-describedby=[parts.described_by()] {
+            @for option in options {
+                option value=(option.value) selected[option.value == value] { (option.label) }
+            }
+        }
+    }
+}
+
+/// A checkbox with its label after it.
+fn checkbox(parts: &Field<'_>, checked: bool) -> Markup {
+    html! {
+        div class="autumn-field autumn-field--checkbox" {
+            input type="checkbox" id=(parts.id) name=(parts.name) value=(CHECKED)
+                class=(parts.class()) checked[checked] autofocus[parts.focus];
+            label for=(parts.id) class="autumn-field__label" { (parts.label) }
         }
     }
 }

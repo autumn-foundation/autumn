@@ -8,6 +8,8 @@ description = "Serves the view-tasks screen (ADR 0060): HTML and htmx to a brows
 [dependencies]
 # `constela` parses and evaluates the generated document behind `/generated`.
 autumn-web = { path = "../../../crates/autumn-web", features = ["constela"] }
+# The field list of the record form is the admin panel's own.
+autumn-admin-plugin = { path = "../../../crates/autumn-admin-plugin" }
 # The document shell (`Document`) that links htmx, the CSRF helper and the
 # stylesheets.
 autumn-ui = { path = "../../../crates/autumn-ui" }
@@ -20,7 +22,9 @@ maud = "0.27"
 form_urlencoded = "1"
 # The query of the jobs page.
 serde = { workspace = true }
-# The generated document's state is a JSON map.
+# Checks the dates of the record form.
+jiff = { workspace = true }
+# The generated document's state is a JSON map, and so is a record.
 serde_json = "1"
 
 [dev-dependencies]

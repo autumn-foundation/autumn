@@ -171,7 +171,7 @@ impl ActionOutcome {
         let mut found = false;
         for form in self.replaced.iter().filter_map(|r| r.view.form(form)) {
             form.walk(&mut |node| {
-                found |= matches!(node, View::Input { name, .. } if name == input);
+                found |= node.control().is_some_and(|(name, _)| name == input);
             });
         }
         found

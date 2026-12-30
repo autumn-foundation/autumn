@@ -128,14 +128,14 @@ pub fn keep_open(open: &mut HashSet<Key>, outcome: &ActionOutcome, screen: &View
     open.retain(|key| kept.contains(key));
 }
 
-/// Every input of `screen`, with the key of its form.
+/// Every control of `screen`, with the key of its form.
 #[must_use]
 pub fn inputs(screen: &View) -> Vec<(&Key, &View)> {
     let mut found = Vec::new();
     screen.walk(&mut |node| {
         if let View::Form { key, child, .. } = node {
             child.walk(&mut |node| {
-                if matches!(node, View::Input { .. }) {
+                if node.control().is_some() {
                     found.push((key, node));
                 }
             });

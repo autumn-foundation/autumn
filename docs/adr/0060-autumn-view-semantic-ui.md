@@ -872,3 +872,67 @@ form's action is not complete until somebody types, so that rule needs more.
 With this, a document can use every view of the core but three. `Region` is
 the app's. `Refresh` runs an action that no person asked for, so it stays with
 the app too. `Raw` is only for the web.
+
+## Amendment 13 (2026-12-30): a second real screen
+
+Status stays Proposed. The port is the admin panel's create and edit form
+(`model_form_page` in autumn-admin-plugin), in
+`examples/view-tasks/web/src/record_form.rs`, served at `/members/new` and
+`/members/{id}/edit`. It draws the same `AdminField` list, so it can show any
+admin model. It is a copy: the admin panel still serves its own form.
+
+### New controls
+
+The core had one control, a line of text. The form needs more:
+
+- `Input` has a `Format`: a line, an area, a password, a whole or decimal
+  number, a date, or a date and time. It says what the text is, and each
+  renderer picks a control. The value is always text.
+- `Select` holds its options. Its value must be one of them.
+- `Checkbox` sends `true` when it is checked and no field when it is not, as a
+  browser does. `ActionRef::checked` reads it.
+- `Input` also has a `hint`.
+
+A format is not a check. A client can post any text, so the handler reads and
+refuses it, as before.
+
+A password goes one way. The builder drops a value the app gives it, so a
+stored secret does not reach a client. No renderer shows typed text, and the
+headless outline hides it.
+
+An action now carries up to 32 fields, and its values up to 256 KiB together.
+A text area holds 16 384 characters. A form that could send more than an
+action carries is refused when it is drawn, not when a person sends it.
+
+### What works
+
+- One tree draws in the browser, in the headless tests and in the GPUI window.
+  In both windows a record was created, refused with reasons, corrected and
+  saved.
+- The page has no `Raw` node. A password or an encrypted value is never in it.
+- A refused form keeps what the person typed, gives each field its own reason,
+  and puts the focus in the first one. The original shows one message at the
+  top.
+- The GPUI client scrolls to the control that Tab reaches.
+
+### What the port loses
+
+| The original | The port |
+|---|---|
+| The browser stops an empty required field | The server answers with the reason. A `View` has no `required`. |
+| A red `*` for a required field | A plain `*` in the label. |
+| JSON in a fixed-width font | The font of every other text. |
+| Cancel looks like a button | It is a link. A button always runs an action. |
+| A long text has no limit | An area holds 16 384 characters. |
+| "Leave blank to keep current" inside the password box | A hint above it. |
+| A date picker | The same on the web. The GPUI client asks for `YYYY-MM-DD`. |
+| A flash message after a save | None. The list shows the change. |
+
+Two limits come from the design:
+
+- An action holds about five text areas. A model with more long texts does not
+  fit in one form.
+- An input's name is a `Key`, which has no `_`, because an element id joins two
+  keys with it. A column does, so the port writes `joined_on` as `joined-on`.
+
+A model-written document still has only the one-line input (amendment 12).

@@ -7,16 +7,97 @@
 use std::collections::BTreeSet;
 use std::fmt;
 
-use crate::action::{ActionRef, MAX_FIELDS, MAX_VALUE_LEN};
+use crate::action::{ActionRef, CHECKED, MAX_FIELDS, MAX_VALUE_LEN, MAX_VALUES_LEN};
 use crate::key::{Key, KeyError};
 use crate::token::{Level, Space, Tone, Variant};
 
-/// The most text a user can type into one input, in UTF-16 code units, the
-/// unit HTML's `maxlength` counts.
+/// The most text a user can type into a one-line input, in UTF-16 code units,
+/// the unit HTML's `maxlength` counts.
 ///
-/// One unit is at most three bytes of UTF-8, so typed text always fits
-/// [`MAX_VALUE_LEN`] and a submit never fails on its length.
-pub const MAX_INPUT_LEN: usize = MAX_VALUE_LEN / 3;
+/// One unit is at most three bytes of UTF-8, so typed text always fits its
+/// share of [`MAX_VALUES_LEN`] and a submit never fails on its length.
+pub const MAX_INPUT_LEN: usize = MAX_LINE_BYTES / 3;
+
+/// The most text a user can type into a [`Format::Area`], in UTF-16 code
+/// units.
+pub const MAX_AREA_LEN: usize = MAX_VALUE_LEN / 3;
+
+/// The most bytes a one-line input sends.
+const MAX_LINE_BYTES: usize = 4096;
+
+/// What a [`View::Input`] holds, so each client can offer the right keys.
+///
+/// It is a hint to the client, not a check: a client sends any text, and the
+/// app decides what is valid.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[cfg_attr(
+    feature = "wire",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(rename_all = "camelCase")
+)]
+pub enum Format {
+    /// One line of text.
+    #[default]
+    Line,
+    /// Several lines of text.
+    Area,
+    /// A secret. No renderer shows it, and none sends back a value the tree
+    /// starts with.
+    Password,
+    /// A whole number.
+    Integer,
+    /// A number that can have a fraction.
+    Decimal,
+    /// A date, such as `2026-12-30`.
+    Date,
+    /// A date and a time with no zone, such as `2026-12-30T09:30`.
+    DateTime,
+}
+
+impl Format {
+    /// The most text a user can type, in UTF-16 code units.
+    #[must_use]
+    pub const fn max_len(self) -> usize {
+        match self {
+            Self::Area => MAX_AREA_LEN,
+            _ => MAX_INPUT_LEN,
+        }
+    }
+
+    /// The most bytes the input sends.
+    const fn max_bytes(self) -> usize {
+        match self {
+            Self::Area => MAX_VALUE_LEN,
+            _ => MAX_LINE_BYTES,
+        }
+    }
+
+    /// How the text is written, for a client with no picker of its own.
+    #[must_use]
+    pub const fn pattern(self) -> Option<&'static str> {
+        match self {
+            Self::Date => Some("YYYY-MM-DD"),
+            Self::DateTime => Some("YYYY-MM-DDTHH:MM"),
+            _ => None,
+        }
+    }
+
+    #[cfg(feature = "wire")]
+    #[allow(clippy::trivially_copy_pass_by_ref)] // serde passes a reference.
+    const fn is_line(&self) -> bool {
+        matches!(self, Self::Line)
+    }
+}
+
+/// One option of a [`View::Select`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "wire", derive(serde::Serialize, serde::Deserialize))]
+pub struct Choice {
+    /// What the form sends.
+    pub value: String,
+    /// What the user reads.
+    pub label: String,
+}
 
 /// The longest a [`View::Refresh`] waits, one hour.
 pub const MAX_REFRESH_SECONDS: u16 = 3600;
@@ -118,16 +199,53 @@ pub enum View {
         /// The inputs, the submit button and what is around them.
         child: Box<Self>,
     },
-    /// One line of text a user types, inside a [`View::Form`].
+    /// Text a user types, inside a [`View::Form`].
+    #[cfg_attr(feature = "wire", serde(serialize_with = "input_on_wire"))]
     Input {
         /// The action field the text is sent as, unique in its form.
         name: Key,
         /// The visible label, and the accessible name.
         label: String,
-        /// The text it starts with.
+        /// What the text is.
+        #[cfg_attr(feature = "wire", serde(default))]
+        format: Format,
+        /// The text it starts with. No renderer shows a password's, and it is
+        /// never encoded.
         value: String,
+        /// A remark that helps the user fill it in, shown with the input.
+        #[cfg_attr(feature = "wire", serde(default))]
+        hint: Option<String>,
         /// Why the last text was refused, shown with the input.
         error: Option<String>,
+    },
+    /// A choice of one option, inside a [`View::Form`].
+    ///
+    /// To let the user choose nothing, or to start with nothing chosen, give
+    /// it an option with an empty value.
+    Select {
+        /// The action field the option's value is sent as, unique in its
+        /// form.
+        name: Key,
+        /// The visible label, and the accessible name.
+        label: String,
+        /// The options, in order. Their values are unique.
+        options: Vec<Choice>,
+        /// The value of the chosen option.
+        value: String,
+        /// Why the last choice was refused, shown with the select.
+        error: Option<String>,
+    },
+    /// A yes or no, inside a [`View::Form`].
+    ///
+    /// A checked one sends the field `true`. An unchecked one sends no field,
+    /// as in an HTML form: see [`ActionRef::checked`].
+    Checkbox {
+        /// The action field, unique in its form.
+        name: Key,
+        /// The visible label, and the accessible name.
+        label: String,
+        /// Whether it is checked.
+        checked: bool,
     },
     /// The button that submits the [`View::Form`] around it.
     Submit {
@@ -276,7 +394,8 @@ pub enum ViewError {
         /// The region inside it.
         region: Key,
     },
-    /// An input or a submit button, named here by its label, is in no form.
+    /// An input, a select, a checkbox or a submit button, named here by its
+    /// label, is in no form.
     OutsideForm(String),
     /// Two inputs of one form share a name, or an input takes the name of a
     /// field the form's action already has.
@@ -291,10 +410,15 @@ pub enum ViewError {
     /// A form's inputs and its action's own fields are together more than
     /// [`MAX_FIELDS`].
     TooManyInputs(Key),
-    /// An input starts with more than [`MAX_VALUE_LEN`] bytes, which it could
-    /// not send back.
+    /// An input starts with more bytes than it could send back.
     InputTooLong(Key),
-    /// An input has an error with no text.
+    /// The fields of a form could together hold more than
+    /// [`MAX_VALUES_LEN`] bytes, so a submit could fail on its length.
+    FormTooLong(Key),
+    /// A select's value is none of its options, or two options have one
+    /// value.
+    BadOptions(Key),
+    /// An input has an error or a hint with no text.
     BlankError(Key),
     /// A focus effect names an input that no replaced region shows.
     BadFocus {
@@ -355,7 +479,10 @@ impl fmt::Display for ViewError {
                     "form {form:?} holds the region {region:?}; put the region around it"
                 )
             }
-            Self::OutsideForm(label) => write!(f, "{label:?} is an input or submit in no form"),
+            Self::OutsideForm(label) => write!(
+                f,
+                "{label:?} is an input, select, checkbox or submit in no form"
+            ),
             Self::DuplicateInput { form, input } => {
                 write!(f, "form {form:?} sends the field {input:?} twice")
             }
@@ -364,12 +491,19 @@ impl fmt::Display for ViewError {
                 write!(f, "form {key:?} sends more than {MAX_FIELDS} fields")
             }
             Self::InputTooLong(name) => {
+                write!(f, "input {name:?} starts with more than it can send")
+            }
+            Self::FormTooLong(key) => {
                 write!(
                     f,
-                    "input {name:?} starts with more than {MAX_VALUE_LEN} bytes"
+                    "form {key:?} could send more than {MAX_VALUES_LEN} bytes"
                 )
             }
-            Self::BlankError(name) => write!(f, "input {name:?} has a blank error"),
+            Self::BadOptions(name) => write!(
+                f,
+                "select {name:?} needs options with unique values, and its value among them"
+            ),
+            Self::BlankError(name) => write!(f, "input {name:?} has a blank error or hint"),
             Self::BadFocus { form, input } => write!(
                 f,
                 "no replaced region shows the input {input:?} of form {form:?} to focus"
@@ -454,6 +588,8 @@ impl View {
             | Self::Text { .. }
             | Self::Button { .. }
             | Self::Input { .. }
+            | Self::Select { .. }
+            | Self::Checkbox { .. }
             | Self::Submit { .. }
             | Self::Link { .. }
             | Self::Stat { .. }
@@ -478,6 +614,8 @@ impl View {
             | Self::Text { .. }
             | Self::Button { .. }
             | Self::Input { .. }
+            | Self::Select { .. }
+            | Self::Checkbox { .. }
             | Self::Submit { .. }
             | Self::Link { .. }
             | Self::Stat { .. }
@@ -522,8 +660,21 @@ impl View {
             .find_map(|child| child.form(key))
     }
 
-    /// Set the text of the input `name` of the form keyed `form`, as a user
-    /// who types does. Returns whether the input was found.
+    /// The field name and the label of a node a user fills in: an input, a
+    /// select or a checkbox.
+    #[must_use]
+    pub const fn control(&self) -> Option<(&Key, &str)> {
+        match self {
+            Self::Input { name, label, .. }
+            | Self::Select { name, label, .. }
+            | Self::Checkbox { name, label, .. } => Some((name, label.as_str())),
+            _ => None,
+        }
+    }
+
+    /// Set the control `name` of the form keyed `form`, as a user does: an
+    /// input's text, the value of a select's option, or `true` or `false` for
+    /// a checkbox. Returns whether the control was found and takes `text`.
     pub fn fill(&mut self, form: &Key, name: &Key, text: &str) -> bool {
         match self {
             Self::Form { key, child, .. } if key == form => child.set_input(name, text),
@@ -535,24 +686,41 @@ impl View {
     }
 
     fn set_input(&mut self, input: &Key, text: &str) -> bool {
-        if let Self::Input { name, value, .. } = self {
-            if name == input {
+        if self.control().is_some_and(|(name, _)| name != input) {
+            return false;
+        }
+        match self {
+            Self::Input { value, .. } => {
                 text.clone_into(value);
                 return true;
             }
-            return false;
+            Self::Select { options, value, .. } => {
+                let offered = options.iter().any(|option| option.value == text);
+                if offered {
+                    text.clone_into(value);
+                }
+                return offered;
+            }
+            Self::Checkbox { checked, .. } => {
+                let offered = matches!(text, CHECKED | "false");
+                if offered {
+                    *checked = text == CHECKED;
+                }
+                return offered;
+            }
+            _ => {}
         }
         self.children_mut()
             .into_iter()
             .any(|child| child.set_input(input, text))
     }
 
-    /// What a submit of this form runs: its action, with the text of each
-    /// input added as a field, in document order. `None` when this node is
-    /// not a [`View::Form`].
+    /// What a submit of this form runs: its action, with each input's text,
+    /// each select's value and each checked checkbox added as a field, in
+    /// document order. `None` when this node is not a [`View::Form`].
     ///
-    /// Line breaks are dropped from the text, as a browser drops them from a
-    /// one-line input. Every client that does not post an HTML form builds
+    /// Line breaks are dropped from one line of text, as a browser drops
+    /// them. In a [`Format::Area`] each one is a `\n`. Every client that does not post an HTML form builds
     /// its action here, so all of them send what the browser sends.
     ///
     /// # Errors
@@ -566,8 +734,23 @@ impl View {
         };
         let mut submitted = Ok(action.clone());
         child.walk(&mut |node| {
-            if let (Self::Input { name, value, .. }, Ok(action)) = (node, &submitted) {
-                let text = value.replace(['\r', '\n'], "");
+            let (name, text) = match node {
+                Self::Input {
+                    name,
+                    format: Format::Area,
+                    value,
+                    ..
+                } => (name, one_break(value)),
+                Self::Input { name, value, .. } => (name, value.replace(['\r', '\n'], "")),
+                Self::Select { name, value, .. } => (name, value.clone()),
+                Self::Checkbox {
+                    name,
+                    checked: true,
+                    ..
+                } => (name, CHECKED.to_owned()),
+                _ => return,
+            };
+            if let Ok(action) = &submitted {
                 submitted = action.clone().with(name.as_str(), text);
             }
         });
@@ -607,7 +790,23 @@ struct Checker<'a> {
 struct Form<'a> {
     key: &'a Key,
     fields: BTreeSet<&'a str>,
+    /// The most bytes the fields can hold.
+    bytes: usize,
     submits: bool,
+}
+
+impl<'a> Form<'a> {
+    /// Count the control `name`, which sends at most `bytes`.
+    fn add(&mut self, name: &'a Key, bytes: usize) -> Result<(), ViewError> {
+        if !self.fields.insert(name.as_str()) {
+            return Err(ViewError::DuplicateInput {
+                form: self.key.clone(),
+                input: name.clone(),
+            });
+        }
+        self.bytes = self.bytes.saturating_add(bytes);
+        Ok(())
+    }
 }
 
 impl<'a> Checker<'a> {
@@ -641,6 +840,7 @@ impl<'a> Checker<'a> {
         let mut form = Form {
             key,
             fields: fields.collect(),
+            bytes: action.fields().iter().map(|(_, value)| value.len()).sum(),
             submits: false,
         };
         self.visit(child, Some(&mut form))?;
@@ -649,6 +849,9 @@ impl<'a> Checker<'a> {
         }
         if form.fields.len() > MAX_FIELDS {
             return Err(ViewError::TooManyInputs(key.clone()));
+        }
+        if form.bytes > MAX_VALUES_LEN {
+            return Err(ViewError::FormTooLong(key.clone()));
         }
         Ok(())
     }
@@ -723,7 +926,11 @@ impl<'a> Checker<'a> {
             View::Details { key, .. } if !self.details.insert(key) => {
                 return Err(ViewError::DuplicateDetails(key.clone()));
             }
-            View::Input { label, .. } if self.in_details => {
+            View::Input { label, .. }
+            | View::Select { label, .. }
+            | View::Checkbox { label, .. }
+                if self.in_details =>
+            {
                 return Err(ViewError::InputInDetails(label.clone()));
             }
             View::Refresh { seconds, .. } => {
@@ -744,6 +951,8 @@ impl<'a> Checker<'a> {
             | View::Link { label, .. }
             | View::Stat { label, .. }
             | View::Input { label, .. }
+            | View::Select { label, .. }
+            | View::Checkbox { label, .. }
             | View::Submit { label, .. }
             | View::Empty { title: label, .. }
                 if is_blank(label) =>
@@ -753,25 +962,8 @@ impl<'a> Checker<'a> {
             View::Link { href, .. } if !is_local_path(href) => {
                 return Err(ViewError::ExternalHref(href.clone()));
             }
-            View::Input {
-                name,
-                label,
-                value,
-                error,
-            } => {
-                let form = form.ok_or_else(|| ViewError::OutsideForm(label.clone()))?;
-                if !form.fields.insert(name.as_str()) {
-                    return Err(ViewError::DuplicateInput {
-                        form: form.key.clone(),
-                        input: name.clone(),
-                    });
-                }
-                if value.len() > MAX_VALUE_LEN {
-                    return Err(ViewError::InputTooLong(name.clone()));
-                }
-                if error.as_deref().is_some_and(is_blank) {
-                    return Err(ViewError::BlankError(name.clone()));
-                }
+            View::Input { .. } | View::Select { .. } | View::Checkbox { .. } => {
+                control(node, form)?;
             }
             View::Submit { label, .. } => {
                 form.ok_or_else(|| ViewError::OutsideForm(label.clone()))?
@@ -781,6 +973,120 @@ impl<'a> Checker<'a> {
         }
         Ok(())
     }
+}
+
+/// Write a [`View::Input`] with no value when it is a password, so a secret
+/// does not reach a client however the node was built.
+#[cfg(feature = "wire")]
+#[allow(clippy::ref_option, clippy::trivially_copy_pass_by_ref)] // serde passes references.
+fn input_on_wire<S: serde::Serializer>(
+    name: &Key,
+    label: &str,
+    format: &Format,
+    value: &str,
+    hint: &Option<String>,
+    error: &Option<String>,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    #[derive(serde::Serialize)]
+    struct Fields<'a> {
+        name: &'a Key,
+        label: &'a str,
+        #[serde(skip_serializing_if = "Format::is_line")]
+        format: Format,
+        value: &'a str,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        hint: Option<&'a str>,
+        error: Option<&'a str>,
+    }
+    let fields = Fields {
+        name,
+        label,
+        format: *format,
+        value: if *format == Format::Password {
+            ""
+        } else {
+            value
+        },
+        hint: hint.as_deref(),
+        error: error.as_deref(),
+    };
+    serde::Serialize::serialize(&fields, serializer)
+}
+
+/// Check a control and count what it can send.
+fn control<'a>(node: &'a View, form: Option<&mut Form<'a>>) -> Result<(), ViewError> {
+    match node {
+        View::Input {
+            name,
+            label,
+            format,
+            value,
+            hint,
+            error,
+        } => {
+            form.ok_or_else(|| ViewError::OutsideForm(label.clone()))?
+                .add(name, format.max_bytes())?;
+            if value.len() > format.max_bytes() {
+                return Err(ViewError::InputTooLong(name.clone()));
+            }
+            if [hint, error]
+                .into_iter()
+                .flatten()
+                .any(|text| is_blank(text))
+            {
+                return Err(ViewError::BlankError(name.clone()));
+            }
+        }
+        View::Select {
+            name,
+            label,
+            options,
+            value,
+            error,
+        } => {
+            let longest = options.iter().map(|option| option.value.len()).max();
+            form.ok_or_else(|| ViewError::OutsideForm(label.clone()))?
+                .add(name, longest.unwrap_or(0))?;
+            check_options(name, options, value)?;
+            if error.as_deref().is_some_and(is_blank) {
+                return Err(ViewError::BlankError(name.clone()));
+            }
+        }
+        View::Checkbox { name, label, .. } => {
+            form.ok_or_else(|| ViewError::OutsideForm(label.clone()))?
+                .add(name, CHECKED.len())?;
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+/// Check the options of a select: each has a label and a value of its own
+/// that an action can carry, and `value` is one of them.
+fn check_options(name: &Key, options: &[Choice], value: &str) -> Result<(), ViewError> {
+    let mut seen = BTreeSet::new();
+    for option in options {
+        if is_blank(&option.label) {
+            return Err(ViewError::Unlabelled);
+        }
+        if option.value.len() > MAX_VALUE_LEN {
+            return Err(ViewError::InputTooLong(name.clone()));
+        }
+        if !seen.insert(option.value.as_str()) {
+            return Err(ViewError::BadOptions(name.clone()));
+        }
+    }
+    if seen.contains(value) {
+        Ok(())
+    } else {
+        Err(ViewError::BadOptions(name.clone()))
+    }
+}
+
+/// `text` with each line break written as one `\n`.
+fn one_break(text: &str) -> String {
+    text.replace("\r\n", "\n").replace('\r', "\n")
 }
 
 /// Whether `text` would give a control no accessible name.
@@ -1078,7 +1384,9 @@ pub fn form(key: Key, action: ActionRef, child: impl Into<View>) -> View {
 pub struct Input {
     name: Key,
     label: String,
+    format: Format,
     value: String,
+    hint: Option<String>,
     error: Option<String>,
 }
 
@@ -1087,12 +1395,26 @@ pub fn input(name: Key, label: impl Into<String>) -> Input {
     Input {
         name,
         label: label.into(),
+        format: Format::Line,
         value: String::new(),
+        hint: None,
         error: None,
     }
 }
 
 impl Input {
+    /// Say what the text is.
+    pub const fn format(mut self, format: Format) -> Self {
+        self.format = format;
+        self
+    }
+
+    /// Add a remark that helps the user fill it in.
+    pub fn hint(mut self, hint: impl Into<String>) -> Self {
+        self.hint = Some(hint.into());
+        self
+    }
+
     /// Set the text it starts with.
     pub fn value(mut self, value: impl Into<String>) -> Self {
         self.value = value.into();
@@ -1107,13 +1429,96 @@ impl Input {
 }
 
 impl From<Input> for View {
+    /// A [`Format::Password`] drops its value, so a secret the app read does
+    /// not go to a client.
     fn from(i: Input) -> Self {
         Self::Input {
             name: i.name,
             label: i.label,
-            value: i.value,
+            format: i.format,
+            value: if i.format == Format::Password {
+                String::new()
+            } else {
+                i.value
+            },
+            hint: i.hint,
             error: i.error,
         }
+    }
+}
+
+/// An option that sends `value` and reads `label`.
+#[must_use]
+pub fn choice(value: impl Into<String>, label: impl Into<String>) -> Choice {
+    Choice {
+        value: value.into(),
+        label: label.into(),
+    }
+}
+
+/// A select builder. It becomes a [`View`] through `From`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[must_use]
+pub struct Select {
+    name: Key,
+    label: String,
+    options: Vec<Choice>,
+    value: String,
+    error: Option<String>,
+}
+
+/// A select sent as the action field `name`. It starts with its first
+/// option, as a browser's does.
+pub fn select(
+    name: Key,
+    label: impl Into<String>,
+    options: impl IntoIterator<Item = Choice>,
+) -> Select {
+    let options: Vec<Choice> = options.into_iter().collect();
+    Select {
+        name,
+        label: label.into(),
+        value: options
+            .first()
+            .map_or_else(String::new, |o| o.value.clone()),
+        options,
+        error: None,
+    }
+}
+
+impl Select {
+    /// Choose the option with this value.
+    pub fn value(mut self, value: impl Into<String>) -> Self {
+        self.value = value.into();
+        self
+    }
+
+    /// Say why the last choice was refused.
+    pub fn error(mut self, error: impl Into<String>) -> Self {
+        self.error = Some(error.into());
+        self
+    }
+}
+
+impl From<Select> for View {
+    fn from(s: Select) -> Self {
+        Self::Select {
+            name: s.name,
+            label: s.label,
+            options: s.options,
+            value: s.value,
+            error: s.error,
+        }
+    }
+}
+
+/// A checkbox sent as the action field `name`.
+#[must_use]
+pub fn checkbox(name: Key, label: impl Into<String>, checked: bool) -> View {
+    View::Checkbox {
+        name,
+        label: label.into(),
+        checked,
     }
 }
 
