@@ -190,6 +190,15 @@ const SANDBOX_SQLITE: &[Run] = &[
         r#"cargo llvm-cov --no-report -p autumn-web --features "sqlite,test-support" --lib -- job_tracking::"#,
         "job tracking sqlite",
     ),
+    // Issue #4246: the stored cursor key of `cursor_page` is sqlite-only.
+    // Same features, so no rebuild.
+    ran(
+        r#"cargo llvm-cov --no-report -p autumn-web --features "sqlite,test-support" --lib -- repository::keyset::"#,
+        "keyset sqlite",
+    ),
+    exit(
+        r#"cargo llvm-cov --no-report -p autumn-web --features "sqlite,test-support" --test sqlite_crud_basic"#,
+    ),
     // The fleet's HTTP suite: `ShardedDb`, sharded repositories and fan-out
     // resolving to fleet databases (the fleet arms of `sharding.rs`).
     // Shares the build above (same package and features).
