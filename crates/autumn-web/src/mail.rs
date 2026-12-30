@@ -510,21 +510,16 @@ fn inline_css_html(html: &str) -> Result<String, MailError> {
     if !html_contains_style_block(html) {
         return Ok(html.to_owned());
     }
-    let inliner = css_inline::CSSInliner::options()
-        // Keep `<style>` and its at-rules (dropped by default) so `@media` rules
-        // still reach clients that honor them, but remove the inlined rules so a
-        // second pass is a no-op.
-        .keep_style_tags(true)
-        .keep_at_rules(true)
-        .remove_inlined_selectors(true)
-        // Linked stylesheets are not fetched, so keep the `<link>` tags (dropped by
-        // default) for clients that load them.
-        .load_remote_stylesheets(false)
-        .keep_link_tags(true)
-        // Outlook-family clients ignore CSS `width`/`height`; emit the HTML
-        // attributes on `table`/`td`/`th`/`img` too.
-        .apply_width_attributes(true)
-        .apply_height_attributes(true)
+    let inliner = css_inline::CssInliner::options()
+        // Keep the rules that do not inline, such as `@media` and `a:hover`, for
+        // clients that honor them. The inlined rules go, so a second pass is a no-op.
+        .style_tags(css_inline::TagHandling::Inline)
+        .keep_uninlined_css(css_inline::KeepUninlinedCss::All)
+        // Never fetch a linked stylesheet. Keep the `<link>` for clients that load it.
+        .link_tags(css_inline::TagHandling::Keep)
+        // Outlook-family clients ignore some CSS, such as `width` and `height`. Emit
+        // the matching HTML attributes too.
+        .css_to_attributes(true)
         .build();
     // Always inline in document mode: fragment mode drops retained at-rules (it
     // moves them to a `<head>` the fragment lacks). A fragment body then has the
@@ -5136,6 +5131,24 @@ mod tests {
         assert!(
             out.contains("<a") && out.contains("style="),
             "the inlinable rule must still be inlined onto the anchor; got: {out}"
+        );
+    }
+
+    #[test]
+    #[allow(
+        clippy::literal_string_with_formatting_args,
+        reason = "CSS rule braces are literal HTML, not format placeholders"
+    )]
+    fn inline_css_retains_rules_that_cannot_inline() {
+        let html = r"<style>a{color:#06c}a:hover{color:#f00}</style><a>Go</a>";
+        let out = inline_css_html(html).expect("inlining succeeds");
+        assert!(
+            out.contains("a:hover"),
+            "a `:hover` rule has no inline form, so it stays in `<style>`; got: {out}"
+        );
+        assert!(
+            out.contains(r#"style="color: #06c;""#),
+            "the plain rule must still be inlined; got: {out}"
         );
     }
 

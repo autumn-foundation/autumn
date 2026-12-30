@@ -15,6 +15,7 @@ updates:
           - "axum*"
           - "diesel*"
           - "tokio"
+          - "buffa*"
         update-types:
           - minor
           - patch
@@ -27,6 +28,11 @@ updates:
         patterns:
           - "diesel*"
           - "libsqlite3-sys"
+      # buffa-descriptor implements the traits of the same buffa release, so
+      # one crate alone does not compile.
+      buffa-ecosystem:
+        patterns:
+          - "buffa*"
     ignore:
       # matchit is lockstepped to whatever version axum's own Cargo.toml
       # pins (currently "=0.8.4"), because the #1012 duplicate-route
