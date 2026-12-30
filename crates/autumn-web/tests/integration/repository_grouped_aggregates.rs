@@ -207,7 +207,7 @@ fn build_repo(pool: Pool<AsyncPgConnection>) -> PgAggEventRepository {
     PgAggEventRepository {
         pool,
         __autumn_read_route: ReadRoute::Primary,
-        __autumn_statement_timeout_ms: 0,
+        __autumn_statement_timeout_ms: None,
         __autumn_slow_threshold: std::time::Duration::from_millis(500),
         __autumn_route: None,
     }
@@ -218,7 +218,7 @@ fn build_tenant_repo(pool: Pool<AsyncPgConnection>) -> PgAggTenantEventRepositor
         pool,
         across_tenants: false,
         __autumn_read_route: ReadRoute::Primary,
-        __autumn_statement_timeout_ms: 0,
+        __autumn_statement_timeout_ms: None,
         __autumn_slow_threshold: std::time::Duration::from_millis(500),
         __autumn_route: None,
     }
@@ -228,7 +228,7 @@ fn build_soft_repo(pool: Pool<AsyncPgConnection>) -> PgAggSoftEventRepository {
     PgAggSoftEventRepository {
         pool,
         __autumn_read_route: ReadRoute::Primary,
-        __autumn_statement_timeout_ms: 0,
+        __autumn_statement_timeout_ms: None,
         __autumn_slow_threshold: std::time::Duration::from_millis(500),
         __autumn_route: None,
     }
@@ -238,7 +238,7 @@ fn build_nullable_repo(pool: Pool<AsyncPgConnection>) -> PgAggNullableEventRepos
     PgAggNullableEventRepository {
         pool,
         __autumn_read_route: ReadRoute::Primary,
-        __autumn_statement_timeout_ms: 0,
+        __autumn_statement_timeout_ms: None,
         __autumn_slow_threshold: std::time::Duration::from_millis(500),
         __autumn_route: None,
     }

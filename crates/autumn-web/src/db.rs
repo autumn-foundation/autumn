@@ -196,13 +196,9 @@ tokio::task_local! {
 ///
 /// A transaction pooler (`PgBouncer` in transaction mode) drops a session
 /// `SET`, but keeps a `SET LOCAL` for the transaction that issued it. The
-/// values are milliseconds. `Some(0)` turns the limit off.
-///
-/// An unset statement timeout is sent as `0`. `Db::checkout` and generated
-/// repositories already `SET statement_timeout = 0` for the session when none
-/// is configured. `DEFAULT` would undo that and bring back a role or database
-/// default. An unset idle timeout is sent as `DEFAULT`; nothing sets it for
-/// the session, so that is the session value.
+/// values are milliseconds. `Some(0)` turns the limit off. An unset value is
+/// sent as `DEFAULT`, so the timeout of the role or the database applies, as
+/// it does for the session `SET` of a checkout.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) struct TxTimeouts {
     /// `statement_timeout`, in milliseconds.
@@ -226,8 +222,8 @@ impl TxTimeouts {
         idle_in_transaction: Option<std::time::Duration>,
     ) -> Self {
         Self {
-            statement_ms: statement.map(|d| pg_timeout_ms(Some(d))),
-            idle_in_transaction_ms: idle_in_transaction.map(|d| pg_timeout_ms(Some(d))),
+            statement_ms: statement.map(pg_timeout_ms),
+            idle_in_transaction_ms: idle_in_transaction.map(pg_timeout_ms),
         }
     }
 
@@ -246,9 +242,8 @@ impl TxTimeouts {
             format!(
                 "SET LOCAL statement_timeout = {}; \
                  SET LOCAL idle_in_transaction_session_timeout = {}",
-                self.statement_ms.unwrap_or(0),
-                self.idle_in_transaction_ms
-                    .map_or_else(|| "DEFAULT".to_owned(), |ms| ms.to_string())
+                PgTimeout(self.statement_ms),
+                PgTimeout(self.idle_in_transaction_ms)
             )
         })
     }
@@ -381,7 +376,7 @@ pub fn note_route_statement_timeout(parts: &axum::http::request::Parts) {
 /// Record a route's [`StatementTimeout`] for the request's transactions, for
 /// a handler that receives the extension itself (the offline-sync routes).
 pub(crate) fn note_statement_timeout(timeout: StatementTimeout) {
-    let ms = pg_timeout_ms(Some(timeout.0));
+    let ms = pg_timeout_ms(timeout.0);
     let _ = REQUEST_TX_TIMEOUTS.try_with(|cell| {
         let mut timeouts = cell.get();
         timeouts.statement_ms = Some(ms);
@@ -393,12 +388,29 @@ pub(crate) fn note_statement_timeout(timeout: StatementTimeout) {
 const PG_TIMEOUT_MAX_MS: u64 = i32::MAX as u64;
 
 /// A Postgres timeout setting in milliseconds, capped at [`PG_TIMEOUT_MAX_MS`].
-fn pg_timeout_ms(timeout: Option<std::time::Duration>) -> u64 {
-    timeout.map_or(0, |d| {
-        u64::try_from(d.as_millis())
-            .unwrap_or(PG_TIMEOUT_MAX_MS)
-            .min(PG_TIMEOUT_MAX_MS)
-    })
+pub(crate) fn pg_timeout_ms(timeout: std::time::Duration) -> u64 {
+    u64::try_from(timeout.as_millis())
+        .unwrap_or(PG_TIMEOUT_MAX_MS)
+        .min(PG_TIMEOUT_MAX_MS)
+}
+
+/// The value of a Postgres timeout setting, as written in a `SET`.
+///
+/// `None` (nothing configured) is `DEFAULT`: the value that the session
+/// started with, from the connection URL, the role or the database. `Some(0)`
+/// turns the timeout off. The two are not the same when the role has a
+/// timeout. A number is capped at [`PG_TIMEOUT_MAX_MS`], because Postgres
+/// refuses a larger one.
+#[derive(Clone, Copy)]
+struct PgTimeout(Option<u64>);
+
+impl std::fmt::Display for PgTimeout {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self.0 {
+            Some(ms) => write!(f, "{}", ms.min(PG_TIMEOUT_MAX_MS)),
+            None => f.write_str("DEFAULT"),
+        }
+    }
 }
 
 tokio::task_local! {
@@ -4343,7 +4355,8 @@ pub(crate) struct DbCheckoutParams<'a> {
     /// Shard name recorded on the `db.connection` span, when routed.
     pub shard: Option<&'a str>,
     /// Resolved statement timeout (route override already merged with the
-    /// global config). `None` disables the timeout (`SET statement_timeout = 0`).
+    /// global config). `None` sends `DEFAULT`, so the timeout of the role or
+    /// the database applies. Zero turns the timeout off.
     pub statement_timeout: Option<std::time::Duration>,
     /// `idle_in_transaction_session_timeout` for this connection's
     /// transactions. `None` disables it.
@@ -4503,7 +4516,7 @@ impl Db {
         })??;
 
         #[cfg(not(feature = "sqlite"))]
-        let timeout_ms = pg_timeout_ms(params.statement_timeout);
+        let timeout_ms = params.statement_timeout.map(pg_timeout_ms);
 
         // A devtools request leases its sink to this checkout's timer; see `Db::devtools_lease`.
         let devtools_lease = REQUEST_DEVTOOLS_CAPTURE.try_with(|_| Arc::new(())).ok();
@@ -4538,13 +4551,19 @@ impl Db {
             let capture_gap = None;
             let set = match capsule_checkout_marker(capture_gap) {
                 Some(marker) => {
-                    conn.batch_execute(&format!("SET statement_timeout = {timeout_ms}; {marker}"))
-                        .await
+                    conn.batch_execute(&format!(
+                        "SET statement_timeout = {}; {marker}",
+                        PgTimeout(timeout_ms)
+                    ))
+                    .await
                 }
                 None => set_session_timeout(&mut conn, timeout_ms).await,
             };
             set.map_err(|e| {
-                tracing::error!("Failed to set database statement_timeout to {timeout_ms}ms: {e}");
+                tracing::error!(
+                    "Failed to set database statement_timeout to {}: {e}",
+                    PgTimeout(timeout_ms)
+                );
                 AutumnError::service_unavailable_msg(format!("Database initialization error: {e}"))
             })?;
         }
@@ -5443,18 +5462,25 @@ mod tests {
         );
     }
 
-    /// An unset statement timeout keeps the session's `0` from checkout; an
-    /// unset idle timeout keeps the session value through `DEFAULT`.
+    /// An unset timeout is `DEFAULT`, so a role or database value applies. A
+    /// configured zero is `0`, which turns the timeout off.
     #[test]
-    fn tx_timeouts_send_zero_for_an_unset_statement_timeout() {
+    fn tx_timeouts_send_default_for_an_unset_timeout() {
         use std::time::Duration;
         let sql = |statement, idle| super::TxTimeouts::new(statement, idle).set_local_sql();
         assert_eq!(sql(None, None), None);
         assert_eq!(
             sql(None, Some(Duration::from_secs(60))).as_deref(),
             Some(
-                "SET LOCAL statement_timeout = 0; \
+                "SET LOCAL statement_timeout = DEFAULT; \
                  SET LOCAL idle_in_transaction_session_timeout = 60000"
+            )
+        );
+        assert_eq!(
+            sql(Some(Duration::ZERO), Some(Duration::MAX)).as_deref(),
+            Some(
+                "SET LOCAL statement_timeout = 0; \
+                 SET LOCAL idle_in_transaction_session_timeout = 2147483647"
             )
         );
         assert_eq!(

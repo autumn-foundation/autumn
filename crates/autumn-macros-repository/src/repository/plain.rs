@@ -1058,8 +1058,9 @@ pub(super) fn emit_crud_bodies_plain(
         #shards_struct_field
         /// Read-routing snapshot for generated read-only methods (#971).
         __autumn_read_route: ::autumn_web::repository::ReadRoute,
-        /// Statement timeout to apply on every connection checkout (ms). 0 = no limit.
-        __autumn_statement_timeout_ms: u64,
+        /// Statement timeout to apply on every connection checkout (ms).
+        /// `Some(0)` = no limit, `None` = the timeout of the database role.
+        __autumn_statement_timeout_ms: ::core::option::Option<u64>,
         /// Slow-query logging threshold.
         __autumn_slow_threshold: ::std::time::Duration,
         /// Route path from `MatchedPath` for metrics labels.
@@ -1091,13 +1092,16 @@ pub(super) fn emit_crud_bodies_plain(
         ::autumn_web::__private::note_route_statement_timeout(&_parts);
         // Postgres statement_timeout is a signed 32-bit integer (ms).
         const __AUTUMN_PG_TIMEOUT_MAX_MS: u64 = i32::MAX as u64;
-        let __autumn_timeout_ms: u64 = _parts
+        let __autumn_timeout_ms: ::core::option::Option<u64> = _parts
             .extensions
             .get::<::autumn_web::db::StatementTimeout>()
-            .map(|t| ::std::convert::TryFrom::try_from(t.0.as_millis()).unwrap_or(u64::MAX))
-            .or_else(|| state.statement_timeout().map(|d| ::std::convert::TryFrom::try_from(d.as_millis()).unwrap_or(u64::MAX)))
-            .unwrap_or(0u64)
-            .min(__AUTUMN_PG_TIMEOUT_MAX_MS);
+            .map(|t| t.0)
+            .or_else(|| state.statement_timeout())
+            .map(|d| {
+                <u64 as ::std::convert::TryFrom<u128>>::try_from(d.as_millis())
+                    .unwrap_or(__AUTUMN_PG_TIMEOUT_MAX_MS)
+                    .min(__AUTUMN_PG_TIMEOUT_MAX_MS)
+            });
         let __autumn_slow_threshold = state.slow_query_threshold();
         let __autumn_route: ::std::option::Option<::std::string::String> = _parts
             .extensions

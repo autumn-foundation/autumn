@@ -74,15 +74,9 @@ pub(super) async fn resolve_shard_set(
                      directory routing to use the hash router."
                 ));
             }
-            // Postgres takes the statement timeout as i32 milliseconds.
-            let timeout_ms = config.database.statement_timeout.map_or(0, |d| {
-                u64::try_from(d.as_millis())
-                    .unwrap_or(i32::MAX as u64)
-                    .min(i32::MAX as u64)
-            });
             let dir_router = Arc::new(
                 crate::sharding::DirectoryShardRouter::new(control_primary.clone())
-                    .with_statement_timeout_ms(timeout_ms),
+                    .with_configured_timeout(config.database.statement_timeout),
             );
             // LISTEN/NOTIFY evicts cached tenant→shard mappings fleet-wide when a re-pin commits,
             // rather than after the TTL.

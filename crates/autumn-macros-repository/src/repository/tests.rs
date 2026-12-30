@@ -7102,7 +7102,7 @@ fn sharded_for_shard_helper_honors_read_route_and_timeout() {
 /// a per-statement timeout through the async connection wrapper, so autumn-web
 /// fail-closes at boot (`db::reject_sqlite_statement_timeout`) whenever a
 /// non-zero timeout is configured under the sqlite backend, which guarantees
-/// `timeout_ms` is always 0 by the time it reaches the `SQLite` arm. This test
+/// `timeout_ms` is unset or 0 by the time it reaches the `SQLite` arm. This test
 /// pins BOTH arms so a future edit cannot (a) drop the Postgres `SET`, or
 /// (b) turn the `SQLite` arm into something that silently applies/misuses a
 /// real timeout value.
@@ -7111,7 +7111,7 @@ fn statement_timeout_forks_per_backend_with_sqlite_noop() {
     let generated =
         repository_macro(quote! { Post }, quote! { pub trait PostRepository {} }).to_string();
 
-    // The value is threaded and capped before the fork.
+    // The value is threaded to the fork.
     assert!(
         generated.contains("let timeout_ms = self . __autumn_statement_timeout_ms")
             || generated.contains("let timeout_ms = self.__autumn_statement_timeout_ms"),

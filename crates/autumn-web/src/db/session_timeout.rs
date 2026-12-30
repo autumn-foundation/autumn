@@ -2,7 +2,9 @@
 //!
 //! A pooled connection keeps the session values of its last borrower, so each
 //! checkout sends `SET statement_timeout` before the borrower's first
-//! statement ([`set_session_timeout`]). A framework transaction does the same
+//! statement ([`set_session_timeout`]). With no timeout configured it sends
+//! `DEFAULT`, which brings back the value of the role or the database
+//! ([`PgTimeout`]). A framework transaction does the same
 //! with `SET LOCAL` after `BEGIN`. [`send_without_reply`] sends these and does
 //! not wait for the reply. Postgres runs the messages of a connection in
 //! order, so the value is in force for the next statement, and it costs no
@@ -25,7 +27,7 @@ use diesel::connection::{InstrumentationEvent, StrQueryHelper};
 use diesel_async::pooled_connection::{AsyncDieselConnectionManager, PoolError};
 use diesel_async::{AsyncConnection, AsyncPgConnection, SimpleAsyncConnection as _};
 
-use super::PG_TIMEOUT_MAX_MS;
+use super::PgTimeout;
 
 /// A connection that was not checked out for this long is checked with a
 /// round trip before the pool gives it out. Under load, connections come back
@@ -37,11 +39,14 @@ const IDLE_CHECK_AFTER: Duration = Duration::from_secs(1);
 /// replay skip it as housekeeping.
 const IDLE_CHECK_SQL: &str = "SET CLIENT_ENCODING TO 'UTF8'";
 
-/// Send `SET statement_timeout = {timeout_ms}` ahead of the borrower's first
-/// statement, capped at [`PG_TIMEOUT_MAX_MS`]. Does not wait for the reply.
+/// Send `SET statement_timeout` ahead of the borrower's first statement. Does
+/// not wait for the reply.
 ///
-/// The `SET` cannot fail on a live connection: the value is an integer in
-/// range. On a dead connection the borrower's first statement fails.
+/// `None` sends `DEFAULT`, so the timeout of the role or the database applies.
+/// `Some(0)` turns the timeout off.
+///
+/// The `SET` cannot fail on a live connection: the value is `DEFAULT` or an
+/// integer in range. On a dead connection the borrower's first statement fails.
 ///
 /// Generated repositories call it through `__private`. It is semver-exempt;
 /// do not call it directly.
@@ -50,9 +55,12 @@ const IDLE_CHECK_SQL: &str = "SET CLIENT_ENCODING TO 'UTF8'";
 ///
 /// Returns the database error when the connection is already closed.
 #[doc(hidden)]
-pub async fn set_session_timeout(conn: &mut AsyncPgConnection, timeout_ms: u64) -> QueryResult<()> {
-    let timeout_ms = timeout_ms.min(PG_TIMEOUT_MAX_MS);
-    send_without_reply(conn, &format!("SET statement_timeout = {timeout_ms}")).await
+pub async fn set_session_timeout(
+    conn: &mut AsyncPgConnection,
+    timeout_ms: Option<u64>,
+) -> QueryResult<()> {
+    let timeout = PgTimeout(timeout_ms);
+    send_without_reply(conn, &format!("SET statement_timeout = {timeout}")).await
 }
 
 /// Put `sql` on the wire and return.

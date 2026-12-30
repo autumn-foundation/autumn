@@ -873,7 +873,8 @@ macro_rules! __autumn_register_repl_repository {
                 find_all: |__pool, __timeout_ms| ::std::boxed::Box::pin(async move {
                     let mut __repo =
                         <$pg>::with_pool_untracked(::core::clone::Clone::clone(__pool));
-                    __repo.__autumn_statement_timeout_ms = __timeout_ms;
+                    __repo.__autumn_statement_timeout_ms =
+                        ::core::option::Option::Some(__timeout_ms);
                     $crate::repl::__project_all(
                         <$pg as $repository>::find_all(&__repo).await,
                         $crate::__autumn_repl_projector!($model),
@@ -882,7 +883,8 @@ macro_rules! __autumn_register_repl_repository {
                 find_by_id: |__pool, __timeout_ms, __id| ::std::boxed::Box::pin(async move {
                     let mut __repo =
                         <$pg>::with_pool_untracked(::core::clone::Clone::clone(__pool));
-                    __repo.__autumn_statement_timeout_ms = __timeout_ms;
+                    __repo.__autumn_statement_timeout_ms =
+                        ::core::option::Option::Some(__timeout_ms);
                     $crate::repl::__project_one(
                         <$pg as $repository>::find_by_id(&__repo, __id).await,
                         $crate::__autumn_repl_projector!($model),
@@ -891,7 +893,8 @@ macro_rules! __autumn_register_repl_repository {
                 count: |__pool, __timeout_ms| ::std::boxed::Box::pin(async move {
                     let mut __repo =
                         <$pg>::with_pool_untracked(::core::clone::Clone::clone(__pool));
-                    __repo.__autumn_statement_timeout_ms = __timeout_ms;
+                    __repo.__autumn_statement_timeout_ms =
+                        ::core::option::Option::Some(__timeout_ms);
                     $crate::repl::__count(<$pg as $repository>::count(&__repo).await)
                 }),
             }

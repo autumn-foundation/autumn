@@ -298,9 +298,10 @@ pub struct DirectoryShardRouter {
     /// `statement_timeout` (ms) applied to the control-plane directory lookup so
     /// a stuck control query / lock on `_autumn_shard_directory` fails within
     /// the configured timeout instead of hanging every tenant-routed request.
-    /// `0` disables it. The router checks out a raw pooled connection (no
+    /// `Some(0)` disables it. `None` leaves the timeout of the role or the
+    /// database in force. The router checks out a raw pooled connection (no
     /// request context), so the timeout is set explicitly here.
-    statement_timeout_ms: u64,
+    statement_timeout_ms: Option<u64>,
 }
 
 /// Default time a resolved tenant→shard mapping is cached before re-reading
@@ -386,17 +387,26 @@ impl DirectoryShardRouter {
             fallback,
             cache: std::sync::RwLock::new(HashMap::new()),
             ttl: DEFAULT_DIRECTORY_CACHE_TTL,
-            statement_timeout_ms: 0,
+            statement_timeout_ms: None,
         }
     }
 
     /// Bound the control-plane directory lookup with `statement_timeout`
     /// (milliseconds); `0` disables it. Typically the app's configured database
     /// statement timeout, so a stuck control query fails fast instead of hanging
-    /// tenant routing.
+    /// tenant routing. Without this call, the timeout of the control database's
+    /// role applies.
     #[must_use]
     pub const fn with_statement_timeout_ms(mut self, statement_timeout_ms: u64) -> Self {
-        self.statement_timeout_ms = statement_timeout_ms;
+        self.statement_timeout_ms = Some(statement_timeout_ms);
+        self
+    }
+
+    /// [`with_statement_timeout_ms`](Self::with_statement_timeout_ms) from the
+    /// app's `database.statement_timeout`, which can be unset.
+    #[must_use]
+    pub(crate) fn with_configured_timeout(mut self, timeout: Option<std::time::Duration>) -> Self {
+        self.statement_timeout_ms = timeout.map(crate::db::pg_timeout_ms);
         self
     }
 
@@ -553,8 +563,8 @@ impl DirectoryShardRouter {
         })?;
 
         // Bound the lookup so a stuck control query does not hang routing. Set it even
-        // for 0 (disabled): a pooled connection can still carry a shorter route-specific
-        // timeout from a prior `Db`/repository checkout.
+        // when none is configured: a pooled connection can still carry a shorter
+        // route-specific timeout from a prior `Db`/repository checkout.
         #[cfg(not(feature = "sqlite"))]
         let set = crate::db::set_session_timeout(&mut conn, self.statement_timeout_ms).await;
         #[cfg(feature = "sqlite")]
@@ -562,7 +572,7 @@ impl DirectoryShardRouter {
             use diesel_async::SimpleAsyncConnection as _;
             conn.batch_execute(&format!(
                 "SET statement_timeout = {}",
-                self.statement_timeout_ms
+                self.statement_timeout_ms.unwrap_or(0)
             ))
             .await
         };
@@ -2189,10 +2199,11 @@ impl Shards {
 #[derive(Clone)]
 pub struct ShardRepositorySeed {
     pub pool: Pool<RuntimeConnection>,
-    /// Statement timeout in milliseconds (`0` = no limit, matching the
-    /// Postgres `statement_timeout = 0` convention).  Capped at
+    /// Statement timeout in milliseconds. `Some(0)` = no limit, matching the
+    /// Postgres `statement_timeout = 0` convention. `None` = not configured,
+    /// so the timeout of the role or the database applies. Capped at
     /// `i32::MAX` ms to match the Postgres signed-integer constraint.
-    pub statement_timeout_ms: u64,
+    pub statement_timeout_ms: Option<u64>,
     pub slow_query_threshold: std::time::Duration,
     /// Shard-tagged route label (e.g. `"GET /bookmarks shard=shard0"`),
     /// or `None` when no `MatchedPath` was present in the request.
@@ -2214,15 +2225,9 @@ impl ShardRepositorySeed {
         shard_name: &str,
         read_route: crate::repository::ReadRoute,
     ) -> Self {
-        // Postgres `statement_timeout` is a signed 32-bit millisecond count.
-        const PG_TIMEOUT_MAX_MS: u64 = i32::MAX as u64;
-        let statement_timeout_ms = ctx.statement_timeout.map_or(0, |d| {
-            u64::try_from(d.as_millis().min(u128::from(PG_TIMEOUT_MAX_MS)))
-                .unwrap_or(PG_TIMEOUT_MAX_MS)
-        });
         Self {
             pool: pool.clone(),
-            statement_timeout_ms,
+            statement_timeout_ms: ctx.statement_timeout.map(crate::db::pg_timeout_ms),
             slow_query_threshold: ctx.slow_query_threshold,
             route: ctx
                 .route_key
@@ -3663,7 +3668,11 @@ mod tests {
         };
         let seed =
             ShardRepositorySeed::from_ctx(shard.primary_pool(), &ctx, "shard0", shard.read_route());
-        assert_eq!(seed.statement_timeout_ms, 3_000, "timeout preserved as ms");
+        assert_eq!(
+            seed.statement_timeout_ms,
+            Some(3_000),
+            "timeout preserved as ms"
+        );
         assert_eq!(
             seed.slow_query_threshold,
             std::time::Duration::from_millis(200),
@@ -3714,7 +3723,7 @@ mod tests {
         // Untagged: the fan-out tags each query with the shard executing it.
         assert_eq!(seed.route.as_deref(), Some("GET /admin"));
         assert!(!seed.route.as_deref().unwrap().contains("shard="));
-        assert_eq!(seed.statement_timeout_ms, 1500);
+        assert_eq!(seed.statement_timeout_ms, Some(1500));
         assert_eq!(
             seed.slow_query_threshold,
             std::time::Duration::from_millis(250)
@@ -3722,7 +3731,7 @@ mod tests {
     }
 
     #[test]
-    fn repo_seed_none_timeout_maps_to_zero() {
+    fn repo_seed_keeps_an_unset_timeout_apart_from_zero() {
         let set = shard_set(&["shard0"]);
         let shard = set.get(ShardId(0)).expect("shard");
         let ctx = crate::db::RequestDbContext {
@@ -3736,8 +3745,16 @@ mod tests {
         };
         let seed =
             ShardRepositorySeed::from_ctx(shard.primary_pool(), &ctx, "shard0", shard.read_route());
-        assert_eq!(seed.statement_timeout_ms, 0, "None timeout maps to 0");
+        assert_eq!(seed.statement_timeout_ms, None);
         assert!(seed.route.is_none(), "None route_key propagates as None");
+
+        let ctx = crate::db::RequestDbContext {
+            statement_timeout: Some(std::time::Duration::ZERO),
+            ..ctx
+        };
+        let seed =
+            ShardRepositorySeed::from_ctx(shard.primary_pool(), &ctx, "shard0", shard.read_route());
+        assert_eq!(seed.statement_timeout_ms, Some(0));
     }
 
     #[test]
@@ -3757,7 +3774,7 @@ mod tests {
             ShardRepositorySeed::from_ctx(shard.primary_pool(), &ctx, "shard0", shard.read_route());
         assert_eq!(
             seed.statement_timeout_ms,
-            i32::MAX as u64,
+            Some(i32::MAX as u64),
             "timeout capped at i32::MAX ms"
         );
     }

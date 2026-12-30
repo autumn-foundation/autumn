@@ -182,7 +182,7 @@ const fn build_repo(pool: Pool<AsyncPgConnection>) -> PgArticleRepository {
     PgArticleRepository {
         pool,
         __autumn_read_route: ReadRoute::Primary,
-        __autumn_statement_timeout_ms: 0,
+        __autumn_statement_timeout_ms: None,
         __autumn_slow_threshold: std::time::Duration::from_millis(500),
         __autumn_route: None,
     }
