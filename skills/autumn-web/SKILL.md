@@ -4201,6 +4201,7 @@ autumn experiments plan checkout_v2 --baseline 4% --detect 10%   # actors and da
 autumn maintenance plan --log access.log --for 20m   # the quietest time (UTC) for a window, and the SLO budget it spends
 autumn maintenance on --message "Migrating database"
 autumn load-shed replay --log shop-1.log --limit 64   # requests a load-shedding ceiling would have refused (exit 2), one log per replica
+autumn schedule forecast          # next run of each #[scheduled] task; exit 2 if one never runs or its tz is unknown; runs a DST change skips or repeats
 autumn canary rollback --reason "p99 latency exceeded"
 autumn canary status
 autumn canary promote

@@ -59,7 +59,7 @@ mod modes;
 mod modes_env;
 mod preflight;
 mod run;
-mod scheduler;
+pub(crate) mod scheduler;
 mod shutdown;
 mod state;
 mod validation;

@@ -50,6 +50,9 @@ push = ["dep:p256"]
 # The plugin conformance harness (`autumn_web::plugin_conformance`). A plugin
 # runs it in its tests, and `autumn plugin-check` uses its rules.
 plugin-conformance = []
+# When a cron schedule runs (`autumn_web::time::forecast`), computed by the
+# scheduler's own parser and clock rules. `autumn schedule forecast` uses it.
+cron-forecast = []
 # Live-tunable keys (`autumn_web::runtime_config`), and the cost signal that
 # follows one of them.
 runtime-config = []

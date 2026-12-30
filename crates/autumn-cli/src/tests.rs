@@ -7,8 +7,8 @@ use crate::cli::{
     ExperimentsCommands, GenerateCommands, I18nSubcommands, IndexSubcommands, JobsSubcommands,
     LoadShedCommands, LogsCommands, MaintenanceCommands, MigrateCommands, OffsiteCommands,
     OpenApiSubcommands, PluginSubcommands, PostureSubcommands, ReleaseCommands, RoutesSubcommands,
-    SchemaOrgSubcommands, ServeCommands, ShardSubcommand, SloCommands, TokenCommands,
-    db_retention_mode, normalize_pin,
+    ScheduleCommands, SchemaOrgSubcommands, ServeCommands, ShardSubcommand, SloCommands,
+    TokenCommands, db_retention_mode, normalize_pin,
 };
 
 /// Parse `autumn fleet ...` into the `fleet` module's command.
@@ -5158,6 +5158,25 @@ fn parse_load_shed_replay_takes_one_log_per_replica() {
     assert_eq!(limit.map(std::num::NonZeroUsize::get), Some(64));
     assert!(parse(&[]).is_err());
     assert!(parse(&["--log", "a.log", "--limit", "0"]).is_err());
+}
+
+#[test]
+fn parse_schedule_forecast_reads_the_window() {
+    let parse = |extra: &[&str]| {
+        let args = ["autumn", "schedule", "forecast"];
+        Cli::try_parse_from(args.iter().chain(extra))
+    };
+    let cli = parse(&["--days", "31", "--from", "2027-03-01T00:00:00Z"]).unwrap();
+    let Commands::Schedule(ScheduleCommands::Forecast(args)) = cli.command else {
+        panic!("expected schedule forecast");
+    };
+    assert_eq!(args.days, 31);
+    assert_eq!(args.from.unwrap().to_string(), "2027-03-01T00:00:00Z");
+    assert!(parse(&[]).is_ok());
+    assert!(parse(&["--days", "0"]).is_err());
+    assert!(parse(&["--days", "32"]).is_err());
+    assert!(parse(&["--from", "tomorrow"]).is_err());
+    assert!(parse(&["--graph", "g.json", "--package", "shop"]).is_err());
 }
 
 // ── autumn maintenance tests ───────────────────────────────────────────────
