@@ -1120,7 +1120,6 @@ where
         if let Some(replay) = req.extensions_mut().remove::<IdempotencyReplayResponse>() {
             return futures::future::Either::Left(std::future::ready(Ok(replay.into_response())));
         }
-        // Only the capsule replay driver sets a replay marker.
         futures::future::Either::Right(self.inner.call(req))
     }
 }

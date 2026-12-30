@@ -2002,6 +2002,36 @@ fn repository_macro_blind_update_still_validates_nothing() {
     );
 }
 
+/// A GET is never stored or replayed, so only the three mutating routes stop
+/// at a replay.
+#[cfg(feature = "api")]
+#[test]
+fn repository_macro_api_adds_the_replay_layer_only_to_mutating_routes() {
+    let generated = repository_macro(
+        quote! { Post, api = "/api/posts" },
+        quote! { pub trait PostRepository {} },
+    )
+    .to_string();
+
+    let layered = |handler: &str| {
+        let start = generated
+            .find(&format!("one_handler ({handler})"))
+            .unwrap_or_else(|| panic!("no route for {handler}"));
+        let rest = &generated[start..];
+        let end = rest.find("name :").unwrap_or(rest.len());
+        rest[..end].contains("IdempotencyReplayLayer")
+    };
+    for (handler, expected) in [
+        ("post_api_list", false),
+        ("post_api_get", false),
+        ("post_api_create", true),
+        ("post_api_update", true),
+        ("post_api_delete", true),
+    ] {
+        assert_eq!(layered(handler), expected, "{handler}");
+    }
+}
+
 #[cfg(feature = "api")]
 #[test]
 fn repository_macro_api_create_validates_before_save() {
