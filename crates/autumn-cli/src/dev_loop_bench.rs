@@ -232,15 +232,39 @@ pub struct BudgetCheckResult {
     pub informational: bool,
 }
 
+impl BudgetCheckResult {
+    /// Whether the result has samples. One that has none never passes.
+    pub const fn measured(&self) -> bool {
+        self.stats.sample_count > 0
+    }
+
+    /// The word in the `Status` column of the summary.
+    const fn status(&self) -> &'static str {
+        if !self.measured() {
+            "NOT MEASURED"
+        } else if self.passed {
+            "PASS"
+        } else {
+            "FAIL"
+        }
+    }
+}
+
 /// Compare measured statistics against the accepted budget for a change class.
 ///
 /// Produces a `BudgetCheckResult` that names the failing user journey,
 /// states the diagnosis, and proposes a concrete next action.
+///
+/// Statistics of zero samples do not pass: they say nothing about the budget.
 pub fn check_budget(
     class: ChangeClass,
     stats: ClassStats,
     budget: &LatencyBudget,
 ) -> BudgetCheckResult {
+    if stats.sample_count == 0 {
+        return not_measured(class, "the benchmark took no samples");
+    }
+
     let p95_exceeded = stats.p95_ms > budget.p95_ms;
     let max_exceeded = stats.max_ms > budget.max_ms;
     let passed = !p95_exceeded && !max_exceeded;
@@ -280,6 +304,29 @@ pub fn check_budget(
         p95_overage_pct,
         diagnosis,
         next_action,
+        informational: false,
+    }
+}
+
+/// The result for a class that has no samples. It fails the gate: a class that
+/// nothing measured must not read as one that met its budget.
+fn not_measured(class: ChangeClass, reason: &str) -> BudgetCheckResult {
+    BudgetCheckResult {
+        change_class: class.key().to_string(),
+        journey_name: class.journey_name().to_string(),
+        stats: compute_stats(&[]),
+        budget: budget_for(class),
+        passed: false,
+        p95_exceeded: false,
+        max_exceeded: false,
+        p95_overage_pct: 0.0,
+        diagnosis: format!(
+            "Journey '{}' was not measured: {}",
+            class.journey_name(),
+            sanitize_failure_reason(reason)
+        ),
+        next_action: "Read the benchmark's stderr for the full error, then run it again."
+            .to_string(),
         informational: false,
     }
 }
@@ -444,11 +491,22 @@ pub fn format_human_summary(report: &FullReport) -> String {
     let _ = writeln!(out, "{}", "-".repeat(col_w + 40));
 
     for r in &report.results {
-        let status = if r.passed { "PASS" } else { "FAIL" };
+        // A zero would read as a fast class, so one with no samples shows no number.
+        let ms = |value: u64| {
+            if r.measured() {
+                value.to_string()
+            } else {
+                "-".to_owned()
+            }
+        };
         let _ = writeln!(
             out,
             "{:<col_w$}  {:>8}  {:>8}  {:>8}  {}",
-            r.journey_name, r.stats.p50_ms, r.stats.p95_ms, r.stats.max_ms, status,
+            r.journey_name,
+            ms(r.stats.p50_ms),
+            ms(r.stats.p95_ms),
+            ms(r.stats.max_ms),
+            r.status(),
         );
         if !r.passed {
             let _ = writeln!(out, "  ↳ {}", r.diagnosis);
@@ -512,27 +570,20 @@ impl BenchMode {
     }
 }
 
-/// Run the dev-loop benchmark command.
-///
-/// In CI or scheduled runs this drives `autumn dev`, injects file changes,
-/// measures end-to-end latency, and writes the report. In `--dry-run` mode
-/// it prints the budget table and exits without starting any server.
-pub fn run(example: &str, runs: u32, sink: ReportSink<'_>, mode: BenchMode) -> i32 {
-    if mode == BenchMode::DryRun {
-        print_budget_table();
-        return 0;
-    }
+/// The samples of one change class, or why there are none.
+pub type ClassOutcome = Result<Vec<u64>, String>;
 
-    eprintln!("autumn dev-loop-bench: measuring {example} ({runs} run(s) per change class)");
-    eprintln!("Note: live measurement requires `autumn dev` and a running HTTP server.");
-    eprintln!("Use --dry-run to print the budget table without starting a server.\n");
-
-    // Placeholder stats until the live measurement driver is wired up, so CI still exercises
-    // the reporting path.
-    let results = build_placeholder_results(example);
-    let all_passed = results.iter().all(|r| r.passed);
-
-    let report = FullReport {
+/// Assemble the warm dev-loop report. Each class counts for the gate, also one
+/// that could not be measured.
+pub fn build_latency_report(example: &str, outcomes: &[(ChangeClass, ClassOutcome)]) -> FullReport {
+    let results: Vec<_> = outcomes
+        .iter()
+        .map(|(class, outcome)| match outcome {
+            Ok(samples) => check_budget(*class, compute_stats(samples), &budget_for(*class)),
+            Err(reason) => not_measured(*class, reason),
+        })
+        .collect();
+    FullReport {
         timestamp_utc: chrono_utc_now(),
         runner_os: std::env::consts::OS.to_string(),
         cpu_count: cpu_count(),
@@ -540,18 +591,16 @@ pub fn run(example: &str, runs: u32, sink: ReportSink<'_>, mode: BenchMode) -> i
         rust_version: rust_version_string(),
         autumn_version: env!("CARGO_PKG_VERSION").to_string(),
         example_name: example.to_string(),
-        all_passed,
+        all_passed: !results.is_empty() && results.iter().all(|r| r.passed),
         results,
         prepare_ms: None,
-    };
-
-    emit_report(&report, sink)
+    }
 }
 
 /// Print a report (human or JSON), optionally write it to `output`, and return the
 /// process exit code.
 ///
-/// Shared by the warm dev-loop [`run`] and the cold-start
+/// Shared by the warm [`crate::latency_driver::run_latency`] and the cold-start
 /// [`crate::cold_start_driver::run_cold_start`] so both emit identically. Returns
 /// non-zero when a requested `--output` write fails (so CI never proceeds with a
 /// missing report) or when `fail_on_regression` is set and the report did not pass.
@@ -583,7 +632,10 @@ pub fn emit_report(report: &FullReport, sink: ReportSink<'_>) -> i32 {
     }
 
     if fail_on_regression && !report.all_passed {
-        eprintln!("One or more change classes exceeded the latency budget. Exiting 1.");
+        eprintln!(
+            "One or more change classes exceeded the latency budget or were not measured. \
+             Exiting 1."
+        );
         exit = 1;
     }
 
@@ -624,23 +676,21 @@ fn format_budget_table(title: &str, classes: &[ChangeClass]) -> String {
     out
 }
 
-fn print_budget_table() {
-    print!(
-        "{}",
-        format_budget_table(
-            "Autumn dev-loop latency budget (issue #601)",
-            &[
-                ChangeClass::InitialBoot,
-                ChangeClass::RustRouteEditHello,
-                ChangeClass::RustRouteEditDb,
-                ChangeClass::CssTailwind,
-                ChangeClass::StaticAsset,
-                ChangeClass::ConfigEdit,
-                ChangeClass::WatchDirEdit,
-                ChangeClass::UiMarkupEdit,
-            ],
-        )
-    );
+/// Render the warm dev-loop budget table.
+pub fn format_latency_budget_table() -> String {
+    format_budget_table(
+        "Autumn dev-loop latency budget (issue #601)",
+        &[
+            ChangeClass::InitialBoot,
+            ChangeClass::RustRouteEditHello,
+            ChangeClass::RustRouteEditDb,
+            ChangeClass::CssTailwind,
+            ChangeClass::StaticAsset,
+            ChangeClass::ConfigEdit,
+            ChangeClass::WatchDirEdit,
+            ChangeClass::UiMarkupEdit,
+        ],
+    )
 }
 
 /// Render the cold-start onboarding budget table. The database-backed shape is
@@ -652,39 +702,6 @@ pub fn format_cold_start_budget_table(include_db: bool) -> String {
         &[ChangeClass::ColdStartHello]
     };
     format_budget_table("Autumn cold-start onboarding budget (issue #977)", classes)
-}
-
-fn build_placeholder_results(example: &str) -> Vec<BudgetCheckResult> {
-    let classes: &[ChangeClass] = if example.contains("todo") || example.contains("blog") {
-        &[
-            ChangeClass::InitialBoot,
-            ChangeClass::RustRouteEditDb,
-            ChangeClass::CssTailwind,
-            ChangeClass::StaticAsset,
-            ChangeClass::ConfigEdit,
-            ChangeClass::WatchDirEdit,
-        ]
-    } else {
-        &[
-            ChangeClass::InitialBoot,
-            ChangeClass::RustRouteEditHello,
-            ChangeClass::CssTailwind,
-            ChangeClass::StaticAsset,
-            ChangeClass::ConfigEdit,
-            ChangeClass::WatchDirEdit,
-        ]
-    };
-
-    classes
-        .iter()
-        .map(|&class| {
-            let budget = budget_for(class);
-            // Placeholder until the measurement driver lands: zero samples give all-zero stats,
-            // which pass every budget.
-            let stats = compute_stats(&[]);
-            check_budget(class, stats, &budget)
-        })
-        .collect()
 }
 
 pub fn chrono_utc_now() -> String {
@@ -905,16 +922,7 @@ fn looks_like_path_token(tok: &str) -> bool {
 /// be completed, so an `--include-db` run records the requested-but-failed
 /// result in the report instead of silently omitting it.
 fn db_failure_result(msg: &str) -> BudgetCheckResult {
-    let class = ChangeClass::ColdStartDb;
     BudgetCheckResult {
-        change_class: class.key().to_string(),
-        journey_name: class.journey_name().to_string(),
-        stats: compute_stats(&[]),
-        budget: budget_for(class),
-        passed: false,
-        p95_exceeded: false,
-        max_exceeded: false,
-        p95_overage_pct: 0.0,
         diagnosis: format!(
             "Database-backed cold start could not be measured: {}",
             sanitize_failure_reason(msg)
@@ -924,6 +932,7 @@ fn db_failure_result(msg: &str) -> BudgetCheckResult {
                       managed-Postgres prerequisites are available."
             .to_string(),
         informational: true,
+        ..not_measured(ChangeClass::ColdStartDb, msg)
     }
 }
 
@@ -1893,121 +1902,86 @@ mod tests {
         );
     }
 
-    // ── run() / print_budget_table / build_placeholder_results ───────────
+    // ── build_latency_report / emit_report ───────────────────────────────
+
+    fn sink(output: Option<&str>, fail_on_regression: bool) -> ReportSink<'_> {
+        ReportSink {
+            format: ReportFormat::Json,
+            output,
+            fail_on_regression,
+        }
+    }
 
     #[test]
-    fn run_dry_run_returns_zero_and_prints_table() {
-        let exit = run(
+    fn a_class_with_no_samples_never_passes() {
+        for class in [ChangeClass::StaticAsset, ChangeClass::ColdStartHello] {
+            let result = check_budget(class, compute_stats(&[]), &budget_for(class));
+            assert!(!result.passed, "{class:?}");
+            assert!(!result.measured());
+            assert!(!result.p95_exceeded && !result.max_exceeded);
+            assert!(result.diagnosis.contains("not measured"));
+            assert!(!result.next_action.is_empty());
+        }
+        assert!(!build_cold_start_report(&[], &DbOutcome::NotRequested).all_passed);
+    }
+
+    #[test]
+    fn an_unmeasured_class_fails_the_gate_and_the_measured_ones_stay() {
+        let report = build_latency_report(
             "examples/hello",
-            5,
-            ReportSink {
-                format: ReportFormat::Human,
-                output: None,
-                fail_on_regression: false,
-            },
-            BenchMode::DryRun,
+            &[
+                (ChangeClass::StaticAsset, Ok(vec![600, 610, 620])),
+                (
+                    ChangeClass::CssTailwind,
+                    Err("no Tailwind in /home/me/target".to_owned()),
+                ),
+            ],
         );
-        assert_eq!(exit, 0);
+        assert!(!report.all_passed);
+        assert!(report.results[0].passed);
+        assert_eq!(report.results[0].stats.sample_count, 3);
+
+        let summary = format_human_summary(&report);
+        let row = summary
+            .lines()
+            .find(|line| line.starts_with("CSS/Tailwind"))
+            .expect("a CSS row");
+        assert!(row.ends_with("NOT MEASURED"), "{row}");
+        assert!(!row.contains(" 0 "), "no zero that reads as fast: {row}");
+        assert!(summary.contains("Overall: FAIL"));
+        assert!(!format_json_report(&report).contains("/home/me"));
+
+        assert_eq!(emit_report(&report, sink(None, true)), 1);
+        assert_eq!(emit_report(&report, sink(None, false)), 0);
     }
 
     #[test]
-    fn run_hello_example_normal_mode_returns_zero() {
-        let exit = run(
+    fn a_report_within_each_budget_passes_the_gate() {
+        let report = build_latency_report(
             "examples/hello",
-            3,
-            ReportSink {
-                format: ReportFormat::Human,
-                output: None,
-                fail_on_regression: false,
-            },
-            BenchMode::Measure,
+            &[(ChangeClass::StaticAsset, Ok(vec![600]))],
         );
-        assert_eq!(exit, 0);
+        assert!(report.all_passed);
+        assert_eq!(emit_report(&report, sink(None, true)), 0);
     }
 
     #[test]
-    fn run_json_flag_returns_zero() {
-        let exit = run(
-            "examples/hello",
-            3,
-            ReportSink {
-                format: ReportFormat::Json,
-                output: None,
-                fail_on_regression: false,
-            },
-            BenchMode::Measure,
-        );
-        assert_eq!(exit, 0);
+    fn a_report_with_no_class_does_not_pass() {
+        assert!(!build_latency_report("examples/hello", &[]).all_passed);
     }
 
     #[test]
-    fn run_todo_example_uses_db_path() {
-        // exercises the `contains("todo")` branch in build_placeholder_results
-        let exit = run(
-            "examples/todo-app",
-            3,
-            ReportSink {
-                format: ReportFormat::Human,
-                output: None,
-                fail_on_regression: false,
-            },
-            BenchMode::Measure,
-        );
-        assert_eq!(exit, 0);
-    }
-
-    #[test]
-    fn run_blog_example_uses_db_path() {
-        // exercises the `contains("blog")` branch in build_placeholder_results
-        let exit = run(
-            "examples/blog",
-            3,
-            ReportSink {
-                format: ReportFormat::Human,
-                output: None,
-                fail_on_regression: false,
-            },
-            BenchMode::Measure,
-        );
-        assert_eq!(exit, 0);
-    }
-
-    #[test]
-    fn run_fail_on_regression_with_passing_placeholder_still_zero() {
-        // Placeholder results are all-zero ms which always passes the budget,
-        // so --fail-on-regression must not trip with the placeholder driver.
-        let exit = run(
-            "examples/hello",
-            3,
-            ReportSink {
-                format: ReportFormat::Human,
-                output: None,
-                fail_on_regression: true,
-            },
-            BenchMode::Measure,
-        );
-        assert_eq!(exit, 0);
-    }
-
-    #[test]
-    fn run_output_writes_valid_json_to_file() {
+    fn the_report_file_is_valid_json_and_names_the_cpu() {
         let tmp = tempfile::NamedTempFile::new().expect("tempfile");
-        let path = tmp.path().to_str().unwrap().to_string();
-        let exit = run(
+        let path = tmp.path().to_str().expect("UTF-8 path");
+        let report = build_latency_report(
             "examples/hello",
-            3,
-            ReportSink {
-                format: ReportFormat::Human,
-                output: Some(&path),
-                fail_on_regression: false,
-            },
-            BenchMode::Measure,
+            &[(ChangeClass::StaticAsset, Ok(vec![600]))],
         );
-        assert_eq!(exit, 0);
-        let content = std::fs::read_to_string(&path).expect("report file");
+        assert_eq!(emit_report(&report, sink(Some(path), false)), 0);
+        let content = std::fs::read_to_string(path).expect("report file");
         let json = serde_json::from_str::<serde_json::Value>(&content)
             .expect("output file must contain valid JSON");
-        // The latency report names the CPU, as the cold-start report does.
         assert_eq!(json["cpu_count"], cpu_count());
         assert_eq!(
             json.get("cpu_model").and_then(serde_json::Value::as_str),
@@ -2016,19 +1990,31 @@ mod tests {
     }
 
     #[test]
-    fn run_output_write_failure_returns_nonzero() {
-        // A requested --output that cannot be written must fail the run: CI gates read this file.
-        let exit = run(
+    fn a_report_that_cannot_be_written_fails_the_run() {
+        // CI gates read this file.
+        let report = build_latency_report(
             "examples/hello",
-            3,
-            ReportSink {
-                format: ReportFormat::Human,
-                output: Some("/dev/full/nonexistent/path/report.json"),
-                fail_on_regression: false,
-            },
-            BenchMode::Measure,
+            &[(ChangeClass::StaticAsset, Ok(vec![600]))],
         );
-        assert_eq!(exit, 1);
+        let path = "/dev/full/nonexistent/path/report.json";
+        assert_eq!(emit_report(&report, sink(Some(path), false)), 1);
+    }
+
+    #[test]
+    fn the_latency_budget_table_lists_each_warm_class() {
+        let table = format_latency_budget_table();
+        for class in [
+            ChangeClass::InitialBoot,
+            ChangeClass::RustRouteEditHello,
+            ChangeClass::RustRouteEditDb,
+            ChangeClass::CssTailwind,
+            ChangeClass::StaticAsset,
+            ChangeClass::ConfigEdit,
+            ChangeClass::WatchDirEdit,
+            ChangeClass::UiMarkupEdit,
+        ] {
+            assert!(table.contains(class.journey_name()), "{class:?}");
+        }
     }
 
     // ── env var helpers ───────────────────────────────────────────────────
