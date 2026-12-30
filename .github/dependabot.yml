@@ -46,7 +46,6 @@ updates:
       - dependency-name: "matchit"
     labels:
       - dependencies
-      - automated
 
   - package-ecosystem: github-actions
     # `/` covers .github/workflows. The local composite actions pin their own
@@ -74,5 +73,4 @@ updates:
       # rehearsal.
       - dependency-name: "dtolnay/rust-toolchain"
     labels:
-      - ci
-      - automated
+      - dependencies

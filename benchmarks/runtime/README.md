@@ -42,10 +42,10 @@ See each framework's `VERSIONS` file for exact versions:
 | Framework | Version | Runtime | File |
 |-----------|---------|---------|------|
 | **Autumn** | autumn-web 0.10.0 | Rust 1.97 + Axum 0.8 + Diesel 2.3 | [`autumn/VERSIONS`](autumn/VERSIONS) |
-| **Spring Boot** | 4.1.2 | Java 25 + Tomcat 11 + Hibernate 7.4 | [`spring-boot/VERSIONS`](spring-boot/VERSIONS) |
+| **Spring Boot** | 4.1.4 | Java 25 + Tomcat 11 + Hibernate 7.4 | [`spring-boot/VERSIONS`](spring-boot/VERSIONS) |
 | **Rails** | 8.1.4.1 | Ruby 4.0 (YJIT) + Puma 8 | [`rails/VERSIONS`](rails/VERSIONS) |
 | **Django** | 6.1.3 | Python 3.14 + Gunicorn 26 / Uvicorn 0.54 (ASGI) | [`django/VERSIONS`](django/VERSIONS) |
-| **Phoenix** | 1.8.16 | Elixir 1.19 / OTP 28 + Bandit 1.14 + Ecto 3.14 | [`phoenix/VERSIONS`](phoenix/VERSIONS) |
+| **Phoenix** | 1.8.19 | Elixir 1.19 / OTP 28 + Bandit 1.16 + Ecto 3.14 | [`phoenix/VERSIONS`](phoenix/VERSIONS) |
 | **Loco** | 1.3.1 | Rust 1.97 + Axum 0.8 + SeaORM 2.0 | [`loco/VERSIONS`](loco/VERSIONS) |
 
 Rails, Phoenix, and Django pin their resolved dependency sets

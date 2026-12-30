@@ -1,9 +1,9 @@
-framework: Spring Boot 4.1.2 (Spring Framework 7.0.10, Spring Security 7.1.2)
+framework: Spring Boot 4.1.4 (Spring Framework 7.0.12, Spring Security 7.1.4)
 language:  Java 25 (Eclipse Temurin 25.0.5 LTS)
 build:     Maven 3.10.0
-http:      Tomcat 11.0.27 (embedded)
-db:        Spring Data JPA 4.1.2 + Hibernate 7.4.13 + HikariCP 7.0.2 (pgjdbc 42.7.14)
-json:      Jackson 3.1.7
-views:     Thymeleaf 3.1.5
+http:      Tomcat 11.0.30 (embedded)
+db:        Spring Data JPA 4.1.4 + Hibernate 7.4.18 + HikariCP 7.0.2 (pgjdbc 42.7.15)
+json:      Jackson 3.1.9
+views:     Thymeleaf 3.1.7
 migrations: Flyway 12.4.0
 postgres:  16 (benchmark container)
