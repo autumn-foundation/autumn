@@ -8,3 +8,9 @@
   tasks that start in the same second.
 - **time:** `autumn_web::time::forecast::CronForecast` gives the run times of a
   cron schedule by the scheduler's own rules. Opt-in feature `cron-forecast`.
+
+### Fixed
+
+- **graph:** `#[scheduled(cron = "5m")]` no longer shows as `every 5m` in
+  `autumn graph`. The scheduler refuses the expression, so the graph now shows
+  `5m (UTC)`.

@@ -103,11 +103,14 @@ fn declared_tasks(graph: &ArchitectureGraph) -> Vec<Task> {
         .nodes
         .iter()
         .filter(|node| node.kind == NodeKind::ScheduledTask)
-        .filter_map(|node| {
-            Some(Task {
+        .map(|node| {
+            // The graph leaves out an empty schedule. `cron = ""` is one, and
+            // the scheduler refuses it.
+            let text = node.job.as_ref().and_then(|job| job.schedule.as_deref());
+            Task {
                 name: node.name.clone(),
-                schedule: Schedule::parse(node.job.as_ref()?.schedule.as_deref()?),
-            })
+                schedule: Schedule::parse(text.unwrap_or_default()),
+            }
         })
         .collect()
 }

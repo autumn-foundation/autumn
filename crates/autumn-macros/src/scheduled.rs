@@ -151,11 +151,16 @@ pub fn scheduled_macro(attr: TokenStream, item: TokenStream) -> TokenStream {
     // or the cron expression), not the parsed `Schedule`: the graph reports the
     // declaration, and a parsed value would need the runtime type to render.
     // A cron with a timezone reads `<cron> (<tz>)`. A fixed delay has no zone.
+    // `cron = "5m"` is no cron expression, and must not read as `every = "5m"`:
+    // it names its default zone, `5m (UTC)`.
     let graph_schedule = attrs.every.as_ref().map_or_else(
         || {
             let cron = attrs.cron.clone().unwrap_or_default();
             match attrs.tz.as_deref() {
                 Some(tz) => format!("{cron} ({tz})"),
+                None if autumn_macros_support::duration::parse_duration_secs(&cron).is_ok() => {
+                    format!("{cron} (UTC)")
+                }
                 None => cron,
             }
         },
@@ -238,6 +243,12 @@ mod tests {
     fn graph_schedule_without_a_timezone_is_the_bare_cron() {
         let out = graph_schedule_of(quote! { cron = "0 3 * * *" });
         assert!(out.contains(r#"schedule : "0 3 * * *""#), "{out}");
+    }
+
+    #[test]
+    fn graph_schedule_keeps_a_duration_in_cron_apart_from_every() {
+        let out = graph_schedule_of(quote! { cron = "5m" });
+        assert!(out.contains(r#"schedule : "5m (UTC)""#), "{out}");
     }
 
     #[test]

@@ -77,8 +77,16 @@ fn only_scheduled_tasks_are_read_from_the_graph() {
         schedule: "",
         ..TASK
     };
-    let graph = build(&[], 0, &[], &[], &[], &[TASK, JOB]);
-    assert_eq!(declared_tasks(&graph), [task("nightly", "0 0 3 * * *")]);
+    const EMPTY: JobGraphDescriptor = JobGraphDescriptor {
+        name: "empty",
+        handler: "empty",
+        schedule: "",
+        ..TASK
+    };
+    let graph = build(&[], 0, &[], &[], &[], &[TASK, JOB, EMPTY]);
+    let mut tasks = declared_tasks(&graph);
+    tasks.sort_by(|a, b| a.name.cmp(&b.name));
+    assert_eq!(tasks, [task("empty", ""), task("nightly", "0 0 3 * * *")]);
 }
 
 #[test]
@@ -132,6 +140,8 @@ fn a_task_that_never_runs_is_a_failure() {
     for (schedule, reason) in [
         ("0 0 25 * * *", "never runs: "),
         ("every night", "never runs: "),
+        ("", "never runs: "),
+        ("5m (UTC)", "never runs: "),
         ("0 0 0 30 2 *", "never runs: no date matches the expression"),
         ("0 0 25 * * * (Mars/Base)", "never runs: "),
     ] {
