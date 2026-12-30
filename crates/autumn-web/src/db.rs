@@ -1644,7 +1644,7 @@ pub(crate) fn is_row_sqlstate(state: diesel::result::SqlState) -> bool {
 /// and [`is_retryable_txn_error`] — both need the same downcast-through-the-
 /// chain strategy, only with a different SQLSTATE to look for.
 #[cfg(feature = "postgres")]
-fn source_chain_has_sqlstate(
+pub(crate) fn source_chain_has_sqlstate(
     err: &(dyn std::error::Error + 'static),
     predicate: impl Fn(&tokio_postgres::error::SqlState) -> bool,
 ) -> bool {
@@ -1668,33 +1668,10 @@ fn source_chain_has_sqlstate(
 
 /// Check whether a Diesel error wraps a Postgres `57014` `query_canceled` error.
 ///
-/// Prefers downcasting through the source chain to find a
-/// [`tokio_postgres::Error`] and checking its SQL state code directly,
-/// which is more robust than string-matching error messages.
+/// Reads the SQLSTATE, not the message text. See
+/// [`crate::error::error_chain_is_query_canceled`].
 fn is_query_canceled(err: &diesel::result::Error) -> bool {
-    // Match the message first: a wrapped error may not expose its SQLSTATE in
-    // the source chain.
-    let err_str = err.to_string().to_lowercase();
-    if err_str.contains("57014")
-        || err_str.contains("query_canceled")
-        || err_str.contains("canceling statement due to statement timeout")
-        || err_str.contains("statement timeout")
-        || err_str.contains("query canceled")
-    {
-        return true;
-    }
-
-    // Without the Postgres client there is no SQLSTATE to read.
-    #[cfg(feature = "postgres")]
-    {
-        source_chain_has_sqlstate(err, |state| {
-            *state == tokio_postgres::error::SqlState::QUERY_CANCELED
-        })
-    }
-    #[cfg(not(feature = "postgres"))]
-    {
-        false
-    }
+    crate::error::error_chain_is_query_canceled(err)
 }
 
 /// Error type for pool creation failures.
@@ -8600,6 +8577,7 @@ mod tests {
     #[derive(Debug)]
     struct FakeDbErrorInfo {
         message: &'static str,
+        sqlstate: Option<&'static str>,
     }
 
     impl diesel::result::DatabaseErrorInformation for FakeDbErrorInfo {
@@ -8624,13 +8602,35 @@ mod tests {
         fn statement_position(&self) -> Option<i32> {
             None
         }
+        fn sqlstate(&self) -> Option<diesel::result::SqlState> {
+            self.sqlstate.and_then(|code| code.parse().ok())
+        }
+    }
+
+    fn diesel_db_error_with_state(
+        message: &'static str,
+        sqlstate: &'static str,
+    ) -> diesel::result::Error {
+        diesel::result::Error::DatabaseError(
+            diesel::result::DatabaseErrorKind::Unknown,
+            Box::new(FakeDbErrorInfo {
+                message,
+                sqlstate: Some(sqlstate),
+            }),
+        )
     }
 
     fn diesel_db_error(
         kind: diesel::result::DatabaseErrorKind,
         message: &'static str,
     ) -> diesel::result::Error {
-        diesel::result::Error::DatabaseError(kind, Box::new(FakeDbErrorInfo { message }))
+        diesel::result::Error::DatabaseError(
+            kind,
+            Box::new(FakeDbErrorInfo {
+                message,
+                sqlstate: None,
+            }),
+        )
     }
 
     // ── TxOptions builder ────────────────────────────────────────
@@ -8776,6 +8776,29 @@ mod tests {
         assert!(is_query_canceled(&diesel_db_error(
             diesel::result::DatabaseErrorKind::Unknown,
             "canceling statement due to statement timeout",
+        )));
+    }
+
+    #[test]
+    fn query_canceled_reads_the_sqlstate_not_the_digits() {
+        // SQLSTATE 57014 in any language is a cancelled statement.
+        assert!(is_query_canceled(&diesel_db_error_with_state(
+            "Abbruch der Anweisung wegen Zeitüberschreitung",
+            "57014",
+        )));
+        // The digits in a message are not the code.
+        assert!(!is_query_canceled(&diesel_db_error_with_state(
+            "value 57014 is out of range",
+            "22003",
+        )));
+        assert!(!is_query_canceled(&diesel_db_error(
+            diesel::result::DatabaseErrorKind::Unknown,
+            "no row for id 57014",
+        )));
+        // Words about the setting are not the Postgres cancel message.
+        assert!(!is_query_canceled(&diesel_db_error(
+            diesel::result::DatabaseErrorKind::Unknown,
+            "statement timeout must be positive",
         )));
     }
 
