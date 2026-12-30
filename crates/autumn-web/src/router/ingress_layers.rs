@@ -102,9 +102,21 @@ pub(super) fn build_client_cert_requirement_layer(
     if !client_auth.mode.requests_certificate() || client_auth.required_paths.is_empty() {
         return None;
     }
-    Some(crate::tls::client_auth::RequireClientCertLayer::for_paths(
-        client_auth.required_paths.clone(),
-    ))
+    // Locale-prefixed routing serves `/internal/keys` at `/en/internal/keys`.
+    #[cfg(feature = "i18n")]
+    let locales = if config.i18n.locale_prefix_enabled {
+        crate::router::validated_locale_prefix_locales(&config.i18n)
+    } else {
+        Vec::new()
+    };
+    #[cfg(not(feature = "i18n"))]
+    let locales = Vec::new();
+    Some(
+        crate::tls::client_auth::RequireClientCertLayer::for_localized_paths(
+            client_auth.required_paths.clone(),
+            locales,
+        ),
+    )
 }
 
 /// The `tls`-less build has no client certificates to require, so the slot is

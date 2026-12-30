@@ -1113,6 +1113,13 @@ a certificate if either matches: `/open/../internal/keys` cannot slip in, and
 `/internal/%2e%2e` — which normalizes to `/` but which the router still
 dispatches to `/internal/{id}` — cannot slip out.
 
+With `[i18n] locale_prefix_enabled = true`, write the prefix without the
+locale. Autumn serves the route `/internal/keys` at `/en/internal/keys`, and
+`/internal/` covers it under every supported locale. Autumn 0.12.0 and older
+did not: a client with no certificate reached the route at the locale path. On
+those versions, add the prefix to `[i18n] locale_prefix_exclude`, so the route
+is served at its own path only.
+
 A request reaching one of these over a connection with no verified
 certificate is rejected with **`403 Forbidden`** and the standard JSON error
 envelope:

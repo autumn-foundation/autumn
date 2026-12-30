@@ -1,0 +1,6 @@
+running 3 tests
+test a_verified_client_and_the_public_pages_still_get_through ... ok
+test a_route_kept_out_of_the_locales_still_needs_the_certificate ... ok
+test a_locale_prefix_does_not_skip_the_client_certificate ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.37s
