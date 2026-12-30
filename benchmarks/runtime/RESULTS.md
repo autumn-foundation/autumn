@@ -315,6 +315,29 @@ not make:
 - The request ID is another OS-drawn UUID. Loco also sends a request ID, but it
   generates it in user space.
 
+### After this run: the allocator
+
+The tables above are from Autumn 0.10.0 on glibc malloc. The benchmark app now
+uses mimalloc, because `autumn new` writes it into every app
+([ADR 0063](../../docs/adr/0063-scaffolded-app-owns-its-allocator.md)). The next
+comparative run will include it. Loco's scaffold sets no allocator, and Loco on
+mimalloc is not measured here, so these numbers say nothing about the gap above.
+
+Autumn alone, the same build with each allocator (2026-12-30). `wrk` with 200
+connections for 3 s per sample, the mean of four rounds in rotated order, the app
+on CPUs 0–1, `wrk` and Postgres on CPUs 2–3, CSRF off. Read it as a comparison of
+the two columns, not against the k6 tables.
+
+| Request | glibc req/s | mimalloc req/s | glibc CPU | mimalloc CPU |
+|---------|-------------|----------------|-----------|--------------|
+| `GET /health` | 46,940 | 56,102 (+20%) | 42 µs | 36 µs |
+| JSON read, one post | 18,037 | 25,831 (+43%) | 104 µs | 77 µs |
+| HTML page | 11,357 | 17,443 (+54%) | 156 µs | 96 µs |
+| JSON list | 7,973 | 11,394 (+43%) | 224 µs | 146 µs |
+| JSON create | 7,933 | 8,364 (+5%) | 171 µs | 147 µs |
+
+Peak memory went from 36 to 48 MiB. A sample varies by up to 15% between rounds.
+
 ### Memory Under Load (60 s `json-crud`, 50 VUs)
 
 `load/sample-mem.sh` sampled `docker stats` about every 2 s during the run.

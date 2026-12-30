@@ -4,6 +4,12 @@ use autumn_web::reexports::serde_json;
 
 const MIGRATIONS: EmbeddedMigrations = embed_migrations!();
 
+// glibc malloc takes a lock when one thread frees memory that another thread
+// allocated, and async tasks move between threads. mimalloc does not.
+// To use the system allocator, delete this and the `mimalloc` dependency.
+#[global_allocator]
+static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 // JSON-first API scaffold (`autumn new --api`): handlers return `Json<...>`,
 // there is no HTML/CSS view layer. Add typed request/response structs with
 // `#[derive(serde::Serialize)]` (via `autumn_web::reexports::serde`) as your
