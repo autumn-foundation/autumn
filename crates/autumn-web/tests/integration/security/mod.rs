@@ -3,6 +3,8 @@ pub mod auth_timing_test;
 #[cfg(feature = "reporting")]
 pub mod capsule_password_change_fields;
 pub mod captcha_content_type_bypass;
+#[cfg(all(feature = "i18n", feature = "tls"))]
+pub mod client_cert_locale_prefix;
 pub mod cookie_tossing;
 pub mod csrf_cookie_tossing;
 pub mod csrf_empty_bypass;
