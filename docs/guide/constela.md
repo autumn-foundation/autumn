@@ -506,7 +506,7 @@ offers its action:
 - `Offer::new("toggle", TaskAction::TOGGLE)` maps the document action `toggle`
   to the app action `task.toggle`. The view's `ActionRef` carries the **app's**
   name; the document's name never reaches it.
-- The payload must be a JSON object of at most 16 fields whose values are
+- The payload must be a JSON object of at most 32 fields whose values are
   strings, numbers or booleans, in at most 8 KiB. A number is written as JSON
   writes it.
 - The fields are decoded by the app's own `Action::from_ref`, and the result is
@@ -796,7 +796,7 @@ lowered path renders through autumn-view. Every difference, in one place:
 | `data-view` attributes | inert data | host markers on the lowered path |
 | Bindings, lowered | any element, any event | a click on a `button`, or any event on an app host; anything else refuses the document |
 | Actions, lowered | the document's steps | the app action an `Offer` names; the document's steps do not run |
-| Payloads, lowered | any JSON | a flat object of at most 16 scalar fields |
+| Payloads, lowered | any JSON | a flat object of at most 32 scalar fields |
 | `debounce`, `throttle`, lowered | honoured | dropped |
 | Portals, lowered | placed by the runtime | refused |
 | Generic elements and markdown, lowered | rendered | refused: a lowered page draws on every renderer |

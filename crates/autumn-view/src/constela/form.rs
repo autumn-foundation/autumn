@@ -91,7 +91,7 @@ impl<A: Action> Walker<'_, '_, A> {
         // The lowered tree, not the document: an app host may draw an input.
         let (mut held, mut submits, mut astray) = (BTreeSet::new(), false, None);
         child.walk(&mut |node| match node {
-            View::Input { name, .. } => {
+            View::Input { name, .. } | View::Select { name, .. } | View::Checkbox { name, .. } => {
                 held.insert(name.clone());
             }
             View::Submit { label, variant, .. } => {

@@ -195,7 +195,8 @@ pub fn create_table_sql_with_metadata_and_id_for(
 /// soft-delete branch) — a restored row does not get its old position
 /// back (some other, still-live row may since have taken it); it is
 /// appended fresh at the end of its scope's live sequence instead, like
-/// any other row re-entering the live set.
+/// any other row re-entering the live set. One statement that
+/// removes several rows of a list leaves no gap either.
 ///
 /// Returns an empty string when `fields` has no `position` column (the
 /// common case), so a model without one gets byte-identical migration output.
@@ -269,45 +270,87 @@ pub fn position_triggers_up_sql_for(
                     "CREATE TRIGGER {table}_{position}_assign_trg BEFORE INSERT ON \"{table}\" \
                      FOR EACH ROW EXECUTE FUNCTION {table}_{position}_assign();"
                 );
-                // Same lock key as the assign trigger, on `OLD`'s scope. Without it, a concurrent
+                // Runs once per statement, after every row is gone. A row-level trigger sees its
+                // own position from before the statement, so its second row compares with
+                // positions the first one already shifted, and a gap stays (#4300).
+                //
+                // For each list it takes the lock of the assign trigger. Without it, a concurrent
                 // insert's unlocked `SELECT MAX(position)` can read a snapshot from before this
-                // shift commits and leave a gap.
-                let lock_key2_old = scope.map_or_else(
-                    || "0".to_owned(),
-                    |s| format!("hashtext(OLD.\"{s}\"::text)"),
+                // shift commits and leave a gap. The lists come in ascending-hash order, as in the
+                // rescope trigger, so two statements cannot deadlock on these locks. Then it
+                // numbers the rows from the first gap on.
+                let (list_select, list_group, lock_key2_gap, scope_cond_gap) = scope.map_or_else(
+                    || {
+                        (
+                            String::new(),
+                            "HAVING COUNT(*) > 0".to_owned(),
+                            "0".to_owned(),
+                            "TRUE".to_owned(),
+                        )
+                    },
+                    |s| {
+                        (
+                            format!("\"{s}\" AS list, "),
+                            format!("GROUP BY \"{s}\" ORDER BY hashtext(\"{s}\"::text), \"{s}\""),
+                            "hashtext(autumn_gap.list::text)".to_owned(),
+                            format!("\"{s}\" = autumn_gap.list"),
+                        )
+                    },
                 );
-                // On a `--soft-delete` model this fires only from `purge`, whose rows
-                // `compact_soft` already removed from the live sequence. Compacting again would
-                // shift live rows twice for one removal and duplicate a position, so skip when
-                // `OLD.deleted_at` is set.
-                let (compact_guard_open, compact_guard_close) = if has_soft_delete {
-                    ("IF OLD.deleted_at IS NULL THEN\n    ", "\n  END IF;")
+                // On a `--soft-delete` model a hard delete is a `purge` of a row that
+                // `compact_soft` already took out of the live sequence, so only live rows count
+                // as removed.
+                let (removed_live, and_live) = if has_soft_delete {
+                    (" WHERE deleted_at IS NULL", " AND deleted_at IS NULL")
                 } else {
                     ("", "")
                 };
                 let _ = writeln!(
                     out,
                     "CREATE FUNCTION {table}_{position}_compact() RETURNS TRIGGER AS $$\n\
+                     DECLARE\n  \
+                     autumn_gap RECORD;\n\
                      BEGIN\n  \
-                     {compact_guard_open}PERFORM pg_advisory_xact_lock(hashtext('{table}_{position}_assign'), {lock_key2_old});\n    \
-                     UPDATE \"{table}\" SET \"{position}\" = \"{position}\" - 1 WHERE {scope_cond_old} AND \"{position}\" > OLD.\"{position}\";{compact_guard_close}\n  \
-                     RETURN OLD;\n\
+                     FOR autumn_gap IN SELECT {list_select}MIN(\"{position}\") AS first FROM autumn_removed{removed_live} {list_group} LOOP\n    \
+                     PERFORM pg_advisory_xact_lock(hashtext('{table}_{position}_assign'), {lock_key2_gap});\n    \
+                     UPDATE \"{table}\" SET \"{position}\" = autumn_kept.place FROM (\n      \
+                     SELECT id, autumn_gap.first + ROW_NUMBER() OVER (ORDER BY \"{position}\", id) - 1 AS place\n      \
+                     FROM \"{table}\" WHERE {scope_cond_gap} AND \"{position}\" >= autumn_gap.first{and_live}\n    \
+                     ) AS autumn_kept WHERE \"{table}\".id = autumn_kept.id AND \"{table}\".\"{position}\" <> autumn_kept.place;\n  \
+                     END LOOP;\n  \
+                     RETURN NULL;\n\
                      END;\n\
                      $$ LANGUAGE plpgsql;"
                 );
                 let _ = writeln!(
                     out,
                     "CREATE TRIGGER {table}_{position}_compact_trg AFTER DELETE ON \"{table}\" \
-                     FOR EACH ROW EXECUTE FUNCTION {table}_{position}_compact();"
+                     REFERENCING OLD TABLE AS autumn_removed \
+                     FOR EACH STATEMENT EXECUTE FUNCTION {table}_{position}_compact();"
                 );
                 if has_soft_delete {
+                    // Row-level, unlike `compact`. A trigger with transition tables takes no column
+                    // list, so it would slow down every `UPDATE` of the table. When one statement
+                    // deletes several rows, the first row that finds its place empty numbers the
+                    // whole list, and the other rows then find no hole.
+                    let lock_key2_old = scope.map_or_else(
+                        || "0".to_owned(),
+                        |s| format!("hashtext(OLD.\"{s}\"::text)"),
+                    );
+                    let live_cond_old = format!("{scope_cond_old} AND deleted_at IS NULL");
                     let _ = writeln!(
                         out,
                         "CREATE FUNCTION {table}_{position}_compact_soft() RETURNS TRIGGER AS $$\n\
                          BEGIN\n  \
                          IF OLD.deleted_at IS NULL AND NEW.deleted_at IS NOT NULL THEN\n    \
                          PERFORM pg_advisory_xact_lock(hashtext('{table}_{position}_assign'), {lock_key2_old});\n    \
-                         UPDATE \"{table}\" SET \"{position}\" = \"{position}\" - 1 WHERE {scope_cond_old} AND \"{position}\" > OLD.\"{position}\" AND deleted_at IS NULL;\n  \
+                         IF NOT EXISTS (SELECT 1 FROM \"{table}\" WHERE {live_cond_old} AND \"{position}\" = OLD.\"{position}\")\n      \
+                         AND EXISTS (SELECT 1 FROM \"{table}\" WHERE {live_cond_old} AND \"{position}\" > OLD.\"{position}\") THEN\n      \
+                         UPDATE \"{table}\" SET \"{position}\" = autumn_kept.place FROM (\n        \
+                         SELECT id, ROW_NUMBER() OVER (ORDER BY \"{position}\", id) - 1 AS place\n        \
+                         FROM \"{table}\" WHERE {live_cond_old}\n      \
+                         ) AS autumn_kept WHERE \"{table}\".id = autumn_kept.id AND \"{table}\".\"{position}\" <> autumn_kept.place;\n    \
+                         END IF;\n  \
                          END IF;\n  \
                          RETURN NEW;\n\
                          END;\n\

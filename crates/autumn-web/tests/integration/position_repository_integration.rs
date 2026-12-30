@@ -627,7 +627,8 @@ async fn setup_triggered_table(db: &TestDb) {
                     id BIGSERIAL PRIMARY KEY,
                     title TEXT NOT NULL,
                     rank BIGINT NOT NULL DEFAULT 0,
-                    board_id BIGINT NOT NULL
+                    board_id BIGINT NOT NULL,
+                    epic_id BIGINT
                 )",
             )
             .await;
@@ -670,14 +671,26 @@ async fn setup_triggered_table(db: &TestDb) {
             db.execute_sql(
                 "CREATE OR REPLACE FUNCTION position_triggered_tasks_rank_compact() \
                  RETURNS TRIGGER AS $$
+                 DECLARE
+                   autumn_gap RECORD;
                  BEGIN
-                   PERFORM pg_advisory_xact_lock(
-                       hashtext('position_triggered_tasks_rank_assign'),
-                       hashtext(OLD.\"board_id\"::text)
-                   );
-                   UPDATE \"position_triggered_tasks\" SET \"rank\" = \"rank\" - 1 \
-                   WHERE \"board_id\" = OLD.\"board_id\" AND \"rank\" > OLD.\"rank\";
-                   RETURN OLD;
+                   FOR autumn_gap IN SELECT \"board_id\" AS list, MIN(\"rank\") AS first \
+                       FROM autumn_removed GROUP BY \"board_id\" \
+                       ORDER BY hashtext(\"board_id\"::text), \"board_id\" LOOP
+                     PERFORM pg_advisory_xact_lock(
+                         hashtext('position_triggered_tasks_rank_assign'),
+                         hashtext(autumn_gap.list::text)
+                     );
+                     UPDATE \"position_triggered_tasks\" SET \"rank\" = autumn_kept.place FROM (
+                       SELECT id, autumn_gap.first + ROW_NUMBER() OVER (ORDER BY \"rank\", id) - 1 \
+                           AS place
+                       FROM \"position_triggered_tasks\"
+                       WHERE \"board_id\" = autumn_gap.list AND \"rank\" >= autumn_gap.first
+                     ) AS autumn_kept
+                     WHERE \"position_triggered_tasks\".id = autumn_kept.id \
+                       AND \"position_triggered_tasks\".\"rank\" <> autumn_kept.place;
+                   END LOOP;
+                   RETURN NULL;
                  END;
                  $$ LANGUAGE plpgsql;",
             )
@@ -690,7 +703,8 @@ async fn setup_triggered_table(db: &TestDb) {
             db.execute_sql(
                 "CREATE TRIGGER position_triggered_tasks_rank_compact_trg \
                  AFTER DELETE ON \"position_triggered_tasks\" \
-                 FOR EACH ROW EXECUTE FUNCTION position_triggered_tasks_rank_compact();",
+                 REFERENCING OLD TABLE AS autumn_removed \
+                 FOR EACH STATEMENT EXECUTE FUNCTION position_triggered_tasks_rank_compact();",
             )
             .await;
             // Mirrors `position_triggers_up_sql_for`'s Postgres `rescope`
@@ -1248,7 +1262,8 @@ async fn upsert_many_scope_reassignment_of_multiple_rows_stays_contiguous() {
 //
 // - a positioned parent, with the cascade declared on the model;
 // - a positioned parent, with the cascade declared on the repository;
-// - a positioned child, whose rows the cascade destroys one at a time.
+// - a positioned child, whose rows `destroy` deletes one at a time and
+//   `delete_all` deletes in one statement (issue #4300).
 
 mod cascade_schema {
     autumn_web::reexports::diesel::table! {
@@ -1272,9 +1287,15 @@ mod cascade_schema {
             title -> Text,
         }
     }
+    autumn_web::reexports::diesel::table! {
+        position_epics (id) {
+            id -> Int8,
+            title -> Text,
+        }
+    }
 }
 
-use cascade_schema::{position_boards, position_cards, position_notes};
+use cascade_schema::{position_boards, position_cards, position_epics, position_notes};
 
 #[autumn_web::model(table = "position_cards")]
 #[has_many(PositionNote, fk = "card_id", dependent = destroy)]
@@ -1334,6 +1355,25 @@ pub struct PositionBoard {
 #[autumn_web::repository(PositionBoard, table = "position_boards")]
 pub trait PositionBoardRepository {}
 
+/// An epic owns cards across the lists of several boards.
+#[autumn_web::model(table = "position_epics")]
+pub struct PositionEpic {
+    #[id]
+    pub id: i64,
+    pub title: String,
+}
+
+#[autumn_web::repository(
+    PositionEpic,
+    table = "position_epics",
+    dependent(
+        PgPositionTriggeredTaskRepository,
+        fk = "epic_id",
+        on_delete = delete_all
+    )
+)]
+pub trait PositionEpicRepository {}
+
 static CASCADE_SETUP_CELL: tokio::sync::OnceCell<()> = tokio::sync::OnceCell::const_new();
 
 async fn setup_cascade_tables(db: &TestDb) {
@@ -1352,6 +1392,10 @@ async fn setup_cascade_tables(db: &TestDb) {
                     body TEXT NOT NULL
                 )",
                 "CREATE TABLE IF NOT EXISTS position_boards (
+                    id BIGSERIAL PRIMARY KEY,
+                    title TEXT NOT NULL
+                )",
+                "CREATE TABLE IF NOT EXISTS position_epics (
                     id BIGSERIAL PRIMARY KEY,
                     title TEXT NOT NULL
                 )",
@@ -1450,6 +1494,75 @@ async fn cascade_destroying_positioned_children_keeps_other_scopes_contiguous() 
     let mut kept_ranks = triggered_ranks(&db.pool(), kept).await;
     kept_ranks.sort_unstable();
     assert_eq!(kept_ranks, vec![0, 1, 2], "other scope stays 0..n-1");
+}
+
+/// Issue #4300: `delete_all` removes the children in one statement. The rows
+/// that stay in each list must close up, so that a one-step move is visible.
+#[tokio::test]
+#[ignore = "requires Docker (testcontainers)"]
+async fn cascade_delete_all_of_positioned_children_leaves_no_gap() {
+    let db = TestDb::shared().await;
+    setup_triggered_table(db).await;
+    setup_cascade_tables(db).await;
+    let (first, second) = (3005, 3006);
+    let (doomed, kept) = (3007, 3008);
+    db.execute_sql(&format!(
+        "INSERT INTO position_epics (id, title) VALUES ({doomed}, 'Login'), ({kept}, 'Billing')"
+    ))
+    .await;
+    db.execute_sql(&format!(
+        "INSERT INTO position_triggered_tasks (title, board_id, epic_id) VALUES
+         ('A', {first}, {kept}), ('B', {first}, {doomed}), ('C', {first}, {doomed}),
+         ('D', {first}, {kept}),
+         ('X', {second}, {doomed}), ('Y', {second}, {doomed}), ('Z', {second}, {kept})"
+    ))
+    .await;
+
+    PgPositionEpicRepository::with_pool_untracked(db.pool())
+        .delete_by_id(doomed)
+        .await
+        .expect("cascade delete");
+
+    assert_eq!(
+        triggered_list(&db.pool(), first).await,
+        [("A".to_owned(), 0), ("D".to_owned(), 1)]
+    );
+    assert_eq!(
+        triggered_list(&db.pool(), second).await,
+        [("Z".to_owned(), 0)]
+    );
+
+    let mut conn = db.pool().get().await.expect("checkout connection");
+    let last: i64 = position_triggered_tasks::table
+        .filter(position_triggered_tasks::board_id.eq(first))
+        .filter(position_triggered_tasks::title.eq("D"))
+        .select(position_triggered_tasks::id)
+        .first(&mut conn)
+        .await
+        .expect("find D");
+    PgPositionTriggeredTaskRepository::with_pool_untracked(db.pool())
+        .move_up(last)
+        .await
+        .expect("move up");
+    assert_eq!(
+        triggered_list(&db.pool(), first).await,
+        [("D".to_owned(), 0), ("A".to_owned(), 1)]
+    );
+}
+
+/// `(title, rank)` of each triggered task in `board_id`, in list order.
+async fn triggered_list(pool: &Pool, board_id: i64) -> Vec<(String, i64)> {
+    let mut conn = pool.get().await.expect("checkout connection");
+    position_triggered_tasks::table
+        .filter(position_triggered_tasks::board_id.eq(board_id))
+        .select((
+            position_triggered_tasks::title,
+            position_triggered_tasks::rank,
+        ))
+        .order(position_triggered_tasks::rank.asc())
+        .load(&mut conn)
+        .await
+        .expect("load list")
 }
 
 /// Inserts `count` triggered tasks into `board_id`; the trigger assigns ranks.

@@ -218,7 +218,14 @@ impl BookmarkRepository {
         let result = diesel::update(bookmarks::table.find(id))
             .set(&changeset)
             .get_result::<Bookmark>(&mut conn)
-            .await;
+            .await
+            .optional_empty_changeset();
+        // A request with no known field changes nothing: return the row as it is.
+        let result = match result {
+            Ok(Some(bookmark)) => Ok(bookmark),
+            Ok(None) => bookmarks::table.find(id).first(&mut conn).await,
+            Err(error) => Err(error),
+        };
         Self::finish_update_result(result, id)
     }
 
@@ -347,6 +354,7 @@ mod tests {
     use super::{BookmarkOperation, BookmarkRepository, LINK_CHECKER_SHARD_COUNT, PoolRole};
     use crate::config::DistributedConfig;
     use crate::db::create_dual_pools;
+    use crate::models::{NewBookmark, UpdateBookmark};
     use crate::state::DistributedState;
     use autumn_web::config::ReadYourWrites;
     use autumn_web::read_your_writes::{RequestPin, mark_write, scope};
@@ -547,6 +555,46 @@ mod tests {
             reacquired.is_some(),
             "the shard lock should be available again after release"
         );
+    }
+
+    #[tokio::test]
+    #[ignore = "requires Docker (testcontainers)"]
+    async fn update_with_no_fields_returns_the_bookmark() {
+        use diesel::Connection as _;
+        use diesel_migrations::MigrationHarness as _;
+
+        let db = TestDb::shared().await;
+        let url = db.url().to_owned();
+        tokio::task::spawn_blocking(move || {
+            diesel::PgConnection::establish(&url)
+                .expect("sync connection")
+                .run_pending_migrations(crate::MIGRATIONS)
+                .expect("migrations should apply");
+        })
+        .await
+        .expect("migration task");
+        let config = DistributedConfig::from_urls(db.url(), db.url()).with_pool_sizes(2, 2);
+        let pools = create_dual_pools(&config).expect("test pools should build");
+        Arc::new(DistributedState::new(config, pools))
+            .install_global()
+            .expect("distributed state should install");
+
+        let repo = BookmarkRepository;
+        let saved = repo
+            .save(&NewBookmark {
+                url: "https://example.com".to_string(),
+                title: "x".to_string(),
+                tag: "t".to_string(),
+            })
+            .await
+            .expect("save");
+        let empty = UpdateBookmark::default();
+
+        let updated = repo.update(saved.id, &empty).await.expect("update");
+        assert_eq!((updated.id, updated.title.as_str()), (saved.id, "x"));
+
+        let missing = repo.update(-1, &empty).await.expect_err("no such row");
+        assert_eq!(missing.status().as_u16(), 404, "{missing}");
     }
 
     #[test]

@@ -40,6 +40,7 @@ repository root), then:
 cargo run -- --url http://127.0.0.1:3000/
 cargo run -- --url http://127.0.0.1:3000/generated   # the generated page
 cargo run -- --url http://127.0.0.1:3000/jobs        # a page of tables
+cargo run -- --url http://127.0.0.1:3000/members/new # a form with each control
 cargo run -- --json-file screen.json     # no server; clicks are logged
 cargo run -- --dark                      # the dark side of the tokens
 ```
@@ -98,8 +99,13 @@ it in its place.
 
 - `http://` only. The client is built without TLS.
 - One window, one screen.
-- Text input is one line, with no undo. GPUI has no text field, so this crate
-  has its own: `src/edit.rs` holds the editing rules, `src/field.rs` draws.
+- A text input has no undo. GPUI has no text field, so this crate has its own:
+  `src/edit.rs` holds the editing rules, `src/field.rs` draws. A password shows
+  as dots and cannot be copied.
+- GPUI has no select either. `src/controls.rs` draws one that opens in the
+  page. A date is typed, with its pattern as the placeholder.
+- Tab scrolls to an input, a select or a checkbox. It does not scroll to a
+  button or a link.
 - GPUI is pre-1.0. A new GPUI release can break this crate.
 
 ## CI

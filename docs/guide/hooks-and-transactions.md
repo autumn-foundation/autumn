@@ -318,6 +318,11 @@ pub enum Patch<T> {
 }
 ```
 
+An update in which every field is `Unchanged` returns the current row. The
+generated `PUT` handler answers `200` with that row, or `404` when the row does
+not exist. So a body whose only field name is misspelled also gets a `200`: an
+unknown field is ignored.
+
 On the wire, the three states are:
 
 | State | Serialized | Deserialized from |

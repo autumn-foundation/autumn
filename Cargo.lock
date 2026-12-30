@@ -10769,10 +10769,12 @@ dependencies = [
 name = "view-tasks-web"
 version = "0.1.0"
 dependencies = [
+ "autumn-admin-plugin",
  "autumn-ui",
  "autumn-view",
  "autumn-web",
  "form_urlencoded",
+ "jiff 1.1.1",
  "maud",
  "serde",
  "serde_json",

@@ -2,20 +2,22 @@
 //!
 //! [`Line`] holds the text and says what each key does. This module gives it
 //! a window: focus, key bindings, the mouse, the clipboard, the platform's
-//! input methods, and one shaped line with a caret.
+//! input methods, and the shaped text with a caret. A text area wraps its
+//! text and grows with it. A password draws dots.
 
 use std::ops::Range;
 
+use autumn_view::{Format, View};
 use gpui::{
-    App, Bounds, ClipboardItem, Context, CursorStyle, Element, ElementId, ElementInputHandler,
-    Entity, EntityInputHandler, EventEmitter, FocusHandle, GlobalElementId, InspectorElementId,
-    IntoElement, KeyBinding, LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
-    PaintQuad, Pixels, Point, Render, Role, ShapedLine, SharedString, Style, TextRun,
-    UTF16Selection, UnderlineStyle, Window, div, fill, point, prelude::*, px, relative, rgb, rgba,
-    size,
+    App, AvailableSpace, Bounds, ClipboardItem, Context, CursorStyle, Element, ElementId,
+    ElementInputHandler, Entity, EntityInputHandler, EventEmitter, FocusHandle, GlobalElementId,
+    InspectorElementId, IntoElement, KeyBinding, LayoutId, MouseButton, MouseDownEvent,
+    MouseMoveEvent, MouseUpEvent, PaintQuad, Pixels, Point, Render, Role, SharedString, Style,
+    TextRun, UTF16Selection, UnderlineStyle, Window, WrappedLine, div, fill, point, prelude::*, px,
+    relative, rgb, rgba, size,
 };
 
-use crate::edit::{Line, Move};
+use crate::edit::{Line, Move, dots, from_dots, to_dots};
 use crate::theme::{REM_PX, Theme, space};
 
 mod keys {
@@ -29,10 +31,14 @@ mod keys {
             Delete,
             Left,
             Right,
+            Up,
+            Down,
             Home,
             End,
             SelectLeft,
             SelectRight,
+            SelectUp,
+            SelectDown,
             SelectHome,
             SelectEnd,
             SelectAll,
@@ -69,10 +75,14 @@ pub fn key_bindings() -> Vec<KeyBinding> {
         KeyBinding::new("delete", keys::Delete, on),
         KeyBinding::new("left", keys::Left, on),
         KeyBinding::new("right", keys::Right, on),
+        KeyBinding::new("up", keys::Up, on),
+        KeyBinding::new("down", keys::Down, on),
         KeyBinding::new("home", keys::Home, on),
         KeyBinding::new("end", keys::End, on),
         KeyBinding::new("shift-left", keys::SelectLeft, on),
         KeyBinding::new("shift-right", keys::SelectRight, on),
+        KeyBinding::new("shift-up", keys::SelectUp, on),
+        KeyBinding::new("shift-down", keys::SelectDown, on),
         KeyBinding::new("shift-home", keys::SelectHome, on),
         KeyBinding::new("shift-end", keys::SelectEnd, on),
         KeyBinding::new(shortcut!("a"), keys::SelectAll, on),
@@ -88,31 +98,36 @@ pub fn key_bindings() -> Vec<KeyBinding> {
 pub enum FieldEvent {
     /// The user changed the text.
     Changed(String),
-    /// The user pressed Enter.
+    /// The user pressed Enter in one line of text.
     Submit,
 }
 
 /// One text field.
 pub struct Field {
     line: Line,
+    format: Format,
     label: SharedString,
-    error: Option<SharedString>,
+    /// The error, or else the hint.
+    description: Option<SharedString>,
+    invalid: bool,
     theme: Theme,
     focus: FocusHandle,
     dragging: bool,
-    /// The line as last drawn, and where: a click is measured against it.
-    drawn: Option<(ShapedLine, Bounds<Pixels>)>,
+    /// The text as last drawn, and where: a click is measured against it.
+    drawn: Option<(Shaped, Bounds<Pixels>)>,
 }
 
 impl EventEmitter<FieldEvent> for Field {}
 
 impl Field {
-    /// A field that holds `text`.
-    pub fn new(text: &str, theme: Theme, cx: &Context<Self>) -> Self {
+    /// An empty field. [`Self::show`] fills it.
+    pub fn new(theme: Theme, cx: &Context<Self>) -> Self {
         Self {
-            line: Line::new(text),
+            line: Line::default(),
+            format: Format::Line,
             label: SharedString::default(),
-            error: None,
+            description: None,
+            invalid: false,
             theme,
             focus: cx.focus_handle().tab_stop(true),
             dragging: false,
@@ -120,15 +135,77 @@ impl Field {
         }
     }
 
-    /// Show what the server's tree says: the label, the error, and `text`
+    /// Show what the tree says of `input`: the label, the error, and the text
     /// unless the field already holds it, so the caret stays put.
-    pub fn show(&mut self, label: &str, error: Option<&str>, text: &str, cx: &mut Context<Self>) {
-        self.label = SharedString::from(label.to_owned());
-        self.error = error.map(|error| SharedString::from(error.to_owned()));
-        if self.line.text() != text {
-            self.line = Line::new(text);
+    pub fn show(&mut self, input: &View, cx: &mut Context<Self>) {
+        let View::Input {
+            label,
+            format,
+            value,
+            hint,
+            error,
+            ..
+        } = input
+        else {
+            return;
+        };
+        self.label = SharedString::from(label.clone());
+        self.description = error
+            .as_ref()
+            .or(hint.as_ref())
+            .map(|text| SharedString::from(text.clone()));
+        self.invalid = error.is_some();
+        if self.format != *format || self.line.text() != value {
+            self.format = *format;
+            self.line = Line::new(value, *format);
         }
         cx.notify();
+    }
+
+    const fn secret(&self) -> bool {
+        matches!(self.format, Format::Password)
+    }
+
+    /// The text as drawn.
+    fn shown(&self) -> SharedString {
+        if self.secret() {
+            dots(self.line.text()).into()
+        } else {
+            self.line.text().to_owned().into()
+        }
+    }
+
+    /// An offset in the text as an offset in what is drawn.
+    fn to_shown(&self, at: usize) -> usize {
+        if self.secret() {
+            to_dots(self.line.text(), at)
+        } else {
+            at
+        }
+    }
+
+    fn range_to_shown(&self, range: &Range<usize>) -> Range<usize> {
+        self.to_shown(range.start)..self.to_shown(range.end)
+    }
+
+    /// Move the caret a line up or down, as the text is drawn. Past the first
+    /// or the last line it goes to the start or the end.
+    fn vertical(&mut self, down: bool, select: bool, window: &Window, cx: &mut Context<Self>) {
+        let Some((shaped, _)) = &self.drawn else {
+            return;
+        };
+        let from = shaped.position(self.to_shown(self.line.caret()));
+        let step = if down { shaped.height } else { -shaped.height };
+        // The middle of the line, so rounding does not pick another one.
+        let y = from.y + step + shaped.height / 2.0;
+        let at = if y < px(0.0) {
+            0
+        } else if y > shaped.bottom() {
+            self.line.text().len()
+        } else {
+            shaped.index(point(from.x, y))
+        };
+        self.edit(window, cx, |line| line.place(at, select));
     }
 
     /// What has the focus while the user types here.
@@ -152,7 +229,7 @@ impl Field {
 
     fn copy(&self, cx: &Context<Self>) {
         let selected = self.line.selected();
-        if !selected.is_empty() {
+        if !selected.is_empty() && !self.secret() {
             cx.write_to_clipboard(ClipboardItem::new_string(selected.to_owned()));
         }
     }
@@ -176,9 +253,15 @@ impl Field {
     }
 
     fn offset_at(&self, position: Point<Pixels>) -> usize {
-        self.drawn.as_ref().map_or(0, |(line, bounds)| {
-            line.closest_index_for_x(position.x - bounds.left())
-        })
+        let at = self
+            .drawn
+            .as_ref()
+            .map_or(0, |(shaped, bounds)| shaped.index(position - bounds.origin));
+        if self.secret() {
+            from_dots(self.line.text(), at)
+        } else {
+            at
+        }
     }
 }
 
@@ -190,6 +273,9 @@ impl EntityInputHandler for Field {
         _: &mut Window,
         _: &mut Context<Self>,
     ) -> Option<String> {
+        if self.secret() {
+            return None;
+        }
         let range = self.line.range_from_utf16(&range);
         actual.replace(self.line.range_to_utf16(&range));
         self.line.text().get(range).map(str::to_owned)
@@ -266,9 +352,9 @@ impl EntityInputHandler for Field {
         _: &mut Window,
         _: &mut Context<Self>,
     ) -> Option<Bounds<Pixels>> {
-        let (line, _) = self.drawn.as_ref()?;
-        let range = self.line.range_from_utf16(&range);
-        Some(span(line, bounds, &range))
+        let (shaped, _) = self.drawn.as_ref()?;
+        let range = self.range_to_shown(&self.line.range_from_utf16(&range));
+        shaped.spans(bounds, &range).into_iter().next()
     }
 
     fn character_index_for_point(
@@ -282,28 +368,148 @@ impl EntityInputHandler for Field {
     }
 }
 
-/// The box around `range` of `line`, drawn in `bounds`.
-fn span(line: &ShapedLine, bounds: Bounds<Pixels>, range: &Range<usize>) -> Bounds<Pixels> {
-    Bounds::from_corners(
-        point(bounds.left() + line.x_for_index(range.start), bounds.top()),
-        point(bounds.left() + line.x_for_index(range.end), bounds.bottom()),
-    )
+/// The text of a field, shaped: one entry for each line break, each wrapped
+/// to the width of a text area.
+struct Shaped {
+    lines: Vec<ShapedPart>,
+    /// The height of one line.
+    height: Pixels,
 }
 
-/// The field's line of text, its selection and its caret.
-struct TextLine(Entity<Field>);
+struct ShapedPart {
+    /// Where the part starts in the text, and how far down it is drawn.
+    start: usize,
+    top: Pixels,
+    line: WrappedLine,
+}
 
-/// What [`TextLine`] draws in a frame.
+impl ShapedPart {
+    fn bottom(&self, height: Pixels) -> Pixels {
+        self.top + self.line.size(height).height
+    }
+}
+
+impl Shaped {
+    /// Shape what `field` shows. A text area wraps at `width`.
+    fn new(field: &Field, width: Pixels, window: &Window) -> Self {
+        let text = field.shown();
+        let style = window.text_style();
+        let run = |len: usize, composed: bool| TextRun {
+            len,
+            font: style.font(),
+            color: style.color,
+            background_color: None,
+            underline: composed.then(|| UnderlineStyle {
+                color: Some(style.color),
+                thickness: px(1.0),
+                wavy: false,
+            }),
+            strikethrough: None,
+        };
+        let marked = field.range_to_shown(&field.line.marked().unwrap_or(0..0));
+        let runs: Vec<TextRun> = [
+            run(marked.start, false),
+            run(marked.len(), true),
+            run(text.len() - marked.end, false),
+        ]
+        .into_iter()
+        .filter(|run| run.len > 0)
+        .collect();
+        let font_size = style.font_size.to_pixels(window.rem_size());
+        let wrap = (field.format == Format::Area).then_some(width);
+        let shaped = window
+            .text_system()
+            .shape_text(text, font_size, &runs, wrap, None)
+            .map_or_else(
+                |err| {
+                    eprintln!("a text field did not draw: {err:#}");
+                    Vec::new()
+                },
+                |lines| lines.into_iter().collect(),
+            );
+        let height = window.line_height();
+        let (mut start, mut top) = (0, px(0.0));
+        let lines = shaped
+            .into_iter()
+            .map(|line| {
+                let part = ShapedPart { start, top, line };
+                start += part.line.len() + 1;
+                top = part.bottom(height);
+                part
+            })
+            .collect();
+        Self { lines, height }
+    }
+
+    fn bottom(&self) -> Pixels {
+        self.lines
+            .last()
+            .map_or(self.height, |part| part.bottom(self.height))
+    }
+
+    /// Where the character at `index` is, from the top left.
+    fn position(&self, index: usize) -> Point<Pixels> {
+        self.lines
+            .iter()
+            .rfind(|part| part.start <= index)
+            .and_then(|part| {
+                let at = (index - part.start).min(part.line.len());
+                let at = part.line.position_for_index(at, self.height)?;
+                Some(point(at.x, at.y + part.top))
+            })
+            .unwrap_or_default()
+    }
+
+    /// The offset of the character nearest to `at`.
+    fn index(&self, at: Point<Pixels>) -> usize {
+        let y = at.y.max(px(0.0));
+        let part = self
+            .lines
+            .iter()
+            .find(|part| y < part.bottom(self.height))
+            .or_else(|| self.lines.last());
+        part.map_or(0, |part| {
+            // A part is at least one line high, so this stays inside it.
+            let last = part.bottom(self.height) - part.top - self.height / 2.0;
+            let inside = point(at.x, (y - part.top).min(last));
+            let (Ok(at) | Err(at)) = part.line.closest_index_for_position(inside, self.height);
+            part.start + at
+        })
+    }
+
+    /// The boxes around `range`, one for each line it touches.
+    fn spans(&self, bounds: Bounds<Pixels>, range: &Range<usize>) -> Vec<Bounds<Pixels>> {
+        let (from, to) = (self.position(range.start), self.position(range.end));
+        let mut spans = Vec::new();
+        let mut y = from.y;
+        while y <= to.y {
+            let left = if y <= from.y { from.x } else { px(0.0) };
+            let last = y + self.height > to.y;
+            let right = if last { to.x } else { bounds.size.width };
+            spans.push(Bounds::from_corners(
+                bounds.origin + point(left, y),
+                bounds.origin + point(right, y + self.height),
+            ));
+            y += self.height;
+        }
+        spans
+    }
+}
+
+/// The field's text, its selection and its caret.
+struct Text(Entity<Field>);
+
+/// What [`Text`] draws in a frame.
 struct Drawn {
-    line: ShapedLine,
+    shaped: Shaped,
     origin: Point<Pixels>,
-    mark: PaintQuad,
+    marks: Vec<PaintQuad>,
     selected: bool,
 }
 
-impl Element for TextLine {
+impl Element for Text {
     type RequestLayoutState = ();
-    type PrepaintState = Drawn;
+    type PrepaintState = Option<Drawn>;
 
     fn id(&self) -> Option<ElementId> {
         None
@@ -322,8 +528,26 @@ impl Element for TextLine {
     ) -> (LayoutId, ()) {
         let mut style = Style::default();
         style.size.width = relative(1.0).into();
-        style.size.height = window.line_height().into();
-        (window.request_layout(style, [], cx), ())
+        if self.0.read(cx).format != Format::Area {
+            style.size.height = window.line_height().into();
+            return (window.request_layout(style, [], cx), ());
+        }
+        // A text area is as high as its text, and at least [`AREA_LINES`].
+        let field = self.0.clone();
+        let id = window.request_measured_layout(style, move |known, space, window, cx| {
+            let width = known.width.unwrap_or(match space.width {
+                AvailableSpace::Definite(width) => width,
+                AvailableSpace::MinContent | AvailableSpace::MaxContent => px(0.0),
+            });
+            let least = window.line_height() * AREA_LINES;
+            let height = if width > px(0.0) {
+                Shaped::new(field.read(cx), width, window).bottom()
+            } else {
+                least
+            };
+            size(width, height.max(least))
+        });
+        (id, ())
     }
 
     fn prepaint(
@@ -334,63 +558,40 @@ impl Element for TextLine {
         (): &mut (),
         window: &mut Window,
         cx: &mut App,
-    ) -> Drawn {
+    ) -> Option<Drawn> {
         let field = self.0.read(cx);
-        let text = field.line.text().to_owned();
-        let style = window.text_style();
-        let run = |len: usize, composed: bool| TextRun {
-            len,
-            font: style.font(),
-            color: style.color,
-            background_color: None,
-            underline: composed.then(|| UnderlineStyle {
-                color: Some(style.color),
-                thickness: px(1.0),
-                wavy: false,
-            }),
-            strikethrough: None,
-        };
-        let marked = field.line.marked().unwrap_or(0..0);
-        let runs: Vec<TextRun> = [
-            run(marked.start, false),
-            run(marked.len(), true),
-            run(text.len() - marked.end, false),
-        ]
-        .into_iter()
-        .filter(|run| run.len > 0)
-        .collect();
-        let font_size = style.font_size.to_pixels(window.rem_size());
-        let line = window
-            .text_system()
-            .shape_line(text.into(), font_size, &runs, None);
+        let shaped = Shaped::new(field, bounds.size.width, window);
+        let caret = shaped.position(field.to_shown(field.line.caret()));
 
-        // Text wider than the field scrolls, so the caret is always in view.
-        let caret = line.x_for_index(field.line.caret());
-        let over = (caret + px(CARET_PX) - bounds.size.width).max(px(0.0));
+        // One line wider than the field scrolls, so the caret is in view.
+        let over = if field.format == Format::Area {
+            px(0.0)
+        } else {
+            (caret.x + px(CARET_PX) - bounds.size.width).max(px(0.0))
+        };
         let origin = point(bounds.left() - over, bounds.top());
-        let at = Bounds::new(origin, bounds.size);
         let selection = field.line.selection();
         let selected = !selection.is_empty();
-        let mark = if selected {
-            fill(
-                span(&line, at, &selection),
-                rgba((field.theme.primary << 8) | 0x40),
-            )
+        let marks = if selected {
+            let color = rgba((field.theme.primary << 8) | 0x40);
+            shaped
+                .spans(
+                    Bounds::new(origin, bounds.size),
+                    &field.range_to_shown(&selection),
+                )
+                .into_iter()
+                .map(|span| fill(span, color))
+                .collect()
         } else {
-            fill(
-                Bounds::new(
-                    point(origin.x + caret, origin.y),
-                    size(px(CARET_PX), bounds.size.height),
-                ),
-                rgb(field.theme.text),
-            )
+            let caret = Bounds::new(origin + caret, size(px(CARET_PX), shaped.height));
+            vec![fill(caret, rgb(field.theme.text))]
         };
-        Drawn {
-            line,
+        Some(Drawn {
+            shaped,
             origin,
-            mark,
+            marks,
             selected,
-        }
+        })
     }
 
     fn paint(
@@ -399,30 +600,46 @@ impl Element for TextLine {
         _: Option<&InspectorElementId>,
         bounds: Bounds<Pixels>,
         (): &mut (),
-        drawn: &mut Drawn,
+        drawn: &mut Option<Drawn>,
         window: &mut Window,
         cx: &mut App,
     ) {
+        let Some(drawn) = drawn.take() else {
+            return;
+        };
         let focus = self.0.read(cx).focus.clone();
         let at = Bounds::new(drawn.origin, bounds.size);
         window.handle_input(&focus, ElementInputHandler::new(at, self.0.clone()), cx);
         if drawn.selected || focus.is_focused(window) {
-            window.paint_quad(drawn.mark.clone());
+            for mark in drawn.marks {
+                window.paint_quad(mark);
+            }
         }
-        let height = window.line_height();
-        let painted = drawn.line.paint(
-            drawn.origin,
-            height,
-            gpui::TextAlign::Left,
-            None,
-            window,
-            cx,
-        );
-        if let Err(err) = painted {
-            eprintln!("a text field did not draw: {err:#}");
+        for part in &drawn.shaped.lines {
+            let origin = drawn.origin + point(px(0.0), part.top);
+            let height = drawn.shaped.height;
+            let align = gpui::TextAlign::Left;
+            if let Err(err) = part.line.paint(origin, height, align, None, window, cx) {
+                eprintln!("a text field did not draw: {err:#}");
+            }
         }
-        let line = drawn.line.clone();
-        self.0.update(cx, |field, _| field.drawn = Some((line, at)));
+        self.0
+            .update(cx, |field, _| field.drawn = Some((drawn.shaped, at)));
+    }
+}
+
+/// The least lines a text area shows, as `rows` on the web.
+const AREA_LINES: f32 = 5.0;
+
+/// What a screen reader calls a field of `format`.
+const fn role(format: Format) -> Role {
+    match format {
+        Format::Line => Role::TextInput,
+        Format::Area => Role::MultilineTextInput,
+        Format::Password => Role::PasswordInput,
+        Format::Integer | Format::Decimal => Role::NumberInput,
+        Format::Date => Role::DateInput,
+        Format::DateTime => Role::DateTimeInput,
     }
 }
 
@@ -432,18 +649,20 @@ const CARET_PX: f32 = 1.5;
 impl Render for Field {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = &self.theme;
-        let (edge, ring) = if self.error.is_some() {
+        let (edge, ring) = if self.invalid {
             (t.danger, t.danger_hover)
         } else {
             (t.control_border, t.primary)
         };
+        let empty = self.line.text().is_empty();
+        let pattern = self.format.pattern().filter(|_| empty);
         div()
             .id("field")
-            .role(Role::TextInput)
+            .role(role(self.format))
             .aria_label(self.label.clone())
-            .aria_value(self.line.text().to_owned())
+            .aria_value(self.shown())
             .when_some(
-                self.error.clone(),
+                self.description.clone(),
                 gpui::StatefulInteractiveElement::aria_description,
             )
             .key_context(CONTEXT)
@@ -463,7 +682,7 @@ impl Render for Field {
             .on_action(cx.listener(|f, _: &keys::Copy, _, cx| f.copy(cx)))
             .on_action(cx.listener(|f, _: &keys::Cut, w, cx| {
                 f.copy(cx);
-                if !f.line.selected().is_empty() {
+                if !f.line.selected().is_empty() && !f.secret() {
                     f.edit(w, cx, Line::backspace);
                 }
             }))
@@ -474,15 +693,33 @@ impl Render for Field {
                     });
                 }
             }))
-            .on_action(cx.listener(|_, _: &keys::Enter, _, cx| cx.emit(FieldEvent::Submit)))
+            .on_action(cx.listener(|f, _: &keys::Enter, w, cx| {
+                if f.format == Format::Area {
+                    f.edit(w, cx, |line| {
+                        line.insert(None, "\n");
+                    });
+                } else {
+                    cx.emit(FieldEvent::Submit);
+                }
+            }))
+            .on_action(cx.listener(|f, _: &keys::Up, w, cx| f.vertical(false, false, w, cx)))
+            .on_action(cx.listener(|f, _: &keys::Down, w, cx| f.vertical(true, false, w, cx)))
+            .on_action(cx.listener(|f, _: &keys::SelectUp, w, cx| f.vertical(false, true, w, cx)))
+            .on_action(cx.listener(|f, _: &keys::SelectDown, w, cx| f.vertical(true, true, w, cx)))
             .on_mouse_down(MouseButton::Left, cx.listener(Self::mouse_down))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::mouse_up))
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::mouse_up))
             .on_mouse_move(cx.listener(Self::mouse_move))
             .w_full()
-            .h(px(
-                space(autumn_view::Space::Xl) + space(autumn_view::Space::Sm)
-            ))
+            .map(|d| {
+                if self.format == Format::Area {
+                    d.py(px(space(autumn_view::Space::Sm)))
+                } else {
+                    d.h(px(
+                        space(autumn_view::Space::Xl) + space(autumn_view::Space::Sm)
+                    ))
+                }
+            })
             .flex()
             .items_center()
             .px(px(PAD_X))
@@ -495,9 +732,18 @@ impl Render for Field {
             .text_color(rgb(t.text))
             .child(
                 div()
+                    .relative()
                     .w_full()
                     .overflow_hidden()
-                    .child(TextLine(cx.entity())),
+                    .children(pattern.map(|pattern| {
+                        div()
+                            .absolute()
+                            .top_0()
+                            .left_0()
+                            .text_color(rgb(t.text_muted))
+                            .child(pattern)
+                    }))
+                    .child(Text(cx.entity())),
             )
     }
 }
@@ -523,6 +769,6 @@ mod tests {
     /// A key that GPUI cannot parse panics when the client starts.
     #[test]
     fn every_key_binding_parses() {
-        assert_eq!(key_bindings().len(), 16);
+        assert_eq!(key_bindings().len(), 20);
     }
 }

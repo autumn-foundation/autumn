@@ -811,7 +811,20 @@ pub(super) fn emit_plain_mutate_many(
             }
         };
 
+        // An update that sets no column reads the same rows instead.
+        let write_rows = quote! {
+            ::autumn_web::__update_returning!(
+                many #table_ident::table.filter(#table_ident::id.eq_any(chunk)),
+                changes.__to_changeset(), #model_name, conn, #table_ident::id
+            )
+        };
         let update_expr_conn = if config.tenant_scoped {
+            let write_tenant_rows = quote! {
+                ::autumn_web::__update_returning!(
+                    many #table_ident::table.filter(#table_ident::id.eq_any(chunk)).filter(#table_ident::tenant_id.eq(t)),
+                    diesel_changeset, #model_name, conn, #table_ident::id
+                )
+            };
             quote! {
                 if let ::core::option::Option::Some(t) = tenant_id {
                     let mut diesel_changeset = changes.__to_changeset();
@@ -819,25 +832,13 @@ pub(super) fn emit_plain_mutate_many(
                         use ::autumn_web::repository::CanSetTenantId as _;
                         diesel_changeset.set_tenant_id(t.clone());
                     }
-                    ::autumn_web::reexports::diesel::update(#table_ident::table.filter(#table_ident::id.eq_any(chunk)).filter(#table_ident::tenant_id.eq(t)))
-                        .set(diesel_changeset)
-                        .returning(#model_name::as_select())
-                        .get_results::<#model_name>(conn)
-                        .await
+                    #write_tenant_rows
                 } else {
-                    ::autumn_web::reexports::diesel::update(#table_ident::table.filter(#table_ident::id.eq_any(chunk)))
-                        .set(changes.__to_changeset())
-                        .returning(#model_name::as_select()).get_results::<#model_name>(conn)
-                        .await
+                    #write_rows
                 }
             }
         } else {
-            quote! {
-                ::autumn_web::reexports::diesel::update(#table_ident::table.filter(#table_ident::id.eq_any(chunk)))
-                    .set(changes.__to_changeset())
-                    .returning(#model_name::as_select()).get_results::<#model_name>(conn)
-                    .await
-            }
+            write_rows
         };
 
         quote! {

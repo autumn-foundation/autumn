@@ -1038,6 +1038,8 @@ pub mod __private {
     #[cfg(all(feature = "db", not(feature = "sqlite")))]
     pub use crate::db::set_session_timeout;
     #[cfg(feature = "db")]
+    pub use crate::db::unless_empty_update;
+    #[cfg(feature = "db")]
     pub use crate::ledger::LedgeredTableDescriptor;
     pub use crate::one_handler::one_handler;
     #[cfg(feature = "db")]

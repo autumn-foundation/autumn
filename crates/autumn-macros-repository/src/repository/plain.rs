@@ -231,7 +231,7 @@ pub(super) fn emit_plain_save_update(
         quote! {}
     };
     // Shared not-found→404 tail spliced into both merged-validation knobs
-    // (non-tenant and tenant): map any load error to an `AutumnError` and
+    // (non-tenant and tenant) and after each write: map any error to an `AutumnError` and
     // turn a missing row into the correct 404 rather than a foreign-row 422.
     // `#model_name` and `id` are in scope here (same fn), so the interpolated
     // tokens match what was previously inlined identically in both knobs.
@@ -241,6 +241,17 @@ pub(super) fn emit_plain_save_update(
         .ok_or_else(|| ::autumn_web::AutumnError::not_found_msg(
             format!("{} with id {} not found", stringify!(#model_name), id)
         ))
+    };
+    // An update that sets no column reads the row instead, with the predicate of
+    // the `UPDATE`: a missing or foreign row is a 404.
+    let write_row = quote! {
+        ::autumn_web::__update_returning!(one #table_ident::table.find(id), diesel_changeset, #model_name, conn)
+    };
+    let write_tenant_row = quote! {
+        ::autumn_web::__update_returning!(
+            one #table_ident::table.find(id).filter(#table_ident::tenant_id.eq(t)),
+            diesel_changeset, #model_name, conn
+        )
     };
     // Both no-lock update branches now run their statement through
     // `cc_tx_wrap`, whose body is spliced inside a transaction closure where
@@ -292,19 +303,12 @@ pub(super) fn emit_plain_save_update(
                 use ::autumn_web::repository::CanSetTenantId as _;
                 diesel_changeset.set_tenant_id(t.clone());
             }
-            let update_target = #table_ident::table.find(id);
             let record = if let ::core::option::Option::Some(ref t) = tenant_id {
-                ::autumn_web::reexports::diesel::update(update_target.filter(#table_ident::tenant_id.eq(t)))
-                    .set(diesel_changeset)
-                    .returning(#model_name::as_select()).get_result::<#model_name>(conn)
-                    .await
+                #write_tenant_row
             } else {
-                ::autumn_web::reexports::diesel::update(update_target)
-                    .set(diesel_changeset)
-                    .returning(#model_name::as_select()).get_result::<#model_name>(conn)
-                    .await
+                #write_row
             }
-            .map_err(::autumn_web::AutumnError::from)?;
+            #not_found_to_404 ?;
             #cc_after_update
             Ok(record)
         },
@@ -315,13 +319,8 @@ pub(super) fn emit_plain_save_update(
             #cc_capture
             #knob_load_and_validate_in_tx
             let diesel_changeset = changes.__to_changeset();
-            let update_target = #table_ident::table.find(id);
-            let record = ::autumn_web::reexports::diesel::update(update_target)
-                .set(diesel_changeset)
-                .returning(#model_name::as_select())
-                .get_result::<#model_name>(conn)
-                .await
-                .map_err(::autumn_web::AutumnError::from)?;
+            let record = #write_row
+            #not_found_to_404 ?;
             #cc_after_update
             Ok(record)
         },
@@ -397,19 +396,12 @@ pub(super) fn emit_plain_save_update(
                     if let ::core::option::Option::Some(ref t) = tenant_id {
                         diesel_changeset.set_tenant_id(t.clone());
                     }
-                    let update_target = #table_ident::table.find(id);
                     let record = if let ::core::option::Option::Some(ref t) = tenant_id {
-                        ::autumn_web::reexports::diesel::update(update_target.filter(#table_ident::tenant_id.eq(t)))
-                            .set(diesel_changeset)
-                            .returning(#model_name::as_select()).get_result::<#model_name>(conn)
-                            .await
+                        #write_tenant_row
                     } else {
-                        ::autumn_web::reexports::diesel::update(update_target)
-                            .set(diesel_changeset)
-                            .returning(#model_name::as_select()).get_result::<#model_name>(conn)
-                            .await
+                        #write_row
                     }
-                    .map_err(::autumn_web::AutumnError::from)?;
+                    #not_found_to_404 ?;
                     #vh_insert
                     #cc_after_update
                     Ok(record)
@@ -476,19 +468,12 @@ pub(super) fn emit_plain_save_update(
                             use ::autumn_web::repository::CanSetTenantId as _;
                             diesel_changeset.set_tenant_id(t.clone());
                         }
-                        let update_target = #table_ident::table.find(id);
                         let record = if let ::core::option::Option::Some(ref t) = tenant_id {
-                            ::autumn_web::reexports::diesel::update(update_target.filter(#table_ident::tenant_id.eq(t)))
-                                .set(diesel_changeset)
-                                .returning(#model_name::as_select()).get_result::<#model_name>(conn)
-                                .await
+                            #write_tenant_row
                         } else {
-                            ::autumn_web::reexports::diesel::update(update_target)
-                                .set(diesel_changeset)
-                                .returning(#model_name::as_select()).get_result::<#model_name>(conn)
-                                .await
+                            #write_row
                         }
-                        .map_err(::autumn_web::AutumnError::from)?;
+                        #not_found_to_404 ?;
                         #cc_after_update
                         Ok(record)
                     }
@@ -555,13 +540,8 @@ pub(super) fn emit_plain_save_update(
                     };
                     #knob_validate_current
                     let diesel_changeset = changes.__to_changeset();
-                    let update_target = #table_ident::table.find(id);
-                    let record = ::autumn_web::reexports::diesel::update(update_target)
-                        .set(diesel_changeset)
-                        .returning(#model_name::as_select())
-                        .get_result::<#model_name>(conn)
-                        .await
-                        .map_err(::autumn_web::AutumnError::from)?;
+                    let record = #write_row
+                    #not_found_to_404 ?;
                     #vh_insert
                     #cc_after_update
                     Ok(record)
@@ -610,13 +590,8 @@ pub(super) fn emit_plain_save_update(
 
                         #knob_validate_current
                         let diesel_changeset = changes.__to_changeset();
-                        let update_target = #table_ident::table.find(id);
-                        let record = ::autumn_web::reexports::diesel::update(update_target)
-                            .set(diesel_changeset)
-                            .returning(#model_name::as_select())
-                            .get_result::<#model_name>(conn)
-                            .await
-                            .map_err(::autumn_web::AutumnError::from)?;
+                        let record = #write_row
+                        #not_found_to_404 ?;
                         #cc_after_update
                         Ok(record)
                     }

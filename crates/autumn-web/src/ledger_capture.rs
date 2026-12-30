@@ -392,7 +392,7 @@ impl Instrumentation for CaptureInstrumentation {
                 self.url = Some(url.to_owned());
             }
             InstrumentationEvent::StartQuery { query, .. } => {
-                let sql = query.to_string();
+                let sql = crate::db::statement_sql(query);
                 record(&sql, self.url.as_deref(), &self.schema);
                 if self.url.as_deref().is_some_and(sqlite_private_memory)
                     && !BUSY.with(std::cell::Cell::get)

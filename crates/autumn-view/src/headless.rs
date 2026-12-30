@@ -25,7 +25,7 @@ use std::fmt::{self, Write as _};
 use crate::action::ActionRef;
 use crate::key::Key;
 use crate::outcome::{ActionOutcome, Effect, Pending};
-use crate::view::{MAX_INPUT_LEN, View, ViewError, accessible_name};
+use crate::view::{Format, View, ViewError, accessible_name};
 
 /// A rendered view a test reads and drives.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -90,7 +90,9 @@ impl Screen {
 
     /// Every piece of text a user can read, in document order: headings, text,
     /// card titles and notes, labels, column headers, figures, empty states,
-    /// and an input's label, error and text. What [`View::Details`] hold
+    /// an input's label, hint, error and text, a select's label, error and
+    /// chosen option, and a checkbox's label. A password's text does not
+    /// count. What [`View::Details`] hold
     /// counts too: a user can open them. A [`View::Raw`] contributes nothing;
     /// this screen cannot read markup.
     #[must_use]
@@ -108,14 +110,32 @@ impl Screen {
             }
             View::Input {
                 label,
+                format,
+                value,
+                hint,
+                error,
+                ..
+            } => {
+                out.push(label.as_str());
+                out.extend(hint.as_deref());
+                out.extend(error.as_deref());
+                if *format != Format::Password {
+                    out.push(value.as_str());
+                }
+            }
+            View::Select {
+                label,
+                options,
                 value,
                 error,
                 ..
             } => {
                 out.push(label.as_str());
                 out.extend(error.as_deref());
-                out.push(value.as_str());
+                let chosen = options.iter().find(|option| option.value == *value);
+                out.extend(chosen.map(|option| option.label.as_str()));
             }
+            View::Checkbox { label, .. } => out.push(label.as_str()),
             View::Table {
                 columns,
                 rows,
@@ -190,26 +210,73 @@ impl Screen {
     /// # Panics
     ///
     /// When no input, or more than one, has that label, or `text` is over
-    /// [`MAX_INPUT_LEN`], where a client stops taking keys.
+    /// [`Format::max_len`], where a client stops taking keys.
     #[track_caller]
     pub fn fill(&mut self, label: &str, text: &str) {
-        assert!(
-            text.encode_utf16().count() <= MAX_INPUT_LEN,
-            "the text for {label:?} is longer than an input takes"
-        );
+        self.set("input", label, |node| match node {
+            View::Input { format, .. } => {
+                assert!(
+                    text.encode_utf16().count() <= format.max_len(),
+                    "the text for {label:?} is longer than an input takes"
+                );
+                Some(text.to_owned())
+            }
+            _ => None,
+        });
+    }
+
+    /// Choose the option that reads `option` in the one select labelled
+    /// `label`.
+    ///
+    /// # Panics
+    ///
+    /// When no select, or more than one, has that label, or it does not have
+    /// exactly one such option.
+    #[track_caller]
+    pub fn choose(&mut self, label: &str, option: &str) {
+        self.set("select", label, |node| match node {
+            View::Select { options, .. } => {
+                let mut named = options.iter().filter(|choice| choice.label == option);
+                match (named.next(), named.next()) {
+                    (Some(one), None) => Some(one.value.clone()),
+                    _ => panic!("the select {label:?} needs one option {option:?}: {options:?}"),
+                }
+            }
+            _ => None,
+        });
+    }
+
+    /// Check or uncheck the one checkbox labelled `label`.
+    ///
+    /// # Panics
+    ///
+    /// When no checkbox, or more than one, has that label.
+    #[track_caller]
+    pub fn check(&mut self, label: &str, checked: bool) {
+        self.set("checkbox", label, |node| {
+            matches!(node, View::Checkbox { .. }).then(|| checked.to_string())
+        });
+    }
+
+    /// Set the one control labelled `label` that `text` gives a value for.
+    #[track_caller]
+    fn set(&mut self, kind: &str, label: &str, text: impl Fn(&View) -> Option<String>) {
         let mut matches = Vec::new();
-        inputs(&self.root, None, &mut |form, name, input| {
-            if input == label {
-                matches.push((form.clone(), name.clone()));
+        inputs(&self.root, None, &mut |form, node| {
+            if let Some((name, own)) = node.control()
+                && own == label
+                && let Some(text) = text(node)
+            {
+                matches.push((form.clone(), name.clone(), text));
             }
         });
         match matches.as_slice() {
-            [(form, name)] => {
+            [(form, name, text)] => {
                 self.root.fill(form, name, text);
             }
-            [] => panic!("no input labelled {label:?}:\n{}", self.outline()),
+            [] => panic!("no {kind} labelled {label:?}:\n{}", self.outline()),
             _ => panic!(
-                "{} inputs labelled {label:?}:\n{}",
+                "{} of {kind} are labelled {label:?}:\n{}",
                 matches.len(),
                 self.outline()
             ),
@@ -362,18 +429,23 @@ fn controls<'a>(node: &'a View, form: Option<&'a View>, out: &mut Vec<Control<'a
     }
 }
 
-/// Visit every input under `node` with its form's key, its name and label.
-fn inputs(node: &View, form: Option<&Key>, visit: &mut impl FnMut(&Key, &Key, &str)) {
+/// Visit every node under `node` that is in a form, with the form's key.
+fn inputs<'a>(node: &'a View, form: Option<&'a Key>, visit: &mut impl FnMut(&Key, &'a View)) {
     let form = match node {
         View::Form { key, .. } => Some(key),
         _ => form,
     };
-    if let (Some(form), View::Input { name, label, .. }) = (form, node) {
-        visit(form, name, label);
+    if let Some(form) = form {
+        visit(form, node);
     }
     for child in node.children() {
         inputs(child, form, visit);
     }
+}
+
+/// A control's error, for the outline.
+fn fault(error: Option<&str>) -> String {
+    error.map_or_else(String::new, |error| format!(" (error: {error:?})"))
 }
 
 fn outline(node: &View, depth: usize, out: &mut String) {
@@ -407,14 +479,42 @@ fn outline(node: &View, depth: usize, out: &mut String) {
         View::Input {
             name,
             label,
+            format,
+            value,
+            error,
+            ..
+        } => {
+            let kind = match format {
+                Format::Line => String::new(),
+                other => format!(" {other:?}"),
+            };
+            let value = match format {
+                Format::Password if !value.is_empty() => "(hidden)".to_owned(),
+                _ => format!("{value:?}"),
+            };
+            format!(
+                "input{kind} {name} {label:?} = {value}{}",
+                fault(error.as_deref())
+            )
+        }
+        View::Select {
+            name,
+            label,
+            options,
             value,
             error,
         } => format!(
-            "input {name} {label:?} = {value:?}{}",
-            error
-                .as_ref()
-                .map(|error| format!(" (error: {error:?})"))
-                .unwrap_or_default()
+            "select {name} {label:?} = {value:?} of {} options{}",
+            options.len(),
+            fault(error.as_deref())
+        ),
+        View::Checkbox {
+            name,
+            label,
+            checked,
+        } => format!(
+            "checkbox {name} {label:?} [{}]",
+            if *checked { "x" } else { " " }
         ),
         View::Submit {
             label,
@@ -445,7 +545,9 @@ fn outline(node: &View, depth: usize, out: &mut String) {
 mod tests {
     use super::*;
     use crate::token::Space;
-    use crate::view::{button, card, empty, form, input, region, row, stack, submit, text};
+    use crate::view::{
+        MAX_INPUT_LEN, button, card, empty, form, input, region, row, stack, submit, text,
+    };
 
     fn k(s: &str) -> Key {
         Key::new(s).expect("test key")

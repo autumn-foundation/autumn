@@ -8,8 +8,8 @@ use std::collections::HashSet;
 
 use autumn_view::{Item, Key, Level, Space, TableRow, Tone, Variant, View, accessible_name};
 use gpui::{
-    AnyElement, ClickEvent, Context, Div, FontWeight, Role, SharedString, div, prelude::*, px,
-    relative, rgb,
+    AnyElement, ClickEvent, Context, Div, FocusHandle, FontWeight, Role, ScrollHandle,
+    SharedString, canvas, div, point, prelude::*, px, relative, rgb,
 };
 
 use crate::app::{Client, Fields};
@@ -48,20 +48,29 @@ const fn is_drawn(node: &View) -> bool {
     !matches!(node, View::Refresh { .. })
 }
 
+/// What stays visible around the control with the focus: about one control,
+/// so the submit button below the last one shows.
+const REVEAL_PX: f32 = 56.0;
+
 /// Draws one tree. It holds the theme and the context its click handlers
 /// call back into.
 #[derive(Clone, Copy)]
 pub struct Painter<'a, 'b> {
-    theme: &'a Theme,
-    /// The text fields, one for each input of the tree.
-    fields: &'a Fields,
+    pub(crate) theme: &'a Theme,
+    /// What the client keeps for each control of the tree.
+    pub(crate) fields: &'a Fields,
     /// The details that are open.
     open: &'a HashSet<Key>,
+    /// The select whose options show: its form and its name.
+    pub(crate) choosing: Option<&'a (Key, Key)>,
+    /// What to scroll so that the control with the focus shows. `None` when
+    /// the focus did not move.
+    reveal: Option<&'a ScrollHandle>,
     /// Whether the nodes being drawn are in a table cell.
     in_cell: bool,
     /// The form around the nodes being drawn.
-    form: Option<&'a Key>,
-    cx: &'a Context<'b, Client>,
+    pub(crate) form: Option<&'a Key>,
+    pub(crate) cx: &'a Context<'b, Client>,
 }
 
 impl<'a, 'b> Painter<'a, 'b> {
@@ -70,16 +79,59 @@ impl<'a, 'b> Painter<'a, 'b> {
         theme: &'a Theme,
         fields: &'a Fields,
         open: &'a HashSet<Key>,
+        choosing: Option<&'a (Key, Key)>,
         cx: &'a Context<'b, Client>,
     ) -> Self {
         Self {
             theme,
             fields,
             open,
+            choosing,
+            reveal: None,
             in_cell: false,
             form: None,
             cx,
         }
+    }
+
+    /// This painter, which also scrolls `scroll` to the control with the focus.
+    pub const fn revealing(mut self, scroll: &'a ScrollHandle) -> Self {
+        self.reveal = Some(scroll);
+        self
+    }
+
+    /// `control`, scrolled into view when the focus has just moved to it.
+    pub(crate) fn revealed(&self, focus: FocusHandle, control: AnyElement) -> AnyElement {
+        let Some(scroll) = self.reveal.cloned() else {
+            return control;
+        };
+        div()
+            .relative()
+            .child(control)
+            .child(
+                canvas(
+                    move |bounds, window, _| {
+                        if !focus.is_focused(window) {
+                            return;
+                        }
+                        let view = scroll.bounds();
+                        let by = nudge(
+                            (bounds.top().into(), bounds.bottom().into()),
+                            (view.top().into(), view.bottom().into()),
+                        );
+                        if by != 0.0 {
+                            let offset = scroll.offset();
+                            scroll.set_offset(point(offset.x, offset.y + px(by)));
+                            // This frame is laid out, so the next one scrolls.
+                            window.on_next_frame(|window, _| window.refresh());
+                        }
+                    },
+                    |_, (), _, _| {},
+                )
+                .absolute()
+                .inset_0(),
+            )
+            .into_any_element()
     }
 
     /// Draw `node`. `path` is its position in the tree: child indexes, or
@@ -119,9 +171,9 @@ impl<'a, 'b> Painter<'a, 'b> {
                 };
                 inside.form(key, child, path)
             }
-            View::Input {
-                name, label, error, ..
-            } => self.input(name, label, error.as_deref(), path),
+            View::Input { .. } | View::Select { .. } | View::Checkbox { .. } => {
+                self.control(node, path)
+            }
             View::Submit {
                 label,
                 variant,
@@ -192,38 +244,6 @@ impl<'a, 'b> Painter<'a, 'b> {
             .into_any_element()
     }
 
-    /// An input: its label, its error and its text field, as
-    /// `.autumn-field` draws them.
-    fn input(&self, name: &Key, label: &str, error: Option<&str>, path: &str) -> AnyElement {
-        let t = self.theme;
-        let field = self
-            .form
-            .and_then(|form| self.fields.get(&(form.clone(), name.clone())))
-            .map(|slot| slot.field.clone());
-        let error = error.map(|error| {
-            div()
-                .id(SharedString::from(format!("error-{path}")))
-                .role(Role::Alert)
-                .text_size(px(t.font_sm))
-                .text_color(rgb(t.danger))
-                .child(error.to_owned())
-        });
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(space(Space::Xs)))
-            .child(
-                div()
-                    .text_size(px(t.font_sm))
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(rgb(t.text))
-                    .child(label.to_owned()),
-            )
-            .children(error)
-            .children(field)
-            .into_any_element()
-    }
-
     /// Children top to bottom.
     fn stack(&self, gap: Space, children: &'a [View], path: &str) -> AnyElement {
         div()
@@ -252,7 +272,10 @@ impl<'a, 'b> Painter<'a, 'b> {
         let shares_line = children.iter().any(|node| {
             matches!(
                 node,
-                View::Button { .. } | View::Submit { .. } | View::Input { .. }
+                View::Button { .. }
+                    | View::Submit { .. }
+                    | View::Input { .. }
+                    | View::Select { .. }
             )
         });
         for (node, element) in children
@@ -265,6 +288,7 @@ impl<'a, 'b> Painter<'a, 'b> {
                 View::Text { .. }
                     | View::Heading { .. }
                     | View::Input { .. }
+                    | View::Select { .. }
                     | View::Details { .. }
             ) {
                 push_run(&mut parts, &mut run, gap, after_text);
@@ -773,6 +797,19 @@ pub fn error_panel(theme: &Theme, id: &str, title: &str, detail: &str) -> AnyEle
         .into_any_element()
 }
 
+/// How far to move `item` so that it and a margin are inside `view`. Each is
+/// a top and a bottom. An item that does not fit shows its top.
+fn nudge(item: (f32, f32), view: (f32, f32)) -> f32 {
+    let (top, bottom) = (item.0 - REVEAL_PX, item.1 + REVEAL_PX);
+    if top < view.0 || bottom - top > view.1 - view.0 {
+        view.0 - top
+    } else if bottom > view.1 {
+        view.1 - bottom
+    } else {
+        0.0
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -782,5 +819,15 @@ mod tests {
         assert_eq!(raw_message(0), "web-only content: 0 bytes of HTML");
         assert_eq!(raw_message(1), "web-only content: 1 byte of HTML");
         assert_eq!(raw_message(812), "web-only content: 812 bytes of HTML");
+    }
+
+    #[test]
+    fn a_control_scrolls_only_as_far_as_it_must() {
+        let view = (100.0, 500.0);
+        assert!((nudge((200.0, 240.0), view) - 0.0).abs() < f32::EPSILON);
+        assert!((nudge((600.0, 640.0), view) + 196.0).abs() < f32::EPSILON);
+        assert!((nudge((20.0, 60.0), view) - 136.0).abs() < f32::EPSILON);
+        // Taller than the view: its top shows.
+        assert!((nudge((300.0, 900.0), view) + 144.0).abs() < f32::EPSILON);
     }
 }

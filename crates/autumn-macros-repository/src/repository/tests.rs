@@ -5738,16 +5738,20 @@ fn repository_macro_reads_project_model_as_select() {
 
 /// #2854: `INSERT`/`UPDATE ... RETURNING` must project the model's own
 /// column list instead of decoding `RETURNING *` positionally into the
-/// model — same hazard as the reads, on the write side.
+/// model — same hazard as the reads, on the write side. `update` gets the list
+/// from `__update_returning!`, which the `repository_column_order` test runs.
 #[test]
 fn repository_macro_writes_return_model_as_select() {
     let generated =
         repository_macro(quote! { Post }, quote! { pub trait PostRepository {} }).to_string();
 
-    for signature in ["async fn save", "async fn update"] {
+    for (signature, returning) in [
+        ("async fn save", "returning (Post :: as_select ())"),
+        ("async fn update", ":: autumn_web :: __update_returning !"),
+    ] {
         let body = generated_fn(&generated, signature);
         assert!(
-            body.contains("returning (Post :: as_select ())"),
+            body.contains(returning),
             "{signature} must return Post::as_select(): {body}"
         );
     }

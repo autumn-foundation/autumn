@@ -620,7 +620,9 @@ records no revision. See
   explanation. Call `delete_many(ids)` from a hand-written `#[scheduled]` sweep
   instead.
 - `position(...)` and `dependent(...)` work together, in either declaration form.
-  A move never deletes a row, so the two do not interact.
+  A move never deletes a row, so the two do not interact. When the cascade
+  removes several rows of a list, the rows that stay close up to `0..n-1`, also
+  with `delete_all`.
 
 See also: [counter caches](counter-cache.md) (how each action moves a parent's
 `{child}_count`), [soft delete](soft-delete.md), and

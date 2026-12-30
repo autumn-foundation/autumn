@@ -55,9 +55,9 @@ fn a_repeated_key_is_refused() {
 #[test]
 fn more_than_sixteen_fields_are_refused() {
     let fields: serde_json::Map<String, Value> =
-        (0..=16).map(|i| (format!("f{i}"), json!(1))).collect();
+        (0..=32).map(|i| (format!("f{i}"), json!(1))).collect();
     let (_, message) = refused(toggle_with(Value::Object(fields)), codes::PAYLOAD);
-    assert!(message.contains("more than 16 fields"), "{message}");
+    assert!(message.contains("more than 32 fields"), "{message}");
 }
 
 #[test]

@@ -11,6 +11,8 @@
 //! | `POST /generated/action` | the generated page's buttons; only the actions its allowlist offers | the same, as JSON |
 //! | `GET /jobs` | the admin panel's Jobs page, ported to a `View` | the same, as JSON |
 //! | `POST /jobs/action` | retry, discard or cancel a job, or read the counters | the same, as JSON |
+//! | `GET /members`, `/members/new`, `/members/{id}/edit` | sample records and the admin panel's create and edit form, ported to a `View` | the same, as JSON |
+//! | `POST /members/action` | create or save a record | the same, as JSON |
 //!
 //! A JSON screen names the path its buttons post to in the
 //! [`ACTION_PATH_HEADER`] response header: `/_view/action` for `/` and the
@@ -35,6 +37,8 @@
 
 pub mod generated;
 pub mod jobs;
+pub mod members;
+pub mod record_form;
 
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
@@ -43,7 +47,7 @@ use autumn_ui::{Document, Unhashed};
 use autumn_view::constela::Refusal;
 use autumn_view::html::{self, FormError, HtmlOptions, VIEW_CSS, VIEW_CSS_PATH};
 use autumn_view::wire::{self, ACTION_PATH_HEADER, Limits, WireError};
-use autumn_view::{Action, ActionError, ActionOutcome, ActionRef, View};
+use autumn_view::{Action, ActionError, ActionOutcome, ActionRef, Effect, View};
 use autumn_web::config::{AutumnConfig, ConfigError, ConfigLoader, TomlEnvConfigLoader};
 use autumn_web::extract::Query;
 use autumn_web::job::{JobAdminBackend, JobAdminBackendEntry, JobAdminQuery, job_admin_backend};
@@ -57,6 +61,7 @@ use autumn_web::ui::WIDGETS_CSS_PATH;
 use autumn_web::{AppState, AutumnError, AutumnResult, Route};
 use generated::GENERATED_ACTION_PATH;
 use jobs::JobAction;
+use members::Members;
 use serde::Deserialize;
 use view_tasks::{TaskAction, TaskError, Tasks, Viewer, fixtures, handle, page};
 
@@ -118,6 +123,7 @@ impl Store {
 /// Put a [`Store`] with the seed tasks into the app state.
 pub fn install(state: &AppState) {
     state.insert_extension(Store::new(Tasks::seed()));
+    state.insert_extension(Members::default());
     state.insert_extension(JobAdminBackendEntry(Arc::new(jobs::SampleJobs::default())));
 }
 
@@ -132,6 +138,10 @@ pub fn routes() -> Vec<Route> {
         generated_action,
         jobs_page,
         jobs_action,
+        members_page,
+        new_member_page,
+        edit_member_page,
+        members_action,
         view_css,
         page_css
     ]
@@ -382,6 +392,108 @@ fn job_backend(state: &AppState) -> AutumnResult<Arc<dyn JobAdminBackend>> {
         .ok_or_else(|| AutumnError::service_unavailable_msg("job runtime is not initialized"))
 }
 
+/// The sample records, each with a link to its form.
+#[get("/members")]
+#[public]
+async fn members_page(
+    State(state): State<AppState>,
+    negotiate: Negotiate,
+    csrf: Option<CsrfToken>,
+) -> AutumnResult<Response> {
+    let view = members::list(&*members(&state)?).map_err(internal)?;
+    let format = negotiate.format();
+    screen(
+        "Members",
+        &view,
+        format,
+        csrf.as_ref(),
+        members::ACTION_PATH,
+    )
+}
+
+/// The admin panel's create form as a `View`; see [`record_form`].
+#[get("/members/new")]
+#[public]
+async fn new_member_page(negotiate: Negotiate, csrf: Option<CsrfToken>) -> AutumnResult<Response> {
+    let form = members::form(None, None);
+    let view = form.page().map_err(internal)?;
+    let format = negotiate.format();
+    screen(
+        &form.title(),
+        &view,
+        format,
+        csrf.as_ref(),
+        members::ACTION_PATH,
+    )
+}
+
+/// The admin panel's edit form as a `View`; see [`record_form`].
+#[get("/members/{id}/edit")]
+#[public]
+async fn edit_member_page(
+    State(state): State<AppState>,
+    id: Path<i64>,
+    negotiate: Negotiate,
+    csrf: Option<CsrfToken>,
+) -> AutumnResult<Response> {
+    let record = members(&state)?.get(*id).ok_or_else(no_member)?;
+    let form = members::form(Some(*id), Some(&record));
+    let view = form.page().map_err(internal)?;
+    let format = negotiate.format();
+    screen(
+        &form.title(),
+        &view,
+        format,
+        csrf.as_ref(),
+        members::ACTION_PATH,
+    )
+}
+
+/// Create or save a record, and answer with the list. A record the app
+/// refuses answers with the form, what the user typed and each reason.
+#[post("/members/action")]
+#[public]
+async fn members_action(
+    State(state): State<AppState>,
+    negotiate: Negotiate,
+    headers: HeaderMap,
+    body: Bytes,
+) -> AutumnResult<Response> {
+    let content_type = headers
+        .get(header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok());
+    let action = decode_action(content_type, &body).map_err(Refused::into_error)?;
+    let id = record_form::target(&action).map_err(|err| Refused::Action(err).into_error())?;
+    let members = members(&state)?;
+    let record = match id {
+        Some(id) => Some(members.get(id).ok_or_else(no_member)?),
+        None => None,
+    };
+    let form = members::form(id, record.as_ref());
+    let outcome = match form.read(&action) {
+        Ok(data) => {
+            if !members.save(id, data) {
+                return Err(no_member());
+            }
+            ActionOutcome::new().effect(Effect::Navigate {
+                path: members::PATH.to_owned(),
+            })
+        }
+        Err(problems) => form.refused(&action, &problems).map_err(internal)?,
+    };
+    answer(&outcome, negotiate.format(), members::ACTION_PATH)
+}
+
+fn members(state: &AppState) -> AutumnResult<Arc<Members>> {
+    state
+        .extension::<Members>()
+        .ok_or_else(|| AutumnError::internal_server_error_msg("the sample records are missing"))
+}
+
+fn no_member() -> AutumnError {
+    AutumnError::not_found_msg("no such member")
+}
+
 /// The layout rules the rendered markup uses.
 #[get("/static/css/autumn-view.css")]
 #[public]
@@ -434,6 +546,8 @@ pub fn inert(view: &mut View) {
         | View::Text { .. }
         | View::Stat { .. }
         | View::Input { .. }
+        | View::Select { .. }
+        | View::Checkbox { .. }
         | View::Link { .. }
         // It only reads.
         | View::Refresh { .. }
