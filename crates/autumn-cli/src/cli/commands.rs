@@ -15,7 +15,8 @@ use super::fleet_args::{FleetCommands, ShardCommands};
 use super::generate_args::GenerateCommands;
 use super::migrate_args::MigrateCommands;
 use super::ops_args::{
-    AlertCommands, CanaryCommands, LoadShedCommands, LogsCommands, MaintenanceCommands, SloCommands,
+    AlertCommands, CanaryCommands, LoadShedCommands, LogsCommands, MaintenanceCommands,
+    ScheduleCommands, SloCommands,
 };
 use super::plugin_args::PluginSubcommands;
 use super::project_args::{AssetsCommands, ConfigCommands, CredentialsCommands};
@@ -1258,6 +1259,15 @@ pub enum Commands {
     ///   autumn load-shed replay --log shop-1.log --limit 64
     #[command(subcommand, verbatim_doc_comment)]
     LoadShed(LoadShedCommands),
+
+    /// Check the schedules of the `#[scheduled]` tasks.
+    ///
+    /// # Examples
+    ///
+    ///   autumn schedule forecast
+    ///   autumn schedule forecast --graph graph.json --days 31
+    #[command(subcommand, verbatim_doc_comment)]
+    Schedule(ScheduleCommands),
 
     /// Read application logs.
     ///
