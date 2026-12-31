@@ -151,6 +151,10 @@ fn test_code_does_not_count() {
         async fn t() { flags.enabled("test_fn"); }
         #[cfg(test)]
         use super::thing;
+        #[get("/fixture")]
+        #[feature_flag("before_cfg")]
+        #[cfg(test)]
+        async fn fixture() { flags.enabled("after_cfg"); }
         #[cfg(not(test))]
         fn live(flags: Flags) { flags.enabled("not_test"); }
         #[cfg(any(test, feature = "demo"))]
@@ -185,13 +189,21 @@ fn walks_a_project_and_leaves_its_test_files_out() {
     };
     let read = |key: &str| format!("fn f(flags: Flags) {{ flags.enabled({key:?}); }}");
     write("Cargo.toml", "[package]");
-    write("src/main.rs", "#[cfg(test)]\nmod fixtures;\nmod shop;");
+    write(
+        "src/main.rs",
+        "#[cfg(test)]\nmod fixtures;\nmod shop;
+         #[cfg(test)] mod inline { mod helper; }
+         mod live { #[cfg(test)] mod nested; mod kept; }",
+    );
     write("src/fixtures.rs", &read("fixture"));
     write("src/shop.rs", "#[cfg(test)]\nmod checks;");
     write("src/shop/checks.rs", &read("nested_check"));
     write("src/shop/tests/lab.rs", &read("a_module_called_tests"));
     write("src/inner.rs", "#![cfg(test)]\nuse a::b;\nmod deep;");
     write("src/inner/deep.rs", &read("under_an_inner_attribute"));
+    write("src/inline/helper.rs", &read("child_of_an_inline_module"));
+    write("src/live/nested.rs", &read("nested_in_a_live_module"));
+    write("src/live/kept.rs", &read("live"));
     write("src/broken.rs", "fn f( {");
     write("tests/e2e.rs", &read("e2e"));
     write("benches/b.rs", &read("bench"));
@@ -200,9 +212,9 @@ fn walks_a_project_and_leaves_its_test_files_out() {
     let root = app.path().to_path_buf();
     // The same root twice reads each file once.
     let found = scan_roots(&[root.clone(), root.join("src")]);
-    assert_eq!(keys(&found), ["a_module_called_tests"]);
+    assert_eq!(keys(&found), ["a_module_called_tests", "live"]);
     assert_eq!(found.reads["a_module_called_tests"].len(), 1);
-    assert_eq!(found.files, 4, "{found:?}");
+    assert_eq!(found.files, 5, "{found:?}");
     assert_eq!(found.skipped.len(), 1);
     assert!(found.skipped[0].ends_with("src/broken.rs"));
 }

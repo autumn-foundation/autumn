@@ -83,13 +83,20 @@ impl Constants {
     }
 }
 
+/// A module under `#[cfg(test)]`. The files it loads are test code too.
+struct TestModule {
+    /// Its path from the file's own module, such as `shop/tests`.
+    path: PathBuf,
+    /// `mod x { … }`: only the modules in it have files.
+    inline: bool,
+}
+
 #[derive(Default)]
 struct FileScan {
     found: Vec<Found>,
     constants: Constants,
     literals: Vec<(String, Site)>,
-    /// `mod x;` declarations under `#[cfg(test)]`.
-    test_modules: Vec<String>,
+    test_modules: Vec<TestModule>,
 }
 
 /// Scan every `.rs` file under each of `roots`, once.
@@ -142,15 +149,19 @@ fn in_test_directory(root: &Path, path: &Path) -> bool {
         })
 }
 
-/// Where `mod module;` in `file` can live: the file and the directory.
-fn module_paths(file: &Path, module: &str) -> [PathBuf; 2] {
+/// Where the code of `module`, declared in `file`, can live.
+fn module_paths(file: &Path, module: &TestModule) -> Vec<PathBuf> {
     let parent = file.parent().unwrap_or_else(|| Path::new(""));
     let stem = file.file_stem().and_then(|stem| stem.to_str());
     let dir = match stem {
         Some("main" | "lib" | "mod") | None => parent.to_path_buf(),
         Some(stem) => parent.join(stem),
     };
-    [dir.join(format!("{module}.rs")), dir.join(module)]
+    let mut paths = vec![dir.join(&module.path)];
+    if !module.inline {
+        paths.push(dir.join(module.path.with_extension("rs")));
+    }
+    paths
 }
 
 /// Look up constants and add up the files.
@@ -197,6 +208,7 @@ fn scan_file(source: &str, file: &str) -> Option<FileScan> {
     let mut walk = Walk {
         file,
         services,
+        modules: PathBuf::new(),
         out: FileScan::default(),
     };
     walk.stream(stream);
@@ -367,6 +379,8 @@ struct Walk<'a> {
     file: &'a str,
     /// Names declared with a flag type in this file.
     services: BTreeSet<String>,
+    /// The inline modules around the current token.
+    modules: PathBuf,
     out: FileScan,
 }
 
@@ -383,9 +397,10 @@ impl Walk<'_> {
         let mut i = 0;
         while i < trees.len() {
             if is_punct(trees.get(i), '#')
+                && is_punct(trees.get(i + 1), '!')
                 && let Some((attribute, next)) = attribute_at(&trees, i)
             {
-                if attribute.test && is_punct(trees.get(i + 1), '!') {
+                if attribute.test {
                     // `#![cfg(test)]` holds for the rest of the file or
                     // module, and for the files of the modules in it.
                     for item in trees.windows(3) {
@@ -393,23 +408,43 @@ impl Walk<'_> {
                     }
                     return;
                 }
-                if attribute.test {
-                    i = self.skip_item(&trees, next);
-                    continue;
-                }
-                if let Some(key) = attribute.flag {
-                    self.out.found.push(Found {
-                        key: Key::Literal(key),
-                        what: Use::Read { sure: true },
-                        site: self.site(&trees[i]),
-                    });
-                }
                 i = next;
+                continue;
+            }
+            // All attributes of an item count, in any order: `#[cfg(test)]`
+            // can come after `#[feature_flag("key")]`.
+            let mut test = false;
+            let mut flags = Vec::new();
+            let start = i;
+            while is_punct(trees.get(i), '#')
+                && let Some((attribute, next)) = attribute_at(&trees, i)
+            {
+                test |= attribute.test;
+                flags.extend(attribute.flag.map(|key| Found {
+                    key: Key::Literal(key),
+                    what: Use::Read { sure: true },
+                    site: self.site(&trees[i]),
+                }));
+                i = next;
+            }
+            if test {
+                i = self.skip_item(&trees, i);
+                continue;
+            }
+            self.out.found.append(&mut flags);
+            if i > start {
                 continue;
             }
             self.token(&trees, i);
             if let TokenTree::Group(group) = &trees[i] {
+                let module = module_name(&trees[..=i]);
+                if let Some(name) = &module {
+                    self.modules.push(name);
+                }
                 self.stream(group.stream());
+                if module.is_some() {
+                    self.modules.pop();
+                }
             }
             i += 1;
         }
@@ -487,20 +522,18 @@ impl Walk<'_> {
         });
     }
 
-    /// The index after the item that starts at `i`, further attributes
-    /// included. `mod x;` is noted, because its file is test code too.
+    /// The index after the item that starts at `i`. A module is noted,
+    /// because its files are test code too.
     fn skip_item(&mut self, trees: &[TokenTree], mut i: usize) -> usize {
-        while is_punct(trees.get(i), '#')
-            && let Some((_, next)) = attribute_at(trees, i)
-        {
-            i = next;
-        }
         let start = i;
         let mut angles = 0_usize;
         while let Some(tree) = trees.get(i) {
             i += 1;
             match tree {
-                TokenTree::Group(group) if group.delimiter() == Delimiter::Brace => break,
+                TokenTree::Group(group) if group.delimiter() == Delimiter::Brace => {
+                    self.note_test_module(&trees[start..i]);
+                    break;
+                }
                 TokenTree::Punct(p) => match p.as_char() {
                     ';' => {
                         self.note_test_module(&trees[start..i]);
@@ -522,13 +555,23 @@ impl Walk<'_> {
     }
 
     fn note_test_module(&mut self, item: &[TokenTree]) {
-        if let [.., TokenTree::Ident(keyword), TokenTree::Ident(name), end] = item
-            && keyword == "mod"
-            && is_punct(Some(end), ';')
-        {
-            self.out.test_modules.push(name.to_string());
+        if let Some(name) = module_name(item) {
+            self.out.test_modules.push(TestModule {
+                path: self.modules.join(name),
+                inline: !is_punct(item.last(), ';'),
+            });
         }
     }
+}
+
+/// The name of the module, when `item` ends with `mod name;` or
+/// `mod name { … }`.
+fn module_name(item: &[TokenTree]) -> Option<String> {
+    let [.., TokenTree::Ident(keyword), TokenTree::Ident(name), end] = item else {
+        return None;
+    };
+    let is_body = matches!(end, TokenTree::Group(body) if body.delimiter() == Delimiter::Brace);
+    (keyword == "mod" && (is_body || is_punct(Some(end), ';'))).then(|| name.to_string())
 }
 
 /// The attribute at `i` (`#[…]` or `#![…]`) and the index after it.
