@@ -1,0 +1,23 @@
+running 3 tests
+test a_verified_client_and_the_public_pages_still_get_through ... ok
+test a_locale_prefix_does_not_skip_the_client_certificate ... FAILED
+test a_route_kept_out_of_the_locales_still_needs_the_certificate ... ok
+
+failures:
+
+---- a_locale_prefix_does_not_skip_the_client_certificate stdout ----
+
+thread 'a_locale_prefix_does_not_skip_the_client_certificate' (13784) panicked at crates/autumn-web/tests/integration/security/client_cert_locale_prefix.rs:129:5:
+reached with no client certificate:
+GET /en/internal/keys -> 200 OK machine-key-sentinel
+GET /pt-BR/internal/keys -> 200 OK machine-key-sentinel
+POST /en/internal/keys -> 200 OK machine-key-sentinel rotated
+GET /en/internal/7 -> 200 OK machine-key-sentinel 7
+GET /en/internal/%2e%2e -> 200 OK machine-key-sentinel ..
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    a_locale_prefix_does_not_skip_the_client_certificate
+
+test result: FAILED. 2 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.34s
