@@ -969,6 +969,18 @@ mod tests {
     }
 
     #[test]
+    fn a_call_can_finish_during_the_client_grace_period() {
+        let rt = runtime();
+        let bridge =
+            Bridge::new(rt.handle().clone(), lazy_pool()).with_timeout(Duration::from_millis(10));
+        let value = bridge.call(async {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            Ok(7)
+        });
+        assert_eq!(value, Ok(7));
+    }
+
+    #[test]
     fn a_bridge_without_a_limit_waits_for_the_call_and_sends_no_timeout() {
         let rt = tokio::runtime::Builder::new_multi_thread()
             .enable_all()
