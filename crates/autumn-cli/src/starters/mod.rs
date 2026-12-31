@@ -767,6 +767,31 @@ mod tests {
         }
     }
 
+    /// A starter app gets the release profile that `autumn new` writes.
+    #[test]
+    fn each_starter_builds_with_link_time_optimization() {
+        for starter in builtin::BUILTINS {
+            let contents = load_from_embedded(starter.dir).unwrap();
+            let manifest = contents
+                .files
+                .iter()
+                .find(|file| emit_rel_path(&file.rel_path) == "Cargo.toml")
+                .unwrap();
+            let doc: toml::Table = std::str::from_utf8(&manifest.bytes)
+                .unwrap()
+                .parse()
+                .unwrap();
+            let release = &doc["profile"]["release"];
+            assert_eq!(release["lto"].as_str(), Some("thin"), "{}", starter.name);
+            assert_eq!(
+                release["codegen-units"].as_integer(),
+                Some(1),
+                "{}",
+                starter.name
+            );
+        }
+    }
+
     #[test]
     fn saas_starter_has_no_hardcoded_crate_name() {
         assert_no_hardcoded_crate_name(&builtin::SAAS, "saas");

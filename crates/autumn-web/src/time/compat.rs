@@ -76,9 +76,13 @@ pub fn rfc3339(ts: Timestamp) -> String {
 /// the UTC offset, otherwise `+00:00`.
 #[must_use]
 pub fn rfc3339_opts(ts: Timestamp, digits: Digits, use_z: bool) -> String {
-    let mut out = String::with_capacity(35);
-    write_civil(&mut out, Offset::UTC.to_datetime(ts), 'T', digits);
-    out.push_str(if use_z { "Z" } else { "+00:00" });
+    rfc3339_text(ts, digits, use_z).as_str().to_owned()
+}
+
+/// [`rfc3339_opts`] on the stack.
+fn rfc3339_text(ts: Timestamp, digits: Digits, use_z: bool) -> TimeText {
+    let mut out = civil_text(Offset::UTC.to_datetime(ts), b'T', digits);
+    out.push(if use_z { b"Z" } else { b"+00:00" });
     out
 }
 
@@ -137,19 +141,16 @@ pub fn http_date(ts: Timestamp) -> String {
 /// so `SQLite` range comparisons on the column keep working.
 #[must_use]
 pub fn sqlite_text(ts: Timestamp) -> String {
-    let mut out = String::with_capacity(35);
-    write_civil(&mut out, Offset::UTC.to_datetime(ts), ' ', Digits::AutoSi);
-    out.push_str("+00:00");
-    out
+    let mut out = civil_text(Offset::UTC.to_datetime(ts), b' ', Digits::AutoSi);
+    out.push(b"+00:00");
+    out.as_str().to_owned()
 }
 
 /// `dt` as `SQLite` `TEXT` for a timezone-naive column, e.g.
 /// `2024-01-02 03:04:05.100`: [`sqlite_text`] without the offset.
 #[must_use]
 pub fn sqlite_naive_text(dt: civil::DateTime) -> String {
-    let mut out = String::with_capacity(29);
-    write_civil(&mut out, dt, ' ', Digits::AutoSi);
-    out
+    civil_text(dt, b' ', Digits::AutoSi).as_str().to_owned()
 }
 
 /// Serde adapter for a [`Timestamp`] that writes RFC 3339 with `Z` and a
@@ -168,7 +169,7 @@ pub mod serde_autosi {
     ///
     /// Returns the serializer's own error.
     pub fn serialize<S: Serializer>(ts: &Timestamp, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.serialize_str(&super::rfc3339_opts(*ts, super::Digits::AutoSi, true))
+        serializer.serialize_str(super::rfc3339_text(*ts, super::Digits::AutoSi, true).as_str())
     }
 
     /// Read a timestamp from an RFC 3339 / RFC 9557 string.
@@ -199,9 +200,8 @@ pub mod serde_autosi_option {
         serializer: S,
     ) -> Result<S::Ok, S::Error> {
         match ts {
-            Some(ts) => {
-                serializer.serialize_some(&super::rfc3339_opts(*ts, super::Digits::AutoSi, true))
-            }
+            Some(ts) => serializer
+                .serialize_some(super::rfc3339_text(*ts, super::Digits::AutoSi, true).as_str()),
             None => serializer.serialize_none(),
         }
     }
@@ -247,7 +247,7 @@ impl serde::Serialize for ChronoJson<'_, Timestamp> {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let ts = *self.0;
         if four_digit_year(Offset::UTC.to_datetime(ts).year()) {
-            serializer.serialize_str(&rfc3339_opts(ts, Digits::AutoSi, true))
+            serializer.serialize_str(rfc3339_text(ts, Digits::AutoSi, true).as_str())
         } else {
             ts.serialize(serializer)
         }
@@ -258,9 +258,7 @@ impl serde::Serialize for ChronoJson<'_, civil::DateTime> {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let dt = *self.0;
         if four_digit_year(dt.year()) {
-            let mut out = String::with_capacity(29);
-            write_civil(&mut out, dt, 'T', Digits::AutoSi);
-            serializer.serialize_str(&out)
+            serializer.serialize_str(civil_text(dt, b'T', Digits::AutoSi).as_str())
         } else {
             dt.serialize(serializer)
         }
@@ -270,12 +268,10 @@ impl serde::Serialize for ChronoJson<'_, civil::DateTime> {
 impl serde::Serialize for ChronoJson<'_, civil::Time> {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let t = *self.0;
-        let mut out = String::with_capacity(18);
-        let _ = write!(out, "{:02}:{:02}:{:02}", t.hour(), t.minute(), t.second());
-        // A civil time's fraction is always in `0..=999_999_999`.
-        let nanos = u32::try_from(t.subsec_nanosecond()).unwrap_or(0);
-        write_fraction(&mut out, nanos, Digits::AutoSi);
-        serializer.serialize_str(&out)
+        let mut out = TimeText::new();
+        out.push_clock(t);
+        out.push_fraction(t, Digits::AutoSi);
+        serializer.serialize_str(out.as_str())
     }
 }
 
@@ -306,21 +302,114 @@ fn four_digit_year(year: i16) -> bool {
     (0..=9999).contains(&year)
 }
 
-/// Write `YYYY-MM-DD<sep>HH:MM:SS[.fraction]`.
-fn write_civil(out: &mut String, dt: civil::DateTime, sep: char, digits: Digits) {
-    write_year(out, dt.year());
-    let _ = write!(out, "-{:02}-{:02}", dt.month(), dt.day());
-    out.push(sep);
-    let _ = write!(
-        out,
-        "{:02}:{:02}:{:02}",
-        dt.hour(),
-        dt.minute(),
-        dt.second()
-    );
-    // A civil time's fraction is always in `0..=999_999_999`.
-    let nanos = u32::try_from(dt.subsec_nanosecond()).unwrap_or(0);
-    write_fraction(out, nanos, digits);
+/// `YYYY-MM-DD<sep>HH:MM:SS[.fraction]`.
+fn civil_text(dt: civil::DateTime, sep: u8, digits: Digits) -> TimeText {
+    let mut out = TimeText::new();
+    out.push_date(dt.date());
+    out.push(&[sep]);
+    out.push_clock(dt.time());
+    out.push_fraction(dt.time(), digits);
+    out
+}
+
+/// The text of one time value, on the stack.
+///
+/// A JSON list writes a timestamp or two for each row, so this path uses
+/// neither the heap nor `core::fmt`.
+struct TimeText {
+    bytes: [u8; Self::CAPACITY],
+    len: usize,
+}
+
+impl TimeText {
+    /// The longest text: `-9999-01-02T01:59:59.999999999+00:00`.
+    const CAPACITY: usize = 36;
+
+    const fn new() -> Self {
+        Self {
+            bytes: [0; Self::CAPACITY],
+            len: 0,
+        }
+    }
+
+    /// Append `text`. No caller writes past [`Self::CAPACITY`].
+    fn push(&mut self, text: &[u8]) {
+        let end = self.len.saturating_add(text.len());
+        if let Some(slot) = self.bytes.get_mut(self.len..end) {
+            slot.copy_from_slice(text);
+            self.len = end;
+        }
+    }
+
+    /// `YYYY-MM-DD`: four digits for a year in `0..=9999`, otherwise the year
+    /// with its sign.
+    fn push_date(&mut self, date: civil::Date) {
+        if date.year() < 0 {
+            self.push(b"-");
+        }
+        // `jiff` has no year past 9999 in either direction.
+        let year = u32::from(date.year().unsigned_abs());
+        let [y1, y2] = two_digits(year / 100);
+        let [y3, y4] = two_digits(year);
+        let [m1, m2] = two_digits(u32::from(date.month().unsigned_abs()));
+        let [d1, d2] = two_digits(u32::from(date.day().unsigned_abs()));
+        self.push(&[y1, y2, y3, y4, b'-', m1, m2, b'-', d1, d2]);
+    }
+
+    /// `HH:MM:SS`.
+    fn push_clock(&mut self, time: civil::Time) {
+        let [h1, h2] = two_digits(u32::from(time.hour().unsigned_abs()));
+        let [m1, m2] = two_digits(u32::from(time.minute().unsigned_abs()));
+        let [s1, s2] = two_digits(u32::from(time.second().unsigned_abs()));
+        self.push(&[h1, h2, b':', m1, m2, b':', s1, s2]);
+    }
+
+    /// The fraction of a second at `digits` width, with its leading dot.
+    fn push_fraction(&mut self, time: civil::Time, digits: Digits) {
+        let nanos = time.subsec_nanosecond().unsigned_abs();
+        let [n1, n2, n3] = three_digits(nanos / 1_000_000);
+        let [n4, n5, n6] = three_digits(nanos / 1_000);
+        let [n7, n8, n9] = three_digits(nanos);
+        let width = match digits {
+            Digits::AutoSi if nanos == 0 => Digits::Secs,
+            Digits::AutoSi if nanos.is_multiple_of(1_000_000) => Digits::Millis,
+            Digits::AutoSi if nanos.is_multiple_of(1_000) => Digits::Micros,
+            Digits::AutoSi => Digits::Nanos,
+            fixed => fixed,
+        };
+        match width {
+            Digits::Secs => {}
+            Digits::Millis => self.push(&[b'.', n1, n2, n3]),
+            Digits::Micros => self.push(&[b'.', n1, n2, n3, n4, n5, n6]),
+            Digits::Nanos | Digits::AutoSi => {
+                self.push(&[b'.', n1, n2, n3, n4, n5, n6, n7, n8, n9]);
+            }
+        }
+    }
+
+    fn as_str(&self) -> &str {
+        // Every byte is ASCII.
+        self.bytes
+            .get(..self.len)
+            .and_then(|text| std::str::from_utf8(text).ok())
+            .unwrap_or_default()
+    }
+}
+
+/// The ASCII digit for the last decimal digit of `value`.
+const fn digit(value: u32) -> u8 {
+    // The low byte of a value below ten is the value.
+    b'0' | (value % 10).to_le_bytes()[0]
+}
+
+/// The last two decimal digits of `value`.
+const fn two_digits(value: u32) -> [u8; 2] {
+    [digit(value / 10), digit(value)]
+}
+
+/// The last three decimal digits of `value`.
+const fn three_digits(value: u32) -> [u8; 3] {
+    [digit(value / 100), digit(value / 10), digit(value)]
 }
 
 /// Four digits for `0..=9999`, otherwise the year with an explicit sign.
@@ -330,27 +419,6 @@ fn write_year(out: &mut String, year: i16) {
     } else {
         let _ = write!(out, "{year:+05}");
     }
-}
-
-/// Append the fraction of a second, with its leading dot, at `digits` width.
-fn write_fraction(out: &mut String, nanos: u32, digits: Digits) {
-    let _ = match digits {
-        Digits::Secs => Ok(()),
-        Digits::Millis => write!(out, ".{:03}", nanos / 1_000_000),
-        Digits::Micros => write!(out, ".{:06}", nanos / 1_000),
-        Digits::Nanos => write!(out, ".{nanos:09}"),
-        Digits::AutoSi => {
-            if nanos == 0 {
-                Ok(())
-            } else if nanos.is_multiple_of(1_000_000) {
-                write!(out, ".{:03}", nanos / 1_000_000)
-            } else if nanos.is_multiple_of(1_000) {
-                write!(out, ".{:06}", nanos / 1_000)
-            } else {
-                write!(out, ".{nanos:09}")
-            }
-        }
-    };
 }
 
 /// English three-letter weekday name.
@@ -472,6 +540,87 @@ mod tests {
             rfc3339(Timestamp::new(0, -1_000_000).unwrap()),
             "1969-12-31T23:59:59.999+00:00"
         );
+    }
+
+    /// The established text of `dt`, written with `core::fmt`.
+    fn civil_oracle(dt: civil::DateTime, sep: char, digits: Digits) -> String {
+        let year = if (0..=9999).contains(&dt.year()) {
+            format!("{:04}", dt.year())
+        } else {
+            format!("{:+05}", dt.year())
+        };
+        let nanos = dt.subsec_nanosecond();
+        let fraction = match digits {
+            Digits::Secs => String::new(),
+            Digits::Millis => format!(".{:03}", nanos / 1_000_000),
+            Digits::Micros => format!(".{:06}", nanos / 1_000),
+            Digits::AutoSi if nanos == 0 => String::new(),
+            Digits::AutoSi if nanos % 1_000_000 == 0 => format!(".{:03}", nanos / 1_000_000),
+            Digits::AutoSi if nanos % 1_000 == 0 => format!(".{:06}", nanos / 1_000),
+            Digits::Nanos | Digits::AutoSi => format!(".{nanos:09}"),
+        };
+        format!(
+            "{year}-{:02}-{:02}{sep}{:02}:{:02}:{:02}{fraction}",
+            dt.month(),
+            dt.day(),
+            dt.hour(),
+            dt.minute(),
+            dt.second()
+        )
+    }
+
+    fn any_timestamp() -> impl proptest::strategy::Strategy<Value = Timestamp> {
+        use proptest::prelude::*;
+        // Whole seconds, milliseconds and microseconds each take their own
+        // branch of `Digits::AutoSi`, and random nanoseconds rarely hit them.
+        let nanos = prop_oneof![
+            Just(0),
+            (0..1_000_i32).prop_map(|n| n * 1_000_000),
+            (0..1_000_000_i32).prop_map(|n| n * 1_000),
+            0..1_000_000_000_i32,
+        ];
+        let secs = prop_oneof![
+            Timestamp::MIN.as_second()..Timestamp::MAX.as_second(),
+            0..4_102_444_800_i64,
+        ];
+        (secs, nanos).prop_filter_map("in range", |(s, n)| Timestamp::new(s, n).ok())
+    }
+
+    proptest::proptest! {
+        #[test]
+        fn every_writer_matches_the_core_fmt_text(t in any_timestamp()) {
+            let dt = Offset::UTC.to_datetime(t);
+            for digits in [
+                Digits::Secs,
+                Digits::Millis,
+                Digits::Micros,
+                Digits::Nanos,
+                Digits::AutoSi,
+            ] {
+                let text = civil_oracle(dt, 'T', digits);
+                proptest::prop_assert_eq!(rfc3339_opts(t, digits, true), format!("{text}Z"));
+                proptest::prop_assert_eq!(rfc3339_opts(t, digits, false), format!("{text}+00:00"));
+            }
+            let spaced = civil_oracle(dt, ' ', Digits::AutoSi);
+            proptest::prop_assert_eq!(&sqlite_naive_text(dt), &spaced);
+            proptest::prop_assert_eq!(sqlite_text(t), format!("{spaced}+00:00"));
+
+            let wire = format!("\"{}Z\"", civil_oracle(dt, 'T', Digits::AutoSi));
+            proptest::prop_assert_eq!(&autosi_json(t), &wire);
+            proptest::prop_assert_eq!(autosi_option_json(Some(t)), wire);
+        }
+    }
+
+    fn autosi_json(t: Timestamp) -> String {
+        let mut out = Vec::new();
+        serde_autosi::serialize(&t, &mut serde_json::Serializer::new(&mut out)).unwrap();
+        String::from_utf8(out).unwrap()
+    }
+
+    fn autosi_option_json(t: Option<Timestamp>) -> String {
+        let mut out = Vec::new();
+        serde_autosi_option::serialize(&t, &mut serde_json::Serializer::new(&mut out)).unwrap();
+        String::from_utf8(out).unwrap()
     }
 
     #[test]

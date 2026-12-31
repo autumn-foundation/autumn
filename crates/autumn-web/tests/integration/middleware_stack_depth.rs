@@ -309,14 +309,19 @@ async fn operator_traversals_with(customize: impl FnOnce(TestApp) -> TestApp) ->
 
 /// Clones of the operator-layer probe for one request (#2830).
 ///
-/// It is 4: one for each `Route` level above the probe. Those are the merged
-/// tuple, the event-context group, the security-header group and the
-/// response-side fallbacks of `TestApp`. Each service in the merged tuple
-/// above the operator layers calls its inner service at once, with no clone.
-/// A service that clones its inner service on call (an
-/// `axum::middleware::from_fn`, or a boxed future that owns the inner service)
-/// adds one. So does a new `Router::layer` call above the probe.
-const OPERATOR_TRAVERSALS: usize = 4;
+/// It is 2. Above the merged tuple there are more `Route` levels: the event
+/// context with the security headers, and the response-side fallbacks of
+/// `TestApp`. The event-context group ends in a `SharedService`, so a clone
+/// from those levels is one reference count and does not reach the probe. The
+/// `SharedService` clones the merged tuple one time, and the `Route` that holds
+/// the tuple clones it one more time.
+///
+/// Each service in the merged tuple above the operator layers calls its inner
+/// service at once, with no clone. A service that clones its inner service on
+/// call (an `axum::middleware::from_fn`, or a boxed future that owns the inner
+/// service) adds one. So does a new `Router::layer` call between the merged
+/// tuple and the event-context group.
+const OPERATOR_TRAVERSALS: usize = 2;
 
 /// App-wide operator layer whose service forwards without cloning its inner —
 /// so the ONLY thing registering it can add to the traversal count is the box

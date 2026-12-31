@@ -98,13 +98,22 @@ impl LogFields {
 /// mutations made on the original.
 #[derive(Clone)]
 pub struct LogContext {
-    inner: Arc<RwLock<Inner>>,
-    filter: Arc<ParameterFilter>,
+    shared: Arc<Shared>,
     /// The request span carrying the well-known correlation fields. Holding it
     /// directly (rather than relying on [`tracing::Span::current`]) means
     /// `set_user_id` / `set_tenant_id` record onto the request span even when
     /// invoked from inside a nested child span.
     span: tracing::Span,
+}
+
+/// What the clones of one context share.
+///
+/// The app-wide filter is here, not in each clone. A request clones its context
+/// several times, and each clone of the filter would write a reference count
+/// that all worker threads share.
+struct Shared {
+    inner: RwLock<Inner>,
+    filter: Arc<ParameterFilter>,
 }
 
 /// The request id a context carries.
@@ -165,11 +174,13 @@ impl LogContext {
 
     fn seeded(request_id: Option<ContextRequestId>, filter: Arc<ParameterFilter>) -> Self {
         Self {
-            inner: Arc::new(RwLock::new(Inner {
-                request_id,
-                ..Inner::default()
-            })),
-            filter,
+            shared: Arc::new(Shared {
+                inner: RwLock::new(Inner {
+                    request_id,
+                    ..Inner::default()
+                }),
+                filter,
+            }),
             span: tracing::Span::none(),
         }
     }
@@ -193,7 +204,7 @@ impl LogContext {
         let user_id = user_id.into();
         self.span
             .record("user_id", tracing::field::display(&user_id));
-        if let Ok(mut guard) = self.inner.write() {
+        if let Ok(mut guard) = self.shared.inner.write() {
             guard.user_id = Some(user_id);
         }
     }
@@ -209,7 +220,7 @@ impl LogContext {
         }
         self.span
             .record("tenant_id", tracing::field::display(&tenant_id));
-        if let Ok(mut guard) = self.inner.write() {
+        if let Ok(mut guard) = self.shared.inner.write() {
             guard.tenant_id = Some(tenant_id);
         }
     }
@@ -221,12 +232,12 @@ impl LogContext {
         if RESERVED_FIELD_KEYS.contains(&key.as_str()) {
             return;
         }
-        let value = if self.filter.matches_key(&key) {
+        let value = if self.shared.filter.matches_key(&key) {
             FILTERED_PLACEHOLDER.to_owned()
         } else {
             value.into()
         };
-        if let Ok(mut guard) = self.inner.write() {
+        if let Ok(mut guard) = self.shared.inner.write() {
             guard.fields.insert(key, value);
         }
     }
@@ -236,7 +247,7 @@ impl LogContext {
     /// these keys, so an app field cannot point a log line at another trace.
     #[cfg_attr(not(feature = "telemetry-otlp"), allow(dead_code))]
     pub(crate) fn set_trace_ids(&self, trace_id: String, span_id: String) {
-        if let Ok(mut guard) = self.inner.write() {
+        if let Ok(mut guard) = self.shared.inner.write() {
             guard.fields.insert("trace_id".to_owned(), trace_id);
             guard.fields.insert("span_id".to_owned(), span_id);
         }
@@ -258,7 +269,7 @@ impl LogContext {
     /// Take a point-in-time snapshot of all fields on this context.
     #[must_use]
     pub fn snapshot(&self) -> LogFields {
-        self.inner.read().map_or_else(
+        self.shared.inner.read().map_or_else(
             |_| LogFields::default(),
             |guard| LogFields {
                 request_id: guard.request_id.as_ref().map(ContextRequestId::to_text),
@@ -315,7 +326,8 @@ pub fn current() -> Option<LogContext> {
 pub fn current_request_id() -> Option<String> {
     CURRENT
         .try_with(|ctx| {
-            ctx.inner
+            ctx.shared
+                .inner
                 .read()
                 .ok()?
                 .request_id
@@ -337,7 +349,7 @@ impl LogContext {
     ///
     /// Cheaper than [`LogContext::snapshot`]: it copies nothing.
     pub(crate) fn with_tenant_id<R>(&self, f: impl FnOnce(Option<&str>) -> R) -> R {
-        let guard = self.inner.read().ok();
+        let guard = self.shared.inner.read().ok();
         f(guard
             .as_ref()
             .and_then(|g| g.tenant_id.as_ref().map(crate::tenancy::TenantId::as_str)))

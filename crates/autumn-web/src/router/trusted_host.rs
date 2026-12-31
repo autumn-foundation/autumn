@@ -135,12 +135,14 @@ pub(super) fn normalize_trusted_host(host: &str) -> Option<std::borrow::Cow<'_, 
 /// actually rejected (issue #2214).
 #[derive(Clone, Debug)]
 pub struct TrustedHostLayer {
-    policy: TrustedHostPolicy,
+    policy: Arc<TrustedHostPolicy>,
 }
 
 impl TrustedHostLayer {
-    pub(crate) const fn new(policy: TrustedHostPolicy) -> Self {
-        Self { policy }
+    pub(crate) fn new(policy: TrustedHostPolicy) -> Self {
+        Self {
+            policy: Arc::new(policy),
+        }
     }
 }
 
@@ -150,7 +152,7 @@ impl<S> tower::Layer<S> for TrustedHostLayer {
     fn layer(&self, inner: S) -> Self::Service {
         TrustedHostService {
             inner,
-            policy: self.policy.clone(),
+            policy: Arc::clone(&self.policy),
         }
     }
 }
@@ -159,7 +161,8 @@ impl<S> tower::Layer<S> for TrustedHostLayer {
 #[derive(Clone, Debug)]
 pub struct TrustedHostService<S> {
     inner: S,
-    policy: TrustedHostPolicy,
+    /// Shared: each request clones the service.
+    policy: Arc<TrustedHostPolicy>,
 }
 
 impl<S, ReqBody> tower::Service<Request<ReqBody>> for TrustedHostService<S>

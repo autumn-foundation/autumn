@@ -1268,19 +1268,26 @@ impl DbState for AppState {
             .unwrap_or_default()
     }
     fn statement_timeout(&self) -> Option<std::time::Duration> {
-        self.extension::<crate::config::AutumnConfig>()
-            .and_then(|cfg| cfg.database.statement_timeout)
+        self.checkout_limits().statement_timeout
     }
     fn idle_in_transaction_timeout(&self) -> Option<std::time::Duration> {
-        self.extension::<crate::config::AutumnConfig>()
-            .and_then(|cfg| cfg.database.idle_in_transaction_timeout)
+        self.checkout_limits().idle_in_transaction_timeout
     }
 
     fn slow_query_threshold(&self) -> std::time::Duration {
-        self.extension::<crate::config::AutumnConfig>().map_or_else(
-            || std::time::Duration::from_millis(500),
-            |cfg| cfg.database.slow_query_threshold,
-        )
+        self.checkout_limits().slow_query_threshold
+    }
+
+    fn checkout_limits(&self) -> crate::db::CheckoutLimits {
+        let config = self.extension::<crate::config::AutumnConfig>();
+        let database = config.as_ref().map(|config| &config.database);
+        crate::db::CheckoutLimits {
+            statement_timeout: database.and_then(|db| db.statement_timeout),
+            idle_in_transaction_timeout: database.and_then(|db| db.idle_in_transaction_timeout),
+            slow_query_threshold: database.map_or(std::time::Duration::from_millis(500), |db| {
+                db.slow_query_threshold
+            }),
+        }
     }
 }
 
@@ -2062,6 +2069,47 @@ mod tests {
             state.extension::<crate::config::AutumnConfig>().is_none(),
             "the fallback default must not be written into the extension map"
         );
+    }
+
+    /// A checkout reads the limits of the config that is installed now, and
+    /// gets the defaults while there is none.
+    #[cfg(feature = "db")]
+    #[test]
+    fn checkout_limits_follow_the_installed_config() {
+        use std::time::Duration;
+
+        let state = AppState::for_test();
+        let limits = |state: &AppState| {
+            let limits = state.checkout_limits();
+            assert_eq!(limits.statement_timeout, state.statement_timeout());
+            assert_eq!(
+                limits.idle_in_transaction_timeout,
+                state.idle_in_transaction_timeout()
+            );
+            assert_eq!(limits.slow_query_threshold, state.slow_query_threshold());
+            (
+                limits.statement_timeout,
+                limits.idle_in_transaction_timeout,
+                limits.slow_query_threshold,
+            )
+        };
+        assert_eq!(limits(&state), (None, None, Duration::from_millis(500)));
+
+        for seconds in [1, 2] {
+            let mut config = crate::config::AutumnConfig::default();
+            config.database.statement_timeout = Some(Duration::from_secs(seconds));
+            config.database.idle_in_transaction_timeout = Some(Duration::from_secs(seconds + 10));
+            config.database.slow_query_threshold = Duration::from_secs(seconds + 20);
+            state.insert_extension(config);
+            assert_eq!(
+                limits(&state),
+                (
+                    Some(Duration::from_secs(seconds)),
+                    Some(Duration::from_secs(seconds + 10)),
+                    Duration::from_secs(seconds + 20),
+                )
+            );
+        }
     }
 
     /// `AutumnConfig` has no `PartialEq`, so `Debug` rendering stands in for

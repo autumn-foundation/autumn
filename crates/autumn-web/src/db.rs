@@ -1325,6 +1325,31 @@ pub trait DbState {
     fn slow_query_threshold(&self) -> std::time::Duration {
         std::time::Duration::from_millis(500)
     }
+
+    /// The three durations that each checkout reads.
+    ///
+    /// `AppState` reads them with one lookup of the config. A state that
+    /// overrides the methods above needs no override here.
+    #[doc(hidden)]
+    fn checkout_limits(&self) -> CheckoutLimits {
+        CheckoutLimits {
+            statement_timeout: self.statement_timeout(),
+            idle_in_transaction_timeout: self.idle_in_transaction_timeout(),
+            slow_query_threshold: self.slow_query_threshold(),
+        }
+    }
+}
+
+/// See [`DbState::checkout_limits`].
+#[doc(hidden)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CheckoutLimits {
+    /// [`DbState::statement_timeout`].
+    pub statement_timeout: Option<std::time::Duration>,
+    /// [`DbState::idle_in_transaction_timeout`].
+    pub idle_in_transaction_timeout: Option<std::time::Duration>,
+    /// [`DbState::slow_query_threshold`].
+    pub slow_query_threshold: std::time::Duration,
 }
 
 // ── SQL telemetry helpers ─────────────────────────────────────────────────────
@@ -4693,14 +4718,13 @@ impl RequestDbContext {
                     path: path.clone(),
                 },
             );
+        let limits = state.checkout_limits();
         Self {
-            statement_timeout: timeout_override
-                .map(|t| t.0)
-                .or_else(|| state.statement_timeout()),
-            idle_in_transaction_timeout: state.idle_in_transaction_timeout(),
+            statement_timeout: timeout_override.map(|t| t.0).or(limits.statement_timeout),
+            idle_in_transaction_timeout: limits.idle_in_transaction_timeout,
             route_key: Some(route_key),
             metrics: state.metrics().cloned(),
-            slow_query_threshold: state.slow_query_threshold(),
+            slow_query_threshold: limits.slow_query_threshold,
             interceptors: state.db_interceptors(),
             clock: state.clock(),
         }
@@ -4995,12 +5019,19 @@ impl Drop for Db {
                 .saturating_duration_since(self.start_time);
             let elapsed_ms = u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX);
 
-            // The hold is not a query, so it is recorded under the route alone. Keys are
-            // formatted on the stack: this runs once per `Db`.
-            metrics.record_db_connection_hold_fmt(format_args!("{route_key}"), elapsed_ms);
-            // Deprecated `"<route> SELECT"` query key, same sample. Remove next release;
-            // dashboards should move to `db_connection_holds`.
-            metrics.record_db_query_fmt(format_args!("{route_key} SELECT"), elapsed_ms);
+            // The hold is not a query, so it is recorded under the route alone. The
+            // `"<route> SELECT"` query key is deprecated and gets the same sample. Remove it
+            // next release; dashboards should move to `db_connection_holds`. Keys are built on
+            // the stack: this runs once per `Db`.
+            match route_key {
+                RouteKey::Matched { method, path } => {
+                    metrics.record_db_release(method.as_str(), path.as_str(), elapsed_ms);
+                }
+                RouteKey::Composed(key) => {
+                    metrics.record_db_connection_hold_fmt(format_args!("{key}"), elapsed_ms);
+                    metrics.record_db_query_fmt(format_args!("{key} SELECT"), elapsed_ms);
+                }
+            }
             // Not recorded in the Server-Timing accumulator: `elapsed` is the whole
             // checkout-to-release window, not one query. It would inflate `db;dur` and the
             // query count, and double-count queries `run_instrumented` already records.

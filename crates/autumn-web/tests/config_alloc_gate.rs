@@ -266,9 +266,14 @@ fn measure_per_request(
 /// the submit token is drawn on first read, and a session id minted for a
 /// request with no cookie stays a `Uuid` until something reads it. The headroom
 /// is 3 blocks, as before.
+///
+/// Re-derived again: **75** blocks under both feature sets. The security headers
+/// and the event context are one `Router::layer` call, and a `SharedService`
+/// below them stops the deep clones above the merged tuple. The headroom is 3
+/// blocks, as before.
 #[test]
 fn per_request_allocations_stay_under_the_ceiling() {
-    const CEILING: u64 = 91;
+    const CEILING: u64 = 78;
 
     let measured = measure_per_request(|app| app);
     println!(
@@ -336,9 +341,13 @@ fn per_request_allocations_stay_under_the_ceiling() {
 /// **17,306** under the full `cargo test --workspace` set (28,270 and about
 /// 30,500 before). The ceiling is the workspace measurement plus about a
 /// tenth.
+///
+/// Re-derived with the block ceiling above: **9,638** under the 8 default
+/// features and **9,686** under the full `cargo test --workspace` set. The
+/// ceiling is the workspace measurement plus about a tenth.
 #[test]
 fn per_request_allocated_bytes_stay_under_the_ceiling() {
-    const CEILING: u64 = 19_000;
+    const CEILING: u64 = 10_700;
 
     let measured = measure_per_request(|app| app);
     println!(
@@ -478,10 +487,11 @@ fn a_from_fn_layer_costs_more_heap_blocks_per_request_than_a_named_future() {
     );
 }
 
-/// Extra blocks for each request when the app registers one static gate:
-/// the erased seed of the gate run, and the one clone it makes for each call
-/// (#2830). Measured, debug profile, default and workspace features.
-const STATIC_GATE_BLOCKS: u64 = 3;
+/// Extra blocks for each request when the app registers one static gate. The
+/// erased gate run is two boxes: the seed and the gate. A request clones it two
+/// times and makes two boxed futures in it. Measured, debug profile, default and
+/// workspace features.
+const STATIC_GATE_BLOCKS: u64 = 6;
 
 /// Extra blocks for each request when `[compression]` is on and the request
 /// does not accept an encoding. Measured, as above.

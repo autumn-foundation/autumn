@@ -196,12 +196,34 @@ struct ComputedHeaders {
     csp_nonce_enabled: bool,
 }
 
+/// The values that the default configuration sends.
+const DEFAULT_VALUES: [&str; 4] = [
+    "DENY",
+    "max-age=31536000; includeSubDomains",
+    "strict-origin-when-cross-origin",
+    autumn_ui::scripts::DEFAULT_CSP,
+];
+
+/// `text` as a value that every response clones. `None` when it is not a valid
+/// header value.
+///
+/// A clone of a static value writes no memory. A clone of any other value
+/// writes a reference count that all worker threads share. So the default
+/// values are static.
+fn shared_header_value(text: &str) -> Option<HeaderValue> {
+    DEFAULT_VALUES
+        .into_iter()
+        .find(|default| *default == text)
+        .map(HeaderValue::from_static)
+        .or_else(|| HeaderValue::from_str(text).ok())
+}
+
 impl ComputedHeaders {
     fn from_config(config: &HeadersConfig) -> Self {
         let mut static_pairs = Vec::with_capacity(8);
 
         if !config.x_frame_options.is_empty()
-            && let Ok(val) = HeaderValue::from_str(&config.x_frame_options)
+            && let Some(val) = shared_header_value(&config.x_frame_options)
         {
             static_pairs.push((HeaderName::from_static("x-frame-options"), val));
         }
@@ -225,7 +247,7 @@ impl ComputedHeaders {
             if config.hsts_include_subdomains {
                 hsts.push_str("; includeSubDomains");
             }
-            if let Ok(val) = HeaderValue::from_str(&hsts) {
+            if let Some(val) = shared_header_value(&hsts) {
                 static_pairs.push((HeaderName::from_static("strict-transport-security"), val));
             }
         }
@@ -240,7 +262,7 @@ impl ComputedHeaders {
             Some(Arc::from(resolved_csp.as_str()))
         } else {
             if !resolved_csp.is_empty()
-                && let Ok(val) = HeaderValue::from_str(&resolved_csp)
+                && let Some(val) = shared_header_value(&resolved_csp)
             {
                 static_pairs.push((HeaderName::from_static("content-security-policy"), val));
             }
@@ -248,13 +270,13 @@ impl ComputedHeaders {
         };
 
         if !config.referrer_policy.is_empty()
-            && let Ok(val) = HeaderValue::from_str(&config.referrer_policy)
+            && let Some(val) = shared_header_value(&config.referrer_policy)
         {
             static_pairs.push((HeaderName::from_static("referrer-policy"), val));
         }
 
         if !config.permissions_policy.is_empty()
-            && let Ok(val) = HeaderValue::from_str(&config.permissions_policy)
+            && let Some(val) = shared_header_value(&config.permissions_policy)
         {
             static_pairs.push((HeaderName::from_static("permissions-policy"), val));
         }
@@ -356,6 +378,8 @@ where
             Poll::Ready(Ok(mut response)) => {
                 if let Some(computed) = this.headers.take() {
                     let resp_headers = response.headers_mut();
+                    // Grow the map one time, not once per few headers.
+                    resp_headers.reserve(computed.static_pairs.len().saturating_add(1));
                     for (name, value) in &computed.static_pairs {
                         resp_headers.insert(name.clone(), value.clone());
                     }
@@ -385,6 +409,41 @@ mod tests {
     use axum::routing::get;
     use std::task::{Context, Poll};
     use tower::{Layer, Service, ServiceExt};
+
+    /// Each header value of the default configuration is one of
+    /// `DEFAULT_VALUES`, so it is static.
+    #[test]
+    fn the_default_configuration_sends_only_static_values() {
+        let config = HeadersConfig {
+            strict_transport_security: true,
+            ..HeadersConfig::default()
+        };
+        let computed = ComputedHeaders::from_config(&config);
+        let sent: Vec<&str> = computed
+            .static_pairs
+            .iter()
+            .map(|(_, value)| value.to_str().expect("text"))
+            .collect();
+        for default in DEFAULT_VALUES {
+            assert!(sent.contains(&default), "{default:?} is not in {sent:?}");
+        }
+        for value in sent {
+            assert!(
+                DEFAULT_VALUES.contains(&value) || ["nosniff", "1; mode=block"].contains(&value),
+                "{value:?} is not static"
+            );
+        }
+    }
+
+    #[test]
+    fn a_configured_value_is_sent_and_an_invalid_one_is_not() {
+        assert_eq!(
+            shared_header_value("SAMEORIGIN").expect("valid"),
+            "SAMEORIGIN"
+        );
+        assert_eq!(shared_header_value("DENY").expect("valid"), "DENY");
+        assert!(shared_header_value("a\nb").is_none());
+    }
 
     #[tokio::test]
     async fn default_headers_applied() {

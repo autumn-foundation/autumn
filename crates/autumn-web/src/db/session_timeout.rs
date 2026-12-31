@@ -16,6 +16,7 @@
 //! connection that was not checked out for [`IDLE_CHECK_AFTER`]. The pool
 //! replaces a connection that fails it.
 
+use std::borrow::Cow;
 use std::future::Future;
 use std::pin::Pin;
 use std::task::{Context, Poll};
@@ -59,8 +60,15 @@ pub async fn set_session_timeout(
     conn: &mut AsyncPgConnection,
     timeout_ms: Option<u64>,
 ) -> QueryResult<()> {
-    let timeout = PgTimeout(timeout_ms);
-    send_without_reply(conn, &format!("SET statement_timeout = {timeout}")).await
+    send_without_reply(conn, &session_timeout_sql(timeout_ms)).await
+}
+
+/// Each checkout sends this, so the text of the default is not formatted.
+fn session_timeout_sql(timeout_ms: Option<u64>) -> Cow<'static, str> {
+    match timeout_ms {
+        None => Cow::Borrowed("SET statement_timeout = DEFAULT"),
+        Some(_) => Cow::Owned(format!("SET statement_timeout = {}", PgTimeout(timeout_ms))),
+    }
 }
 
 /// Put `sql` on the wire and return.
@@ -140,4 +148,25 @@ pub(super) fn idle_check_hook(
             )))
         })
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::db::PG_TIMEOUT_MAX_MS;
+
+    #[test]
+    fn the_session_timeout_statement_keeps_its_text() {
+        for (timeout_ms, value) in [
+            (None, "DEFAULT".to_owned()),
+            (Some(0), "0".to_owned()),
+            (Some(5_000), "5000".to_owned()),
+            (Some(u64::MAX), PG_TIMEOUT_MAX_MS.to_string()),
+        ] {
+            assert_eq!(
+                session_timeout_sql(timeout_ms),
+                format!("SET statement_timeout = {value}")
+            );
+        }
+    }
 }

@@ -20,4 +20,11 @@ validator = { version = "0.21", features = ["derive"] }
 autumn-web = { version = "{{autumn_version}}", features = ["test-support"] }
 tokio = { version = "1", features = ["rt", "macros"] }
 
+[profile.release]
+# Optimize across crates. The app serves more requests per second, and a
+# release build is slower, most of all after a small change. Delete the two
+# lines to build faster.
+lto = "thin"
+codegen-units = 1
+
 [workspace]

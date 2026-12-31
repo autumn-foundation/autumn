@@ -7,3 +7,4 @@ db-pool:   Deadpool 0.13 (pool_size 20)
 html:      Maud 0.27
 allocator: mimalloc 0.1 (the `autumn new` default; the 2026-11-06 run used glibc malloc)
 postgres:  16 (benchmark container)
+profile:   lto = "thin", codegen-units = 1 (the `autumn new` default; earlier runs used Cargo's release profile)

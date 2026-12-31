@@ -48,7 +48,7 @@ use super::mount::{
 use super::openapi_mount::build_openapi_router;
 #[cfg(feature = "mcp")]
 use super::openapi_mount::collect_openapi_docs;
-use super::registered_layers::ComposedRegisteredLayers;
+use super::registered_layers::{ComposedRegisteredLayers, SharedServiceLayer};
 use super::startup_barrier::apply_startup_barrier;
 use super::static_render::{mounted_paths, routed_templates};
 #[cfg(feature = "mcp")]
@@ -710,10 +710,26 @@ pub(super) fn build_router_pre_state(
     // The event-bus context makes a free `events::publish` in a handler dispatch
     // against this app, not the process-global bus, so parallel in-process apps
     // stay isolated. Tuple order is outermost first (#2193).
-    let router = router.layer((
+    let event_context = (
         crate::events::EventAppContextLayer::new(state.clone()),
         http_interceptor,
-    ));
+        // Below it is the merged stack as one erased `Route`. A clone from a
+        // level above stops here, so a request clones that stack fewer times.
+        SharedServiceLayer,
+    );
+    // The MCP dispatch clone goes between the event context and the security
+    // headers. Without it, one `Router::layer` call applies both.
+    #[cfg(feature = "mcp")]
+    let takes_dispatch_clone = mcp_prepared.is_some();
+    #[cfg(not(feature = "mcp"))]
+    let takes_dispatch_clone = false;
+    let headers_with_context = !defer_security_headers && !takes_dispatch_clone;
+    let (router, static_gate_layers) = if headers_with_context {
+        let router = apply_security_headers(router, config, static_gate_layers, event_context);
+        (router, Vec::new())
+    } else {
+        (router.layer(event_context), static_gate_layers)
+    };
 
     // MCP mounts last: `tools/call` dispatches into a clone of the assembled
     // router, so it traverses the same routes and middleware as an HTTP request,
@@ -861,26 +877,56 @@ pub(super) fn build_router_pre_state(
     let deferred_mcp_router: Option<axum::Router<AppState>> = None;
 
     // Applied after the MCP dispatch clone, so the gate stays out of `tools/call`.
-    // Security headers go outermost so a gate redirect or 401 still carries
-    // them; one application keeps CSP nonces consistent. In the SSG/ISG path the
-    // caller applies both, so this is a no-op.
-    let router = if defer_security_headers {
+    // One application keeps CSP nonces consistent. In the SSG/ISG path the caller
+    // applies both, so this is a no-op.
+    let router = if defer_security_headers || headers_with_context {
         router
-    } else if static_gate_layers.is_empty() {
-        router.layer(crate::security::SecurityHeadersLayer::from_config(
-            &config.security.headers,
-        ))
     } else {
-        // Tuple order is outermost first: security headers wrap the gates.
-        tracing::debug!(
-            count = static_gate_layers.len(),
-            "Pre-static gate Tower layers applied"
-        );
-        router.layer((
-            crate::security::SecurityHeadersLayer::from_config(&config.security.headers),
-            ComposedRegisteredLayers::new(static_gate_layers),
-        ))
+        apply_security_headers(
+            router,
+            config,
+            static_gate_layers,
+            tower::layer::util::Identity::new(),
+        )
     };
 
     Ok((router, deferred_mcp_router))
+}
+
+/// Apply the security headers, the pre-static gates and `inner` in one
+/// `Router::layer` call.
+///
+/// Security headers go outermost, so a gate redirect or 401 still carries them.
+fn apply_security_headers<L>(
+    router: axum::Router<AppState>,
+    config: &AutumnConfig,
+    static_gate_layers: Vec<crate::app::CustomLayerRegistration>,
+    inner: L,
+) -> axum::Router<AppState>
+where
+    L: tower::Layer<axum::routing::Route> + Clone + Send + Sync + 'static,
+    L::Service: tower::Service<
+            axum::extract::Request,
+            Response = axum::response::Response,
+            Error = std::convert::Infallible,
+        > + Clone
+        + Send
+        + Sync
+        + 'static,
+    <L::Service as tower::Service<axum::extract::Request>>::Future: Send + 'static,
+{
+    let headers = crate::security::SecurityHeadersLayer::from_config(&config.security.headers);
+    if static_gate_layers.is_empty() {
+        return router.layer((headers, inner));
+    }
+    tracing::debug!(
+        count = static_gate_layers.len(),
+        "Pre-static gate Tower layers applied"
+    );
+    // Tuple order is outermost first: security headers wrap the gates.
+    router.layer((
+        headers,
+        ComposedRegisteredLayers::new(static_gate_layers),
+        inner,
+    ))
 }
