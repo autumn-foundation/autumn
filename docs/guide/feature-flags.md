@@ -253,7 +253,56 @@ autumn flags enable <key>               # globally enable a flag (all actors)
 autumn flags disable <key>              # globally disable a flag
 autumn flags set-rollout <key> <pct>    # enable for pct% of actors (0–100)
 autumn flags allow <key> <actor_id>     # add actor_id to the explicit allowlist
+autumn flags audit                      # compare the flags the code reads with the store
 ```
+
+---
+
+## Clean up old flags
+
+A flag the store does not hold is off, so a misspelt key hides a feature
+without an error. A flag that has been on for everyone for months is a check
+you can delete. `autumn flags audit` finds both. It reads your Rust source and
+the Postgres flag store, and changes neither:
+
+```sh
+autumn flags audit
+```
+
+```text
+4 flags in the store, 4 read by the code (38 files).
+
+Read by the code, but not in the store, so off for everyone unless a default is declared:
+  chekout_v2  src/routes/cart.rs:41  did you mean checkout_v2?
+  Fix the key, or create the flag: `autumn flags disable <key>` adds it switched off.
+
+Not changed for 30 days or more:
+  dark_mode  on for everyone for 94 days  src/layout.rs:12 (+2 more): keep the new code, delete the check
+  A flag that is meant to stay, such as a kill switch: `--ignore <key>`.
+
+In the store, but no read found in the code:
+  checkout_v2  off for everyone
+```
+
+| Option | Effect |
+|---|---|
+| `--path <DIR>` | Where the source is (default: this directory). Repeat it for crates that live elsewhere. |
+| `--stale-days <N>` | How long a flag stays unchanged before it is listed (default 30). |
+| `--ignore <KEY>` | Leave out a flag that is meant to stay, such as a kill switch. Repeat it. |
+| `--strict` | Exit 2 on any finding. |
+
+The command exits 2 when the code reads a flag that the store does not hold
+and that has no declared default (`with_default`). A new flag is in that state
+until you create it, so create it before you deploy the code. Other findings
+do not change the exit code unless you pass `--strict`.
+
+It finds `flags.enabled("key")` (also inside `html!`),
+`service.is_enabled("key", actor)` and `#[feature_flag("key")]`, with the key
+as a string or a constant. It does not count test code. It cannot know a key
+that is worked out at run time: it counts those reads, and then does not fail
+`--strict` for a flag with no read. A dependency outside `--path` can read a
+flag too, so check before you delete one. The [admin panel](#admin-ui) can
+delete a flag from the store.
 
 ---
 

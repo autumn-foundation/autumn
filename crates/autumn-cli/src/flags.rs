@@ -14,7 +14,11 @@
 //! autumn flags disable <key>              # globally disable a flag
 //! autumn flags set-rollout <key> <pct>    # enable for pct% of actors (0–100)
 //! autumn flags allow <key> <actor_id>     # add actor_id to the explicit allowlist
+//! autumn flags audit                      # compare the flags the code reads with the store
 //! ```
+
+pub mod audit;
+mod scan;
 
 use crate::exit::Exit;
 use crate::pg::{self, ResultExt as _};

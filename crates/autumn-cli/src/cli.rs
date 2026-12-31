@@ -60,4 +60,4 @@ pub use self::site_args::{
     A11ySubcommands, CacheSubcommands, I18nSubcommands, SchemaOrgSubcommands,
 };
 #[cfg(test)]
-pub use self::webhook_flag_args::{ExperimentsCommands, TokenCommands};
+pub use self::webhook_flag_args::{ExperimentsCommands, FlagsCommands, TokenCommands};

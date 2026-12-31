@@ -1174,7 +1174,8 @@ pub fn suggest_property(t: &'static SchemaType, name: &str) -> Option<&'static s
     closest(name, properties(t).into_iter().map(|r| r.property.name))
 }
 
-fn closest(name: &str, candidates: impl Iterator<Item = &'static str>) -> Option<&'static str> {
+/// The candidate closest to `name`, when one is close enough to be a typo.
+pub fn closest<'a>(name: &str, candidates: impl Iterator<Item = &'a str>) -> Option<&'a str> {
     let lower = name.to_ascii_lowercase();
     candidates
         .map(|c| (edit_distance(&lower, &c.to_ascii_lowercase()), c))

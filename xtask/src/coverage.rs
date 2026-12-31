@@ -596,6 +596,12 @@ const DB_IGNORED: &[Run] = &[
         "cargo llvm-cov --no-report -p autumn-cli --bin autumn -- srm:: experiments:: parse_experiments_plan",
         "cli srm",
     ),
+    // Same gap for `flags::` (the source scan of `autumn flags audit`).
+    // Check the count.
+    ran(
+        "cargo llvm-cov --no-report -p autumn-cli --bin autumn -- flags:: parse_flags_audit",
+        "cli flags",
+    ),
     // Issue #2374: same gap for `built_artifact::`. Check the count.
     ran(
         "cargo llvm-cov --no-report -p autumn-cli --bin autumn -- built_artifact::",

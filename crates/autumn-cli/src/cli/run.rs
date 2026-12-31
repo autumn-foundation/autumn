@@ -1329,6 +1329,17 @@ pub fn run_command(command: Commands) -> Result<(), exit::Exit> {
                     actor,
                 })?;
             }
+            FlagsCommands::Audit {
+                path,
+                stale_days,
+                ignore,
+                strict,
+            } => flags::audit::run(&flags::audit::AuditOptions {
+                paths: path,
+                stale_days,
+                ignore,
+                strict,
+            })?,
         },
         Commands::Experiments(cmd) => match cmd {
             ExperimentsCommands::List => experiments::run_list(&experiments::ListOptions)?,

@@ -4200,6 +4200,7 @@ autumn routes --format json --user-only
 autumn doctor --strict --json
 autumn config list
 autumn flags list
+autumn flags audit   # flags the code reads that the store lacks (exit 2), flags unchanged for 30 days, flags nothing reads
 autumn experiments list
 autumn experiments plan checkout_v2 --baseline 4% --detect 10%   # actors and days an A/B test needs
 autumn maintenance plan --log access.log --for 20m   # the quietest time (UTC) for a window, and the SLO budget it spends

@@ -118,6 +118,52 @@ async fn flags_never_leak_credentials_on_failure() {
     );
 }
 
+#[tokio::test]
+#[ignore = "requires Docker (testcontainers); run with -- --ignored"]
+async fn flags_audit_joins_the_source_with_the_store() {
+    let (_container, url) = start_flags_db().await;
+    let app = tempfile::tempdir().unwrap();
+    let envs = [("AUTUMN_DATABASE__URL", url.as_str())];
+    std::fs::create_dir(app.path().join("src")).unwrap();
+    let source = |key: &str| {
+        let text = format!(
+            "fn page(flags: Flags) {{ html! {{ @if flags.enabled({key:?}) {{ p {{}} }} }} \
+             flags.enabled(\"search\"); }}"
+        );
+        std::fs::write(app.path().join("src/main.rs"), text).unwrap();
+    };
+    for key in ["checkout_v2", "search"] {
+        run_autumn_ok(app.path(), &["flags", "enable", key], &envs);
+    }
+    apply_sql(
+        &url,
+        &[
+            "UPDATE autumn_feature_flags SET updated_at = NOW() - INTERVAL '94 days' \
+           WHERE key = 'search';",
+        ],
+    )
+    .await;
+
+    source("chekout_v2");
+    let (stdout, _) = run_autumn_fail(app.path(), &["flags", "audit"], &envs);
+    assert!(stdout.contains("did you mean checkout_v2?"), "{stdout}");
+    assert!(stdout.contains("on for everyone for 94 days"), "{stdout}");
+
+    source("checkout_v2");
+    let (stdout, _) = run_autumn_ok(app.path(), &["flags", "audit"], &envs);
+    assert!(!stdout.contains("not in the store"), "{stdout}");
+    run_autumn_fail(app.path(), &["flags", "audit", "--strict"], &envs);
+    let ignore = ["flags", "audit", "--strict", "--ignore", "search"];
+    let (stdout, _) = run_autumn_ok(app.path(), &ignore, &envs);
+    assert!(stdout.contains("Nothing to clean up."), "{stdout}");
+
+    // A directory with no source must not call every stored flag unread.
+    let empty = tempfile::tempdir().unwrap();
+    let (stdout, stderr) = run_autumn_fail(empty.path(), &["flags", "audit"], &envs);
+    assert!(stdout.is_empty(), "{stdout}");
+    assert!(stderr.contains("no Rust source found"), "{stderr}");
+}
+
 async fn start_flags_db() -> (
     testcontainers::ContainerAsync<testcontainers_modules::postgres::Postgres>,
     String,
