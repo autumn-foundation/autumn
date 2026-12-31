@@ -1091,6 +1091,8 @@ const fn default_submit_token_in_flight_ttl_secs() -> u64 {
 #[serde(rename_all = "snake_case")]
 pub enum KeyStrategy {
     /// Key on client IP address (connection peer or trusted-proxy-resolved). **Default.**
+    ///
+    /// A public IPv6 client is keyed on its /64 network.
     #[default]
     Ip,
     /// Key on the `Authorization: Bearer` token value. Falls back to IP when absent.

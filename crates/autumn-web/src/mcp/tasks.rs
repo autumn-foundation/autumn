@@ -198,7 +198,7 @@ impl TaskState {
 
 struct Entry {
     owner: Owner,
-    /// The quota key: the client IP address.
+    /// The quota key: the client IP address, or its /64 for public IPv6.
     quota: String,
     /// The size of a stored result, in bytes of JSON.
     bytes: usize,
