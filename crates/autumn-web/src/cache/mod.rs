@@ -1882,7 +1882,7 @@ mod shared_fence_tests {
             maud::html! { "old" }
         });
         assert_eq!(
-            html.clone().into_string(),
+            html.into_string(),
             "old",
             "the fenced-out caller still gets its markup"
         );
@@ -1890,7 +1890,7 @@ mod shared_fence_tests {
             maud::html! { "new" }
         });
         assert_eq!(
-            again.clone().into_string(),
+            again.into_string(),
             "new",
             "the stale markup must not be cached"
         );

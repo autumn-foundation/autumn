@@ -1509,7 +1509,7 @@ mod tests {
     fn test_inject_on_maud_markup() {
         use maud::html;
         let oob = html! { li id="item-1" { "Item" } };
-        let injected = inject_hx_swap_oob(&oob.clone().into_string(), "beforeend:#container");
+        let injected = inject_hx_swap_oob(&oob.into_string(), "beforeend:#container");
         assert_eq!(
             injected,
             Some("<li hx-swap-oob=\"beforeend:#container\" id=\"item-1\">Item</li>".to_string())

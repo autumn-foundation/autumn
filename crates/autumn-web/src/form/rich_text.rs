@@ -597,6 +597,6 @@ pub(super) fn rich_text_preview(value: &str) -> maud::Html {
 /// Fallback for builds without the `markdown` feature — see the documented
 /// sibling above.
 #[cfg(all(feature = "maud", not(feature = "markdown")))]
-pub(super) fn rich_text_preview(_value: &str) -> maud::Html {
+pub(super) const fn rich_text_preview(_value: &str) -> maud::Html {
     maud::html! {}
 }
