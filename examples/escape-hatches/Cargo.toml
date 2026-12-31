@@ -20,7 +20,7 @@ diesel-async = { version = "0.10", features = ["postgres", "deadpool"] }
 # The pool runtime, for connect and wait timeouts in the custom pool (H12).
 deadpool = { version = "0.13", default-features = false, features = ["managed", "rt_tokio_1"] }
 diesel_migrations = "2"
-maud = { version = "0.27", features = ["axum"] }
+maud = { version = "0.28", features = ["axum"] }
 # Migrations run on a libpq connection. Bundle libpq, so the host needs no libpq install.
 pq-sys = { version = "0.7", features = ["bundled_without_openssl"] }
 serde = { workspace = true }
