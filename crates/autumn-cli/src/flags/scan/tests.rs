@@ -193,7 +193,9 @@ fn walks_a_project_and_leaves_its_test_files_out() {
         "src/main.rs",
         "#[cfg(test)]\nmod fixtures;\nmod shop;
          #[cfg(test)] mod inline { mod helper; }
-         mod live { #[cfg(test)] mod nested; mod kept; }",
+         mod live { #[cfg(test)] mod nested; mod kept;
+             #[path = \"../moved/in.rs\"] #[cfg(test)] mod a; }
+         #[cfg(test)] #[path = \"moved/top.rs\"] mod b;",
     );
     write("src/fixtures.rs", &read("fixture"));
     write("src/shop.rs", "#[cfg(test)]\nmod checks;");
@@ -204,6 +206,8 @@ fn walks_a_project_and_leaves_its_test_files_out() {
     write("src/inline/helper.rs", &read("child_of_an_inline_module"));
     write("src/live/nested.rs", &read("nested_in_a_live_module"));
     write("src/live/kept.rs", &read("live"));
+    write("src/moved/in.rs", &read("path_in_an_inline_module"));
+    write("src/moved/top.rs", &read("path_at_the_top"));
     write("src/broken.rs", "fn f( {");
     write("tests/e2e.rs", &read("e2e"));
     write("benches/b.rs", &read("bench"));

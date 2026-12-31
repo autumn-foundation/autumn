@@ -89,6 +89,8 @@ struct TestModule {
     path: PathBuf,
     /// `mod x { … }`: only the modules in it have files.
     inline: bool,
+    /// The file that `#[path = "…"]` names.
+    file: Option<String>,
 }
 
 #[derive(Default)]
@@ -130,7 +132,13 @@ pub fn scan_roots(roots: &[PathBuf]) -> Scan {
             scan.skipped.push(name);
         }
     }
-    scanned.retain(|(path, _)| !test_files.iter().any(|test| path.starts_with(test)));
+    // `#[path = "../x.rs"]` and a symlinked root need the real paths.
+    let real = |path: &PathBuf| path.canonicalize().ok();
+    let test_files: Vec<PathBuf> = test_files.iter().filter_map(real).collect();
+    scanned.retain(|(path, _)| {
+        let path = real(path).unwrap_or_else(|| path.clone());
+        !test_files.iter().any(|test| path.starts_with(test))
+    });
     resolve(scan, scanned.into_iter().map(|(_, file)| file).collect())
 }
 
@@ -157,6 +165,14 @@ fn module_paths(file: &Path, module: &TestModule) -> Vec<PathBuf> {
         Some("main" | "lib" | "mod") | None => parent.to_path_buf(),
         Some(stem) => parent.join(stem),
     };
+    if let Some(named) = &module.file {
+        // In an inline module the path starts at that module's directory,
+        // else at the directory of `file`.
+        return match module.path.parent() {
+            Some(outer) if outer != Path::new("") => vec![dir.join(outer).join(named)],
+            _ => vec![parent.join(named)],
+        };
+    }
     let mut paths = vec![dir.join(&module.path)];
     if !module.inline {
         paths.push(dir.join(module.path.with_extension("rs")));
@@ -321,6 +337,8 @@ struct Attribute {
     test: bool,
     /// The key of `#[feature_flag("key")]`.
     flag: Option<String>,
+    /// The file of `#[path = "file"]`.
+    path: Option<String>,
 }
 
 fn read_attribute(stream: &TokenStream) -> Attribute {
@@ -341,6 +359,7 @@ fn read_attribute(stream: &TokenStream) -> Attribute {
     match (name.as_deref(), arguments) {
         // `#[test]`, `#[tokio::test]`, `#[tokio::test(start_paused = true)]`.
         (Some("test"), _) => attribute.test = true,
+        (Some("path"), None) => attribute.path = trees.last().and_then(string_value),
         (Some("cfg"), Some(condition)) => attribute.test = needs_test(&condition.stream()),
         (Some("feature_flag"), Some(arguments)) => {
             attribute.flag = arguments
@@ -404,7 +423,7 @@ impl Walk<'_> {
                     // `#![cfg(test)]` holds for the rest of the file or
                     // module, and for the files of the modules in it.
                     for item in trees.windows(3) {
-                        self.note_test_module(item);
+                        self.note_test_module(item, None);
                     }
                     return;
                 }
@@ -414,12 +433,14 @@ impl Walk<'_> {
             // All attributes of an item count, in any order: `#[cfg(test)]`
             // can come after `#[feature_flag("key")]`.
             let mut test = false;
+            let mut path = None;
             let mut flags = Vec::new();
             let start = i;
             while is_punct(trees.get(i), '#')
                 && let Some((attribute, next)) = attribute_at(&trees, i)
             {
                 test |= attribute.test;
+                path = path.or(attribute.path);
                 flags.extend(attribute.flag.map(|key| Found {
                     key: Key::Literal(key),
                     what: Use::Read { sure: true },
@@ -428,7 +449,7 @@ impl Walk<'_> {
                 i = next;
             }
             if test {
-                i = self.skip_item(&trees, i);
+                i = self.skip_item(&trees, i, path);
                 continue;
             }
             self.out.found.append(&mut flags);
@@ -524,19 +545,19 @@ impl Walk<'_> {
 
     /// The index after the item that starts at `i`. A module is noted,
     /// because its files are test code too.
-    fn skip_item(&mut self, trees: &[TokenTree], mut i: usize) -> usize {
+    fn skip_item(&mut self, trees: &[TokenTree], mut i: usize, path: Option<String>) -> usize {
         let start = i;
         let mut angles = 0_usize;
         while let Some(tree) = trees.get(i) {
             i += 1;
             match tree {
                 TokenTree::Group(group) if group.delimiter() == Delimiter::Brace => {
-                    self.note_test_module(&trees[start..i]);
+                    self.note_test_module(&trees[start..i], path);
                     break;
                 }
                 TokenTree::Punct(p) => match p.as_char() {
                     ';' => {
-                        self.note_test_module(&trees[start..i]);
+                        self.note_test_module(&trees[start..i], path);
                         break;
                     }
                     '<' => angles += 1,
@@ -554,11 +575,12 @@ impl Walk<'_> {
         i
     }
 
-    fn note_test_module(&mut self, item: &[TokenTree]) {
+    fn note_test_module(&mut self, item: &[TokenTree], file: Option<String>) {
         if let Some(name) = module_name(item) {
             self.out.test_modules.push(TestModule {
                 path: self.modules.join(name),
                 inline: !is_punct(item.last(), ';'),
+                file,
             });
         }
     }
