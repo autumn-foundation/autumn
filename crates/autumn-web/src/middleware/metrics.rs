@@ -1496,7 +1496,7 @@ mod tests {
     fn db_release_records_a_hold_and_the_deprecated_query_key() {
         for len in [0, 1, 20, 243, 244, 245, 250, 251, 252, 253, 300] {
             let collector = MetricsCollector::new();
-            let route = format!("/{}", "é".repeat(len / 2) + &"b".repeat(len % 2));
+            let route = format!("/{}{}", "é".repeat(len / 2), "b".repeat(len % 2));
             collector.record_db_release("GET", &route, 3);
             collector.record_db_release("GET", &route, 5);
             let snap = collector.snapshot();
