@@ -371,11 +371,16 @@ pub(super) fn emit_dependent_cascade(
         // `hooked_bulk.rs`, which forces single-row chunks for the exact same
         // reason) — removing several ranked siblings at once leaves the
         // survivors' ranks gapped or duplicated instead of compacted.
-        let destroy_fast_path_eligible = !has_dependents
+        let destroy_leaf = !has_dependents
             && config.hooks_type.is_none()
             && !dep_needs_post
-            && !config.soft_delete
+            && !config.ledgered
             && config.position.is_none();
+        let destroy_fast_path_eligible = destroy_leaf && !config.soft_delete;
+        // The same leaf with `soft_delete`. `dependent_delete_all` does not fit it:
+        // the rows and the statement follow the parent's delete kind, and a later
+        // path of the same cascade must know which rows this one took.
+        let destroy_soft_fast_path_eligible = destroy_leaf && config.soft_delete;
         // The grandchildren follow this child's delete kind: a soft-delete child
         // is only soft-deleted when its parent is (`__parent_soft`), so its own
         // children inherit `__parent_soft`; a non-soft-delete child is always hard
@@ -708,9 +713,9 @@ pub(super) fn emit_dependent_cascade(
                     .map_err(::autumn_web::AutumnError::from)?;
         };
 
-        let destroy_per_row_loop = quote! {
-            #cc_serialize
-            #destroy_select_ids
+        // The two passes over the selected ids. The caller runs `#cc_serialize`
+        // and `#destroy_select_ids` first.
+        let destroy_per_row_passes = quote! {
             // #1800 case 2, pre-scan pass: probe the `restrict` grandchildren of
             // every selected child id before any child `before_delete` hook fires.
             // Codex round-5-A already ordered a child's own grandchild restrict
@@ -819,6 +824,11 @@ pub(super) fn emit_dependent_cascade(
             }
             ::core::result::Result::Ok(#destroy_ret_value)
         };
+        let destroy_per_row_loop = quote! {
+            #cc_serialize
+            #destroy_select_ids
+            #destroy_per_row_passes
+        };
 
         // The probe walk proper: lock the child ids, then probe each child's
         // `restrict` legs and recurse into its `destroy` legs.
@@ -912,6 +922,49 @@ pub(super) fn emit_dependent_cascade(
                     ::core::result::Result::Ok(#destroy_ret_value)
                 } else {
                     #destroy_per_row_loop
+                }
+            }
+        } else if destroy_soft_fast_path_eligible {
+            // Same ids, same locks, same guards as the per-row passes, with one
+            // write for each chunk instead of a reload and a write for each row.
+            // The ids are locked, so no row can change between the two statements.
+            // The chunk size is that of `delete_many`.
+            quote! {
+                #cc_serialize
+                #destroy_select_ids
+                if #model_name::dependents().is_empty() {
+                    let __ids: ::std::vec::Vec<i64> = __ids
+                        .into_iter()
+                        .map(|__row| __row.id)
+                        .filter(|__cid| {
+                            !__physical.contains(&(#table_name, *__cid))
+                                && !__path.contains(&(#table_name, *__cid))
+                        })
+                        .collect();
+                    let __now = ::autumn_web::db::SqlDateTime::from(::autumn_web::time::ambient_civil_utc());
+                    for __chunk in __ids.chunks(1000) {
+                        ::autumn_web::repository::counter_cache_before_delete_many(
+                            conn, #cc_specs, __chunk,
+                        ).await?;
+                        let __rows = #table_ident::table.filter(#table_ident::id.eq_any(__chunk));
+                        if __parent_soft {
+                            ::autumn_web::reexports::diesel::update(
+                                __rows.filter(#table_ident::deleted_at.is_null())
+                            )
+                                .set(#table_ident::deleted_at.eq(::core::option::Option::Some(__now)))
+                                .execute(conn)
+                                .await
+                        } else {
+                            ::autumn_web::reexports::diesel::delete(__rows).execute(conn).await
+                        }
+                        .map_err(::autumn_web::AutumnError::from)?;
+                    }
+                    for __cid in __ids {
+                        #destroy_deleted_mark
+                    }
+                    ::core::result::Result::Ok(#destroy_ret_value)
+                } else {
+                    #destroy_per_row_passes
                 }
             }
         } else {

@@ -1,0 +1,73 @@
+SELECT post_id AS post FROM sc_comments WHERE deleted_at IS NULL
+GROUP BY post_id ORDER BY abs(COUNT(*) - 1000), post_id LIMIT 1
+SELECT MIN(id) AS comment FROM sc_comments WHERE post_id = 158655 AND deleted_at IS NULL
+BEGIN;
+EXPLAIN (ANALYZE, BUFFERS, VERBOSE, SETTINGS, WAL)
+SELECT id FROM "sc_comments" WHERE "post_id" = 158655 AND "deleted_at" IS NULL ORDER BY id FOR UPDATE;
+                                                                   QUERY PLAN
+-------------------------------------------------------------------------------------------------------------------------------------------------
+ LockRows  (cost=603.22..605.03 rows=145 width=14) (actual time=1.732..2.678 rows=1000 loops=1)
+   Output: id, ctid
+   Buffers: shared hit=2097 dirtied=997
+   WAL: records=1000 fpi=45 bytes=420249
+   ->  Sort  (cost=603.22..603.58 rows=145 width=14) (actual time=1.652..1.700 rows=1000 loops=1)
+         Output: id, ctid
+         Sort Key: sc_comments.id
+         Sort Method: quicksort  Memory: 64kB
+         Buffers: shared hit=1097
+         ->  Bitmap Heap Scan on public.sc_comments  (cost=5.60..598.01 rows=145 width=14) (actual time=0.257..1.499 rows=1000 loops=1)
+               Output: id, ctid
+               Recheck Cond: (sc_comments.post_id = 158655)
+               Filter: (sc_comments.deleted_at IS NULL)
+               Rows Removed by Filter: 49
+               Heap Blocks: exact=1093
+               Buffers: shared hit=1097
+               ->  Bitmap Index Scan on sc_comments_post_id_idx  (cost=0.00..5.57 rows=151 width=0) (actual time=0.124..0.124 rows=1097 loops=1)
+                     Index Cond: (sc_comments.post_id = 158655)
+                     Buffers: shared hit=4
+ Query Identifier: -89881095362696491
+ Planning:
+   Buffers: shared hit=3
+ Planning Time: 0.082 ms
+ Execution Time: 2.747 ms
+(24 rows)
+
+EXPLAIN (ANALYZE, BUFFERS, VERBOSE, SETTINGS, WAL)
+SELECT * FROM sc_comments WHERE id = 7773 LIMIT 1 FOR UPDATE;
+                                                                    QUERY PLAN
+---------------------------------------------------------------------------------------------------------------------------------------------------
+ Limit  (cost=0.43..8.46 rows=1 width=230) (actual time=0.193..0.193 rows=1 loops=1)
+   Output: id, post_id, author, body, created_at, deleted_at, ctid
+   Buffers: shared hit=2 read=3
+   ->  LockRows  (cost=0.43..8.46 rows=1 width=230) (actual time=0.192..0.192 rows=1 loops=1)
+         Output: id, post_id, author, body, created_at, deleted_at, ctid
+         Buffers: shared hit=2 read=3
+         ->  Index Scan using sc_comments_pkey on public.sc_comments  (cost=0.43..8.45 rows=1 width=230) (actual time=0.190..0.190 rows=1 loops=1)
+               Output: id, post_id, author, body, created_at, deleted_at, ctid
+               Index Cond: (sc_comments.id = 7773)
+               Buffers: shared hit=1 read=3
+ Query Identifier: 2179148050497496821
+ Planning:
+   Buffers: shared hit=35 read=4
+ Planning Time: 0.531 ms
+ Execution Time: 0.211 ms
+(15 rows)
+
+EXPLAIN (ANALYZE, BUFFERS, VERBOSE, SETTINGS, WAL)
+UPDATE sc_comments SET deleted_at = NOW() WHERE id = 7773 AND deleted_at IS NULL;
+                                                                 QUERY PLAN
+--------------------------------------------------------------------------------------------------------------------------------------------
+ Update on public.sc_comments  (cost=0.43..8.46 rows=0 width=0) (actual time=0.554..0.554 rows=0 loops=1)
+   Buffers: shared hit=15 read=4 dirtied=2
+   WAL: records=4 fpi=2 bytes=16454
+   ->  Index Scan using sc_comments_pkey on public.sc_comments  (cost=0.43..8.46 rows=1 width=14) (actual time=0.166..0.168 rows=1 loops=1)
+         Output: now(), ctid
+         Index Cond: (sc_comments.id = 7773)
+         Filter: (sc_comments.deleted_at IS NULL)
+         Buffers: shared hit=4
+ Query Identifier: -2977996097007720586
+ Planning Time: 0.048 ms
+ Execution Time: 0.823 ms
+(11 rows)
+
+ROLLBACK;

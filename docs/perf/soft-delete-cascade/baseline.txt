@@ -1,0 +1,138 @@
+=== 4000 actions, POSTS=10000 ===
+TOTAL calls=16312 buffers=156740 temp=0 wal_records=19717 wal_bytes=89521659
+buffers=108056 (68.9%) calls=2900 (17.8%) disk=5 rows=30408 wal_records=11028 wal_bytes=76318498 (85.3%) | SELECT "sc_comments"."id", "sc_comments"."post_id", "sc_comments"."author", "sc_comments"."body", "sc_comments"."created_at", "sc_comments"."deleted_at" FROM "sc_comments" WHERE (("sc_comments"."post_id" = $1) AND ("sc_comments"."deleted_at" IS NULL)) ORDER BY "sc_comments"."created_at" DESC, "sc_co
+buffers=13525 (8.6%) calls=1474 (9.0%) disk=0 rows=1474 wal_records=2656 wal_bytes=2974207 (3.3%) | UPDATE "sc_comments" SET "deleted_at" = $1 WHERE (("sc_comments"."id" = $2) AND ("sc_comments"."deleted_at" IS NULL))
+buffers=12028 (7.7%) calls=4000 (24.5%) disk=0 rows=3985 wal_records=51 wal_bytes=2909 (0.0%) | SELECT "sc_posts"."id", "sc_posts"."title", "sc_posts"."body", "sc_posts"."deleted_at" FROM "sc_posts" WHERE (("sc_posts"."id" = $1) AND ("sc_posts"."deleted_at" IS NULL)) LIMIT $2
+buffers=11542 (7.4%) calls=929 (5.7%) disk=0 rows=929 wal_records=3822 wal_bytes=6874090 (7.7%) | INSERT INTO "sc_comments" ("post_id", "author", "body") VALUES ($1, $2, $3) RETURNING "sc_comments"."id", "sc_comments"."post_id", "sc_comments"."author", "sc_comments"."body", "sc_comments"."created_at", "sc_comments"."deleted_at"
+buffers=6976 (4.5%) calls=1385 (8.5%) disk=0 rows=1385 wal_records=0 wal_bytes=0 (0.0%) | SELECT "sc_comments"."id", "sc_comments"."post_id", "sc_comments"."author", "sc_comments"."body", "sc_comments"."created_at", "sc_comments"."deleted_at" FROM "sc_comments" WHERE ("sc_comments"."id" = $1) LIMIT $2 FOR UPDATE
+buffers=3067 (2.0%) calls=65 (0.4%) disk=0 rows=1385 wal_records=1686 wal_bytes=2717313 (3.0%) | SELECT id FROM "sc_comments" WHERE "post_id" = $1 AND "deleted_at" IS NULL ORDER BY id FOR UPDATE
+buffers=742 (0.5%) calls=65 (0.4%) disk=0 rows=65 wal_records=193 wal_bytes=239387 (0.3%) | UPDATE "sc_posts" SET "deleted_at" = $1 WHERE (("sc_posts"."id" = $2) AND ("sc_posts"."deleted_at" IS NULL))
+buffers=480 (0.3%) calls=106 (0.6%) disk=0 rows=106 wal_records=216 wal_bytes=109642 (0.1%) | INSERT INTO "sc_posts" ("title", "body") VALUES ($1, $2) RETURNING "sc_posts"."id", "sc_posts"."title", "sc_posts"."body", "sc_posts"."deleted_at"
+buffers=324 (0.2%) calls=65 (0.4%) disk=0 rows=65 wal_records=65 wal_bytes=285613 (0.3%) | SELECT "sc_posts"."id", "sc_posts"."title", "sc_posts"."body", "sc_posts"."deleted_at" FROM "sc_posts" WHERE (("sc_posts"."id" = $1) AND ("sc_posts"."deleted_at" IS NULL)) LIMIT $2 FOR UPDATE
+buffers=0 (0.0%) calls=2 (0.0%) disk=0 rows=0 wal_records=0 wal_bytes=0 (0.0%) | SET CLIENT_ENCODING TO 'UTF8'
+buffers=0 (0.0%) calls=2 (0.0%) disk=0 rows=0 wal_records=0 wal_bytes=0 (0.0%) | SET TIME ZONE 'UTC'
+buffers=0 (0.0%) calls=5189 (31.8%) disk=0 rows=0 wal_records=0 wal_bytes=0 (0.0%) | SET statement_timeout = 0
+buffers=0 (0.0%) calls=65 (0.4%) disk=0 rows=0 wal_records=0 wal_bytes=0 (0.0%) | BEGIN
+buffers=0 (0.0%) calls=65 (0.4%) disk=0 rows=0 wal_records=0 wal_bytes=0 (0.0%) | COMMIT
+sc_comments seq_scan=2 idx_scan=5824 n_tup_ins=929 n_tup_upd=18052 n_tup_hot_upd=1487 n_tup_del=0
+sc_posts seq_scan=0 idx_scan=5059 n_tup_ins=106 n_tup_upd=65 n_tup_hot_upd=1 n_tup_del=0
+posts=10106 md5=e4bd1da4720be58026e01811b1535f98 comments=332492 deleted=14282 md5=0c00691c721656cfe270fdfc1ea0b513
+pages bytes=290079 md5=ad3597ca6cc308a9e21f7c5550247224
+--- one delete ---
+comments=10 soft: TOTAL calls=28 buffers=169 temp=0 wal_records=37 wal_bytes=3884
+comments=10 hard: TOTAL calls=26 buffers=179 temp=0 wal_records=34 wal_bytes=2150
+comments=100 soft: TOTAL calls=206 buffers=1938 temp=0 wal_records=449 wal_bytes=43814
+comments=100 hard: TOTAL calls=206 buffers=1604 temp=0 wal_records=319 wal_bytes=19603
+comments=1000 soft: TOTAL calls=2006 buffers=17700 temp=0 wal_records=3868 wal_bytes=360118
+    buffers=9639 (54.5%) calls=1000 (49.9%) disk=0 rows=1000 wal_records=1920 wal_bytes=237828 (66.0%) | UPDATE "sc_comments" SET "deleted_at" = $1 WHERE (("sc_comments"."id" = $2) AND ("sc_comments"."deleted_at" IS NULL))
+    buffers=5338 (30.2%) calls=1000 (49.9%) disk=0 rows=1000 wal_records=0 wal_bytes=0 (0.0%) | SELECT "sc_comments"."id", "sc_comments"."post_id", "sc_comments"."author", "sc_comments"."body", "sc_comments"."created_at", "sc_comments"."deleted_at" FROM "sc_comments" WHERE ("sc_comments"."id" = $1) LIMIT $2 FOR UPDATE
+    buffers=2709 (15.3%) calls=1 (0.0%) disk=0 rows=1000 wal_records=1944 wal_bytes=120404 (33.4%) | SELECT id FROM "sc_comments" WHERE "post_id" = $1 AND "deleted_at" IS NULL ORDER BY id FOR UPDATE
+    buffers=10 (0.1%) calls=1 (0.0%) disk=0 rows=1 wal_records=3 wal_bytes=1832 (0.5%) | UPDATE "sc_posts" SET "deleted_at" = $1 WHERE (("sc_posts"."id" = $2) AND ("sc_posts"."deleted_at" IS NULL))
+    buffers=4 (0.0%) calls=1 (0.0%) disk=0 rows=1 wal_records=1 wal_bytes=54 (0.0%) | SELECT "sc_posts"."id", "sc_posts"."title", "sc_posts"."body", "sc_posts"."deleted_at" FROM "sc_posts" WHERE (("sc_posts"."id" = $1) AND ("sc_posts"."deleted_at" IS NULL)) LIMIT $2 FOR UPDATE
+    buffers=0 (0.0%) calls=1 (0.0%) disk=0 rows=0 wal_records=0 wal_bytes=0 (0.0%) | BEGIN
+    buffers=0 (0.0%) calls=1 (0.0%) disk=0 rows=0 wal_records=0 wal_bytes=0 (0.0%) | COMMIT
+    buffers=0 (0.0%) calls=1 (0.0%) disk=0 rows=0 wal_records=0 wal_bytes=0 (0.0%) | SET statement_timeout = 0
+comments=1000 hard: TOTAL calls=2006 buffers=15110 temp=0 wal_records=2907 wal_bytes=171835
+    buffers=5325 (35.2%) calls=1000 (49.9%) disk=0 rows=1000 wal_records=0 wal_bytes=0 (0.0%) | SELECT "sc_comments"."id", "sc_comments"."post_id", "sc_comments"."author", "sc_comments"."body", "sc_comments"."created_at", "sc_comments"."deleted_at" FROM "sc_comments" WHERE ("sc_comments"."id" = $1) LIMIT $2 FOR UPDATE
+    buffers=5016 (33.2%) calls=1000 (49.9%) disk=0 rows=1000 wal_records=1000 wal_bytes=54000 (31.4%) | DELETE FROM "sc_comments" WHERE ("sc_comments"."id" = $1)
+    buffers=2878 (19.0%) calls=1 (0.0%) disk=0 rows=1000 wal_records=1904 wal_bytes=117668 (68.5%) | SELECT id FROM "sc_comments" WHERE "post_id" = $1 ORDER BY id FOR UPDATE
+    buffers=1887 (12.5%) calls=1 (0.0%) disk=0 rows=1 wal_records=1 wal_bytes=54 (0.0%) | DELETE FROM "sc_posts" WHERE ("sc_posts"."id" = $1)
+    buffers=4 (0.0%) calls=1 (0.0%) disk=0 rows=1 wal_records=2 wal_bytes=113 (0.1%) | SELECT "sc_posts"."id", "sc_posts"."title", "sc_posts"."body" FROM "sc_posts" WHERE ("sc_posts"."id" = $1) LIMIT $2 FOR UPDATE
+    buffers=0 (0.0%) calls=1 (0.0%) disk=0 rows=0 wal_records=0 wal_bytes=0 (0.0%) | BEGIN
+    buffers=0 (0.0%) calls=1 (0.0%) disk=0 rows=0 wal_records=0 wal_bytes=0 (0.0%) | COMMIT
+    buffers=0 (0.0%) calls=1 (0.0%) disk=0 rows=0 wal_records=0 wal_bytes=0 (0.0%) | SET statement_timeout = 0
+comments=5000 soft: TOTAL calls=10007 buffers=83266 temp=0 wal_records=17210 wal_bytes=1565586
+comments=5000 hard: TOTAL calls=10008 buffers=67327 temp=0 wal_records=13192 wal_bytes=746122
+posts=10102 md5=06a5e37a2509245daa72eeb94663b03c comments=326382 deleted=20392 md5=5d5394dbdb15ca7cb6764552f805a087
+=== 4000 actions, POSTS=40000 ===
+TOTAL calls=16886 buffers=161714 temp=0 wal_records=46680 wal_bytes=301719596
+buffers=108213 (66.9%) calls=2900 (17.2%) disk=68174 rows=29820 wal_records=36802 wal_bytes=279501083 (92.6%) | SELECT "sc_comments"."id", "sc_comments"."post_id", "sc_comments"."author", "sc_comments"."body", "sc_comments"."created_at", "sc_comments"."deleted_at" FROM "sc_comments" WHERE (("sc_comments"."post_id" = $1) AND ("sc_comments"."deleted_at" IS NULL)) ORDER BY "sc_comments"."created_at" DESC, "sc_co
+buffers=16291 (10.1%) calls=1761 (10.4%) disk=71 rows=1761 wal_records=3215 wal_bytes=4235459 (1.4%) | UPDATE "sc_comments" SET "deleted_at" = $1 WHERE (("sc_comments"."id" = $2) AND ("sc_comments"."deleted_at" IS NULL))
+buffers=12004 (7.4%) calls=4000 (23.7%) disk=3412 rows=3998 wal_records=32 wal_bytes=1824 (0.0%) | SELECT "sc_posts"."id", "sc_posts"."title", "sc_posts"."body", "sc_posts"."deleted_at" FROM "sc_posts" WHERE (("sc_posts"."id" = $1) AND ("sc_posts"."deleted_at" IS NULL)) LIMIT $2
+buffers=11563 (7.2%) calls=929 (5.5%) disk=290 rows=929 wal_records=3791 wal_bytes=11093318 (3.7%) | INSERT INTO "sc_comments" ("post_id", "author", "body") VALUES ($1, $2, $3) RETURNING "sc_comments"."id", "sc_comments"."post_id", "sc_comments"."author", "sc_comments"."body", "sc_comments"."created_at", "sc_comments"."deleted_at"
+buffers=8432 (5.2%) calls=1672 (9.9%) disk=1248 rows=1672 wal_records=0 wal_bytes=0 (0.0%) | SELECT "sc_comments"."id", "sc_comments"."post_id", "sc_comments"."author", "sc_comments"."body", "sc_comments"."created_at", "sc_comments"."deleted_at" FROM "sc_comments" WHERE ("sc_comments"."id" = $1) LIMIT $2 FOR UPDATE
+buffers=3669 (2.3%) calls=65 (0.4%) disk=1230 rows=1672 wal_records=2364 wal_bytes=5932891 (2.0%) | SELECT id FROM "sc_comments" WHERE "post_id" = $1 AND "deleted_at" IS NULL ORDER BY id FOR UPDATE
+buffers=739 (0.5%) calls=65 (0.4%) disk=0 rows=65 wal_records=195 wal_bytes=381900 (0.1%) | UPDATE "sc_posts" SET "deleted_at" = $1 WHERE (("sc_posts"."id" = $2) AND ("sc_posts"."deleted_at" IS NULL))
+buffers=478 (0.3%) calls=106 (0.6%) disk=6 rows=106 wal_records=216 wal_bytes=109202 (0.0%) | INSERT INTO "sc_posts" ("title", "body") VALUES ($1, $2) RETURNING "sc_posts"."id", "sc_posts"."title", "sc_posts"."body", "sc_posts"."deleted_at"
+buffers=325 (0.2%) calls=65 (0.4%) disk=0 rows=65 wal_records=65 wal_bytes=463919 (0.2%) | SELECT "sc_posts"."id", "sc_posts"."title", "sc_posts"."body", "sc_posts"."deleted_at" FROM "sc_posts" WHERE (("sc_posts"."id" = $1) AND ("sc_posts"."deleted_at" IS NULL)) LIMIT $2 FOR UPDATE
+buffers=0 (0.0%) calls=2 (0.0%) disk=0 rows=0 wal_records=0 wal_bytes=0 (0.0%) | SET CLIENT_ENCODING TO 'UTF8'
+buffers=0 (0.0%) calls=2 (0.0%) disk=0 rows=0 wal_records=0 wal_bytes=0 (0.0%) | SET TIME ZONE 'UTC'
+buffers=0 (0.0%) calls=5189 (30.7%) disk=0 rows=0 wal_records=0 wal_bytes=0 (0.0%) | SET statement_timeout = 0
+buffers=0 (0.0%) calls=65 (0.4%) disk=0 rows=0 wal_records=0 wal_bytes=0 (0.0%) | BEGIN
+buffers=0 (0.0%) calls=65 (0.4%) disk=0 rows=0 wal_records=0 wal_bytes=0 (0.0%) | COMMIT
+sc_comments seq_scan=0 idx_scan=6398 n_tup_ins=929 n_tup_upd=1761 n_tup_hot_upd=1287 n_tup_del=0
+sc_posts seq_scan=0 idx_scan=5059 n_tup_ins=106 n_tup_upd=65 n_tup_hot_upd=0 n_tup_del=0
+posts=40106 md5=853285c851b7f3a9f08f67ec10bc86aa comments=1336254 deleted=54748 md5=4eb885dc961a8b65205cc156982f4da0
+pages bytes=303923 md5=42d9393f6d986b3c11c5e6112c345ee6
+--- one delete ---
+comments=10 soft: TOTAL calls=28 buffers=212 temp=0 wal_records=50 wal_bytes=21601
+comments=10 hard: TOTAL calls=26 buffers=166 temp=0 wal_records=34 wal_bytes=2056
+comments=100 soft: TOTAL calls=206 buffers=1782 temp=0 wal_records=395 wal_bytes=37797
+comments=100 hard: TOTAL calls=206 buffers=1577 temp=0 wal_records=306 wal_bytes=18288
+comments=1000 soft: TOTAL calls=2006 buffers=17251 temp=0 wal_records=3685 wal_bytes=344393
+    buffers=9241 (53.6%) calls=1000 (49.9%) disk=11 rows=1000 wal_records=1790 wal_bytes=228126 (66.2%) | UPDATE "sc_comments" SET "deleted_at" = $1 WHERE (("sc_comments"."id" = $2) AND ("sc_comments"."deleted_at" IS NULL))
+    buffers=5268 (30.5%) calls=1000 (49.9%) disk=220 rows=1000 wal_records=0 wal_bytes=0 (0.0%) | SELECT "sc_comments"."id", "sc_comments"."post_id", "sc_comments"."author", "sc_comments"."body", "sc_comments"."created_at", "sc_comments"."deleted_at" FROM "sc_comments" WHERE ("sc_comments"."id" = $1) LIMIT $2 FOR UPDATE
+    buffers=2728 (15.8%) calls=1 (0.0%) disk=0 rows=1000 wal_records=1891 wal_bytes=114381 (33.2%) | SELECT id FROM "sc_comments" WHERE "post_id" = $1 AND "deleted_at" IS NULL ORDER BY id FOR UPDATE
+    buffers=10 (0.1%) calls=1 (0.0%) disk=0 rows=1 wal_records=3 wal_bytes=1832 (0.5%) | UPDATE "sc_posts" SET "deleted_at" = $1 WHERE (("sc_posts"."id" = $2) AND ("sc_posts"."deleted_at" IS NULL))
+    buffers=4 (0.0%) calls=1 (0.0%) disk=0 rows=1 wal_records=1 wal_bytes=54 (0.0%) | SELECT "sc_posts"."id", "sc_posts"."title", "sc_posts"."body", "sc_posts"."deleted_at" FROM "sc_posts" WHERE (("sc_posts"."id" = $1) AND ("sc_posts"."deleted_at" IS NULL)) LIMIT $2 FOR UPDATE
+    buffers=0 (0.0%) calls=1 (0.0%) disk=0 rows=0 wal_records=0 wal_bytes=0 (0.0%) | BEGIN
+    buffers=0 (0.0%) calls=1 (0.0%) disk=0 rows=0 wal_records=0 wal_bytes=0 (0.0%) | COMMIT
+    buffers=0 (0.0%) calls=1 (0.0%) disk=0 rows=0 wal_records=0 wal_bytes=0 (0.0%) | SET statement_timeout = 0
+comments=1000 hard: TOTAL calls=2006 buffers=14931 temp=0 wal_records=2921 wal_bytes=169967
+    buffers=5260 (35.2%) calls=1000 (49.9%) disk=185 rows=1000 wal_records=0 wal_bytes=0 (0.0%) | SELECT "sc_comments"."id", "sc_comments"."post_id", "sc_comments"."author", "sc_comments"."body", "sc_comments"."created_at", "sc_comments"."deleted_at" FROM "sc_comments" WHERE ("sc_comments"."id" = $1) LIMIT $2 FOR UPDATE
+    buffers=5040 (33.8%) calls=1000 (49.9%) disk=0 rows=1000 wal_records=1000 wal_bytes=54000 (31.8%) | DELETE FROM "sc_comments" WHERE ("sc_comments"."id" = $1)
+    buffers=2809 (18.8%) calls=1 (0.0%) disk=0 rows=1000 wal_records=1918 wal_bytes=115800 (68.1%) | SELECT id FROM "sc_comments" WHERE "post_id" = $1 ORDER BY id FOR UPDATE
+    buffers=1818 (12.2%) calls=1 (0.0%) disk=0 rows=1 wal_records=1 wal_bytes=54 (0.0%) | DELETE FROM "sc_posts" WHERE ("sc_posts"."id" = $1)
+    buffers=4 (0.0%) calls=1 (0.0%) disk=0 rows=1 wal_records=2 wal_bytes=113 (0.1%) | SELECT "sc_posts"."id", "sc_posts"."title", "sc_posts"."body" FROM "sc_posts" WHERE ("sc_posts"."id" = $1) LIMIT $2 FOR UPDATE
+    buffers=0 (0.0%) calls=1 (0.0%) disk=0 rows=0 wal_records=0 wal_bytes=0 (0.0%) | BEGIN
+    buffers=0 (0.0%) calls=1 (0.0%) disk=0 rows=0 wal_records=0 wal_bytes=0 (0.0%) | COMMIT
+    buffers=0 (0.0%) calls=1 (0.0%) disk=0 rows=0 wal_records=0 wal_bytes=0 (0.0%) | SET statement_timeout = 0
+comments=5000 soft: TOTAL calls=10007 buffers=82323 temp=0 wal_records=16898 wal_bytes=1577689
+comments=5000 hard: TOTAL calls=10008 buffers=68666 temp=0 wal_records=13558 wal_bytes=762616
+posts=40102 md5=3f94432ed9edb99283f55a4085209129 comments=1330144 deleted=60858 md5=092f08447d158c3fb0f3f405ee05c577
+=== 4000 actions, POSTS=160000 ===
+TOTAL calls=17178 buffers=170504 temp=0 wal_records=83479 wal_bytes=593669541
+buffers=109498 (64.2%) calls=2900 (16.9%) disk=94980 rows=30262 wal_records=72436 wal_bytes=561586938 (94.6%) | SELECT "sc_comments"."id", "sc_comments"."post_id", "sc_comments"."author", "sc_comments"."body", "sc_comments"."created_at", "sc_comments"."deleted_at" FROM "sc_comments" WHERE (("sc_comments"."post_id" = $1) AND ("sc_comments"."deleted_at" IS NULL)) ORDER BY "sc_comments"."created_at" DESC, "sc_co
+buffers=17654 (10.4%) calls=1907 (11.1%) disk=83 rows=1907 wal_records=3491 wal_bytes=4877778 (0.8%) | UPDATE "sc_comments" SET "deleted_at" = $1 WHERE (("sc_comments"."id" = $2) AND ("sc_comments"."deleted_at" IS NULL))
+buffers=16002 (9.4%) calls=4000 (23.3%) disk=4821 rows=3999 wal_records=10 wal_bytes=570 (0.0%) | SELECT "sc_posts"."id", "sc_posts"."title", "sc_posts"."body", "sc_posts"."deleted_at" FROM "sc_posts" WHERE (("sc_posts"."id" = $1) AND ("sc_posts"."deleted_at" IS NULL)) LIMIT $2
+buffers=12364 (7.3%) calls=929 (5.4%) disk=666 rows=929 wal_records=3790 wal_bytes=13941511 (2.3%) | INSERT INTO "sc_comments" ("post_id", "author", "body") VALUES ($1, $2, $3) RETURNING "sc_comments"."id", "sc_comments"."post_id", "sc_comments"."author", "sc_comments"."body", "sc_comments"."created_at", "sc_comments"."deleted_at"
+buffers=9189 (5.4%) calls=1820 (10.6%) disk=1773 rows=1820 wal_records=0 wal_bytes=0 (0.0%) | SELECT "sc_comments"."id", "sc_comments"."post_id", "sc_comments"."author", "sc_comments"."body", "sc_comments"."created_at", "sc_comments"."deleted_at" FROM "sc_comments" WHERE ("sc_comments"."id" = $1) LIMIT $2 FOR UPDATE
+buffers=4001 (2.3%) calls=65 (0.4%) disk=1869 rows=1820 wal_records=3276 wal_bytes=12120644 (2.0%) | SELECT id FROM "sc_comments" WHERE "post_id" = $1 AND "deleted_at" IS NULL ORDER BY id FOR UPDATE
+buffers=918 (0.5%) calls=65 (0.4%) disk=7 rows=65 wal_records=195 wal_bytes=538077 (0.1%) | UPDATE "sc_posts" SET "deleted_at" = $1 WHERE (("sc_posts"."id" = $2) AND ("sc_posts"."deleted_at" IS NULL))
+buffers=488 (0.3%) calls=106 (0.6%) disk=9 rows=106 wal_records=216 wal_bytes=116001 (0.0%) | INSERT INTO "sc_posts" ("title", "body") VALUES ($1, $2) RETURNING "sc_posts"."id", "sc_posts"."title", "sc_posts"."body", "sc_posts"."deleted_at"
+buffers=390 (0.2%) calls=65 (0.4%) disk=0 rows=65 wal_records=65 wal_bytes=488022 (0.1%) | SELECT "sc_posts"."id", "sc_posts"."title", "sc_posts"."body", "sc_posts"."deleted_at" FROM "sc_posts" WHERE (("sc_posts"."id" = $1) AND ("sc_posts"."deleted_at" IS NULL)) LIMIT $2 FOR UPDATE
+buffers=0 (0.0%) calls=2 (0.0%) disk=0 rows=0 wal_records=0 wal_bytes=0 (0.0%) | SET CLIENT_ENCODING TO 'UTF8'
+buffers=0 (0.0%) calls=2 (0.0%) disk=0 rows=0 wal_records=0 wal_bytes=0 (0.0%) | SET TIME ZONE 'UTC'
+buffers=0 (0.0%) calls=5187 (30.2%) disk=0 rows=0 wal_records=0 wal_bytes=0 (0.0%) | SET statement_timeout = 0
+buffers=0 (0.0%) calls=65 (0.4%) disk=0 rows=0 wal_records=0 wal_bytes=0 (0.0%) | BEGIN
+buffers=0 (0.0%) calls=65 (0.4%) disk=0 rows=0 wal_records=0 wal_bytes=0 (0.0%) | COMMIT
+sc_comments seq_scan=0 idx_scan=6692 n_tup_ins=929 n_tup_upd=1907 n_tup_hot_upd=1394 n_tup_del=0
+sc_posts seq_scan=0 idx_scan=5059 n_tup_ins=106 n_tup_upd=65 n_tup_hot_upd=0 n_tup_del=0
+posts=160106 md5=c3d0fd687c718449dab09c64992bb1b2 comments=5320867 deleted=214524 md5=802e916cb79b18c4520853a43dd042e4
+pages bytes=324838 md5=9d09445139dfab97b7c4a22b4c0418a8
+--- one delete ---
+comments=10 soft: TOTAL calls=28 buffers=188 temp=0 wal_records=40 wal_bytes=19566
+comments=10 hard: TOTAL calls=26 buffers=189 temp=0 wal_records=34 wal_bytes=2152
+comments=100 soft: TOTAL calls=206 buffers=1703 temp=0 wal_records=378 wal_bytes=41276
+comments=100 hard: TOTAL calls=206 buffers=1576 temp=0 wal_records=302 wal_bytes=18066
+comments=1000 soft: TOTAL calls=2006 buffers=17128 temp=0 wal_records=3626 wal_bytes=348300
+    buffers=9109 (53.2%) calls=1000 (49.9%) disk=0 rows=1000 wal_records=1780 wal_bytes=236090 (67.8%) | UPDATE "sc_comments" SET "deleted_at" = $1 WHERE (("sc_comments"."id" = $2) AND ("sc_comments"."deleted_at" IS NULL))
+    buffers=5285 (30.9%) calls=1000 (49.9%) disk=551 rows=1000 wal_records=0 wal_bytes=0 (0.0%) | SELECT "sc_comments"."id", "sc_comments"."post_id", "sc_comments"."author", "sc_comments"."body", "sc_comments"."created_at", "sc_comments"."deleted_at" FROM "sc_comments" WHERE ("sc_comments"."id" = $1) LIMIT $2 FOR UPDATE
+    buffers=2717 (15.9%) calls=1 (0.0%) disk=0 rows=1000 wal_records=1842 wal_bytes=110324 (31.7%) | SELECT id FROM "sc_comments" WHERE "post_id" = $1 AND "deleted_at" IS NULL ORDER BY id FOR UPDATE
+    buffers=12 (0.1%) calls=1 (0.0%) disk=1 rows=1 wal_records=3 wal_bytes=1832 (0.5%) | UPDATE "sc_posts" SET "deleted_at" = $1 WHERE (("sc_posts"."id" = $2) AND ("sc_posts"."deleted_at" IS NULL))
+    buffers=5 (0.0%) calls=1 (0.0%) disk=0 rows=1 wal_records=1 wal_bytes=54 (0.0%) | SELECT "sc_posts"."id", "sc_posts"."title", "sc_posts"."body", "sc_posts"."deleted_at" FROM "sc_posts" WHERE (("sc_posts"."id" = $1) AND ("sc_posts"."deleted_at" IS NULL)) LIMIT $2 FOR UPDATE
+    buffers=0 (0.0%) calls=1 (0.0%) disk=0 rows=0 wal_records=0 wal_bytes=0 (0.0%) | BEGIN
+    buffers=0 (0.0%) calls=1 (0.0%) disk=0 rows=0 wal_records=0 wal_bytes=0 (0.0%) | COMMIT
+    buffers=0 (0.0%) calls=1 (0.0%) disk=0 rows=0 wal_records=0 wal_bytes=0 (0.0%) | SET statement_timeout = 0
+comments=1000 hard: TOTAL calls=2006 buffers=14819 temp=0 wal_records=2872 wal_bytes=165824
+    buffers=5261 (35.5%) calls=1000 (49.9%) disk=604 rows=1000 wal_records=0 wal_bytes=0 (0.0%) | SELECT "sc_comments"."id", "sc_comments"."post_id", "sc_comments"."author", "sc_comments"."body", "sc_comments"."created_at", "sc_comments"."deleted_at" FROM "sc_comments" WHERE ("sc_comments"."id" = $1) LIMIT $2 FOR UPDATE
+    buffers=5014 (33.8%) calls=1000 (49.9%) disk=0 rows=1000 wal_records=1000 wal_bytes=54000 (32.6%) | DELETE FROM "sc_comments" WHERE ("sc_comments"."id" = $1)
+    buffers=2764 (18.7%) calls=1 (0.0%) disk=20 rows=1000 wal_records=1869 wal_bytes=111657 (67.3%) | SELECT id FROM "sc_comments" WHERE "post_id" = $1 ORDER BY id FOR UPDATE
+    buffers=1775 (12.0%) calls=1 (0.0%) disk=0 rows=1 wal_records=1 wal_bytes=54 (0.0%) | DELETE FROM "sc_posts" WHERE ("sc_posts"."id" = $1)
+    buffers=5 (0.0%) calls=1 (0.0%) disk=0 rows=1 wal_records=2 wal_bytes=113 (0.1%) | SELECT "sc_posts"."id", "sc_posts"."title", "sc_posts"."body" FROM "sc_posts" WHERE ("sc_posts"."id" = $1) LIMIT $2 FOR UPDATE
+    buffers=0 (0.0%) calls=1 (0.0%) disk=0 rows=0 wal_records=0 wal_bytes=0 (0.0%) | BEGIN
+    buffers=0 (0.0%) calls=1 (0.0%) disk=0 rows=0 wal_records=0 wal_bytes=0 (0.0%) | COMMIT
+    buffers=0 (0.0%) calls=1 (0.0%) disk=0 rows=0 wal_records=0 wal_bytes=0 (0.0%) | SET statement_timeout = 0
+comments=5000 soft: TOTAL calls=10007 buffers=81083 temp=0 wal_records=16767 wal_bytes=1623603
+comments=5000 hard: TOTAL calls=10008 buffers=68846 temp=0 wal_records=13709 wal_bytes=769785
+posts=160102 md5=2e5baeadd97648c47f0084b3b07b0b2d comments=5314757 deleted=220634 md5=10004611ccb79dc6fd086444810d4a96
