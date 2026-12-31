@@ -2,29 +2,29 @@
 # unit: per iteration (N-iteration run minus zero-iteration run, divided by N)
 # tool: valgrind --tool=dhat, by first workspace frame
 
-bytes allocated: 4,176,497
-blocks allocated: 3,279
-peak live bytes (whole run): 33,603,969
+bytes allocated: 4,305,298
+blocks allocated: 676
+peak live bytes (whole run): 33,603,386
 
          bytes      blocks  site
 
-     3,894,438       2,108  <autumn_web::middleware::log_context::LogContextBody as http_body::Body>::poll_frame
-       172,288         673  __rustc::__rdl_alloc
+     3,672,416         116  <autumn_web::middleware::log_context::LogContextBody as http_body::Body>::poll_frame
+       262,144           4  <tokio::io::blocking::Buf>::read_from
+       197,957          15  <autumn_web::storage::local::LocalBlobStore as autumn_web::storage::BlobStore>::get_stream::{closure#0}
+        66,248           6  <autumn_web::storage::local::LocalBlobStore as autumn_web::storage::BlobStore>::get_range::{closure#0}
         32,768           4  <hyper::proto::h1::io::Buffered>::poll_read_from_io
-        16,384           4  <tokio::io::blocking::Buf>::read_from
+        15,360          60  __rustc::__rdl_alloc
         10,240          16  <autumn_web::security::headers::SecurityHeadersFuture as core::future::future::Future>::poll
          6,186          24  <autumn_web::download::Download as axum_core::response::into_response::IntoResponse>::into_response
-         3,840          28  <tower::util::map_future::MapFuture as tower::util::boxed_clone_sync::CloneService>::clone_box
          3,396          12  <autumn_web::security::trusted_proxies::TrustedProxiesService as tower_service::Service>::call
          3,123          39  <autumn_web::download::Download>::apply_metadata_headers
-         2,912           8  <tower::util::map_future::MapFuture as tower_service::Service>::call
-         2,866          41  <autumn_web::storage::local::LocalBlobStore>::safe_path_for_key::{closure#0}
+         3,072          24  <autumn_web::middleware::access_log::AccessLogService as tower_service::Service>::call
+         2,812          40  <autumn_web::storage::local::LocalBlobStore>::safe_path_for_key::{closure#0}
          2,432          12  <autumn_web::reporting::ReportingFuture as core::future::future::Future>::poll
-         2,384          28  <http::extensions::Extensions>::insert
          2,352           4  autumn_web::one_handler::one_handler::{closure#0}
          2,176           4  <autumn_web::storage::local::LocalBlobStore as autumn_web::storage::BlobStore>::head
+         2,016          16  <tower::util::map_future::MapFuture as tower::util::boxed_clone_sync::CloneService>::clone_box
          1,904           3  autumn_web::range::set_accept_ranges
          1,728           8  <autumn_web::security::headers::SecurityHeadersService as tower_service::Service>::call
          1,718          16  <autumn_web::storage::local::LocalBlobStore as autumn_web::storage::BlobStore>::head::{closure#0}
-         1,445          16  autumn_web::storage::local::read_meta_sidecar::{closure#0}
-         1,390          12  <autumn_web::storage::local::LocalBlobStore as autumn_web::storage::BlobStore>::get_stream::{closure#0}
+         1,696           4  <tower::util::map_future::MapFuture as tower_service::Service>::call

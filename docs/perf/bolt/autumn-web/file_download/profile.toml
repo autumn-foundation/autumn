@@ -3,7 +3,7 @@ package = "autumn-web"
 bench = "file_download"
 mode = "marginal"
 date = "2026-12-31"
-commit = "61ab27df854c"
+commit = "cc53f4cabadf"
 rustc = "rustc 1.100.1 (20ddd0171 2026-11-25)"
 valgrind = "valgrind-3.22.0"
 source_sha256 = "d8bc964ced8d242a4e6fede8745e6ebaf302fbb20a2a010697267c6f675128d0"
@@ -13,15 +13,15 @@ dhat = "valgrind --tool=dhat --dhat-out-file=dhat-run.json \"$BIN\" --rounds 20 
 
 [totals]
 unit = "per iteration (N-iteration run minus zero-iteration run, divided by N)"
-instructions = 7308897
-alloc_bytes = 4176497
-alloc_blocks = 3279
-peak_live_bytes = 33603969
+instructions = 4863464
+alloc_bytes = 4305298
+alloc_blocks = 676
+peak_live_bytes = 33603386
 callgrind_n = 20
 dhat_n = 20
-instructions_base = 1302584891
-instructions_run = 1448762830
-alloc_bytes_base = 44350215
-alloc_bytes_run = 127880154
+instructions_base = 1300031368
+instructions_run = 1397300642
+alloc_bytes_base = 44513453
+alloc_bytes_run = 130619420
 top_function = "__memcpy_avx_unaligned_erms"
-top_function_share = 6.2
+top_function_share = 79.1
