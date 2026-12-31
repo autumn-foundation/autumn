@@ -52,7 +52,7 @@
 //! wire_client! { name = CatalogClient, endpoints = [catalog::get_item_endpoint] }
 //!
 //! #[contract_checked(client = CatalogClient)]
-//! async fn page(catalog: CatalogClient, id: Path<String>) -> AutumnResult<Markup> {
+//! async fn page(catalog: CatalogClient, id: Path<String>) -> AutumnResult<Html> {
 //!     let item = catalog.get_item(&*id, NoBody).await?;
 //!     Ok(html! { h1 { (item.name) } })
 //! }

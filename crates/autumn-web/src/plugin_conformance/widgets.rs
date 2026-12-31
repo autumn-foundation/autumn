@@ -93,9 +93,9 @@ pub fn check_widget_stories(pack: &WidgetPack) -> CheckResult {
                 story.group()
             ));
         }
-        match story.render() {
+        match story.render().map(maud::Html::into_string) {
             Err(_) => problems.push(format!("story `{}` panicked", story.slug())),
-            Ok(markup) if markup.0.trim().is_empty() => {
+            Ok(markup) if markup.trim().is_empty() => {
                 problems.push(format!("story `{}` rendered no markup", story.slug()));
             }
             Ok(_) => {}
@@ -786,7 +786,7 @@ mod tests {
     use crate::assets::PluginAssets;
     use crate::stories::Story;
 
-    fn good_story() -> maud::Markup {
+    fn good_story() -> maud::Html {
         maud::html! {
             div class="autumn-cgood-swatch autumn-field" {
                 button type="button" class="autumn-cgood-chip" aria-pressed="false" { "Primary" }
@@ -869,11 +869,11 @@ mod tests {
         );
     }
 
-    fn empty_story() -> maud::Markup {
+    fn empty_story() -> maud::Html {
         maud::html! {}
     }
 
-    fn panicking_story() -> maud::Markup {
+    fn panicking_story() -> maud::Html {
         panic!("boom")
     }
 
@@ -909,7 +909,7 @@ mod tests {
         );
     }
 
-    fn foreign_classes() -> maud::Markup {
+    fn foreign_classes() -> maud::Html {
         maud::html! {
             div class="autumn-cbad-ok btn  autumn-other-thing" {
                 span class="autumn-field__input" { "x" }
@@ -936,8 +936,8 @@ mod tests {
         );
     }
 
-    fn unsafe_markup() -> maud::Markup {
-        maud::PreEscaped(
+    fn unsafe_markup() -> maud::Html {
+        maud::Html::from_already_escaped(
             "<div class=\"autumn-ccsp-x\" onclick=\"go()\" style=\"color:red\">\
              <a class=\"autumn-ccsp-a\" href=\"javascript:go()\">x</a>\
              <script>go()</script></div>"
@@ -945,8 +945,8 @@ mod tests {
         )
     }
 
-    fn external_script() -> maud::Markup {
-        maud::PreEscaped(
+    fn external_script() -> maud::Html {
+        maud::Html::from_already_escaped(
             "<div class=\"autumn-cext-x\"><script src=\"/x.js\"></script></div>".to_owned(),
         )
     }
@@ -971,8 +971,8 @@ mod tests {
         assert_eq!(check.status, CheckStatus::Pass, "{check:?}");
     }
 
-    fn json_script() -> maud::Markup {
-        maud::PreEscaped(
+    fn json_script() -> maud::Html {
+        maud::Html::from_already_escaped(
             "<div class=\"autumn-cjson-x\">\
              <script type=\"application/ld+json\">{\"@type\":\"Article\"}</script>\
              <script type=\"application/json\">{\"a\":1}</script></div>"
@@ -1033,8 +1033,8 @@ mod tests {
         }
     }
 
-    fn more_unsafe_markup() -> maud::Markup {
-        maud::PreEscaped(
+    fn more_unsafe_markup() -> maud::Html {
+        maud::Html::from_already_escaped(
             "<div class=\"autumn-cmore-x\" hx-on:click=\"go()\" data-hx-on--load=\"go()\">\
              <!-- <script>commented()</script> -->\
              <style>.x { color: red; }</style></div>"
@@ -1115,11 +1115,11 @@ mod tests {
         );
     }
 
-    fn localized_story() -> maud::Markup {
+    fn localized_story() -> maud::Html {
         maud::html! {
             span class="autumn-cutf-x" title="Crème" { "Café ☕ — naïve" }
             // A comment after multi-byte text.
-            (maud::PreEscaped("<!-- é --><b class=\"autumn-cutf-b\">ü</b>"))
+            (maud::Html::from_already_escaped_const("<!-- é --><b class=\"autumn-cutf-b\">ü</b>"))
         }
     }
 

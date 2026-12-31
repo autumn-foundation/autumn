@@ -57,7 +57,7 @@ use serde::{Serialize, de::DeserializeOwned};
 use crate::session::Session;
 
 #[cfg(feature = "maud")]
-use maud::{Markup, html};
+use maud::{Html, html};
 
 /// Error type for wizard operations.
 #[derive(Debug, thiserror::Error)]
@@ -399,7 +399,7 @@ pub async fn wizard_progress_steps(
     result
 }
 
-/// Render an accessible step-progress indicator as Maud [`Markup`].
+/// Render an accessible step-progress indicator as Maud [`Html`].
 ///
 /// Reads the step states from the session, then calls
 /// [`wizard_progress_from_steps`].
@@ -414,7 +414,7 @@ pub async fn wizard_progress_steps(
 /// </nav>
 /// ```
 #[cfg(feature = "maud")]
-pub async fn wizard_progress(ctx: &WizardContext, current_step: &str) -> Markup {
+pub async fn wizard_progress(ctx: &WizardContext, current_step: &str) -> Html {
     wizard_progress_from_steps(&wizard_progress_steps(ctx, current_step).await)
 }
 
@@ -430,7 +430,7 @@ pub async fn wizard_progress(ctx: &WizardContext, current_step: &str) -> Markup 
 /// position of the current step. If no step is current, N is 1.
 #[cfg(feature = "maud")]
 #[must_use]
-pub fn wizard_progress_from_steps(steps: &[WizardProgressStep]) -> Markup {
+pub fn wizard_progress_from_steps(steps: &[WizardProgressStep]) -> Html {
     let total = steps.len();
     let current_number = steps
         .iter()

@@ -93,7 +93,7 @@ pub async fn front_page(
     flags: Flags,
     exps: Experiments,
     flash: Flash,
-) -> AutumnResult<Markup> {
+) -> AutumnResult<Html> {
     let current_user = session.get("username").await;
 
     // A/B experiment: compact list (control) vs. card layout (treatment).
@@ -343,7 +343,7 @@ pub async fn submit_form(
     csrf: CsrfToken,
     csrf_field: CsrfFormField,
     mut db: Db,
-) -> AutumnResult<Markup> {
+) -> AutumnResult<Html> {
     let current_user = session.get("username").await;
     let subs = all_subreddits(&mut db).await?;
 
@@ -376,7 +376,7 @@ pub async fn submit_to_sub_form(
     csrf: CsrfToken,
     csrf_field: CsrfFormField,
     mut db: Db,
-) -> AutumnResult<Markup> {
+) -> AutumnResult<Html> {
     let current_user = session.get("username").await;
 
     let sub: Subreddit = subreddits::table
@@ -420,7 +420,7 @@ async fn all_subreddits(db: &mut Db) -> AutumnResult<Vec<Subreddit>> {
 ///
 /// **Typed accessible primitives (#1706).** Every control is an
 /// `autumn_web::a11y` value rather than raw markup. `TextField`, `TextArea` and
-/// `Select` are typestate: they do **not** implement `maud::Render` until a
+/// `Select` are typestate: they do **not** implement `maud::ToHtml` until a
 /// label is attached, so the inaccessible version of this form is not merely
 /// discouraged — it does not compile. The error wiring is typed too:
 /// `aria_invalid` plus `described_by` point the field at its own message
@@ -443,7 +443,7 @@ fn submit_form_markup(
     form: &ChangesetForm<SubmitPostForm>,
     subs: &[Subreddit],
     fixed_sub: Option<&Subreddit>,
-) -> Markup {
+) -> Html {
     let heading = fixed_sub.map_or_else(
         || html! { "Create a Post" },
         |sub| {
@@ -562,7 +562,7 @@ fn tag_label(tag: &Tag) -> &str {
 
 /// Render tag chips. Show `name`, the spelling the author typed.
 /// The `slug` is a URL key only. For a name with no Latin text, it is a hash.
-fn tag_chips<'a>(tags: impl IntoIterator<Item = &'a Tag>) -> Markup {
+fn tag_chips<'a>(tags: impl IntoIterator<Item = &'a Tag>) -> Html {
     html! {
         div class="flex flex-wrap gap-2 mt-3" {
             @for tag in tags {
@@ -942,7 +942,7 @@ pub async fn show(
     repo: PgPostRepository,
     flags: Flags,
     flash: Flash,
-) -> AutumnResult<Markup> {
+) -> AutumnResult<Html> {
     let current_user = session.get("username").await;
     let current_user_id = session.get("user_id").await;
 
@@ -1216,7 +1216,7 @@ pub async fn edit_form(
     csrf: CsrfToken,
     csrf_field: CsrfFormField,
     mut db: Db,
-) -> AutumnResult<Markup> {
+) -> AutumnResult<Html> {
     let current_user = session.get("username").await;
 
     let post =
@@ -1246,7 +1246,7 @@ pub async fn edit_form(
 
 /// The edit form's markup — shared by the GET route and by `update`'s 422 path,
 /// the same way `submit_form_markup` is. See `docs/guide/forms.md`.
-fn edit_form_markup(form: &ChangesetForm<EditPostForm>, sub_slug: &str, post_slug: &str) -> Markup {
+fn edit_form_markup(form: &ChangesetForm<EditPostForm>, sub_slug: &str, post_slug: &str) -> Html {
     let input_class = "w-full border border-gray-300 rounded px-3 py-2 text-sm \
                        focus:outline-none focus:ring-2 focus:ring-orange-400";
     let label_class = "block text-sm font-medium text-gray-700 mb-1";

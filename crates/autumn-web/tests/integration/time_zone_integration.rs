@@ -16,7 +16,7 @@ fn utc(text: &str) -> Timestamp {
 
 /// Renders a fixed UTC timestamp as local time in the request's zone.
 #[get("/local")]
-async fn show_local(clock: Clock, tz: TimeZone) -> Markup {
+async fn show_local(clock: Clock, tz: TimeZone) -> Html {
     html! { p { (local_datetime(clock.now(), &tz)) } }
 }
 

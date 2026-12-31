@@ -3717,7 +3717,7 @@ mod extractor_tests {
     #[cfg(feature = "maud")]
     #[tokio::test]
     async fn inline_valid_field_returns_field_partial_without_errors() {
-        async fn handler(form: ChangesetForm<InlineTestForm>) -> maud::Markup {
+        async fn handler(form: ChangesetForm<InlineTestForm>) -> maud::Html {
             text_input_htmx(&form.changeset, "name", "Name", "/validate/name")
         }
         let resp = Router::new()
@@ -3735,7 +3735,7 @@ mod extractor_tests {
     #[cfg(feature = "maud")]
     #[tokio::test]
     async fn inline_invalid_field_returns_field_partial_with_errors() {
-        async fn handler(form: ChangesetForm<InlineTestForm>) -> maud::Markup {
+        async fn handler(form: ChangesetForm<InlineTestForm>) -> maud::Html {
             text_input_htmx(&form.changeset, "name", "Name", "/validate/name")
         }
         let resp = Router::new()
@@ -3757,7 +3757,7 @@ mod extractor_tests {
     #[cfg(feature = "maud")]
     #[tokio::test]
     async fn inline_invalid_field_partial_is_htmx_swappable() {
-        async fn handler(form: ChangesetForm<InlineTestForm>) -> maud::Markup {
+        async fn handler(form: ChangesetForm<InlineTestForm>) -> maud::Html {
             text_input_htmx(&form.changeset, "name", "Name", "/validate/name")
         }
         let resp = Router::new()

@@ -15,7 +15,7 @@ default-run = "edge-greeting"
 # `ui` adds autumn-ui (maud only) and `EdgeAssets`, for `/page/{name}`.
 autumn-edge = { path = "../../crates/autumn-edge", features = ["ui"] }
 # `html!` names the `maud` crate. No `axum` feature: `Html` sends the text.
-maud = "0.27"
+maud = "0.28"
 
 # The origin binary — everything a real app has — is NEVER compiled for wasm.
 # Declaring `autumn-web` under a `cfg(not(target_arch = "wasm32"))` target

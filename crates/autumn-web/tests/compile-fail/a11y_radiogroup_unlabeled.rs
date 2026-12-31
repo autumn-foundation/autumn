@@ -1,12 +1,12 @@
 //! Issue #1706: an unlabeled `RadioGroup` cannot be rendered. WCAG 1.3.1 /
 //! 3.3.2 / 4.1.2 — a radio group needs a name for the group itself, not just
-//! for each choice, so only `RadioGroup<Labeled>` implements `Render`.
+//! for each choice, so only `RadioGroup<Labeled>` implements `ToHtml`.
 //!
 //! The presentational, validation and htmx setters live on both states, so
 //! setting every one of them still leaves the group unlabeled and unrenderable.
 
 use autumn_web::a11y::{RadioGroup, RadioOption};
-use maud::Render;
+use maud::ToHtml;
 
 fn main() {
     let _markup = RadioGroup::new("speed", RadioOption::new("standard", "Standard"))
@@ -20,5 +20,5 @@ fn main() {
         .id_prefix("row-7")
         .label_class("field__legend")
         .hx("post", "/quote")
-        .render();
+        .to_html();
 }

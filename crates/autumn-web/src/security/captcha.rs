@@ -22,7 +22,7 @@
 //! use autumn_web::security::captcha::bot_protection_widget;
 //!
 //! #[get("/signup")]
-//! async fn signup_form(config: AutumnConfig) -> Markup {
+//! async fn signup_form(config: AutumnConfig) -> Html {
 //!     html! {
 //!         form method="POST" action="/signup" {
 //!             input type="text" name="email";
@@ -206,11 +206,11 @@ pub trait CaptchaProvider: Send + Sync + 'static {
         true
     }
 
-    /// Emit the provider-specific widget `Markup` for embedding in Maud templates.
+    /// Emit the provider-specific widget `Html` for embedding in Maud templates.
     ///
     /// Includes both the placeholder `<div>` and the provider `<script>` tag.
     #[cfg(feature = "maud")]
-    fn widget_markup(&self, site_key: &str) -> maud::Markup;
+    fn widget_markup(&self, site_key: &str) -> maud::Html;
 }
 
 // ── Built-in providers ─────────────────────────────────────────────────────
@@ -282,7 +282,7 @@ impl CaptchaProvider for TurnstileProvider {
     }
 
     #[cfg(feature = "maud")]
-    fn widget_markup(&self, site_key: &str) -> maud::Markup {
+    fn widget_markup(&self, site_key: &str) -> maud::Html {
         maud::html! {
             div .cf-turnstile data-sitekey=(site_key) {}
             script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async="true" defer="true" {}
@@ -357,7 +357,7 @@ impl CaptchaProvider for HCaptchaProvider {
     }
 
     #[cfg(feature = "maud")]
-    fn widget_markup(&self, site_key: &str) -> maud::Markup {
+    fn widget_markup(&self, site_key: &str) -> maud::Html {
         maud::html! {
             div .h-captcha data-sitekey=(site_key) {}
             script src="https://js.hcaptcha.com/1/api.js" async="true" defer="true" {}
@@ -391,7 +391,7 @@ impl CaptchaProvider for AlwaysFailProvider {
     }
 
     #[cfg(feature = "maud")]
-    fn widget_markup(&self, _site_key: &str) -> maud::Markup {
+    fn widget_markup(&self, _site_key: &str) -> maud::Html {
         maud::html! {}
     }
 }
@@ -410,7 +410,7 @@ impl CaptchaProvider for AlwaysPassProvider {
     }
 
     #[cfg(feature = "maud")]
-    fn widget_markup(&self, site_key: &str) -> maud::Markup {
+    fn widget_markup(&self, site_key: &str) -> maud::Html {
         maud::html! {
             div .cf-turnstile data-sitekey=(site_key) {}
         }
@@ -451,7 +451,7 @@ impl CaptchaProvider for TestCaptchaProvider {
     }
 
     #[cfg(feature = "maud")]
-    fn widget_markup(&self, site_key: &str) -> maud::Markup {
+    fn widget_markup(&self, site_key: &str) -> maud::Html {
         maud::html! {
             input type="hidden" name="cf-turnstile-response" value=(site_key);
         }
@@ -891,7 +891,7 @@ where
 /// use autumn_web::security::captcha::bot_protection_widget;
 ///
 /// #[get("/signup")]
-/// async fn signup_form(config: AutumnConfig) -> Markup {
+/// async fn signup_form(config: AutumnConfig) -> Html {
 ///     html! {
 ///         form method="POST" {
 ///             input type="text" name="email";
@@ -903,7 +903,7 @@ where
 /// ```
 #[cfg(feature = "maud")]
 #[must_use]
-pub fn bot_protection_widget(config: &BotProtectionConfig) -> maud::Markup {
+pub fn bot_protection_widget(config: &BotProtectionConfig) -> maud::Html {
     if config.dev_bypass {
         // A hidden placeholder keeps the form submittable in dev.
         return maud::html! {

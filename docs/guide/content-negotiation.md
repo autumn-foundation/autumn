@@ -70,7 +70,7 @@ A browser sends `Accept: text/html,...` and gets the page; an API client sends
 
 `Negotiate::respond(html, json)` returns a `Negotiated` responder:
 
-- `html: impl FnOnce() -> Markup` — a closure, so the markup is built lazily and
+- `html: impl FnOnce() -> Html` — a closure, so the markup is built lazily and
   only when HTML is chosen. Wrap any borrowed state in a `move` closure (or copy
   `Copy` data in) so it outlives the call.
 - `json: impl Serialize` — any serializable value; it becomes the JSON body via
@@ -146,7 +146,7 @@ curl -H 'Accept: application/json' localhost:3000/todos/summary   # JSON
 
 - **A pure JSON API** — just return `Json<T>`; there is no HTML branch to
   negotiate.
-- **A pure HTML app** — return `Markup` directly.
+- **A pure HTML app** — return `Html` directly.
 - **htmx partials** — negotiate on the `HX-Request` header with the `HxRequest`
   extractor instead; that is a full-page-vs-fragment split, not a
   media-type split.

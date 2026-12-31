@@ -4,7 +4,7 @@
 //!
 //! - A `#[repository(Model, api = "/api/<plural>")]` block for JSON reads/writes.
 //! - HTML route handlers for `index`, `show`, `new_form`, `create`, `edit_form`,
-//!   and `update`, returning Maud `Markup`.
+//!   and `update`, returning Maud `Html`.
 //! - A `tests/<snake>.rs` smoke test that asserts the index route returns 200.
 //! - Updates to `src/main.rs` registering all new routes in `routes![ … ]`.
 
@@ -37,7 +37,7 @@ pub(super) use self::repository::render_repository_for_pull;
 /// [`crate::generate::model::MODEL_DEPS`] — `maud` for HTML rendering and URL-encoded
 /// form helpers for blank nullable-field normalization.
 pub(super) const SCAFFOLD_EXTRA_DEPS: &[(&str, &str)] = &[
-    ("maud", "{ version = \"0.27\", features = [\"axum\"] }"),
+    ("maud", "{ version = \"0.28\", features = [\"axum\"] }"),
     ("serde_urlencoded", "\"0.7\""),
     ("url", "\"2\""),
 ];

@@ -68,7 +68,7 @@ pub fn mail_previews() -> Vec<MailPreview> {
 /// typed and giving no adjacent, actionable way to retry. `messages` renders
 /// as a list rather than a single line so more than one problem can be
 /// reported at once.
-fn register_page(username: &str, email: &str, messages: &[String], csrf_token: &str) -> Markup {
+fn register_page(username: &str, email: &str, messages: &[String], csrf_token: &str) -> Html {
     layout(
         "Sign Up",
         None,
@@ -134,7 +134,7 @@ fn register_page(username: &str, email: &str, messages: &[String], csrf_token: &
 
 #[public]
 #[get("/register")]
-pub async fn register_form(csrf: CsrfToken) -> Markup {
+pub async fn register_form(csrf: CsrfToken) -> Html {
     register_page("", "", &[], csrf.token())
 }
 
@@ -495,7 +495,7 @@ mod tests {
 /// login used to `Err(AutumnError::...)` straight to the framework's
 /// generic error page, throwing the user off the form entirely and losing
 /// the username they'd typed.
-fn login_page(username: &str, csrf_token: &str, error: Option<&str>) -> Markup {
+fn login_page(username: &str, csrf_token: &str, error: Option<&str>) -> Html {
     layout(
         "Log In",
         None,
@@ -544,7 +544,7 @@ fn login_page(username: &str, csrf_token: &str, error: Option<&str>) -> Markup {
 
 #[public]
 #[get("/login")]
-pub async fn login_form(csrf: CsrfToken) -> Markup {
+pub async fn login_form(csrf: CsrfToken) -> Html {
     login_page("", csrf.token(), None)
 }
 
@@ -659,7 +659,7 @@ pub async fn profile(
     session: Session,
     csrf: CsrfToken,
     mut db: Db,
-) -> AutumnResult<Markup> {
+) -> AutumnResult<Html> {
     let current_user = session.get("username").await;
 
     let user: User = users::table

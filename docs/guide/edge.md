@@ -228,7 +228,7 @@ document shell, design tokens and widgets as the origin:
 ```toml
 [dependencies]
 autumn-edge = { version = "0.12", features = ["ui"] }
-maud = "0.27"   # `html!` names the maud crate; no feature needed
+maud = "0.28"   # `html!` names the maud crate; no feature needed
 ```
 
 ```rust

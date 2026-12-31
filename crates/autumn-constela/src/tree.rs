@@ -19,7 +19,7 @@
 //!
 //! A Constela document supplies tag and attribute names at runtime, which
 //! maud's `html!` cannot take, so the markup is written here and handed back as
-//! [`PreEscaped`]. That puts the escaping obligation on this module, and it is
+//! [`Html::from_already_escaped`]. That puts the escaping obligation on this module, and it is
 //! discharged in one place: every string the serializer writes goes through
 //! its escape function, which escapes the full five-character set, and every
 //! attribute value is written inside double quotes. Nothing else in the
@@ -73,7 +73,7 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::iter::FusedIterator;
 
-use maud::{Markup, PreEscaped};
+use maud::Html;
 
 use super::ast::IslandStrategy;
 use super::policy;
@@ -233,10 +233,10 @@ pub enum Node {
 impl Node {
     /// This node as HTML.
     #[must_use]
-    pub fn to_markup(&self) -> Markup {
+    pub fn to_markup(&self) -> Html {
         let mut out = String::new();
         write_node(&mut out, self);
-        PreEscaped(out)
+        Html::from_already_escaped(out)
     }
 }
 
@@ -691,12 +691,12 @@ pub(super) fn attribute_len(prefix: &str, name: &str, value: &str) -> usize {
 }
 
 /// Write `nodes` into a buffer of `capacity` bytes.
-fn write_nodes(nodes: &[Node], capacity: usize) -> Markup {
+fn write_nodes(nodes: &[Node], capacity: usize) -> Html {
     let mut out = String::with_capacity(capacity);
     for node in nodes {
         write_node(&mut out, node);
     }
-    PreEscaped(out)
+    Html::from_already_escaped(out)
 }
 
 fn write_node(out: &mut String, node: &Node) {
@@ -793,7 +793,10 @@ mod tests {
     #[test]
     fn text_is_escaped() {
         let node = Node::Text(r#"<script>"&'"#.into());
-        assert_eq!(node.to_markup().0, "&lt;script&gt;&quot;&amp;&#39;");
+        assert_eq!(
+            node.to_markup().into_string(),
+            "&lt;script&gt;&quot;&amp;&#39;"
+        );
     }
 
     #[test]
@@ -804,7 +807,7 @@ mod tests {
             vec![Node::Text("go".into())],
         );
         assert_eq!(
-            node.to_markup().0,
+            node.to_markup().into_string(),
             r#"<a title="&quot; onmouseover=&quot;x" href="/a?b=1&amp;c=&lt;2&gt;">go</a>"#
         );
     }
@@ -812,19 +815,19 @@ mod tests {
     #[test]
     fn an_empty_value_is_written_as_the_bare_name() {
         let node = element(&"input", &[("disabled", "")], vec![]);
-        assert_eq!(node.to_markup().0, "<input disabled>");
+        assert_eq!(node.to_markup().into_string(), "<input disabled>");
     }
 
     #[test]
     fn a_void_element_has_no_closing_tag() {
         let node = element(&"br", &[], vec![]);
-        assert_eq!(node.to_markup().0, "<br>");
+        assert_eq!(node.to_markup().into_string(), "<br>");
     }
 
     #[test]
     fn sanitized_markup_is_written_as_it_is() {
         let node = Node::Markup(SanitizedHtml("<p><em>hi</em></p>".into()));
-        assert_eq!(node.to_markup().0, "<p><em>hi</em></p>");
+        assert_eq!(node.to_markup().into_string(), "<p><em>hi</em></p>");
     }
 
     #[test]
@@ -835,7 +838,7 @@ mod tests {
             children: vec![Node::Text("x".into())].into(),
         }));
         assert_eq!(
-            node.to_markup().0,
+            node.to_markup().into_string(),
             r#"<div data-constela-island="a&quot;b" data-constela-strategy="visible">x</div>"#
         );
         // An empty id is still written with its quotes, unlike an attribute.
@@ -845,7 +848,7 @@ mod tests {
             children: Box::new([]),
         }));
         assert_eq!(
-            node.to_markup().0,
+            node.to_markup().into_string(),
             r#"<div data-constela-island="" data-constela-strategy="load"></div>"#
         );
     }
@@ -868,7 +871,7 @@ mod tests {
             children: Box::new([]),
         }));
         assert_eq!(
-            node.to_markup().0,
+            node.to_markup().into_string(),
             concat!(
                 r#"<a target="_blank" data-constela-ref="r&lt;" data-constela-on-click="go""#,
                 r#" data-constela-payload-click="{&quot;a&quot;:&quot;&lt;&#39;&gt;&quot;}""#,
@@ -905,7 +908,7 @@ mod tests {
         assert_eq!(element.attribute("lang"), Some("日本語"));
         assert_eq!(element.attribute("dir"), None);
         assert_eq!(
-            node.to_markup().0,
+            node.to_markup().into_string(),
             concat!(
                 r#"<div title="é€ &quot;x&quot;" hidden data-ü="ß" alt"#,
                 r#" title="second" lang="日本語"></div>"#
@@ -1005,7 +1008,7 @@ mod tests {
             children: Box::new([]),
         }));
         assert_eq!(
-            node.to_markup().0,
+            node.to_markup().into_string(),
             r#"<a rel="nofollow" target="_blank" data-constela-ref data-constela-on-x rel="x"></a>"#
         );
     }
@@ -1034,6 +1037,9 @@ mod tests {
         element.visit_attributes(|prefix, name, value| {
             attrs += attribute_len(prefix, name, value);
         });
-        assert_eq!(node.to_markup().0.len(), "<a>".len() + attrs + "</a>".len());
+        assert_eq!(
+            node.to_markup().into_string().len(),
+            "<a>".len() + attrs + "</a>".len()
+        );
     }
 }

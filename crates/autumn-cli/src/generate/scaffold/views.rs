@@ -237,7 +237,7 @@ pub async fn children_section(
     csrf_field: Option<&CsrfFormField>,
     submit_token: Option<&SubmitToken>,
     submit_field: Option<&SubmitFormField>,
-) -> AutumnResult<Markup> {{
+) -> AutumnResult<Html> {{
     children_section_with(
         db,
         {fk},
@@ -268,7 +268,7 @@ async fn children_section_with(
     csrf_field: Option<&CsrfFormField>,
     submit_token: Option<&SubmitToken>,
     submit_field: Option<&SubmitFormField>,
-) -> AutumnResult<Markup> {{
+) -> AutumnResult<Html> {{
 {owner_prelude}    let total: i64 = {plural}::table
         .filter({plural}::{fk}.eq({fk})){deleted_filter}{owner_filter}
         .count()
@@ -322,14 +322,14 @@ async fn nested_view(
     {fk}: i64,
     page_req: &PageRequest,
     changeset: &Changeset<{pascal_name}Form>,
-    flash: Markup,
+    flash: Html,
     state: &autumn_web::AppState,
     session: &autumn_web::session::Session,
     csrf: Option<&CsrfToken>,
     csrf_field: Option<&CsrfFormField>,
     submit_token: Option<&SubmitToken>,
     submit_field: Option<&SubmitFormField>,
-) -> AutumnResult<Markup> {{
+) -> AutumnResult<Html> {{
     require_{parent_snake}(db, {fk}).await?;
     let section = children_section_with(db, {fk}, page_req, changeset, state, session, csrf, csrf_field, submit_token, submit_field).await?;
     Ok({layout_fn}(&format!("{pascal_name}s for {parent_pascal} #{{{fk}}}"), {cp_nested}flash, html! {{
@@ -356,7 +356,7 @@ pub async fn nested_index(
     csrf_field: Option<CsrfFormField>,
     submit_token: Option<SubmitToken>,
     submit_field: Option<SubmitFormField>,
-) -> AutumnResult<Markup> {{
+) -> AutumnResult<Html> {{
     nested_view(&mut db, *{fk}, &page_req, &Changeset::new({pascal_name}Form::default()), {flash_arg}, &state, &session, csrf.as_ref(), csrf_field.as_ref(), submit_token.as_ref(), submit_field.as_ref()).await
 }}
 
@@ -964,7 +964,7 @@ pub(super) fn render_form_for_helper(
          csrf_field: Option<&CsrfFormField>,\n    \
          submit_token: Option<&SubmitToken>,\n    \
          submit_field: Option<&SubmitFormField>{extra_params},\n\
-         ) -> Markup {{\n\
+         ) -> Html {{\n\
          {preludes}    \
          let mut form = autumn_web::form::form_for(changeset, action, \"post\")\n        \
          .submit_label(submit_label){builder_calls}{appends};\n{sm_exclude_block}{parent_fk_block}    \
@@ -1679,9 +1679,9 @@ pub(super) fn render_live_reference_select(field: &Field, changeset_var: &str) -
 
 /// Produce the cell-body expression for a `data_table` column closure.
 ///
-/// Every arm must evaluate to a type that implements `maud::Render` (`&str`,
+/// Every arm must evaluate to a type that implements `maud::ToHtml` (`&str`,
 /// `String`, `Cow<str>`, integers). `bool`, `Option<T>`, jiff types, `Uuid`,
-/// `Vec<u8>`, and `Blob` do NOT implement `Render` in maud 0.27, so we always
+/// `Vec<u8>`, and `Blob` do NOT implement `ToHtml` in maud 0.28, so we always
 /// coerce via `to_string()` / `unwrap_or_default()`.
 pub(super) fn cell_value_expr(field: &Field) -> String {
     let name = &field.name;
@@ -1709,7 +1709,7 @@ pub(super) fn cell_value_expr(field: &Field) -> String {
         (false, FieldKind::I32 | FieldKind::I64 | FieldKind::F32 | FieldKind::F64) => {
             format!("row.{name}")
         }
-        // Bool, Uuid and jiff types have no maud `Render` impl; go through `Display`.
+        // Bool, Uuid and jiff types have no maud `ToHtml` impl; go through `Display`.
         (false, _) => format!("row.{name}.to_string()"),
     }
 }

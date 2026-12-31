@@ -1,13 +1,13 @@
 //! Issue #1706: the presentational/validation attributes added to `TextField`
 //! (class, aria-invalid, aria-describedby, aria-required, minlength/maxlength,
 //! min/max/step) do NOT lift the compile-time label obligation. Setting every
-//! one of them on a `TextField<NoLabel>` and then calling `.render()` — without
+//! one of them on a `TextField<NoLabel>` and then calling `.to_html()` — without
 //! any `.label(..)`/`.aria_label(..)`/`.labelled_by(..)` — is still a compile
-//! error, because only `TextField<Labeled>` implements `Render`. WCAG 1.3.1 /
+//! error, because only `TextField<Labeled>` implements `ToHtml`. WCAG 1.3.1 /
 //! 3.3.2 / 4.1.2.
 
 use autumn_web::a11y::TextField;
-use maud::Render;
+use maud::ToHtml;
 
 fn main() {
     let _markup = TextField::new("title")
@@ -19,5 +19,5 @@ fn main() {
         .aria_required()
         .minlength(3)
         .maxlength(120)
-        .render();
+        .to_html();
 }

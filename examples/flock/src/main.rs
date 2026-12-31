@@ -22,9 +22,9 @@ use autumn_web::prelude::*;
 /// A maud-rendered page that mounts the Yew "literary boids" island.
 #[get("/")]
 #[public]
-async fn index() -> Markup {
+async fn index() -> Html {
     html! {
-        (PreEscaped("<!DOCTYPE html>"))
+        (maud::DOCTYPE)
         html lang="en" {
             head {
                 meta charset="utf-8";

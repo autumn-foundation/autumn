@@ -65,7 +65,7 @@ tokio = { workspace = true, optional = true }
 serde_json = { workspace = true }
 # The `ui` doctests write markup with `html!`. Already in the graph through
 # autumn-ui.
-maud = "0.27"
+maud = "0.28"
 # Compiles hand-written adversarial WAT guests for the WASI-deny probes
 # (`tests/host_wasi_deny_probes.rs`) at test time, pure Rust — no
 # `wasm32-wasip1` toolchain needed to run them. Same purpose, same crate

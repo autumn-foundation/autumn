@@ -62,7 +62,7 @@ collide** — a concern that turns out to be a non-issue in this architecture.
 
 ```
 ┌────────────────────────── server (native, autumn-web) ───────────────────────────┐
-│  #[get("/")] async fn index() -> Markup {                                          │
+│  #[get("/")] async fn index() -> Html {                                            │
 │      html! { div id="flock" data-autumn-island="flock" data-count="120" {}        │
 │              script type="module" src=(asset_url("islands/flock-boot.js")) defer;} │
 │  }                                                                                 │

@@ -64,7 +64,7 @@ const NONCE_PLACEHOLDER: &str = "AUTUMN_CSP_NONCE";
 /// use autumn_web::security::CspNonce;
 ///
 /// #[get("/page")]
-/// async fn page(nonce: CspNonce) -> Markup {
+/// async fn page(nonce: CspNonce) -> Html {
 ///     html! {
 ///         script nonce=(nonce.value()) { "console.log('hello')" }
 ///         style  nonce=(nonce.value()) { "body { margin: 0 }" }
@@ -75,7 +75,7 @@ const NONCE_PLACEHOLDER: &str = "AUTUMN_CSP_NONCE";
 /// Use `Option<CspNonce>` when the layer may or may not be active:
 ///
 /// ```rust,ignore
-/// async fn page(nonce: Option<CspNonce>) -> Markup {
+/// async fn page(nonce: Option<CspNonce>) -> Html {
 ///     let nonce_attr = nonce.as_ref().map(|n| n.value()).unwrap_or("");
 ///     html! { script nonce=(nonce_attr) { "// ..." } }
 /// }

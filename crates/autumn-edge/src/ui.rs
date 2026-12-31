@@ -30,7 +30,7 @@
 //! never links a URL that the origin would not link.
 //!
 //! maud's `html!` names the `maud` crate, so an app that writes markup also
-//! depends on `maud = "0.27"`. It needs no maud feature: `Html` sends the
+//! depends on `maud = "0.28"`. It needs no maud feature: `Html` sends the
 //! text.
 
 use std::fmt;

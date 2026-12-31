@@ -11,7 +11,7 @@
 //! | Category | Items |
 //! |----------|-------|
 //! | Route macros | [`get`], [`post`], [`put`], [`delete`], [`routes`], [`main`] |
-//! | HTML rendering | [`Markup`], [`PreEscaped`], [`html!`](maud::html) |
+//! | HTML rendering | [`Html`], [`html!`](maud::html) |
 //! | Extractors | [`Db`], [`Json`], [`Form`], [`Path`], [`Query`] |
 //! | Error handling | [`AutumnError`], [`AutumnResult`] |
 //! | State | [`AppState`] |
@@ -72,9 +72,13 @@ pub use crate::assets::javascript_include_tag;
 pub use crate::cache::{
     cache_fragment, cache_fragment_global, cache_fragment_global_in, cache_fragment_in,
 };
+/// The old name of [`Html`]. It is deprecated: use [`Html`].
+#[cfg(feature = "maud")]
+#[allow(deprecated)]
+pub use maud::Markup;
 /// Maud HTML templating types.
 #[cfg(feature = "maud")]
-pub use maud::{Markup, PreEscaped, html};
+pub use maud::{Html, html};
 
 // ── Extractors ───────────────────────────────────────────────────
 /// Canary traffic-routing extractor (reads the `X-Canary` header).
@@ -233,7 +237,7 @@ pub use crate::form::{Changeset, ChangesetForm, IntoChangeset};
 /// Rewrite a path to point at a different locale's prefixed URL (issue
 /// #1251). Plain string logic — no `maud` dependency — so it's available
 /// regardless of the `maud` feature, unlike [`locale_switcher`] above which
-/// renders `maud::Markup`.
+/// renders `maud::Html`.
 pub use crate::widgets::localized_path;
 /// Widget configuration types and rendering helpers. The search and social
 /// families need their features (#3408).
@@ -498,7 +502,7 @@ mod tests {
     #[cfg(feature = "maud")]
     #[test]
     fn maud_types_work_through_prelude() {
-        let markup: Markup = html! { "hello" };
+        let markup: Html = html! { "hello" };
         assert!(markup.into_string().contains("hello"));
     }
 

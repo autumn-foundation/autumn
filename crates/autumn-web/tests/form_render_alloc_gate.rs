@@ -69,7 +69,7 @@ fn sample_changeset() -> Changeset<Article> {
     Changeset::from_errors(sample_article(), errors)
 }
 
-fn render_form(changeset: &Changeset<Article>) -> maud::Markup {
+fn render_form(changeset: &Changeset<Article>) -> maud::Html {
     maud::html! {
         form method="post" {
             (text_input(changeset, "title", "Title"))
@@ -137,14 +137,14 @@ fn scaffolded_form_render_allocations_on_a_12_field_workload() {
     // values/labels/errors themselves (`autumn_web::form::fast_escape`,
     // bulk `push_str` per clean run, zero-allocation `Cow::Borrowed` when
     // nothing needs escaping — every value in this fixture takes that path)
-    // and hand the result to `maud::PreEscaped` instead of letting `html!`
+    // and hand the result to `maud::Html` instead of letting `html!`
     // re-scan it byte by byte. Block count is untouched — **104** per render,
     // 20,800 total, identical to the pre-Bolt-follow-up baseline above, since
     // escaping never allocates for this fixture's clean values. Bytes rose to
     // **23,023** per render / **4,604,600** total (+2.4%): `maud_macros`
     // sizes its output buffer from the *source token length* of the `html!`
     // block (`input.to_string().len()`), not from runtime content, and the
-    // longer `PreEscaped`-wrapped interpolations read as "expect more
+    // longer `maud::Html`-wrapped interpolations read as "expect more
     // output" and over-reserve a bit of initial capacity that a shorter
     // `(field)` interpolation didn't. That reservation is never grown again
     // (block count proves it), so it's unused slack, not extra allocator

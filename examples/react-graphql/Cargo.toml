@@ -25,7 +25,7 @@ axum = { workspace = true }
 diesel = { version = "2", features = ["postgres"] }
 diesel-async = { version = "0.10", features = ["postgres"] }
 diesel_migrations = "2"
-maud = { version = "0.27", features = ["axum"] }
+maud = { version = "0.28", features = ["axum"] }
 pq-sys = { version = "0.7", features = ["bundled_without_openssl"] }
 serde = { workspace = true }
 serde_json = { workspace = true }

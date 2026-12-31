@@ -47,15 +47,15 @@ pub enum HeadingLevel {
 pub struct CardConfig<'a> {
     /// Optional title text rendered in a `<hN class="autumn-card__title">` element.
     /// Set via [`CardConfig::title`] (HTML-escaped) or [`CardConfig::title_html`]
-    /// (pre-built [`maud::Markup`] for rich content).
-    title: Option<maud::Markup>,
+    /// (pre-built [`maud::Html`] for rich content).
+    title: Option<maud::Html>,
     /// Heading level for the title element (default [`HeadingLevel::H2`]).
     level: HeadingLevel,
     /// Optional right-side header slot — e.g. action buttons.
     /// Rendered inside `autumn-card__header` alongside the title.
-    header_action: Option<maud::Markup>,
+    header_action: Option<maud::Html>,
     /// Optional footer content rendered in `<div class="autumn-card__footer">`.
-    footer: Option<maud::Markup>,
+    footer: Option<maud::Html>,
     /// Extra CSS class(es) appended to the root `autumn-card` element.
     class: Option<&'a str>,
 }
@@ -82,12 +82,12 @@ impl<'a> CardConfig<'a> {
         self
     }
 
-    /// Set the card title from pre-built [`maud::Markup`] for rich heading content
+    /// Set the card title from pre-built [`maud::Html`] for rich heading content
     /// (e.g. a title with an inline badge or count).
     ///
     /// Callers are responsible for escaping any user-supplied content inside `title`.
     #[must_use]
-    pub fn title_html(mut self, title: maud::Markup) -> Self {
+    pub fn title_html(mut self, title: maud::Html) -> Self {
         self.title = Some(title);
         self
     }
@@ -101,14 +101,14 @@ impl<'a> CardConfig<'a> {
 
     /// Set the right-side header action slot (e.g. buttons/links).
     #[must_use]
-    pub fn header_action(mut self, action: maud::Markup) -> Self {
+    pub fn header_action(mut self, action: maud::Html) -> Self {
         self.header_action = Some(action);
         self
     }
 
     /// Set the footer content rendered in `<div class="autumn-card__footer">`.
     #[must_use]
-    pub fn footer(mut self, footer: maud::Markup) -> Self {
+    pub fn footer(mut self, footer: maud::Html) -> Self {
         self.footer = Some(footer);
         self
     }
@@ -180,7 +180,7 @@ impl<'a> CardConfig<'a> {
 /// assert!(out.contains("<table"));
 /// ```
 #[must_use]
-pub fn card(body: &maud::Markup, config: &CardConfig<'_>) -> maud::Markup {
+pub fn card(body: &maud::Html, config: &CardConfig<'_>) -> maud::Html {
     let root_class = merge_class("autumn-card", config.class);
     let has_header = config.title.is_some() || config.header_action.is_some();
     maud::html! {
@@ -235,7 +235,7 @@ pub fn card(body: &maud::Markup, config: &CardConfig<'_>) -> maud::Markup {
 /// assert!(html.contains(r#"href="/users""#));
 /// ```
 #[must_use]
-pub fn stat_card(label: &str, value: &str, link: Option<(&str, &str)>) -> maud::Markup {
+pub fn stat_card(label: &str, value: &str, link: Option<(&str, &str)>) -> maud::Html {
     maud::html! {
         div class="autumn-stat-card" {
             div class="autumn-stat-card__label" { (label) }
@@ -320,11 +320,11 @@ impl Cta {
 #[derive(Debug, Clone)]
 pub struct HeroConfig {
     /// Headline text/markup, rendered in a single top-level heading element.
-    title: maud::Markup,
+    title: maud::Html,
     /// Heading level for the title element (default [`HeadingLevel::H1`]).
     level: HeadingLevel,
     /// Optional subtitle/lede rendered below the title.
-    subtitle: Option<maud::Markup>,
+    subtitle: Option<maud::Html>,
     /// Zero or more call-to-action links rendered below the subtitle.
     ctas: Vec<Cta>,
     /// Extra CSS class(es) appended to the root `autumn-hero` element.
@@ -345,12 +345,12 @@ impl HeroConfig {
         }
     }
 
-    /// Set the headline from pre-built [`maud::Markup`] for rich heading
+    /// Set the headline from pre-built [`maud::Html`] for rich heading
     /// content (e.g. a title with an inline highlight span).
     ///
     /// Callers are responsible for escaping any user-supplied content inside `title`.
     #[must_use]
-    pub fn title_html(mut self, title: maud::Markup) -> Self {
+    pub fn title_html(mut self, title: maud::Html) -> Self {
         self.title = title;
         self
     }
@@ -371,11 +371,11 @@ impl HeroConfig {
         self
     }
 
-    /// Set the subtitle/lede from pre-built [`maud::Markup`].
+    /// Set the subtitle/lede from pre-built [`maud::Html`].
     ///
     /// Callers are responsible for escaping any user-supplied content inside `subtitle`.
     #[must_use]
-    pub fn subtitle_html(mut self, subtitle: maud::Markup) -> Self {
+    pub fn subtitle_html(mut self, subtitle: maud::Html) -> Self {
         self.subtitle = Some(subtitle);
         self
     }
@@ -432,7 +432,7 @@ impl HeroConfig {
 /// assert!(html.contains(r#"class="autumn-hero__actions""#));
 /// ```
 #[must_use]
-pub fn hero(config: &HeroConfig) -> maud::Markup {
+pub fn hero(config: &HeroConfig) -> maud::Html {
     let root_class = merge_class("autumn-hero", config.class.as_deref());
     maud::html! {
         section class=(root_class) {
@@ -479,7 +479,7 @@ pub fn hero(config: &HeroConfig) -> maud::Markup {
 pub struct ModalConfig {
     /// Optional footer content (e.g. action buttons) rendered in
     /// `<div class="autumn-modal__footer">`.
-    footer: Option<maud::Markup>,
+    footer: Option<maud::Html>,
     /// Heading level for the title element (default [`HeadingLevel::H2`]).
     level: HeadingLevel,
     /// Extra CSS class(es) appended to the root `autumn-modal` element.
@@ -527,7 +527,7 @@ impl ModalConfig {
     /// Set the footer content (e.g. action buttons) rendered in
     /// `<div class="autumn-modal__footer">`.
     #[must_use]
-    pub fn footer(mut self, footer: maud::Markup) -> Self {
+    pub fn footer(mut self, footer: maud::Html) -> Self {
         self.footer = Some(footer);
         self
     }
@@ -595,7 +595,7 @@ impl ModalConfig {
 /// assert!(html.contains(r#"aria-modal="true""#));
 /// ```
 #[must_use]
-pub fn modal(id: &str, title: &str, body: &maud::Markup, config: &ModalConfig) -> maud::Markup {
+pub fn modal(id: &str, title: &str, body: &maud::Html, config: &ModalConfig) -> maud::Html {
     let size_class = config.size.modifier("autumn-modal");
     let root_class = merge_class(
         &merge_class("autumn-modal", size_class.as_deref()),
@@ -636,7 +636,7 @@ pub fn modal(id: &str, title: &str, body: &maud::Markup, config: &ModalConfig) -
 /// assert!(html.contains(r#"commandfor="delete-confirm""#));
 /// ```
 #[must_use]
-pub fn modal_trigger(label: &str, dialog_id: &str, class: Option<&str>) -> maud::Markup {
+pub fn modal_trigger(label: &str, dialog_id: &str, class: Option<&str>) -> maud::Html {
     maud::html! {
         button type="button" class=[class]
             command="show-modal" commandfor=(dialog_id) data-modal-open=(dialog_id) {
@@ -660,7 +660,7 @@ pub fn modal_trigger(label: &str, dialog_id: &str, class: Option<&str>) -> maud:
 /// assert!(html.contains(r#"command="close""#));
 /// ```
 #[must_use]
-pub fn modal_close_button(label: &str, dialog_id: &str, class: Option<&str>) -> maud::Markup {
+pub fn modal_close_button(label: &str, dialog_id: &str, class: Option<&str>) -> maud::Html {
     maud::html! {
         button type="button" class=[class]
             command="close" commandfor=(dialog_id) data-modal-close=(dialog_id) {
@@ -699,7 +699,7 @@ impl DialogSize {
 }
 
 /// A × button that closes the dialog `dialog_id`. `label` is its accessible name.
-fn dialog_close_x(class: &str, dialog_id: &str, label: &str) -> maud::Markup {
+fn dialog_close_x(class: &str, dialog_id: &str, label: &str) -> maud::Html {
     maud::html! {
         button type="button" class=(class) aria-label=(label)
             command="close" commandfor=(dialog_id) data-modal-close=(dialog_id) {
@@ -751,7 +751,7 @@ impl DrawerSide {
 /// ```
 #[derive(Debug, Clone)]
 pub struct DrawerConfig {
-    footer: Option<maud::Markup>,
+    footer: Option<maud::Html>,
     level: HeadingLevel,
     class: Option<String>,
     side: DrawerSide,
@@ -788,7 +788,7 @@ impl DrawerConfig {
 
     /// Set the footer content, rendered in `<div class="autumn-drawer__footer">`.
     #[must_use]
-    pub fn footer(mut self, footer: maud::Markup) -> Self {
+    pub fn footer(mut self, footer: maud::Html) -> Self {
         self.footer = Some(footer);
         self
     }
@@ -891,7 +891,7 @@ impl DrawerConfig {
 /// assert!(trigger.into_string().contains(r#"commandfor="filters""#));
 /// ```
 #[must_use]
-pub fn drawer(id: &str, title: &str, body: &maud::Markup, config: &DrawerConfig) -> maud::Markup {
+pub fn drawer(id: &str, title: &str, body: &maud::Html, config: &DrawerConfig) -> maud::Html {
     let size_class = config.size.modifier("autumn-drawer");
     let classes = [
         Some("autumn-drawer"),
@@ -946,7 +946,7 @@ pub fn drawer_trigger(
     dialog_id: &str,
     config: &DrawerConfig,
     class: Option<&str>,
-) -> maud::Markup {
+) -> maud::Html {
     if config.modal {
         return modal_trigger(label, dialog_id, class);
     }
@@ -1053,11 +1053,7 @@ pub fn drawer_trigger(
 /// assert!(widget.contains(r##"href="#billing""##));
 /// ```
 #[must_use]
-pub fn tabs(
-    id: &str,
-    active_id: Option<&str>,
-    panels: &[(&str, &str, maud::Markup)],
-) -> maud::Markup {
+pub fn tabs(id: &str, active_id: Option<&str>, panels: &[(&str, &str, maud::Html)]) -> maud::Html {
     let tab_ids: Vec<String> = panels
         .iter()
         .map(|(panel_id, _, _)| format!("{id}-tab-{panel_id}"))
@@ -1200,7 +1196,7 @@ impl<'a> AccordionConfig<'a> {
 /// assert!(html.contains(r#"name="faq" open"#));
 /// ```
 #[must_use]
-pub fn accordion(items: &[(&str, maud::Markup)], config: &AccordionConfig<'_>) -> maud::Markup {
+pub fn accordion(items: &[(&str, maud::Html)], config: &AccordionConfig<'_>) -> maud::Html {
     // An exclusive accordion opens one item: the first in page order.
     let exclusive_open = config
         .open
@@ -1303,7 +1299,7 @@ impl<'a> CollapsibleConfig<'a> {
 /// assert!(html.starts_with(r#"<details class="autumn-collapsible">"#));
 /// ```
 #[must_use]
-pub fn collapsible(summary: &str, body: &maud::Markup) -> maud::Markup {
+pub fn collapsible(summary: &str, body: &maud::Html) -> maud::Html {
     collapsible_with(summary, body, &CollapsibleConfig::new())
 }
 
@@ -1311,9 +1307,9 @@ pub fn collapsible(summary: &str, body: &maud::Markup) -> maud::Markup {
 #[must_use]
 pub fn collapsible_with(
     summary: &str,
-    body: &maud::Markup,
+    body: &maud::Html,
     config: &CollapsibleConfig<'_>,
-) -> maud::Markup {
+) -> maud::Html {
     let root_class = merge_class("autumn-collapsible", config.class);
     let mut attrs: Vec<(&str, &str)> = vec![("class", &root_class)];
     if config.open {
@@ -1401,7 +1397,7 @@ pub struct ButtonConfig<'a> {
     variant: ButtonVariant,
     size: ButtonSize,
     kind: crate::a11y::ButtonType,
-    icon: Option<maud::Markup>,
+    icon: Option<maud::Html>,
     icon_only: bool,
     busy: ButtonBusy,
     disabled: bool,
@@ -1458,7 +1454,7 @@ impl<'a> ButtonConfig<'a> {
 
     /// Show `icon` before the label. The icon is `aria-hidden`.
     #[must_use]
-    pub fn icon(mut self, icon: maud::Markup) -> Self {
+    pub fn icon(mut self, icon: maud::Html) -> Self {
         self.icon = Some(icon);
         self
     }
@@ -1566,7 +1562,7 @@ impl<'a> ButtonConfig<'a> {
 /// ```
 #[must_use]
 #[track_caller]
-pub fn button(label: &str, config: &ButtonConfig<'_>) -> maud::Markup {
+pub fn button(label: &str, config: &ButtonConfig<'_>) -> maud::Html {
     assert_named("button", label);
     debug_assert!(
         !config.icon_only || config.icon.is_some(),
@@ -1627,7 +1623,7 @@ pub fn button(label: &str, config: &ButtonConfig<'_>) -> maud::Markup {
     out.push('>');
     out.push_str(&body.into_string());
     out.push_str("</button>");
-    maud::PreEscaped(out)
+    maud::Html::from_already_escaped(out)
 }
 
 /// Options for [`button_group_with`].
@@ -1682,7 +1678,7 @@ impl<'a> ButtonGroupConfig<'a> {
 /// ```
 #[must_use]
 #[track_caller]
-pub fn button_group(label: &str, buttons: &[maud::Markup]) -> maud::Markup {
+pub fn button_group(label: &str, buttons: &[maud::Html]) -> maud::Html {
     button_group_with(label, buttons, &ButtonGroupConfig::new())
 }
 
@@ -1691,9 +1687,9 @@ pub fn button_group(label: &str, buttons: &[maud::Markup]) -> maud::Markup {
 #[track_caller]
 pub fn button_group_with(
     label: &str,
-    buttons: &[maud::Markup],
+    buttons: &[maud::Html],
     config: &ButtonGroupConfig<'_>,
-) -> maud::Markup {
+) -> maud::Html {
     assert_named("button_group", label);
     let base = if config.vertical {
         "autumn-button-group autumn-button-group--vertical"
@@ -1761,7 +1757,7 @@ impl<'a> SeparatorConfig<'a> {
 /// assert_eq!(separator().into_string(), r#"<hr class="autumn-separator">"#);
 /// ```
 #[must_use]
-pub fn separator() -> maud::Markup {
+pub fn separator() -> maud::Html {
     separator_with(&SeparatorConfig::new())
 }
 
@@ -1776,7 +1772,7 @@ pub fn separator() -> maud::Markup {
 /// assert!(html.contains(r#"aria-orientation="vertical""#));
 /// ```
 #[must_use]
-pub fn separator_with(config: &SeparatorConfig<'_>) -> maud::Markup {
+pub fn separator_with(config: &SeparatorConfig<'_>) -> maud::Html {
     let decorative = config.decorative.then_some("none");
     if config.vertical {
         let root = merge_class("autumn-separator autumn-separator--vertical", config.class);

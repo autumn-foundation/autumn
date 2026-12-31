@@ -529,7 +529,7 @@ impl FieldRenderer for Short {
         "short"
     }
 
-    fn render(&self, field: &FieldContext<'_>) -> maud::Markup {
+    fn render(&self, field: &FieldContext<'_>) -> maud::Html {
         field.control(
             "input",
             &[("type", "text"), ("minlength", "1"), ("maxlength", "20")],

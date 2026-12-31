@@ -7,7 +7,7 @@ use autumn_web::reexports::axum::response::Html;
 use autumn_web::test::{TestApp, TestClient};
 
 #[get("/", seo(title = "Home", description = "Start here"))]
-async fn home() -> Markup {
+async fn home() -> maud::Html {
     html! {
         (maud::DOCTYPE)
         html {
@@ -21,7 +21,7 @@ async fn home() -> Markup {
 }
 
 #[get("/about", seo(title = "About", description = "Who we are"))]
-async fn about() -> Markup {
+async fn about() -> maud::Html {
     html! { html { body { main { h1 { "About" } } } } }
 }
 

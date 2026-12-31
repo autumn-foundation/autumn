@@ -357,7 +357,7 @@ const MIGRATIONS: EmbeddedMigrations = embed_migrations!();
 
 #[get("/")]
 #[public]
-async fn index(flash: Flash, path: CurrentPath) -> maud::Markup {
+async fn index(flash: Flash, path: CurrentPath) -> maud::Html {
     layout("Welcome", path.as_str(), flash_messages(&flash.consume().await), maud::html! {
         h1 { "Welcome to my-app!" }
         p { "Edit " code { "src/main.rs" } " to get started." }
@@ -409,7 +409,7 @@ The pieces:
   [tuning the Tokio runtime](#tuning-the-tokio-runtime) below).
 
 Handlers are ordinary async functions. They can return anything Axum can turn
-into a response: `&str`, `String`, `Json<T>`, `Markup` (Maud HTML), or your own
+into a response: `&str`, `String`, `Json<T>`, `Html` (Maud HTML), or your own
 `impl IntoResponse`.
 
 What the excerpt above leaves out is worth opening the file for. The scaffold's
@@ -921,14 +921,14 @@ see [transactions](transactions.md).
 ## Render HTML with Maud
 
 Autumn re-exports [Maud](https://maud.lambda.xyz/), a compile-time HTML
-templating library. Return `Markup` from a handler to send HTML:
+templating library. Return `Html` from a handler to send HTML:
 
 ```rust
 use autumn_web::prelude::*;
 
 #[get("/")]
 #[public]
-async fn index() -> Markup {
+async fn index() -> Html {
     html! {
         (maud::DOCTYPE)
         html lang="en" {
@@ -954,7 +954,7 @@ Maud syntax in brief:
 | `div class="box" { "content" }`   | `<div class="box">content</div>` |
 | `input type="text" name="q";`     | `<input type="text" name="q">`   |
 | `(variable)`                      | Escaped interpolation            |
-| `(PreEscaped(raw_html))`          | Unescaped interpolation          |
+| `(Html::from_already_escaped(raw_html))`          | Unescaped interpolation          |
 | `@if cond { ... } @else { ... }`  | Conditional rendering            |
 | `@for item in &items { ... }`     | Loop rendering                   |
 
@@ -965,7 +965,7 @@ use autumn_web::HTMX_CSRF_JS_PATH;
 use autumn_web::prelude::*;
 use autumn_web::security::CsrfToken;
 
-fn layout(title: &str, csrf_token: Option<&str>, content: Markup) -> Markup {
+fn layout(title: &str, csrf_token: Option<&str>, content: Html) -> Html {
     html! {
         (maud::DOCTYPE)
         html lang="en" {
@@ -993,7 +993,7 @@ fn layout(title: &str, csrf_token: Option<&str>, content: Markup) -> Markup {
 
 #[get("/about")]
 #[public]
-async fn about(csrf: Option<CsrfToken>) -> Markup {
+async fn about(csrf: Option<CsrfToken>) -> Html {
     layout("About", csrf.as_ref().map(CsrfToken::token), html! {
         h1 { "About this app" }
         p { "Built with Autumn, Maud, and Tailwind." }
@@ -1087,7 +1087,7 @@ use crate::models::Todo;
 use crate::schema::todos;
 
 /// Render a single todo item with htmx controls.
-fn todo_item(todo: &Todo) -> Markup {
+fn todo_item(todo: &Todo) -> Html {
     let title_class = if todo.completed {
         "line-through text-gray-400"
     } else {
@@ -1117,7 +1117,7 @@ fn todo_item(todo: &Todo) -> Markup {
 /// Toggle completion — returns the updated HTML fragment.
 #[post("/todos/{id}/toggle")]
 #[public]
-async fn toggle(id: Path<i64>, mut db: Db) -> AutumnResult<Markup> {
+async fn toggle(id: Path<i64>, mut db: Db) -> AutumnResult<Html> {
     let updated: Todo = diesel::update(todos::table.find(*id))
         .set(todos::completed.eq(diesel::dsl::not(todos::completed)))
         .returning(Todo::as_returning())
@@ -1168,7 +1168,7 @@ use autumn_web::security::CsrfToken;
 
 #[get("/todos/{id}/edit")]
 #[public]
-async fn edit_form(id: Path<i64>, csrf: Option<CsrfToken>) -> Markup {
+async fn edit_form(id: Path<i64>, csrf: Option<CsrfToken>) -> Html {
     html! {
         form method="post" action=(format!("/todos/{}", *id)) {
             (method_input("DELETE"))   // Autumn rewrites this POST to DELETE

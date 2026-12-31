@@ -387,7 +387,7 @@ mod tests {
     }
 
     /// Router whose handler declares `text/html; charset=utf-8`, the shape a
-    /// real `#[static_get]` page handler (returning `Markup`) produces.
+    /// real `#[static_get]` page handler (returning `Html`) produces.
     /// Regression: the render future must be provably `Send` so `run()` can be
     /// spawned. A by-reference job closure breaks this at compile time.
     #[test]

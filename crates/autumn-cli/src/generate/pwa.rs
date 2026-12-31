@@ -137,7 +137,7 @@ pub fn plan_pwa(project_root: &Path) -> Result<Plan, GenerateError> {
         return Err(GenerateError::Config(format!(
             "{}'s layout() takes fewer than 4 parameters — the current \
              nav_bar-based scaffold needs layout(title: &str, current_path: &str, \
-             flash: Markup, content: Markup) (see crates/autumn-cli/src/templates/main.rs.tmpl \
+             flash: Html, content: Html) (see crates/autumn-cli/src/templates/main.rs.tmpl \
              for the current shape; the path parameter's name doesn't matter) \
              before running `autumn generate pwa`",
             main_path.display()
@@ -1205,7 +1205,7 @@ async fn pwa_register_js() -> impl IntoResponse {\n\
 }\n\
 \n\
 #[get(\"/offline\")]\n\
-async fn pwa_offline(flash: Flash, path: CurrentPath) -> maud::Markup {\n\
+async fn pwa_offline(flash: Flash, path: CurrentPath) -> maud::Html {\n\
     layout(\n\
         \"Offline\",\n\
         path.as_str(),\n\
@@ -1363,7 +1363,7 @@ use autumn_web::prelude::*;
 
 const MIGRATIONS: EmbeddedMigrations = embed_migrations!();
 
-pub fn layout(title: &str, current_path: &str, flash: maud::Markup, content: maud::Markup) -> maud::Markup {
+pub fn layout(title: &str, current_path: &str, flash: maud::Html, content: maud::Html) -> maud::Html {
     let nav = NavBarConfig::new()
         .brand(\"My App\", \"/\")
         .aria_label(\"Main navigation\")
@@ -1397,7 +1397,7 @@ pub fn layout(title: &str, current_path: &str, flash: maud::Markup, content: mau
 }
 
 #[get(\"/\")]
-async fn index(flash: Flash, path: CurrentPath) -> maud::Markup {
+async fn index(flash: Flash, path: CurrentPath) -> maud::Html {
     layout(\"Welcome\", path.as_str(), flash.render().await, maud::html! {
         h1 { \"Welcome!\" }
     })
@@ -1422,7 +1422,7 @@ use autumn_web::prelude::*;
 
 const MIGRATIONS: EmbeddedMigrations = embed_migrations!();
 
-pub fn layout(title: &str, flash: maud::Markup, content: maud::Markup) -> maud::Markup {
+pub fn layout(title: &str, flash: maud::Html, content: maud::Html) -> maud::Html {
     maud::html! {
         (maud::DOCTYPE)
         html lang=\"en\" {
@@ -1442,7 +1442,7 @@ pub fn layout(title: &str, flash: maud::Markup, content: maud::Markup) -> maud::
 }
 
 #[get(\"/\")]
-async fn index(flash: Flash) -> maud::Markup {
+async fn index(flash: Flash) -> maud::Html {
     layout(\"Welcome\", flash.render().await, maud::html! {
         h1 { \"Welcome!\" }
     })
@@ -1478,8 +1478,8 @@ async fn main() {
         // line, so a single-line scan would wrongly report "missing
         // current_path" on every formatted project.
         let wrapped_main = DEFAULT_MAIN.replace(
-            "pub fn layout(title: &str, current_path: &str, flash: maud::Markup, content: maud::Markup) -> maud::Markup {",
-            "pub fn layout(\n    title: &str,\n    current_path: &str,\n    flash: maud::Markup,\n    content: maud::Markup,\n) -> maud::Markup {",
+            "pub fn layout(title: &str, current_path: &str, flash: maud::Html, content: maud::Html) -> maud::Html {",
+            "pub fn layout(\n    title: &str,\n    current_path: &str,\n    flash: maud::Html,\n    content: maud::Html,\n) -> maud::Html {",
         );
         assert_ne!(
             wrapped_main, DEFAULT_MAIN,
@@ -1495,8 +1495,8 @@ async fn main() {
         // Rust calls are positional: any 4-parameter layout() compiles against
         // pwa_offline's call, whatever the second parameter is named.
         let renamed_main = DEFAULT_MAIN.replace(
-            "pub fn layout(title: &str, current_path: &str, flash: maud::Markup, content: maud::Markup) -> maud::Markup {",
-            "pub fn layout(title: &str, request_path: &str, flash: maud::Markup, content: maud::Markup) -> maud::Markup {",
+            "pub fn layout(title: &str, current_path: &str, flash: maud::Html, content: maud::Html) -> maud::Html {",
+            "pub fn layout(title: &str, request_path: &str, flash: maud::Html, content: maud::Html) -> maud::Html {",
         );
         assert_ne!(
             renamed_main, DEFAULT_MAIN,
@@ -2071,8 +2071,8 @@ async fn main() {
         let main_path = tmp.path().join("src/main.rs");
         let with_pwa = fs::read_to_string(&main_path).unwrap();
         let narrowed = with_pwa.replace(
-            "pub fn layout(title: &str, current_path: &str, flash: maud::Markup, content: maud::Markup) -> maud::Markup {",
-            "pub fn layout(title: &str, flash: maud::Markup, content: maud::Markup) -> maud::Markup {",
+            "pub fn layout(title: &str, current_path: &str, flash: maud::Html, content: maud::Html) -> maud::Html {",
+            "pub fn layout(title: &str, flash: maud::Html, content: maud::Html) -> maud::Html {",
         );
         assert_ne!(narrowed, with_pwa, "replacement must actually match");
         fs::write(&main_path, &narrowed).unwrap();

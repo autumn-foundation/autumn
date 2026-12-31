@@ -18,10 +18,10 @@
 //! in `account_form` and `logo_banner` — is keyed to `GET /settings`, while the
 //! second route (`GET /about`), which calls neither helper, stays clean.
 
-use maud::{html, Markup};
+use maud::{html, Html};
 
 #[get("/settings")]
-pub async fn view() -> Markup {
+pub async fn view() -> Html {
     html! {
         main {
             h1 { "Account settings" }
@@ -31,7 +31,7 @@ pub async fn view() -> Markup {
     }
 }
 
-fn account_form() -> Markup {
+fn account_form() -> Html {
     html! {
         // `label` (WCAG 1.3.1 / 3.3.2 / 4.1.2) — a text input with no
         // associated `<label for=…>`, `aria-label`, or `aria-labelledby`.
@@ -51,7 +51,7 @@ fn account_form() -> Markup {
     }
 }
 
-fn logo_banner() -> Markup {
+fn logo_banner() -> Html {
     html! {
         // `image-alt` (WCAG 1.1.1) — an `<img>` with no `alt`/aria/title.
         img src="/logo.png";
@@ -62,7 +62,7 @@ fn logo_banner() -> Markup {
 /// helper, so the manifest must report it separately and cleanly — proof that
 /// attribution is per route, not "blame every route for every finding".
 #[get("/about")]
-pub async fn about() -> Markup {
+pub async fn about() -> Html {
     html! {
         main {
             h1 { "About" }

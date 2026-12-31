@@ -9,13 +9,13 @@ fn views_src(feature: &str) -> String {
     format!(
         r#"
             #[get("/a")]
-            async fn a() -> Markup {{
+            async fn a() -> Html {{
                 #[cfg(feature = "{feature}")]
                 let _y = gated();
                 html! {{ span {{ "a" }} }}
             }}
 
-            fn gated() -> Markup {{ html! {{ img src="/y.png"; }} }}
+            fn gated() -> Html {{ html! {{ img src="/y.png"; }} }}
             "#
     )
 }

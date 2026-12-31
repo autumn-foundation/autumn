@@ -14,7 +14,7 @@ use autumn_web::prelude::*;
 use super::posts::layout;
 
 #[get("/greet")]
-pub async fn greet(locale: Locale, uri: autumn_web::reexports::http::Uri) -> Markup {
+pub async fn greet(locale: Locale, uri: autumn_web::reexports::http::Uri) -> Html {
     let title = t!(locale, "greet.title");
     let supported: &[String] = locale.bundle().map_or(&[], |b| b.supported_locales());
     let path_and_query = match uri.query() {

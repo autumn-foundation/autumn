@@ -9,25 +9,25 @@ use autumn_ui::fixture::{Catalogue, Fixture, Method, MockRequest};
 use autumn_ui::preview::{DEFAULT_CSP, Preview, Request, Response};
 use autumn_ui::scripts;
 use autumn_ui::{AssetUrls, Document};
-use maud::{Markup, html};
+use maud::{Html, html};
 
-fn card(_: &dyn AssetUrls) -> Markup {
+fn card(_: &dyn AssetUrls) -> Html {
     html! { input name="q" hx-get="/search" hx-target="#hits"; ul id="hits" {} }
 }
 
-fn full(assets: &dyn AssetUrls) -> Markup {
+fn full(assets: &dyn AssetUrls) -> Html {
     Document::new("Full", html! { p { "whole page" } }).render(assets)
 }
 
-fn hits(req: &MockRequest<'_>) -> Markup {
+fn hits(req: &MockRequest<'_>) -> Html {
     html! { li { (req.param("q").unwrap_or_default()) " in " (req.hx_target.unwrap_or("-")) } }
 }
 
-fn create(req: &MockRequest<'_>) -> Markup {
+fn create(req: &MockRequest<'_>) -> Html {
     html! { li { "made " (req.param("title").unwrap_or_default()) } }
 }
 
-fn show(req: &MockRequest<'_>) -> Markup {
+fn show(req: &MockRequest<'_>) -> Html {
     html! { p { "todo " (req.path_param("id").unwrap_or_default()) } }
 }
 

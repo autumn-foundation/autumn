@@ -1,4 +1,4 @@
-//! Browser pages. This is the convention: `#[get]`, a repository, `Markup`.
+//! Browser pages. This is the convention: `#[get]`, a repository, `Html`.
 
 use autumn_web::prelude::*;
 
@@ -6,7 +6,7 @@ use crate::repositories::{PgProductRepository, ProductRepository, product_by_sku
 
 /// The page frame. The error pages (H10) use it too.
 #[must_use]
-pub fn layout(title: &str, body: &Markup) -> Markup {
+pub fn layout(title: &str, body: &Html) -> Html {
     html! {
         (maud::DOCTYPE)
         html lang="en" {
@@ -26,7 +26,7 @@ pub fn layout(title: &str, body: &Markup) -> Markup {
 /// The product list.
 #[get("/")]
 #[public]
-pub async fn index(repo: PgProductRepository) -> AutumnResult<Markup> {
+pub async fn index(repo: PgProductRepository) -> AutumnResult<Html> {
     let products = repo.find_all().await?;
     Ok(layout(
         "Products",
@@ -52,7 +52,7 @@ pub async fn index(repo: PgProductRepository) -> AutumnResult<Markup> {
 /// One product.
 #[get("/products/{sku}")]
 #[public]
-pub async fn product(Path(sku): Path<String>, repo: PgProductRepository) -> AutumnResult<Markup> {
+pub async fn product(Path(sku): Path<String>, repo: PgProductRepository) -> AutumnResult<Html> {
     let product = product_by_sku(&repo, &sku).await?;
     Ok(layout(
         &product.name,

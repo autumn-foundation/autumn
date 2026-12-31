@@ -104,7 +104,7 @@ impl<T> ChangesetForm<T> {
     ///
     /// ```rust,ignore
     /// #[get("/users/new")]
-    /// async fn new_user(csrf: CsrfToken) -> Markup {
+    /// async fn new_user(csrf: CsrfToken) -> Html {
     ///     let ctx = ChangesetForm::blank(UserForm::default(), csrf.token());
     ///     ctx.form_tag("/users", "post", html! { (ctx.text_input("name", "Name")) })
     /// }
@@ -242,7 +242,7 @@ impl<T: Serialize> ChangesetForm<T> {
     /// config, so no developer action is required even for non-default names.
     #[must_use]
     #[allow(clippy::needless_pass_by_value)]
-    pub fn form_tag(&self, action: &str, method: &str, content: maud::Markup) -> maud::Markup {
+    pub fn form_tag(&self, action: &str, method: &str, content: maud::Html) -> maud::Html {
         form_tag_inner(
             action,
             method,
@@ -255,7 +255,7 @@ impl<T: Serialize> ChangesetForm<T> {
 
     /// Render a labeled `<input type="text">` for `field` using the stored
     /// changeset (value + errors).
-    pub fn text_input(&self, field: &str, label: &str) -> maud::Markup {
+    pub fn text_input(&self, field: &str, label: &str) -> maud::Html {
         text_input(&self.changeset, field, label)
     }
 
@@ -263,7 +263,7 @@ impl<T: Serialize> ChangesetForm<T> {
     /// attributes for `field`.
     ///
     /// Delegates to [`text_input_htmx`]; see that function for full docs.
-    pub fn text_input_htmx(&self, field: &str, label: &str, validate_url: &str) -> maud::Markup {
+    pub fn text_input_htmx(&self, field: &str, label: &str, validate_url: &str) -> maud::Html {
         text_input_htmx(&self.changeset, field, label, validate_url)
     }
 
@@ -281,7 +281,7 @@ impl<T: Serialize> ChangesetForm<T> {
         label: &str,
         validate_url: &str,
         token_field: &str,
-    ) -> maud::Markup {
+    ) -> maud::Html {
         text_input_htmx_with_token_field(&self.changeset, field, label, validate_url, token_field)
     }
 
@@ -289,7 +289,7 @@ impl<T: Serialize> ChangesetForm<T> {
     ///
     /// Delegates to [`rich_text_area`]; see that function for the full contract,
     /// including how to render the stored value back out safely.
-    pub fn rich_text_area(&self, field: &str, label: &str) -> maud::Markup {
+    pub fn rich_text_area(&self, field: &str, label: &str) -> maud::Html {
         rich_text_area(&self.changeset, field, label)
     }
 
@@ -303,14 +303,14 @@ impl<T: Serialize> ChangesetForm<T> {
         field: &str,
         label: &str,
         labels: &RichTextLabels<'_>,
-    ) -> maud::Markup {
+    ) -> maud::Html {
         rich_text_area_with_labels(&self.changeset, field, label, labels)
     }
 
     /// Render a Markdown editor with an htmx-driven live preview pane.
     ///
     /// Delegates to [`rich_text_area_htmx`]; see that function for full docs.
-    pub fn rich_text_area_htmx(&self, field: &str, label: &str, preview_url: &str) -> maud::Markup {
+    pub fn rich_text_area_htmx(&self, field: &str, label: &str, preview_url: &str) -> maud::Html {
         rich_text_area_htmx(&self.changeset, field, label, preview_url)
     }
 
@@ -325,7 +325,7 @@ impl<T: Serialize> ChangesetForm<T> {
         label: &str,
         preview_url: &str,
         labels: &RichTextLabels<'_>,
-    ) -> maud::Markup {
+    ) -> maud::Html {
         rich_text_area_htmx_with_labels(&self.changeset, field, label, preview_url, labels)
     }
 
@@ -340,7 +340,7 @@ impl<T: Serialize> ChangesetForm<T> {
         label: &str,
         preview_url: &str,
         token_field: &str,
-    ) -> maud::Markup {
+    ) -> maud::Html {
         rich_text_area_htmx_with_token_field(
             &self.changeset,
             field,
@@ -364,7 +364,7 @@ impl<T: Serialize> ChangesetForm<T> {
         preview_url: &str,
         token_field: &str,
         labels: &RichTextLabels<'_>,
-    ) -> maud::Markup {
+    ) -> maud::Html {
         rich_text_area_htmx_with_token_field_with_labels(
             &self.changeset,
             field,
@@ -376,7 +376,7 @@ impl<T: Serialize> ChangesetForm<T> {
     }
 
     /// Render a `<button type="submit">` with `label`.
-    pub fn submit_button(&self, label: &str) -> maud::Markup {
+    pub fn submit_button(&self, label: &str) -> maud::Html {
         submit_button(label)
     }
 }

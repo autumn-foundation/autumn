@@ -36,7 +36,7 @@ Diesel/`diesel-async` (Postgres), and Maud for HTML.
   diesel = { version = "2", features = ["postgres"] }
   diesel-async = { version = "0.10", features = ["postgres"] }
   diesel_migrations = "2"
-  maud = { version = "0.27", features = ["axum"] }
+  maud = { version = "0.28", features = ["axum"] }
   serde = { version = "1", features = ["derive"] }
   serde_json = "1"
   tokio = { version = "1", features = ["full"] }
@@ -101,12 +101,12 @@ Diesel/`diesel-async` (Postgres), and Maud for HTML.
   Higher-level `#[autumn_web::model]` / `#[repository]` macros also exist if you
   prefer them, but plain Diesel as above is the most direct path.
 
-- **Server-side HTML (Maud).** Return `maud::Markup` from a handler; build markup
+- **Server-side HTML (Maud).** Return `maud::Html` from a handler; build markup
   with the `html! { ... }` macro. Set the response content type to `text/html`
-  (Maud's axum integration does this for `Markup`). Example:
+  (Maud's axum integration does this for `Html`). Example:
   ```rust
   #[get("/")]
-  async fn index(mut db: Db) -> AutumnResult<Markup> {
+  async fn index(mut db: Db) -> AutumnResult<Html> {
       let habits = Habit::all(&mut db).await?;
       Ok(html! { h1 { "Habits" } ul { @for h in &habits { li { (h.name) } } } })
   }

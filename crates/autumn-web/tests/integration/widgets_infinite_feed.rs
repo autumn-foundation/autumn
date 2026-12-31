@@ -8,7 +8,7 @@ use autumn_web::pagination::CursorPage;
 use autumn_web::widgets::{FeedConfig, FeedMode, feed_page, infinite_feed};
 use maud::html;
 
-fn items(rows: &[&str]) -> maud::Markup {
+fn items(rows: &[&str]) -> maud::Html {
     html! { @for r in rows { article class="post" { (r) } } }
 }
 

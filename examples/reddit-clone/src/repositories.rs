@@ -109,7 +109,7 @@ impl autumn_web::live::LiveFragment for Post {
         Self::dom_id_for(self.id)
     }
 
-    fn render_fragment(&self) -> maud::Markup {
+    fn render_fragment(&self) -> maud::Html {
         let (author_name, sub_name, sub_slug) = CURRENT_POST_RELATIONS
             .try_with(|lookup| {
                 (

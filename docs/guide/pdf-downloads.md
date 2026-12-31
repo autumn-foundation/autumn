@@ -1,7 +1,7 @@
 # Generating PDFs
 
 Autumn ships a typed [`Pdf`] response so a handler can turn an HTML string —
-typically the same [`maud::Markup`] view you already render on-screen — into
+typically the same [`maud::Html`] view you already render on-screen — into
 a downloadable PDF, with the right `Content-Type: application/pdf` and
 `Content-Disposition` headers handled for you by [`Download`], which `Pdf`
 is built on.
@@ -45,7 +45,7 @@ file, return it.
 
 ## Constructing a PDF
 
-- [`Pdf::from_markup`] — renders a `maud::Markup` view (requires the `maud`
+- [`Pdf::from_markup`] — renders a `maud::Html` view (requires the `maud`
   feature; enabled together with `pdf` in the quick start above).
 - [`Pdf::from_html`] — renders any HTML string, for callers that don't use
   Maud or already have a string in hand.

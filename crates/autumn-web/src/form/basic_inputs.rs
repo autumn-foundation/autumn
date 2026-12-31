@@ -28,7 +28,7 @@ pub fn required_text_input<T: Serialize>(
     changeset: &Changeset<T>,
     field: &str,
     label: &str,
-) -> maud::Markup {
+) -> maud::Html {
     text_input_with(changeset, field, label, &FieldOptions::new().required())
 }
 
@@ -74,7 +74,7 @@ pub fn checkbox_input<T: Serialize>(
     changeset: &Changeset<T>,
     field: &str,
     label: &str,
-) -> maud::Markup {
+) -> maud::Html {
     checkbox_input_with(changeset, field, label, &FieldOptions::new())
 }
 
@@ -86,7 +86,7 @@ pub fn required_checkbox_input<T: Serialize>(
     changeset: &Changeset<T>,
     field: &str,
     label: &str,
-) -> maud::Markup {
+) -> maud::Html {
     checkbox_input_with(changeset, field, label, &FieldOptions::new().required())
 }
 
@@ -98,7 +98,7 @@ pub fn checkbox_input_with<T: Serialize>(
     field: &str,
     label: &str,
     options: &FieldOptions<'_>,
-) -> maud::Markup {
+) -> maud::Html {
     let spec = FieldSpec {
         checked: changeset.field_value(field).as_deref() == Some("true"),
         ..FieldSpec::new(FieldKind::Checkbox, field, label)
@@ -123,7 +123,7 @@ pub fn number_input<T: Serialize>(
     field: &str,
     label: &str,
     step: Option<&str>,
-) -> maud::Markup {
+) -> maud::Html {
     number_input_with(changeset, field, label, step, &FieldOptions::new())
 }
 
@@ -136,7 +136,7 @@ pub fn number_input_with<T: Serialize>(
     label: &str,
     step: Option<&str>,
     options: &FieldOptions<'_>,
-) -> maud::Markup {
+) -> maud::Html {
     let value = changeset.field_value(field).unwrap_or_default();
     let spec = FieldSpec {
         value: Some(&value),
@@ -158,7 +158,7 @@ pub fn required_number_input<T: Serialize>(
     field: &str,
     label: &str,
     step: Option<&str>,
-) -> maud::Markup {
+) -> maud::Html {
     number_input_with(
         changeset,
         field,

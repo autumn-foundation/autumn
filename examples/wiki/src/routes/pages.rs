@@ -8,9 +8,9 @@ use crate::models::{NewPage, NewRevision, Page, Revision};
 use crate::repositories::{PageRepository, PgPageRepository};
 use crate::schema::{pages, revisions};
 
-pub fn layout(title: &str, content: Markup) -> Markup {
+pub fn layout(title: &str, content: Html) -> Html {
     html! {
-        (PreEscaped("<!DOCTYPE html>"))
+        (maud::DOCTYPE)
         // Light-only page colors: pin the light scheme (#3396).
         html lang="en" data-theme="light" {
             head {
@@ -44,7 +44,7 @@ pub fn layout(title: &str, content: Markup) -> Markup {
     }
 }
 
-pub fn status_badge(status: &str) -> Markup {
+pub fn status_badge(status: &str) -> Html {
     let color = match status {
         "published" => "bg-green-100 text-green-700",
         "draft" => "bg-yellow-100 text-yellow-700",
@@ -65,7 +65,7 @@ fn field_error<'a>(errors: &'a [(&str, &str)], field: &str) -> Option<&'a str> {
         .map(|(_, msg)| *msg)
 }
 
-pub fn pages_list_snippet(pages: &[Page]) -> Markup {
+pub fn pages_list_snippet(pages: &[Page]) -> Html {
     html! {
         ul id="search-results" class="space-y-3" {
             @for p in pages {
@@ -97,7 +97,7 @@ pub struct SearchParams {
 }
 
 #[get("/")]
-pub async fn list(repo: PgPageRepository) -> AutumnResult<Markup> {
+pub async fn list(repo: PgPageRepository) -> AutumnResult<Html> {
     let pages = repo.find_all().await?;
     Ok(layout(
         "All Pages",
@@ -128,7 +128,7 @@ pub async fn list(repo: PgPageRepository) -> AutumnResult<Markup> {
 pub async fn search(
     repo: PgPageRepository,
     Query(params): Query<SearchParams>,
-) -> AutumnResult<Markup> {
+) -> AutumnResult<Html> {
     let term = params.q.trim();
     let pages = if term.is_empty() {
         repo.find_all().await?
@@ -188,7 +188,7 @@ pub async fn show(
     Path(slug): Path<String>,
     repo: PgPageRepository,
     mut db: Db,
-) -> AutumnResult<Markup> {
+) -> AutumnResult<Html> {
     let page = find_page_by_slug(&repo, &slug).await?;
 
     let revs: Vec<Revision> = revisions::table
@@ -279,7 +279,7 @@ pub async fn show(
 /// redisplay with the author's title/body/status intact and a message next
 /// to the field that failed, instead of losing the draft to the generic
 /// error page `PageHooks::before_create`'s `?` used to produce.
-fn new_page_form(data: &PageForm, errors: &[(&str, &str)]) -> Markup {
+fn new_page_form(data: &PageForm, errors: &[(&str, &str)]) -> Html {
     let title_error = field_error(errors, "title");
     let body_error = field_error(errors, "body");
 
@@ -334,7 +334,7 @@ fn new_page_form(data: &PageForm, errors: &[(&str, &str)]) -> Markup {
 }
 
 #[get("/new")]
-pub async fn new_form() -> Markup {
+pub async fn new_form() -> Html {
     layout("New Page", new_page_form(&PageForm::default(), &[]))
 }
 
@@ -401,7 +401,7 @@ fn edit_page_form(
     status: &str,
     data: &PageForm,
     errors: &[(&str, &str)],
-) -> Markup {
+) -> Html {
     let title_error = field_error(errors, "title");
     let body_error = field_error(errors, "body");
 
@@ -454,7 +454,7 @@ fn edit_page_form(
 }
 
 #[get("/pages/{slug}/edit")]
-pub async fn edit_form(Path(slug): Path<String>, repo: PgPageRepository) -> AutumnResult<Markup> {
+pub async fn edit_form(Path(slug): Path<String>, repo: PgPageRepository) -> AutumnResult<Html> {
     let page = find_page_by_slug(&repo, &slug).await?;
     let data = PageForm {
         title: page.title.clone(),
@@ -668,7 +668,7 @@ pub async fn history(
     Path(slug): Path<String>,
     repo: PgPageRepository,
     mut db: Db,
-) -> AutumnResult<Markup> {
+) -> AutumnResult<Html> {
     let page = find_page_by_slug(&repo, &slug).await?;
 
     let revs: Vec<Revision> = revisions::table

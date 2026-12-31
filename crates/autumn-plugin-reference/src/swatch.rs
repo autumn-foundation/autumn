@@ -12,7 +12,7 @@ use autumn_web::assets::PluginAssets;
 use autumn_web::form::{Changeset, FieldContext, FieldOptions, FieldRenderer, custom_input_with};
 use autumn_web::stories::story;
 use autumn_web::widget_pack::{WidgetPack, element};
-use maud::{Markup, html};
+use maud::{Html, html};
 
 /// The swatches: `(token name, label)`. The value is the token name.
 pub const SWATCHES: [(&str, &str); 5] = [
@@ -45,7 +45,7 @@ impl FieldRenderer for SwatchPicker {
         true
     }
 
-    fn render(&self, field: &FieldContext<'_>) -> Markup {
+    fn render(&self, field: &FieldContext<'_>) -> Html {
         html! {
             div class="autumn-swatch-picker" {
                 @for (value, label) in SWATCHES {
@@ -83,7 +83,7 @@ pub fn swatch_picker<T: serde::Serialize>(
     field: &str,
     label: &str,
     options: &FieldOptions<'_>,
-) -> Markup {
+) -> Html {
     custom_input_with(changeset, field, label, &SwatchPicker, options)
 }
 
@@ -93,7 +93,7 @@ pub fn swatch_picker<T: serde::Serialize>(
 /// `aria-pressed`. The root gets the app `data-*` and `hx-*` passthrough
 /// from `options`.
 #[must_use]
-pub fn swatch_toolbar(label: &str, options: &FieldOptions<'_>) -> Markup {
+pub fn swatch_toolbar(label: &str, options: &FieldOptions<'_>) -> Html {
     element(
         "div",
         &[

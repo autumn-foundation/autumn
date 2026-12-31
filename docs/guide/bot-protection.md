@@ -37,7 +37,7 @@ export AUTUMN_BOT_PROTECTION__SECRET_KEY="your-secret"
 use autumn_web::prelude::*;
 
 #[get("/signup")]
-async fn signup_form(config: AutumnConfig) -> Markup {
+async fn signup_form(config: AutumnConfig) -> Html {
     html! {
         form method="POST" action="/signup" {
             input type="email" name="email";
@@ -354,7 +354,7 @@ Implement [`CaptchaProvider`] to integrate any third-party CAPTCHA service:
 use std::{future::Future, pin::Pin, sync::Arc};
 
 use autumn_web::security::captcha::{BotProtectionLayer, CaptchaProvider};
-use autumn_web::{Markup, html};
+use autumn_web::{Html, html};
 
 struct MyProvider;
 
@@ -370,7 +370,7 @@ impl CaptchaProvider for MyProvider {
         "my-captcha-token"
     }
 
-    fn widget_markup(&self, site_key: &str) -> Markup {
+    fn widget_markup(&self, site_key: &str) -> Html {
         html! {
             div data-my-captcha=(site_key) {}
             script src="https://example.com/captcha.js" {}

@@ -16,7 +16,12 @@ fn render(source: &str) -> String {
         state: document.initial_state(),
         ..RenderContext::default()
     };
-    document.render(&ctx).expect("renders").body.0
+    document
+        .render(&ctx)
+        .expect("renders")
+        .body
+        .clone()
+        .into_string()
 }
 
 /// A document whose view is `view`.

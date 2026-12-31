@@ -3,7 +3,7 @@
 //! The page loads no asset: its CSS is inline. Use it where the app's
 //! stylesheet may not be there, for example when the origin does not answer.
 
-use maud::{DOCTYPE, Markup, PreEscaped, html};
+use maud::{DOCTYPE, Html, html};
 
 use crate::tokens::TOKENS_CSS;
 
@@ -51,7 +51,7 @@ a:hover { opacity: 0.8; }
 /// assert!(page.contains("Try again."));
 /// ```
 #[must_use]
-pub fn error_page(status: u16, reason: &str, message: &str) -> Markup {
+pub fn error_page(status: u16, reason: &str, message: &str) -> Html {
     html! {
         (DOCTYPE)
         html lang="en" {
@@ -59,7 +59,7 @@ pub fn error_page(status: u16, reason: &str, message: &str) -> Markup {
                 meta charset="utf-8";
                 meta name="viewport" content="width=device-width, initial-scale=1";
                 title { (status) " " (reason) }
-                style { (PreEscaped(ERROR_PAGE_CSS)) }
+                style { (Html::from_already_escaped_const(ERROR_PAGE_CSS)) }
             }
             body {
                 main class="text-center" {

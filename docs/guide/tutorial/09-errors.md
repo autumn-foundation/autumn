@@ -111,16 +111,16 @@ To customize them globally, install your own
 ```rust,no_run
 use autumn_web::error_pages::{ErrorContext, ErrorPageRenderer};
 use autumn_web::prelude::*;
-use maud::{html, Markup};
+use maud::{html, Html};
 
 struct BrandedErrors;
 
 impl ErrorPageRenderer for BrandedErrors {
-    fn render_404(&self, ctx: &ErrorContext) -> Markup {
+    fn render_404(&self, ctx: &ErrorContext) -> Html {
         html! { h1 { "Custom 404 for " (ctx.path) } }
     }
 
-    fn render_500(&self, ctx: &ErrorContext) -> Markup {
+    fn render_500(&self, ctx: &ErrorContext) -> Html {
         html! {
             h1 { "Custom 500" }
             @if let Some(id) = &ctx.request_id {
@@ -129,7 +129,7 @@ impl ErrorPageRenderer for BrandedErrors {
         }
     }
 
-    fn render_422(&self, ctx: &ErrorContext) -> Markup {
+    fn render_422(&self, ctx: &ErrorContext) -> Html {
         html! {
             h1 { "Custom 422" }
             p { (ctx.message) }
@@ -146,7 +146,7 @@ impl ErrorPageRenderer for BrandedErrors {
         }
     }
 
-    fn render_error(&self, ctx: &ErrorContext) -> Markup {
+    fn render_error(&self, ctx: &ErrorContext) -> Html {
         html! { h1 { "Fallback " (ctx.status.as_u16()) } }
     }
 }

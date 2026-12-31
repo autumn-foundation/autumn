@@ -36,7 +36,7 @@ pub const CSRF_SLOT_ATTR: &str = "data-autumn-csrf";
 /// ```
 #[cfg(feature = "maud")]
 #[must_use]
-pub fn csrf_input_from_origin() -> maud::Markup {
+pub fn csrf_input_from_origin() -> maud::Html {
     maud::html! {
         input type="hidden" name=(DEFAULT_CSRF_FIELD) value="" data-autumn-csrf;
     }

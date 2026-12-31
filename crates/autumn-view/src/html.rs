@@ -33,7 +33,7 @@ use autumn_ui::widgets::{
     ButtonConfig, ButtonVariant, CardConfig, CollapsibleConfig, Column, DataTableConfig, button,
     card, collapsible_with, data_table, empty_state, stat_card,
 };
-use maud::{Markup, PreEscaped, html};
+use maud::{Html, html};
 
 use crate::action::{ActionRef, CHECKED};
 use crate::key::{Key, KeyError};
@@ -119,7 +119,7 @@ impl Default for HtmlOptions<'_> {
 /// # Errors
 ///
 /// The first [`ViewError`] [`View::check`] finds.
-pub fn render(view: &View, opts: &HtmlOptions<'_>) -> Result<Markup, ViewError> {
+pub fn render(view: &View, opts: &HtmlOptions<'_>) -> Result<Html, ViewError> {
     view.check()?;
     node(view, Context::new(opts))
 }
@@ -143,7 +143,7 @@ pub fn render(view: &View, opts: &HtmlOptions<'_>) -> Result<Markup, ViewError> 
 pub fn outcome_fragments(
     outcome: &ActionOutcome,
     opts: &HtmlOptions<'_>,
-) -> Result<Markup, ViewError> {
+) -> Result<Html, ViewError> {
     outcome.check()?;
     let mut context = Context::new(opts);
     if let Some(Effect::Focus { form, input }) = outcome.effects.first() {
@@ -165,7 +165,7 @@ pub fn outcome_fragments(
         };
         out.push_str(&fragment.into_string());
     }
-    Ok(PreEscaped(out))
+    Ok(Html::from_already_escaped(out))
 }
 
 /// The htmx response headers for an outcome's effects.
@@ -280,7 +280,7 @@ impl<'a> Context<'a> {
     }
 }
 
-fn node<'a>(view: &'a View, context: Context<'a>) -> Result<Markup, ViewError> {
+fn node<'a>(view: &'a View, context: Context<'a>) -> Result<Html, ViewError> {
     Ok(match view {
         View::Region { key, child } => {
             let child = node(child, context)?;
@@ -364,7 +364,7 @@ fn node<'a>(view: &'a View, context: Context<'a>) -> Result<Markup, ViewError> {
         } => details(key, summary, &node(child, context)?),
         View::Refresh { seconds, action } => refresh(*seconds, action, context),
         View::Empty { title, body } => empty_state(title, body, None),
-        View::Raw { html } => PreEscaped(html.clone()),
+        View::Raw { html } => Html::from_already_escaped(html.clone()),
     })
 }
 
@@ -375,7 +375,7 @@ fn titled_card<'a>(
     body: &'a [View],
     footer: &'a [View],
     context: Context<'a>,
-) -> Result<Markup, ViewError> {
+) -> Result<Html, ViewError> {
     let mut config = CardConfig::new();
     if let Some(title) = title {
         config = config.title(title);
@@ -392,7 +392,7 @@ fn titled_card<'a>(
     Ok(card(&nodes(body, context)?, &config))
 }
 
-fn heading(level: Level, text: &str) -> Markup {
+fn heading(level: Level, text: &str) -> Html {
     match level {
         Level::H1 => html! { h1 class="autumn-view-heading" { (text) } },
         Level::H2 => html! { h2 class="autumn-view-heading" { (text) } },
@@ -400,7 +400,7 @@ fn heading(level: Level, text: &str) -> Markup {
     }
 }
 
-fn paragraph(text: &str, tone: Tone) -> Markup {
+fn paragraph(text: &str, tone: Tone) -> Html {
     let class = tone_class(tone).map_or_else(
         || "autumn-view-text".to_owned(),
         |tone| format!("autumn-view-text {tone}"),
@@ -419,7 +419,7 @@ const fn tone_class(tone: Tone) -> Option<&'static str> {
 }
 
 /// A closed disclosure through autumn-ui's `collapsible`.
-fn details(key: &Key, summary: &str, body: &Markup) -> Markup {
+fn details(key: &Key, summary: &str, body: &Html) -> Html {
     let id = format!("view-details-{key}");
     let attrs = [("id", id.as_str())];
     let config = CollapsibleConfig::new()
@@ -431,7 +431,7 @@ fn details(key: &Key, summary: &str, body: &Markup) -> Markup {
 /// A hidden element that posts `action` every `seconds` seconds, until a swap
 /// takes it off the page. A run that comes while the last one is in flight is
 /// skipped, so a slow server gets one at a time.
-fn refresh(seconds: u16, action: &ActionRef, context: Context<'_>) -> Markup {
+fn refresh(seconds: u16, action: &ActionRef, context: Context<'_>) -> Html {
     html! {
         span class="autumn-view-refresh" hidden hx-post=(context.opts.action_path)
             hx-trigger={ "every " (seconds) "s" } hx-sync="this:drop" hx-swap=(SWAP)
@@ -445,24 +445,24 @@ fn table<'a>(
     rows: &'a [TableRow],
     empty: &str,
     context: Context<'a>,
-) -> Result<Markup, ViewError> {
+) -> Result<Html, ViewError> {
     let mut rendered = Vec::with_capacity(rows.len());
     for row in rows {
-        let cells: Result<Vec<Markup>, ViewError> =
+        let cells: Result<Vec<Html>, ViewError> =
             row.cells.iter().map(|view| cell(view, context)).collect();
         rendered.push(cells?);
     }
-    let columns: Vec<Column<'_, Vec<Markup>>> = columns
+    let columns: Vec<Column<'_, Vec<Html>>> = columns
         .iter()
         .enumerate()
-        .map(|(i, header)| Column::new(header, move |row: &Vec<Markup>| row[i].clone()))
+        .map(|(i, header)| Column::new(header, move |row: &Vec<Html>| row[i].clone()))
         .collect();
     let config = DataTableConfig::new(empty).class(TABLE_CLASS);
     Ok(data_table(&rendered, &columns, &config))
 }
 
 /// One table cell. Text sits in the cell itself, not in a paragraph.
-fn cell<'a>(view: &'a View, context: Context<'a>) -> Result<Markup, ViewError> {
+fn cell<'a>(view: &'a View, context: Context<'a>) -> Result<Html, ViewError> {
     match view {
         View::Text { text, tone } => Ok(tone_class(*tone).map_or_else(
             || html! { (text) },
@@ -473,7 +473,7 @@ fn cell<'a>(view: &'a View, context: Context<'a>) -> Result<Markup, ViewError> {
 }
 
 /// The button that sends the form around it.
-fn submit_button(label: &str, variant: Variant, disabled: bool) -> Markup {
+fn submit_button(label: &str, variant: Variant, disabled: bool) -> Html {
     let config = ButtonConfig::new()
         .variant(button_variant(variant))
         .submit();
@@ -484,16 +484,16 @@ fn submit_button(label: &str, variant: Variant, disabled: bool) -> Markup {
     }
 }
 
-fn nodes<'a>(views: &'a [View], context: Context<'a>) -> Result<Markup, ViewError> {
+fn nodes<'a>(views: &'a [View], context: Context<'a>) -> Result<Html, ViewError> {
     let mut out = String::new();
     for view in views {
         out.push_str(&node(view, context)?.into_string());
     }
-    Ok(PreEscaped(out))
+    Ok(Html::from_already_escaped(out))
 }
 
 /// An input, a select or a checkbox.
-fn control<'a>(view: &'a View, context: Context<'a>) -> Result<Markup, ViewError> {
+fn control<'a>(view: &'a View, context: Context<'a>) -> Result<Html, ViewError> {
     Ok(match view {
         View::Input {
             name,
@@ -521,7 +521,7 @@ fn control<'a>(view: &'a View, context: Context<'a>) -> Result<Markup, ViewError
             label,
             checked,
         } => checkbox(&Field::new(name, label, None, None, context)?, *checked),
-        _ => Markup::default(),
+        _ => Html::default(),
     })
 }
 
@@ -599,7 +599,7 @@ impl<'a> Field<'a> {
 ///
 /// The error and the hint sit above the control, so the control stays level
 /// with a button beside it.
-fn field(parts: &Field<'_>, control: &Markup) -> Markup {
+fn field(parts: &Field<'_>, control: &Html) -> Html {
     html! {
         div class="autumn-field" {
             label for=(parts.id) class="autumn-field__label" { (parts.label) }
@@ -617,7 +617,7 @@ fn field(parts: &Field<'_>, control: &Markup) -> Markup {
 }
 
 /// The control of an input. A password's value stays out of the page.
-fn text_input(parts: &Field<'_>, format: Format, value: &str) -> Markup {
+fn text_input(parts: &Field<'_>, format: Format, value: &str) -> Html {
     let (kind, step) = match format {
         Format::Area => {
             // A parser drops the first line break of a text area, so one more
@@ -647,7 +647,7 @@ fn text_input(parts: &Field<'_>, format: Format, value: &str) -> Markup {
     }
 }
 
-fn select(parts: &Field<'_>, options: &[Choice], value: &str) -> Markup {
+fn select(parts: &Field<'_>, options: &[Choice], value: &str) -> Html {
     html! {
         select id=(parts.id) name=(parts.name) class=(parts.class()) autofocus[parts.focus]
             aria-invalid=[parts.invalid()] aria-describedby=[parts.described_by()] {
@@ -659,7 +659,7 @@ fn select(parts: &Field<'_>, options: &[Choice], value: &str) -> Markup {
 }
 
 /// A checkbox with its label after it.
-fn checkbox(parts: &Field<'_>, checked: bool) -> Markup {
+fn checkbox(parts: &Field<'_>, checked: bool) -> Html {
     html! {
         div class="autumn-field autumn-field--checkbox" {
             input type="checkbox" id=(parts.id) name=(parts.name) value=(CHECKED)
@@ -682,7 +682,7 @@ fn action_button(
     action: &ActionRef,
     disabled: bool,
     context: Context<'_>,
-) -> Markup {
+) -> Html {
     let config = ButtonConfig::new().variant(button_variant(variant));
     let name = accessible_name(label, about);
     let mut attrs = Vec::new();
@@ -1255,11 +1255,11 @@ mod tests {
             [region(k("a"), text("1")), region(k("a"), text("2"))],
         );
         assert_eq!(
-            render(&twice, &HtmlOptions::default()).map(Markup::into_string),
+            render(&twice, &HtmlOptions::default()).map(Html::into_string),
             Err(ViewError::DuplicateRegion(k("a")))
         );
         assert_eq!(
-            render(&empty(" ", "body"), &HtmlOptions::default()).map(Markup::into_string),
+            render(&empty(" ", "body"), &HtmlOptions::default()).map(Html::into_string),
             Err(ViewError::Unlabelled)
         );
     }
@@ -1306,12 +1306,12 @@ mod tests {
     fn outcome_fragments_check_each_view() {
         let outcome = ActionOutcome::new().replace(k("a"), view_button(" ", act("go")));
         assert_eq!(
-            outcome_fragments(&outcome, &HtmlOptions::default()).map(Markup::into_string),
+            outcome_fragments(&outcome, &HtmlOptions::default()).map(Html::into_string),
             Err(ViewError::Unlabelled)
         );
         assert_eq!(
             outcome_fragments(&ActionOutcome::new(), &HtmlOptions::default())
-                .map(Markup::into_string),
+                .map(Html::into_string),
             Ok(String::new())
         );
     }
@@ -1341,7 +1341,7 @@ mod tests {
                 Err(ViewError::BadNavigate(path.to_owned()))
             );
             assert_eq!(
-                outcome_fragments(&outcome, &HtmlOptions::default()).map(Markup::into_string),
+                outcome_fragments(&outcome, &HtmlOptions::default()).map(Html::into_string),
                 Err(ViewError::BadNavigate(path.to_owned()))
             );
         }
@@ -1352,16 +1352,16 @@ mod tests {
         for blank in ["\u{200B}", "\u{FEFF}", "\u{2060}"] {
             let opts = HtmlOptions::default();
             assert_eq!(
-                render(&view_button(blank, act("go")).into(), &opts).map(Markup::into_string),
+                render(&view_button(blank, act("go")).into(), &opts).map(Html::into_string),
                 Err(ViewError::Unlabelled)
             );
             assert_eq!(
-                render(&empty(blank, "body"), &opts).map(Markup::into_string),
+                render(&empty(blank, "body"), &opts).map(Html::into_string),
                 Err(ViewError::Unlabelled)
             );
             let outcome = ActionOutcome::new().replace(k("a"), view_button(blank, act("go")));
             assert_eq!(
-                outcome_fragments(&outcome, &opts).map(Markup::into_string),
+                outcome_fragments(&outcome, &opts).map(Html::into_string),
                 Err(ViewError::Unlabelled)
             );
         }

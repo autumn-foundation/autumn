@@ -10,16 +10,16 @@
 use autumn_ui::fixture::{Catalogue, Fixture, Method, MockRequest};
 use autumn_ui::preview::{Preview, WIDGETS_CSS_PATH};
 use autumn_ui::{AssetUrls, Document, scripts};
-use maud::{Markup, html};
+use maud::{Html, html};
 
 /// The app's layout: every fragment fixture is shown in it.
-fn shell(title: &str, body: Markup) -> Document {
+fn shell(title: &str, body: Html) -> Document {
     Document::new(title, body)
         .stylesheet(WIDGETS_CSS_PATH)
         .deferred_script(scripts::HTMX_JS_PATH)
 }
 
-fn todo_list(_: &dyn AssetUrls) -> Markup {
+fn todo_list(_: &dyn AssetUrls) -> Html {
     html! { main {
         form hx-post="/todos" hx-target="#todos" hx-swap="beforeend" {
             label for="title" { "New todo" }
@@ -30,11 +30,11 @@ fn todo_list(_: &dyn AssetUrls) -> Markup {
     } }
 }
 
-fn empty_list(_: &dyn AssetUrls) -> Markup {
+fn empty_list(_: &dyn AssetUrls) -> Html {
     html! { main { p { "Nothing to do." } } }
 }
 
-fn add_todo(request: &MockRequest<'_>) -> Markup {
+fn add_todo(request: &MockRequest<'_>) -> Html {
     html! { li { (request.param("title").unwrap_or_default()) } }
 }
 

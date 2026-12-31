@@ -560,7 +560,7 @@ pub async fn list(
     .into_response())
 }
 
-fn status_badge(status: &str) -> Markup {
+fn status_badge(status: &str) -> Html {
     let (classes, label) = match status {
         "publish" => ("bg-green-100 text-green-800", "Published"),
         "draft" => ("bg-gray-100 text-gray-700", "Draft"),
@@ -1062,7 +1062,7 @@ fn editor(
     user: &User,
     csrf: &Csrf,
     errors: &[(&'static str, String)],
-) -> Markup {
+) -> Html {
     let action = post.map_or_else(
         || format!("/admin/content/{}", registered.slug),
         |p| format!("/admin/content/{}/{}", registered.slug, p.id),

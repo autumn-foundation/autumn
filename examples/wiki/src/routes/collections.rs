@@ -46,7 +46,7 @@ fn collection_form(
     action: &str,
     heading: &str,
     submit_label: &str,
-) -> Markup {
+) -> Html {
     let opts = InputsForOptions::default();
     layout(
         heading,
@@ -156,7 +156,7 @@ async fn insert_links(
 }
 
 #[get("/collections")]
-pub async fn list(mut db: Db) -> AutumnResult<Markup> {
+pub async fn list(mut db: Db) -> AutumnResult<Html> {
     let all: Vec<Collection> = collections::table
         .order(collections::created_at.desc())
         .select(Collection::as_select())
@@ -199,7 +199,7 @@ pub async fn list(mut db: Db) -> AutumnResult<Markup> {
 }
 
 #[get("/collections/new")]
-pub async fn new_form() -> Markup {
+pub async fn new_form() -> Html {
     // A blank, non-validating changeset: the create page renders clean (no
     // premature "required" error before the user has typed) with zero child
     // rows plus one blank template row from `inputs_for`.
@@ -259,7 +259,7 @@ pub async fn create(
 }
 
 #[get("/collections/{id}")]
-pub async fn show(Path(id): Path<i64>, mut db: Db) -> AutumnResult<Markup> {
+pub async fn show(Path(id): Path<i64>, mut db: Db) -> AutumnResult<Html> {
     let collection = load_collection(&mut db, id).await?;
     let links = load_links(&mut db, id).await?;
 
@@ -294,7 +294,7 @@ pub async fn show(Path(id): Path<i64>, mut db: Db) -> AutumnResult<Markup> {
 }
 
 #[get("/collections/{id}/edit")]
-pub async fn edit_form(Path(id): Path<i64>, mut db: Db) -> AutumnResult<Markup> {
+pub async fn edit_form(Path(id): Path<i64>, mut db: Db) -> AutumnResult<Html> {
     let collection = load_collection(&mut db, id).await?;
     let links = load_links(&mut db, id).await?;
 

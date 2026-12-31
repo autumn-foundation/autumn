@@ -16,7 +16,7 @@
 //!
 //! #[get("/beta")]
 //! #[feature_flag("beta_dashboard")]
-//! async fn beta_dashboard() -> Markup {
+//! async fn beta_dashboard() -> Html {
 //!     html! { h1 { "Beta!" } }
 //! }
 //! ```
@@ -26,7 +26,7 @@
 //! ```ignore
 //! #[get("/experimental")]
 //! #[feature_flag("experimental_feature", fallback = feature_disabled)]
-//! async fn experimental() -> Markup { html! { "Experimental" } }
+//! async fn experimental() -> Html { html! { "Experimental" } }
 //!
 //! async fn feature_disabled() -> impl IntoResponse {
 //!     (StatusCode::NOT_FOUND, "Feature not available yet")

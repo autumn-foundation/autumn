@@ -525,7 +525,7 @@ fn accept_signup_form(
     raw_token: &str,
     csrf_token: &str,
     error: Option<&str>,
-) -> Markup {
+) -> Html {
     html! {
         div class="bg-white rounded-lg shadow p-6 max-w-md" {
             h1 class="text-xl font-bold mb-2" { "Join " (organization_name) }

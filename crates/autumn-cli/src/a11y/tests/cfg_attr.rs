@@ -9,13 +9,13 @@ fn attr_stmt(attr: &str) -> String {
     format!(
         r#"
             #[get("/a")]
-            async fn a() -> Markup {{
+            async fn a() -> Html {{
                 {attr}
                 let side = admin();
                 html! {{ span {{ "a" }} }}
             }}
 
-            fn admin() -> Markup {{ html! {{ img src="/x.png"; }} }}
+            fn admin() -> Html {{ html! {{ img src="/x.png"; }} }}
             "#
     )
 }
@@ -75,7 +75,7 @@ fn a_false_cfg_after_other_injected_attrs_drops_the_statement() {
 fn a_cfg_attr_drops_a_match_arm() {
     let arm = r#"
             #[get("/a")]
-            async fn a(k: Kind) -> Markup {
+            async fn a(k: Kind) -> Html {
                 match k {
                     #[cfg_attr(feature = "db", cfg(feature = "admin"))]
                     Kind::Admin => admin(),
@@ -83,7 +83,7 @@ fn a_cfg_attr_drops_a_match_arm() {
                 }
             }
 
-            fn admin() -> Markup { html! { img src="/x.png"; } }
+            fn admin() -> Html { html! { img src="/x.png"; } }
         "#;
     assert!(routes_with_features(arm, &["db"]).is_empty());
 }
@@ -92,7 +92,7 @@ fn a_cfg_attr_drops_a_match_arm() {
 fn a_cfg_attr_drops_a_field() {
     let src = r#"
             #[get("/a")]
-            async fn a() -> Markup {
+            async fn a() -> Html {
                 let v = Row {
                     #[cfg_attr(feature = "db", cfg(feature = "admin"))]
                     side: admin(),
@@ -101,7 +101,7 @@ fn a_cfg_attr_drops_a_field() {
                 html! { span { "a" } }
             }
 
-            fn admin() -> Markup { html! { img src="/x.png"; } }
+            fn admin() -> Html { html! { img src="/x.png"; } }
         "#;
     assert!(routes_with_features(src, &["db"]).is_empty());
 }
@@ -110,7 +110,7 @@ fn a_cfg_attr_drops_a_field() {
 fn markup_under_a_cfg_attr_false_cfg_is_not_the_handler_s() {
     let src = r#"
             #[get("/a")]
-            async fn a() -> Markup {
+            async fn a() -> Html {
                 #[cfg_attr(feature = "db", cfg(feature = "admin"))]
                 let _x = html! { img src="/x.png"; };
                 html! { span { "a" } }
@@ -124,7 +124,7 @@ fn gated_markup_arm(arm: &str) -> String {
     format!(
         r#"
             #[get("/a")]
-            async fn a(x: Page) -> Markup {{
+            async fn a(x: Page) -> Html {{
                 match x {{
                     #[cfg(feature = "admin")]
                     {arm}
@@ -155,7 +155,7 @@ fn a_block_used_as_a_condition_does_not_end_a_gated_arm() {
 fn a_block_used_as_a_condition_does_not_end_a_gated_statement() {
     let src = r#"
             #[get("/a")]
-            async fn a() -> Markup {
+            async fn a() -> Html {
                 #[cfg(feature = "admin")]
                 if { enabled() } { let _x = html! { img src="/x.png"; }; }
                 html! { span { "a" } }
@@ -175,7 +175,7 @@ fn a_keyword_block_in_a_condition_does_not_end_a_gated_statement() {
         let src = format!(
             r#"
                 #[get("/a")]
-                async fn a() -> Markup {{
+                async fn a() -> Html {{
                     #[cfg(feature = "admin")]
                     {cond} {{ let _x = html! {{ img src="/x.png"; }}; }}
                     html! {{ span {{ "a" }} }}
@@ -199,7 +199,7 @@ fn a_plain_if_does_not_swallow_the_next_statement() {
         let src = format!(
             r#"
                 #[get("/a")]
-                async fn a() -> Markup {{
+                async fn a() -> Html {{
                     #[cfg(feature = "admin")]
                     {stmt}
                     html! {{ img src="/x.png"; }}
@@ -219,7 +219,7 @@ fn two_block_statements_in_a_row_stay_two_statements() {
     // Without a keyword, `{ a } { b }` is two statements.
     let src = r#"
             #[get("/a")]
-            async fn a() -> Markup {
+            async fn a() -> Html {
                 #[cfg(feature = "admin")]
                 { a(); }
                 { html! { img src="/x.png"; } }

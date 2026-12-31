@@ -123,7 +123,7 @@ impl Default for RichTextLabels<'static> {
 /// Render the stored value back out with
 /// [`markdown::render_user_content`](crate::markdown::render_user_content),
 /// which disables raw-HTML passthrough and applies an allowlist sanitizer.
-/// Rendering it any other way — `PreEscaped(&post.body)`, or the trusted-content
+/// Rendering it any other way — `Html::from_already_escaped(..)`, or the trusted-content
 /// [`markdown::render`](crate::markdown::render) — reintroduces stored XSS.
 ///
 /// Use [`rich_text_area_htmx`] to add a live preview pane.
@@ -138,7 +138,7 @@ pub fn rich_text_area<T: Serialize>(
     changeset: &Changeset<T>,
     field: &str,
     label: &str,
-) -> maud::Markup {
+) -> maud::Html {
     rich_text_area_inner(
         changeset,
         field,
@@ -158,7 +158,7 @@ pub fn rich_text_area_with_labels<T: Serialize>(
     field: &str,
     label: &str,
     labels: &RichTextLabels<'_>,
-) -> maud::Markup {
+) -> maud::Html {
     rich_text_area_inner(changeset, field, label, None, labels, &FieldOptions::new())
 }
 
@@ -173,7 +173,7 @@ pub fn rich_text_area_with<T: Serialize>(
     label: &str,
     labels: &RichTextLabels<'_>,
     options: &FieldOptions<'_>,
-) -> maud::Markup {
+) -> maud::Html {
     rich_text_area_inner(changeset, field, label, None, labels, options)
 }
 
@@ -192,7 +192,7 @@ pub fn rich_text_area_htmx_with<T: Serialize>(
     token_field: &str,
     labels: &RichTextLabels<'_>,
     options: &FieldOptions<'_>,
-) -> maud::Markup {
+) -> maud::Html {
     rich_text_area_inner(
         changeset,
         field,
@@ -223,7 +223,7 @@ pub fn rich_text_area_htmx_with<T: Serialize>(
 ///
 /// ```rust,ignore
 /// #[post("/posts/preview/body")]
-/// pub async fn preview_body(body: Bytes) -> Markup {
+/// pub async fn preview_body(body: Bytes) -> Html {
 ///     let source = autumn_web::form::field_from_urlencoded(&body, "body")
 ///         .unwrap_or_default();
 ///     autumn_web::markdown::render_user_content(&source)
@@ -252,7 +252,7 @@ pub fn rich_text_area_htmx<T: Serialize>(
     field: &str,
     label: &str,
     preview_url: &str,
-) -> maud::Markup {
+) -> maud::Html {
     rich_text_area_htmx_with_token_field(
         changeset,
         field,
@@ -272,7 +272,7 @@ pub fn rich_text_area_htmx_with_labels<T: Serialize>(
     label: &str,
     preview_url: &str,
     labels: &RichTextLabels<'_>,
-) -> maud::Markup {
+) -> maud::Html {
     rich_text_area_htmx_with_token_field_with_labels(
         changeset,
         field,
@@ -299,7 +299,7 @@ pub fn rich_text_area_htmx_with_token_field<T: Serialize>(
     label: &str,
     preview_url: &str,
     token_field: &str,
-) -> maud::Markup {
+) -> maud::Html {
     rich_text_area_inner(
         changeset,
         field,
@@ -322,7 +322,7 @@ pub fn rich_text_area_htmx_with_token_field_with_labels<T: Serialize>(
     preview_url: &str,
     token_field: &str,
     labels: &RichTextLabels<'_>,
-) -> maud::Markup {
+) -> maud::Html {
     rich_text_area_inner(
         changeset,
         field,
@@ -352,7 +352,7 @@ pub fn required_rich_text_area<T: Serialize>(
     changeset: &Changeset<T>,
     field: &str,
     label: &str,
-) -> maud::Markup {
+) -> maud::Html {
     rich_text_area_inner(
         changeset,
         field,
@@ -372,7 +372,7 @@ pub fn required_rich_text_area_with_labels<T: Serialize>(
     field: &str,
     label: &str,
     labels: &RichTextLabels<'_>,
-) -> maud::Markup {
+) -> maud::Html {
     rich_text_area_inner(
         changeset,
         field,
@@ -395,7 +395,7 @@ pub fn required_rich_text_area_htmx<T: Serialize>(
     field: &str,
     label: &str,
     preview_url: &str,
-) -> maud::Markup {
+) -> maud::Html {
     required_rich_text_area_htmx_with_token_field(
         changeset,
         field,
@@ -415,7 +415,7 @@ pub fn required_rich_text_area_htmx_with_labels<T: Serialize>(
     label: &str,
     preview_url: &str,
     labels: &RichTextLabels<'_>,
-) -> maud::Markup {
+) -> maud::Html {
     required_rich_text_area_htmx_with_token_field_with_labels(
         changeset,
         field,
@@ -439,7 +439,7 @@ pub fn required_rich_text_area_htmx_with_token_field<T: Serialize>(
     label: &str,
     preview_url: &str,
     token_field: &str,
-) -> maud::Markup {
+) -> maud::Html {
     rich_text_area_inner(
         changeset,
         field,
@@ -462,7 +462,7 @@ pub fn required_rich_text_area_htmx_with_token_field_with_labels<T: Serialize>(
     preview_url: &str,
     token_field: &str,
     labels: &RichTextLabels<'_>,
-) -> maud::Markup {
+) -> maud::Html {
     rich_text_area_inner(
         changeset,
         field,
@@ -485,7 +485,7 @@ pub(super) fn rich_text_area_inner<T: Serialize>(
     preview: Option<(&str, &str)>,
     labels: &RichTextLabels<'_>,
     options: &FieldOptions<'_>,
-) -> maud::Markup {
+) -> maud::Html {
     let required = options.required;
     let errors = changeset.errors_for(field);
     let has_errors = !errors.is_empty();
@@ -546,7 +546,7 @@ pub(super) fn rich_text_area_inner<T: Serialize>(
         div id=(wrapper_id) class="autumn-field autumn-rich-text" data-autumn-field-wrapper=(field) {
             label for=(field) class="autumn-field__label" {
                 (label)
-                @if required { (maud::PreEscaped(REQUIRED_MARKER)) }
+                @if required { (maud::Html::from_already_escaped_const(REQUIRED_MARKER)) }
             }
             div class="autumn-rich-text__toolbar" role="group" aria-label=(labels.toolbar_group) {
                 @for (control, syntax) in labels.controls {
@@ -556,7 +556,7 @@ pub(super) fn rich_text_area_inner<T: Serialize>(
                     }
                 }
             }
-            (maud::PreEscaped(editor))
+            (maud::Html::from_already_escaped(editor))
             p id=(hint_id) class="autumn-rich-text__hint" { (hint) }
             @if has_errors {
                 div id=(error_id.as_deref().unwrap_or_default()) role="alert" class="autumn-field__errors" {
@@ -590,13 +590,13 @@ pub(super) fn rich_text_area_inner<T: Serialize>(
 /// displays the preview immediately instead of waiting for the first keystroke.
 /// Without it, the pane starts empty and fills in on the first htmx response.
 #[cfg(all(feature = "maud", feature = "markdown"))]
-pub(super) fn rich_text_preview(value: &str) -> maud::Markup {
+pub(super) fn rich_text_preview(value: &str) -> maud::Html {
     crate::markdown::render_user_content(value)
 }
 
 /// Fallback for builds without the `markdown` feature — see the documented
 /// sibling above.
 #[cfg(all(feature = "maud", not(feature = "markdown")))]
-pub(super) fn rich_text_preview(_value: &str) -> maud::Markup {
+pub(super) fn rich_text_preview(_value: &str) -> maud::Html {
     maud::html! {}
 }

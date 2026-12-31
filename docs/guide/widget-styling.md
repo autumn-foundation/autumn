@@ -136,8 +136,8 @@ toggle that posts to `/_autumn/theme`. Other pages keep their own
        theme: Theme,
        csrf: Option<&CsrfToken>,
        field: Option<&CsrfFormField>,
-       body: maud::Markup,
-   ) -> maud::Markup {
+       body: maud::Html,
+   ) -> maud::Html {
        maud::html! {
            html lang="en" data-theme=[theme.data_theme()] {
                body {

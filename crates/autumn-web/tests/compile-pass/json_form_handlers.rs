@@ -1,5 +1,5 @@
 use autumn_web::extract::{Form, Json};
-use autumn_web::{get, html, post, AutumnResult, Markup};
+use autumn_web::{get, html, post, AutumnResult, Html};
 use serde::{Deserialize, Serialize};
 
 #[derive(Serialize)]
@@ -35,12 +35,12 @@ async fn login(Form(_data): Form<LoginForm>) -> &'static str {
 }
 
 #[get("/page")]
-async fn page() -> Markup {
+async fn page() -> Html {
     html! { p { "hello" } }
 }
 
 #[get("/fallible")]
-async fn fallible_page() -> AutumnResult<Markup> {
+async fn fallible_page() -> AutumnResult<Html> {
     Ok(html! { p { "ok" } })
 }
 

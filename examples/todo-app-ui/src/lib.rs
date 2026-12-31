@@ -7,7 +7,7 @@
 use autumn_ui::fixture::{Catalogue, Fixture, Method, MockRequest};
 use autumn_ui::preview::WIDGETS_CSS_PATH;
 use autumn_ui::{AssetUrls, Document, scripts};
-use maud::{Markup, html};
+use maud::{Html, html};
 
 /// One todo, as the markup needs it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -32,7 +32,7 @@ impl TodoView {
 
 /// The app's layout. Every fragment fixture is shown in it.
 #[must_use]
-pub fn shell(title: &str, body: Markup) -> Document {
+pub fn shell(title: &str, body: Html) -> Document {
     Document::new(title, body)
         .stylesheet(WIDGETS_CSS_PATH)
         .stylesheet("/static/css/autumn.css")
@@ -41,7 +41,7 @@ pub fn shell(title: &str, body: Markup) -> Document {
 
 /// One row: a toggle button and the title.
 #[must_use]
-pub fn todo_item(todo: &TodoView) -> Markup {
+pub fn todo_item(todo: &TodoView) -> Html {
     let label = if todo.completed {
         format!("Mark \"{}\" as not done", todo.title)
     } else {
@@ -63,7 +63,7 @@ pub fn todo_item(todo: &TodoView) -> Markup {
 
 /// The form and the list. An empty list says so.
 #[must_use]
-pub fn todo_list(todos: &[TodoView]) -> Markup {
+pub fn todo_list(todos: &[TodoView]) -> Html {
     html! {
         main {
             h1 { "Todos" }
@@ -80,18 +80,18 @@ pub fn todo_list(todos: &[TodoView]) -> Markup {
     }
 }
 
-fn some_todos(_: &dyn AssetUrls) -> Markup {
+fn some_todos(_: &dyn AssetUrls) -> Html {
     todo_list(&[
         TodoView::new(1, "Water the plants", false),
         TodoView::new(2, "Write the release notes", true),
     ])
 }
 
-fn no_todos(_: &dyn AssetUrls) -> Markup {
+fn no_todos(_: &dyn AssetUrls) -> Html {
     todo_list(&[])
 }
 
-fn long_title(_: &dyn AssetUrls) -> Markup {
+fn long_title(_: &dyn AssetUrls) -> Html {
     todo_list(&[TodoView::new(
         1,
         &"A very long todo title ".repeat(12),
@@ -99,7 +99,7 @@ fn long_title(_: &dyn AssetUrls) -> Markup {
     )])
 }
 
-fn add(request: &MockRequest<'_>) -> Markup {
+fn add(request: &MockRequest<'_>) -> Html {
     todo_item(&TodoView::new(
         99,
         &request.param("title").unwrap_or_default(),
@@ -107,7 +107,7 @@ fn add(request: &MockRequest<'_>) -> Markup {
     ))
 }
 
-fn toggle(request: &MockRequest<'_>) -> Markup {
+fn toggle(request: &MockRequest<'_>) -> Html {
     let id = request
         .path_param("id")
         .and_then(|id| id.parse().ok())

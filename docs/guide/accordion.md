@@ -62,7 +62,7 @@ close each other, so do not reuse an accordion name.
 `class` first (and `id` on an accordion), so a second one is dropped. A
 collapsible also drops `open`: use `CollapsibleConfig::open`. `data-*` and
 `hx-*` pass through. Titles are escaped.
-A body is `Markup`: escape user text in it.
+A body is `Html`: escape user text in it.
 
 ## Style
 

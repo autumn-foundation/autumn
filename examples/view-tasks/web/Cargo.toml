@@ -17,7 +17,7 @@ autumn-ui = { path = "../../../crates/autumn-ui" }
 # phase 2).
 autumn-view = { path = "../../../crates/autumn-view", features = ["html", "wire", "constela"] }
 view-tasks = { path = "../app" }
-maud = "0.27"
+maud = "0.28"
 # Decodes the urlencoded body htmx posts. Already in the graph through `url`.
 form_urlencoded = "1"
 # The query of the jobs page.

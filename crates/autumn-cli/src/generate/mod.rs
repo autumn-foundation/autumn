@@ -673,8 +673,8 @@ mod tests {
         std::fs::write(
             root.join("src/main.rs"),
             "use autumn_web::prelude::*;\n\n\
-             pub fn layout(title: &str, current_path: &str, flash: maud::Markup, \
-             content: maud::Markup) -> maud::Markup {\n\
+             pub fn layout(title: &str, current_path: &str, flash: maud::Html, \
+             content: maud::Html) -> maud::Html {\n\
              \x20   let _ = (current_path, flash);\n\
              \x20   maud::html! { title { (title) } (content) }\n\
              }\n\n\

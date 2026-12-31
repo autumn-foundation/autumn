@@ -837,7 +837,7 @@ fn regenerating_keeps_a_dropped_field_key_hand_written_code_still_calls() {
     fs::create_dir_all(project.join("src/components")).unwrap();
     fs::write(
         project.join("src/components/nav.rs"),
-        "fn card(locale: &Locale) -> Markup { html! { (t!(locale, \"post.field.views\")) } }\n",
+        "fn card(locale: &Locale) -> Html { html! { (t!(locale, \"post.field.views\")) } }\n",
     )
     .unwrap();
 
@@ -976,7 +976,7 @@ fn regeneration_keeps_a_live_key_in_the_validator_bundle_too() {
     fs::create_dir_all(project.join("src/components")).unwrap();
     fs::write(
         project.join("src/components/nav.rs"),
-        "fn card(locale: &Locale) -> Markup { html! { (t!(locale, \"post.field.views\")) } }\n",
+        "fn card(locale: &Locale) -> Html { html! { (t!(locale, \"post.field.views\")) } }\n",
     )
     .unwrap();
 

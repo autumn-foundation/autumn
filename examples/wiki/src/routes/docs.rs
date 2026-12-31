@@ -54,7 +54,7 @@ pub async fn doc_params(_router: autumn_web::reexports::axum::Router) -> Vec<Sta
 /// `autumn build` writes `dist/docs/{slug}/index.html` for every page in the
 /// registry.  The same handler also serves live requests during development.
 #[static_get("/docs/{slug}", params = doc_params)]
-pub async fn show(Path(slug): Path<String>) -> AutumnResult<Markup> {
+pub async fn show(Path(slug): Path<String>) -> AutumnResult<Html> {
     let page = docs()
         .get(&slug)
         .ok_or_else(|| AutumnError::not_found_msg(format!("Doc '{slug}' not found")))?;
@@ -88,7 +88,7 @@ pub async fn show(Path(slug): Path<String>) -> AutumnResult<Markup> {
                     }
                 }
                 div class="prose max-w-none" {
-                    (PreEscaped(&rendered.html))
+                    (Html::from_already_escaped(rendered.html.clone()))
                 }
             }
         },
@@ -97,7 +97,7 @@ pub async fn show(Path(slug): Path<String>) -> AutumnResult<Markup> {
 
 /// Documentation index — lists all pages sorted by `order`.
 #[get("/docs")]
-pub async fn index() -> Markup {
+pub async fn index() -> Html {
     let pages = docs().all_sorted();
     crate::routes::pages::layout(
         "Documentation",

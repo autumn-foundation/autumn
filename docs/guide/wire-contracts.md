@@ -68,7 +68,7 @@ wire_client! {
 #[contract_checked(client = CatalogClient)]
 #[get("/items/{id}")]
 #[public]
-async fn show_item(id: Path<String>, http: Client) -> AutumnResult<Markup> {
+async fn show_item(id: Path<String>, http: Client) -> AutumnResult<Html> {
     let catalog = CatalogClient::new("http://catalog:3001", http);
     let item = catalog.get_item(&*id, NoBody).await?;
     Ok(html! { h1 { (item.name) } })

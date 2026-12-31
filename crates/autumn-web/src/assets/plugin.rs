@@ -313,7 +313,7 @@ impl PluginAssets {
     /// HTML comment naming the file, so the gap shows in View Source.
     #[cfg(feature = "maud")]
     #[must_use]
-    pub fn script_tag(&self, logical_path: &str) -> maud::Markup {
+    pub fn script_tag(&self, logical_path: &str) -> maud::Html {
         self.get(logical_path).map_or_else(
             || self.missing_markup(logical_path),
             |asset| {
@@ -327,7 +327,7 @@ impl PluginAssets {
     /// Like [`script_tag`](Self::script_tag), with the `defer` attribute.
     #[cfg(feature = "maud")]
     #[must_use]
-    pub fn deferred_script_tag(&self, logical_path: &str) -> maud::Markup {
+    pub fn deferred_script_tag(&self, logical_path: &str) -> maud::Html {
         self.get(logical_path).map_or_else(
             || self.missing_markup(logical_path),
             |asset| {
@@ -344,7 +344,7 @@ impl PluginAssets {
     /// A missing file behaves as in [`script_tag`](Self::script_tag).
     #[cfg(feature = "maud")]
     #[must_use]
-    pub fn stylesheet_tag(&self, logical_path: &str) -> maud::Markup {
+    pub fn stylesheet_tag(&self, logical_path: &str) -> maud::Html {
         self.get(logical_path).map_or_else(
             || self.missing_markup(logical_path),
             |asset| {
@@ -356,7 +356,7 @@ impl PluginAssets {
     }
 
     #[cfg(feature = "maud")]
-    fn missing_markup(&self, logical_path: &str) -> maud::Markup {
+    fn missing_markup(&self, logical_path: &str) -> maud::Html {
         tracing::warn!(
             namespace = self.namespace,
             asset = logical_path,
@@ -369,7 +369,7 @@ impl PluginAssets {
             .replace('<', "&lt;")
             .replace('>', "&gt;");
         maud::html! {
-            (maud::PreEscaped(format!(
+            (maud::Html::from_already_escaped(format!(
                 "<!-- autumn: asset '{safe}' not found in plugin bundle '{}' -->",
                 self.namespace
             )))

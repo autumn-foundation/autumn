@@ -36,7 +36,7 @@ pub fn autocomplete_input_for<T: serde::Serialize>(
     id: &str,
     label: &str,
     config: &AutocompleteConfig<'_>,
-) -> maud::Markup {
+) -> maud::Html {
     let field = config.value_name();
     let values: Vec<String> = if config.is_multiple() {
         changeset.field_values(field)

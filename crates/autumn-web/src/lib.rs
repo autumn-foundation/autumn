@@ -12,7 +12,7 @@
 //! use autumn_web::prelude::*;
 //!
 //! #[get("/")]
-//! async fn index() -> Markup {
+//! async fn index() -> Html {
 //!     html! { h1 { "Hello, Autumn!" } }
 //! }
 //!
@@ -1905,7 +1905,7 @@ pub use autumn_macros::throttle;
 ///
 /// #[get("/posts")]
 /// #[query_budget(2)]
-/// async fn index(repo: PgPostRepository) -> AutumnResult<Markup> {
+/// async fn index(repo: PgPostRepository) -> AutumnResult<Html> {
 ///     let posts = repo.find_all().await?;
 ///     let posts = repo.preload(posts, Post::preload().author()).await?;
 ///     Ok(render(&posts))
@@ -1967,7 +1967,7 @@ pub use autumn_macros::agent_operable;
 ///
 /// #[get("/beta")]
 /// #[feature_flag("beta_dashboard")]
-/// async fn beta_dashboard() -> Markup {
+/// async fn beta_dashboard() -> Html {
 ///     html! { h1 { "Beta!" } }
 /// }
 /// ```
@@ -1986,7 +1986,7 @@ pub use autumn_macros::feature_flag;
 ///
 /// #[get("/posts/{id}/edit")]
 /// #[authorize("update", resource = Post)]
-/// async fn edit_post(post: Post) -> AutumnResult<Markup> {
+/// async fn edit_post(post: Post) -> AutumnResult<Html> {
 ///     Ok(html! { h1 { (post.title) } })
 /// }
 /// ```
@@ -2277,34 +2277,35 @@ pub const fn __const_str_eq(a: &str, b: &str) -> bool {
 /// use autumn_web::prelude::*;
 ///
 /// #[get("/")]
-/// async fn index() -> Markup {
+/// async fn index() -> Html {
 ///     html! { h1 { "Welcome" } }
 /// }
 /// ```
-#[cfg(feature = "maud")]
-pub use maud::Markup;
-
-/// Wrap a pre-escaped string so Maud renders it verbatim.
 ///
-/// Use this when you have HTML that was already escaped or generated
-/// by another system and you want to embed it in a Maud template
-/// without double-escaping.
-///
-/// Re-exported from [Maud](https://maud.lambda.xyz).
-///
-/// # Examples
+/// A template escapes each value that it splices. To write HTML that is
+/// already escaped, or that another tool made, name it as such. Only do this
+/// for HTML that you trust:
 ///
 /// ```rust
-/// use autumn_web::PreEscaped;
+/// use autumn_web::{Html, html};
 ///
-/// let raw_html = PreEscaped("<em>already escaped</em>".to_string());
+/// let trusted = String::from("<em>already escaped</em>");
+/// let page = html! { p { (Html::from_already_escaped(trusted)) } };
+/// assert_eq!(page.into_string(), "<p><em>already escaped</em></p>");
 /// ```
 #[cfg(feature = "maud")]
-pub use maud::PreEscaped;
+pub use maud::Html;
+
+/// The old name of [`Html`], from before maud 0.28.
+///
+/// It is deprecated upstream. Use [`Html`].
+#[cfg(feature = "maud")]
+#[allow(deprecated)]
+pub use maud::Markup;
 
 /// Type-safe HTML templating macro.
 ///
-/// Produces a [`Markup`] value containing compiled HTML.
+/// Produces a [`Html`] value containing compiled HTML.
 /// Re-exported from [Maud](https://maud.lambda.xyz). See the
 /// [Maud book](https://maud.lambda.xyz) for full syntax reference.
 ///

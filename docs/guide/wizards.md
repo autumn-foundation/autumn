@@ -71,8 +71,8 @@ that script in your layout.
 WIZARD_NAME   = "checkout"
 STEPS         = ["shipping", "payment", "review"]
 wizard_context(session) -> WizardContext
-wizard_page(title, path, content) -> Markup   (heading + app layout)
-wizard_exits(back, csrf_field, csrf_token) -> Markup   (Back link + Cancel)
+wizard_page(title, path, content) -> Html   (heading + app layout)
+wizard_exits(back, csrf_field, csrf_token) -> Html   (Back link + Cancel)
 
 ShippingForm  { /* fill in */ }
 PaymentForm   { /* fill in */ }
@@ -181,7 +181,7 @@ wizard.clear().await;
 ### `wizard_progress`
 
 Renders an accessible `<ol>` progress indicator that marks the active step.
-Returns `Markup` so you can embed it directly in a Maud template.
+Returns `Html` so you can embed it directly in a Maud template.
 
 ```rust
 html! {

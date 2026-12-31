@@ -35,14 +35,14 @@ so they never show twice) and returns the markup for them:
 
 ```rust
 #[get("/posts")]
-async fn index(flash: Flash) -> AutumnResult<Markup> {
+async fn index(flash: Flash) -> AutumnResult<Html> {
     Ok(layout("Posts", flash.render().await, html! {
         h1 { "Posts" }
         // ...
     }))
 }
 
-fn layout(title: &str, flash: Markup, content: Markup) -> Markup {
+fn layout(title: &str, flash: Html, content: Html) -> Html {
     html! {
         // ...
         body {
@@ -99,7 +99,7 @@ Flash works with htmx-driven flows in two ways:
 
   ```rust
   #[post("/items/{id}/star")]
-  async fn star(flash: Flash, /* ... */) -> AutumnResult<Markup> {
+  async fn star(flash: Flash, /* ... */) -> AutumnResult<Html> {
       flash.success("Starred.").await;
       Ok(html! {
           (flash.render_oob().await)   // updates #flash in place

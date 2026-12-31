@@ -106,7 +106,7 @@ edition = "2024"
 
 [dependencies]
 autumn-web = "0.12"
-maud = { version = "0.27", features = ["axum"] }
+maud = { version = "0.28", features = ["axum"] }
 diesel_migrations = "2"
 mimalloc = "0.1"
 
@@ -130,7 +130,7 @@ like this:
 ```rust
 #[get("/")]
 #[public]
-async fn index(flash: Flash, path: CurrentPath) -> maud::Markup {
+async fn index(flash: Flash, path: CurrentPath) -> maud::Html {
     layout("Welcome", path.as_str(), flash_messages(&flash.consume().await), maud::html! {
         h1 { "Welcome to todo-app!" }
         p { "Edit " code { "src/main.rs" } " to get started." }

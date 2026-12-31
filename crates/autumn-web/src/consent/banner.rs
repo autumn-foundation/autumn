@@ -92,7 +92,7 @@ const RENDERED_BANNER_MARKER: &str =
 /// form field the token is submitted under — `"_csrf"` unless the app
 /// customized `security.csrf.form_field`.
 #[must_use]
-pub fn consent_banner_markup(csrf_token: Option<&str>, csrf_field_name: &str) -> maud::Markup {
+pub fn consent_banner_markup(csrf_token: Option<&str>, csrf_field_name: &str) -> maud::Html {
     maud::html! {
         section class="autumn-consent-banner" role="region" aria-label="Cookie consent" {
             p class="autumn-consent-banner__message" {
