@@ -56,6 +56,13 @@ use crate::range::{self, Validator};
 type BoxByteStream =
     std::pin::Pin<Box<dyn Stream<Item = Result<Bytes, std::io::Error>> + Send + 'static>>;
 
+/// Largest chunk a file is streamed in.
+///
+/// Each chunk of a [`tokio::fs::File`] costs one trip to the blocking thread
+/// pool and one socket write, so the 4 KB default of `ReaderStream` makes a
+/// large download mostly overhead. A download holds about two chunks in memory.
+pub(crate) const STREAM_CHUNK_BYTES: usize = 64 * 1024;
+
 /// How the browser should treat the download.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Disposition {
@@ -199,12 +206,17 @@ impl Download {
     /// Build a download from any [`AsyncRead`](tokio::io::AsyncRead), streaming its bytes.
     ///
     /// The reader is wrapped with [`tokio_util::io::ReaderStream`], so the
-    /// bytes are transferred incrementally rather than buffered in memory.
+    /// bytes are transferred incrementally, in chunks of up to 64 KB, rather
+    /// than buffered in memory. A chunk is sent as soon as the reader returns
+    /// it: a slow reader is not held back until a chunk is full.
     pub fn from_async_read<R>(reader: R) -> Self
     where
         R: tokio::io::AsyncRead + Send + 'static,
     {
-        Self::from_stream(tokio_util::io::ReaderStream::new(reader))
+        Self::from_stream(tokio_util::io::ReaderStream::with_capacity(
+            reader,
+            STREAM_CHUNK_BYTES,
+        ))
     }
 
     /// Build a download that streams a stored blob's bytes.
@@ -697,6 +709,35 @@ mod tests {
             build_content_disposition(Disposition::Attachment, None),
             "attachment"
         );
+    }
+
+    /// The sizes of the chunks `download` sends.
+    async fn chunk_sizes(download: super::Download) -> Vec<usize> {
+        use axum::response::IntoResponse as _;
+        use futures::StreamExt as _;
+
+        download
+            .into_response()
+            .into_body()
+            .into_data_stream()
+            .map(|chunk| chunk.expect("a chunk").len())
+            .collect()
+            .await
+    }
+
+    #[tokio::test]
+    async fn a_reader_streams_in_large_chunks() {
+        let download = super::Download::from_async_read(std::io::Cursor::new(vec![7; 150_000]));
+        assert_eq!(chunk_sizes(download).await, [65_536, 65_536, 18_928]);
+    }
+
+    #[tokio::test]
+    async fn a_slow_reader_sends_each_piece_at_once() {
+        use tokio::io::AsyncReadExt as _;
+
+        let pieces = std::io::Cursor::new(*b"one").chain(std::io::Cursor::new(*b"three"));
+        let download = super::Download::from_async_read(pieces);
+        assert_eq!(chunk_sizes(download).await, [3, 5]);
     }
 
     #[test]

@@ -1083,6 +1083,10 @@ impl RateLimitLayer {
     /// `burst` / `requests_per_second` values instead of the global defaults.
     /// The first matching prefix wins (registration order matters).
     ///
+    /// The prefix is matched against the path as the client sent it. With
+    /// locale-prefixed routing on, `/login` is served at `/en/login`: add an
+    /// override for each locale, or put `#[throttle]` on the handler.
+    ///
     /// ```rust,ignore
     /// let layer = RateLimitLayer::from_config(&config)
     ///     .with_path_override("/api/strict/", RateLimitOverride {

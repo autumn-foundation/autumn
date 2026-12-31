@@ -50,6 +50,9 @@ push = ["dep:p256"]
 # The plugin conformance harness (`autumn_web::plugin_conformance`). A plugin
 # runs it in its tests, and `autumn plugin-check` uses its rules.
 plugin-conformance = []
+# When a cron schedule runs (`autumn_web::time::forecast`), computed by the
+# scheduler's own parser and clock rules. `autumn schedule forecast` uses it.
+cron-forecast = []
 # Live-tunable keys (`autumn_web::runtime_config`), and the cost signal that
 # follows one of them.
 runtime-config = []
@@ -759,6 +762,9 @@ features = [
   # SLA obligations (#1826). Zero new dependencies. Without it, the `sla`
   # module and `#[obligation]` are missing from the published docs.
   "sla",
+  # Off by default. Without it, `time::forecast` is missing from the published
+  # docs.
+  "cron-forecast",
   # The compile gates (#2795). Default-on, but named here so the published
   # docs keep every module if docs.rs ever turns default features off.
   "ledger", "experiments", "feature-flags", "idempotency", "custom-domains",
@@ -1006,6 +1012,13 @@ required-features = ["pdf"]
 [[bench]]
 name = "agent_markdown"
 harness = false
+
+# File download workload for profilers: stored files and a video seek served
+# from the local blob store over a loopback connection. See the file header.
+[[bench]]
+name = "file_download"
+harness = false
+required-features = ["storage"]
 
 # User-submitted rich-text workload for profilers, driving
 # `markdown::render_user_content_html` through the real pulldown-cmark parse +

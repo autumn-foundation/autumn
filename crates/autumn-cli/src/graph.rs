@@ -573,8 +573,12 @@ pub fn dump(target: &BuildTarget<'_>) -> Result<ArchitectureGraph, GraphError> {
     parse_manifest_dump(&stdout).ok_or(GraphError::NoGraph { raw: stdout })
 }
 
-/// Read the `--check` file.
-fn read_committed(path: &str) -> Result<ArchitectureGraph, GraphError> {
+/// Read a graph that `autumn graph show --manifest` wrote.
+///
+/// # Errors
+///
+/// [`GraphError::ReadCommitted`] or [`GraphError::NotAGraph`].
+pub fn read_committed(path: &str) -> Result<ArchitectureGraph, GraphError> {
     let text = std::fs::read_to_string(path).map_err(|source| GraphError::ReadCommitted {
         path: path.to_owned(),
         source,

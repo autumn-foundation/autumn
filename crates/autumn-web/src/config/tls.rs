@@ -396,6 +396,7 @@ pub struct ClientAuthConfig {
     /// matched against the normalized request path exactly as CSRF exemptions
     /// are. A request reaching one of these over a connection with no verified
     /// certificate is rejected with `403` and the standard JSON error envelope.
+    /// With locale-prefixed routing on, `/internal/` also covers `/en/internal/`.
     #[serde(default)]
     pub required_paths: Vec<String>,
 

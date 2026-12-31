@@ -24,7 +24,7 @@ diesel-async = { version = "0.10", features = ["postgres"] }
 pq-sys = { version = "0.7", features = ["bundled_without_openssl"] }
 diesel_migrations = "2"
 # The global allocator in src/main.rs.
-mimalloc = "0.1"
+mimalloc = "3.7"
 maud = { version = "0.28", features = ["axum"] }
 scoped-futures = "0.1"
 serde = { version = "1", features = ["derive"] }
