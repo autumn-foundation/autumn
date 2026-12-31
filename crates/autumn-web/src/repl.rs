@@ -206,9 +206,7 @@ impl Bridge {
     /// means none.
     #[must_use]
     pub fn statement_timeout_ms(&self) -> u64 {
-        self.timeout.map_or(0, |timeout| {
-            u64::try_from(timeout.as_millis()).unwrap_or(u64::MAX)
-        })
+        self.timeout.map_or(0, crate::db::timeout_millis)
     }
 
     /// Blocks on `call` and returns its result.
@@ -223,18 +221,17 @@ impl Bridge {
             self.handle.block_on(async move {
                 match self.timeout {
                     Some(limit) => {
-                        tokio::time::timeout(limit.saturating_add(CLIENT_GRACE), call).await
+                        let budget = limit.saturating_add(CLIENT_GRACE);
+                        tokio::time::timeout(budget, call)
+                            .await
+                            .map_err(|_| format!("call timed out (client timeout: {budget:?})"))?
                     }
-                    None => Ok(call.await),
+                    None => call.await,
                 }
             })
         }));
         match blocked {
-            Ok(Ok(result)) => result,
-            Ok(Err(_)) => Err(format!(
-                "call timed out after {}",
-                humanize(self.timeout.unwrap_or_default())
-            )),
+            Ok(result) => result,
             Err(payload) => Err(format!(
                 "call panicked: {}",
                 panic_message(payload.as_ref())
@@ -689,14 +686,6 @@ fn repositories_value() -> Result<Dynamic, Box<EvalAltResult>> {
     to_dynamic(&repositories)
 }
 
-fn humanize(duration: Duration) -> String {
-    if duration.as_secs() > 0 {
-        format!("{}s", duration.as_secs())
-    } else {
-        format!("{}ms", duration.as_millis())
-    }
-}
-
 fn panic_message(payload: &(dyn std::any::Any + Send)) -> String {
     payload
         .downcast_ref::<&str>()
@@ -934,7 +923,7 @@ mod tests {
         let outcome = with_repl(Duration::from_millis(50), |repl| {
             repl.eval_line("SlowFixtureRepository::count()")
         });
-        assert!(error_text(outcome).contains("timed out"));
+        assert!(error_text(outcome).contains("client timeout: 1.05s"));
     }
 
     #[test]
@@ -1011,6 +1000,11 @@ mod tests {
 
     #[test]
     fn calls_carry_the_bridge_timeout_to_the_server() {
+        let outcome = with_repl(Duration::from_nanos(1), |repl| {
+            repl.eval_line("TimeoutEchoRepository::count()")
+        });
+        assert_eq!(outcome, Outcome::Value("1".into()));
+
         let outcome = with_repl(Duration::from_millis(1500), |repl| {
             repl.eval_line("TimeoutEchoRepository::count()")
         });
