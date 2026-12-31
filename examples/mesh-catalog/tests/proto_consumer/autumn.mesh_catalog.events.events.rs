@@ -3,7 +3,7 @@
 
 /// Event topic: `catalog.item_repriced`.
 #[derive(Clone, PartialEq, Default)]
-#[derive(::serde::Serialize, ::serde::Deserialize)]
+#[derive(::serde::Serialize)]
 #[serde(default)]
 pub struct ItemRepriced {
     /// required
@@ -37,8 +37,15 @@ impl ::core::fmt::Debug for ItemRepriced {
     }
 }
 impl ItemRepriced {
-    /// Protobuf type URL for this message, for use with `Any::pack` and
-    /// `Any::unpack_if`.
+    /// Protobuf type URL for this message, the same as
+    /// [`::buffa::MessageName::TYPE_URL`].
+    ///
+    /// Most callers want `Any::pack_message`, which packs under this URL,
+    /// and `Any::unpack_message`, which matches the message's full name
+    /// under any prefix (`Any` is in `buffa_types`). `Any::pack` and
+    /// `Any::unpack_if` take a URL argument; `unpack_if` compares the
+    /// whole URL, prefix included, so it returns `Ok(None)` for this
+    /// message packed under another prefix.
     ///
     /// Format: `type.googleapis.com/<fully.qualified.TypeName>`
     pub const TYPE_URL: &'static str = "type.googleapis.com/autumn.mesh_catalog.events.ItemRepriced";
@@ -97,19 +104,11 @@ impl ::buffa::Message for ItemRepriced {
         use ::buffa::bytes::Buf as _;
         #[allow(unused_imports)]
         use ::buffa::Enumeration as _;
-        match tag.field_number() {
-            1u32 => {
-                ::buffa::encoding::check_wire_type(
-                    tag,
-                    ::buffa::encoding::WireType::LengthDelimited,
-                )?;
+        match (tag.field_number(), tag.wire_type()) {
+            (1u32, ::buffa::encoding::WireType::LengthDelimited) => {
                 ::buffa::types::merge_string(&mut self.id, buf)?;
             }
-            2u32 => {
-                ::buffa::encoding::check_wire_type(
-                    tag,
-                    ::buffa::encoding::WireType::Varint,
-                )?;
+            (2u32, ::buffa::encoding::WireType::Varint) => {
                 self.price_cents = ::buffa::types::decode_uint32(buf)?;
             }
             _ => {
@@ -134,16 +133,79 @@ impl ::buffa::ExtensionSet for ItemRepriced {
         &mut self.__buffa_unknown_fields
     }
 }
+impl<'de> ::serde::Deserialize<'de> for ItemRepriced {
+    fn deserialize<__D: ::serde::Deserializer<'de>>(
+        d: __D,
+    ) -> ::core::result::Result<Self, __D::Error> {
+        let mut __r = <Self as ::core::default::Default>::default();
+        <Self as ::serde::Deserialize>::deserialize_in_place(d, &mut __r)?;
+        Ok(__r)
+    }
+    fn deserialize_in_place<__D: ::serde::Deserializer<'de>>(
+        d: __D,
+        place: &mut Self,
+    ) -> ::core::result::Result<(), __D::Error> {
+        struct __BuffaVisitor<'a>(&'a mut ItemRepriced);
+        impl<'de> ::serde::de::Visitor<'de> for __BuffaVisitor<'_> {
+            type Value = ();
+            fn expecting(
+                &self,
+                f: &mut ::core::fmt::Formatter<'_>,
+            ) -> ::core::fmt::Result {
+                f.write_str("struct ItemRepriced")
+            }
+            fn visit_map<__A: ::serde::de::MapAccess<'de>>(
+                self,
+                mut map: __A,
+            ) -> ::core::result::Result<(), __A::Error> {
+                let __r = self.0;
+                let mut __seen = [false; 2usize];
+                while let Some(key) = map.next_key::<::buffa::json_helpers::FieldName>()?
+                {
+                    match key.as_str() {
+                        "id" => {
+                            ::buffa::json_helpers::check_duplicate(
+                                &mut __seen[0],
+                                "id",
+                            )?;
+                            ::buffa::__next_value_into!(
+                                map, __r.id, ::buffa::alloc::string::String,
+                                ::buffa::json_helpers::proto_string::deserialize
+                            );
+                        }
+                        "price_cents" => {
+                            ::buffa::json_helpers::check_duplicate(
+                                &mut __seen[1],
+                                "price_cents",
+                            )?;
+                            ::buffa::__next_value_into!(
+                                map, __r.price_cents, u32,
+                                ::buffa::json_helpers::uint32::deserialize
+                            );
+                        }
+                        _ => {
+                            map.next_value::<::serde::de::IgnoredAny>()?;
+                        }
+                    }
+                }
+                Ok(())
+            }
+        }
+        ::buffa::Message::clear(place);
+        let __visitor = __BuffaVisitor(place);
+        d.deserialize_struct("ItemRepriced", &["id", "price_cents"], __visitor)
+    }
+}
 impl ::buffa::json_helpers::ProtoElemJson for ItemRepriced {
-    fn serialize_proto_json<S: ::serde::Serializer>(
+    fn serialize_proto_json<__S: ::serde::Serializer>(
         v: &Self,
-        s: S,
-    ) -> ::core::result::Result<S::Ok, S::Error> {
+        s: __S,
+    ) -> ::core::result::Result<__S::Ok, __S::Error> {
         ::serde::Serialize::serialize(v, s)
     }
-    fn deserialize_proto_json<'de, D: ::serde::Deserializer<'de>>(
-        d: D,
-    ) -> ::core::result::Result<Self, D::Error> {
+    fn deserialize_proto_json<'de, __D: ::serde::Deserializer<'de>>(
+        d: __D,
+    ) -> ::core::result::Result<Self, __D::Error> {
         <Self as ::serde::Deserialize>::deserialize(d)
     }
 }
