@@ -1007,6 +1007,13 @@ required-features = ["pdf"]
 name = "agent_markdown"
 harness = false
 
+# File download workload for profilers: stored files and a video seek served
+# from the local blob store over a loopback connection. See the file header.
+[[bench]]
+name = "file_download"
+harness = false
+required-features = ["storage"]
+
 # User-submitted rich-text workload for profilers, driving
 # `markdown::render_user_content_html` through the real pulldown-cmark parse +
 # `SafeEvents` filter + `ammonia` allowlist-sanitizer pipeline (issue #1255) —
