@@ -65,6 +65,8 @@ pub use jiff::{SignedDuration, Span, Timestamp, Unit, ZonedDateTime, civil, fmt,
 
 pub mod compat;
 pub(crate) mod cron;
+#[cfg(feature = "cron-forecast")]
+pub mod forecast;
 
 // ── Monotonic instant ─────────────────────────────────────────────────────────
 

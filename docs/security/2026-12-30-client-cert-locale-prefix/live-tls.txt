@@ -1,0 +1,17 @@
+A small app on the native TLS listener, driven with curl.
+[server.tls.client_auth] mode = "optional", required_paths = ["/internal/"]
+[i18n] locale_prefix_enabled = true, supported_locales = ["en", "es"]
+
+Before
+no cert   /en               -> 200 home
+no cert   /internal/keys    -> 403
+no cert   /en/internal/keys -> 200 machine-key-sentinel
+no cert   /es/internal/keys -> 200 machine-key-sentinel
+with cert /en/internal/keys -> 200 machine-key-sentinel
+
+After
+no cert   /en               -> 200 home
+no cert   /internal/keys    -> 403
+no cert   /en/internal/keys -> 403
+no cert   /es/internal/keys -> 403
+with cert /en/internal/keys -> 200 machine-key-sentinel

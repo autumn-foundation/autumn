@@ -263,6 +263,66 @@ pub enum LoadShedCommands {
     },
 }
 
+/// Subcommands for `autumn schedule`.
+#[derive(Subcommand)]
+pub enum ScheduleCommands {
+    /// Print when each scheduled task runs next, and name the ones that never
+    /// will.
+    ///
+    /// The scheduler reads a cron expression and its time zone when the app
+    /// starts. A bad expression is one line in the log, and the task never
+    /// runs. A bad time zone name is one line, and the task runs in UTC. This
+    /// command finds both before you deploy. It also prints the runs that a
+    /// clock change in the next year skips, moves or repeats, and the tasks
+    /// that start in the same second.
+    ///
+    /// It reads the `#[scheduled]` tasks the app declares, also one that the
+    /// app does not pass to `.tasks(...)`. Runs no task. Exits 0 when each
+    /// task runs, 2 when one never runs or its time zone is unknown, 1 when
+    /// the app cannot be built or read.
+    ///
+    /// # Examples
+    ///
+    ///   autumn schedule forecast
+    ///   autumn schedule forecast --days 31 --from 2027-03-01T00:00:00Z
+    #[command(verbatim_doc_comment)]
+    Forecast(ScheduleForecastArgs),
+}
+
+/// Arguments for `autumn schedule forecast`.
+#[derive(clap::Args, Clone, Debug)]
+pub struct ScheduleForecastArgs {
+    /// Days to count runs for.
+    #[arg(long, value_name = "N", default_value_t = 7,
+          value_parser = clap::value_parser!(u16).range(1..=i64::from(crate::schedule::MAX_DAYS)))]
+    pub days: u16,
+    /// Start at this time (RFC 3339), and not now.
+    #[arg(long, value_name = "TIME")]
+    pub from: Option<autumn_web::time::Timestamp>,
+    /// Read the graph that `autumn graph show --manifest` wrote, and do not
+    /// build the app.
+    #[arg(long, value_name = "PATH", conflicts_with_all = ["package", "bin", "features", "all_features", "no_default_features", "release"])]
+    pub graph: Option<String>,
+    /// Package to inspect (for workspaces).
+    #[arg(short, long)]
+    pub package: Option<String>,
+    /// Binary target to inspect (for packages with multiple bin targets).
+    #[arg(long, value_name = "BIN")]
+    pub bin: Option<String>,
+    /// Cargo features to build the inspected binary with (repeatable).
+    #[arg(long, value_name = "FEATURES")]
+    pub features: Vec<String>,
+    /// Build the inspected binary with all Cargo features enabled.
+    #[arg(long)]
+    pub all_features: bool,
+    /// Build the inspected binary without default Cargo features.
+    #[arg(long)]
+    pub no_default_features: bool,
+    /// Inspect the release binary rather than the debug one.
+    #[arg(long)]
+    pub release: bool,
+}
+
 /// Subcommands for `autumn logs`.
 #[derive(Subcommand)]
 pub enum LogsCommands {

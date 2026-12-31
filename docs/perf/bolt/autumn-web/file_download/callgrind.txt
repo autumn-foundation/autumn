@@ -1,0 +1,38 @@
+# Bolt profile: autumn-web/file_download
+# unit: per iteration (N-iteration run minus zero-iteration run, divided by N)
+# tool: valgrind --tool=callgrind, self cost by function
+
+              Ir   share  function
+
+       3,848,940   79.1%  __memcpy_avx_unaligned_erms
+          37,800    0.8%  _int_free
+          37,071    0.8%  <tokio::task::task_local::LocalKey>::sync_scope
+          29,446    0.6%  <hyper::proto::h1::io::Buffered>::poll_flush
+          27,398    0.6%  core::ptr::drop_glue
+          26,333    0.5%  malloc
+          24,305    0.5%  _int_malloc
+          23,238    0.5%  <file_download::Client>::get::{closure#0}
+          19,876    0.4%  free
+          18,708    0.4%  <tokio::runtime::io::registration::Registration>::poll_ready
+          16,237    0.3%  <tracing::span::Span>::log
+          16,106    0.3%  <tokio::runtime::io::scheduled_io::ScheduledIo>::poll_readiness
+          15,964    0.3%  <autumn_web::middleware::log_context::LogContextBody as http_body::Body>::poll_frame
+          13,966    0.3%  <tokio::fs::file::File as tokio::io::async_read::AsyncRead>::poll_read
+          12,916    0.3%  <hyper::proto::h1::dispatch::Dispatcher>::poll_write
+          12,818    0.3%  <tokio::net::tcp::stream::TcpStream>::poll_read_priv
+          12,584    0.3%  <tokio::runtime::task::join::JoinHandle as core::future::future::Future>::poll
+          12,175    0.3%  <std::sys::pal::unix::time::Timespec>::sub_timespec
+          11,260    0.2%  <tokio::runtime::scheduler::current_thread::Context>::park
+           9,917    0.2%  <tokio::runtime::scheduler::current_thread::Context>::park_internal
+           9,607    0.2%  <tokio::runtime::time::wheel::Wheel>::next_expiration
+           9,482    0.2%  <tokio::task::task_local::TaskLocalFuture as core::future::future::Future>::poll
+           9,219    0.2%  <hyper::proto::h1::dispatch::Dispatcher>::poll_catch
+           8,637    0.2%  <http_body_util::combinators::map_err::MapErr as http_body::Body>::poll_frame
+           8,244    0.2%  <tokio::runtime::task::harness::Harness>::poll
+           8,158    0.2%  tokio::runtime::task::harness::can_read_output
+           8,075    0.2%  <std::thread::local::LocalKey>::with
+           7,936    0.2%  <tokio::runtime::io::driver::Driver>::turn
+           7,873    0.2%  <std::sys::pal::unix::time::Timespec>::now
+           7,514    0.2%  <tokio_util::io::reader_stream::ReaderStream as futures_core::stream::Stream>::poll_next
+
+       4,863,464  100.0%  TOTAL

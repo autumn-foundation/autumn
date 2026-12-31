@@ -88,6 +88,7 @@ mod routes_audit;
 mod rust_source;
 mod sbom;
 mod scaling_driver;
+mod schedule;
 mod schema;
 mod schema_org;
 mod search;

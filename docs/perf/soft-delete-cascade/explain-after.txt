@@ -1,0 +1,52 @@
+SELECT post_id AS post FROM sc_comments WHERE deleted_at IS NULL
+GROUP BY post_id ORDER BY abs(COUNT(*) - 1000), post_id LIMIT 1
+SELECT array_agg(id ORDER BY id) AS comments
+FROM (SELECT id FROM sc_comments WHERE post_id = 158655 AND deleted_at IS NULL ORDER BY id LIMIT 1000) c
+PREPARE soft (bigint[]) AS
+UPDATE sc_comments SET deleted_at = NOW() WHERE id = ANY ($1) AND deleted_at IS NULL;
+BEGIN;
+EXPLAIN (ANALYZE, BUFFERS, VERBOSE, SETTINGS, WAL)
+SELECT id FROM "sc_comments" WHERE "post_id" = 158655 AND "deleted_at" IS NULL ORDER BY id FOR UPDATE;
+                                                                   QUERY PLAN
+----
+ LockRows  (cost=603.22..605.03 rows=145 width=14) (actual time=1.614..2.183 rows=1000 loops=1)
+   Output: id, ctid
+   Buffers: shared hit=2116
+   WAL: records=1000 bytes=54000
+   ->  Sort  (cost=603.22..603.58 rows=145 width=14) (actual time=1.600..1.647 rows=1000 loops=1)
+         Output: id, ctid
+         Sort Key: sc_comments.id
+         Sort Method: quicksort  Memory: 64kB
+         Buffers: shared hit=1116
+         ->  Bitmap Heap Scan on public.sc_comments  (cost=5.60..598.01 rows=145 width=14) (actual time=0.217..1.458 rows=1000 loops=1)
+               Output: id, ctid
+               Recheck Cond: (sc_comments.post_id = 158655)
+               Filter: (sc_comments.deleted_at IS NULL)
+               Rows Removed by Filter: 49
+               Heap Blocks: exact=1112
+               Buffers: shared hit=1116
+               ->  Bitmap Index Scan on sc_comments_post_id_idx  (cost=0.00..5.57 rows=151 width=0) (actual time=0.095..0.096 rows=1336 loops=1)
+                     Index Cond: (sc_comments.post_id = 158655)
+                     Buffers: shared hit=4
+ Query Identifier: 1730458676612900989
+ Planning:
+   Buffers: shared hit=3
+ Planning Time: 0.059 ms
+ Execution Time: 2.263 ms
+(24 rows)
+
+                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               QUERY PLAN
+----
+ Update on sc_comments  (cost=0.43..5075.88 rows=0 width=0) (actual time=7.667..7.668 rows=0 loops=1)
+   Buffers: shared hit=9677 read=4 dirtied=15 written=11
+   WAL: records=1722 bytes=204296
+   ->  Index Scan using sc_comments_pkey on sc_comments  (cost=0.43..5075.88 rows=960 width=14) (actual time=0.041..3.925 rows=1000 loops=1)
+         Index Cond: (id = ANY ('{7773,11741,16302,… 1,000 ids}'::bigint[]))
+         Filter: (deleted_at IS NULL)
+         Buffers: shared hit=4480
+ Planning:
+   Buffers: shared hit=3
+ Planning Time: 0.257 ms
+ Execution Time: 7.716 ms
+(11 rows)
+
