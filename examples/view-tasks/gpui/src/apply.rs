@@ -41,10 +41,10 @@ pub fn apply(outcome: &ActionOutcome, screen: &mut View) -> Next {
     let missing = outcome.apply_to(screen);
     if let Some(effect) = outcome.effects.first() {
         match effect {
-            Effect::Navigate { path } if is_local_path(path) => {
+            Effect::Navigate { path, .. } if is_local_path(path) => {
                 return Next::Navigate(path.clone());
             }
-            Effect::Navigate { path } => {
+            Effect::Navigate { path, .. } => {
                 return Next::Refuse(format!("navigate to {path:?}: not a path on this app"));
             }
             Effect::Focus { .. } => {}
@@ -80,6 +80,14 @@ pub fn focus(outcome: &ActionOutcome) -> Option<(Key, Key)> {
 #[must_use]
 pub fn submission(screen: &View, form: &Key) -> Option<ActionRef> {
     screen.form(form)?.submission()?.ok()
+}
+
+/// The name of the control that stops a submit of the form keyed `form`: see
+/// [`View::missing`].
+#[must_use]
+pub fn missing(screen: &View, form: &Key) -> Option<Key> {
+    let (name, _) = screen.form(form)?.missing()?.control()?;
+    Some(name.clone())
 }
 
 /// Whether Enter in an input submits the form keyed `form`. As in a browser,
@@ -236,16 +244,12 @@ mod tests {
         let mut view = screen();
         let outcome = ActionOutcome::new()
             .replace(k("count"), text("0 open"))
-            .effect(Effect::Navigate {
-                path: "/done".into(),
-            })
-            .effect(Effect::Navigate {
-                path: "/other".into(),
-            });
+            .effect(Effect::navigate("/done"))
+            .effect(Effect::navigate("/other"));
         assert_eq!(apply(&outcome, &mut view), Next::Navigate("/done".into()));
 
         for path in ["https://evil.test/", "//evil.test", "done", "/a\\b"] {
-            let outcome = ActionOutcome::new().effect(Effect::Navigate { path: path.into() });
+            let outcome = ActionOutcome::new().effect(Effect::navigate(path));
             assert!(
                 matches!(apply(&outcome, &mut screen()), Next::Refuse(_)),
                 "{path:?}"
@@ -302,6 +306,21 @@ mod tests {
         let sent = submission(&view, &k("new")).expect("sent");
         assert_eq!(sent.get("title"), Some("typed"));
         assert_eq!(submission(&view, &k("other")), None);
+    }
+
+    #[test]
+    fn a_required_control_with_nothing_in_it_stops_its_own_form() {
+        let title = input(k("title"), "Title").required(true).into();
+        let one = form(
+            k("new"),
+            action("add"),
+            stack(Space::Sm, [title, submit("Add").into()]),
+        );
+        let mut view = stack(Space::Md, [region(k("r"), one), screen()]);
+        assert_eq!(missing(&view, &k("new")), Some(k("title")));
+        assert_eq!(missing(&view, &k("other")), None);
+        assert!(view.fill(&k("new"), &k("title"), "x"));
+        assert_eq!(missing(&view, &k("new")), None);
     }
 
     #[test]

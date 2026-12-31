@@ -37,7 +37,7 @@ pub enum Move {
 
 impl Line {
     /// `text` as an input of `format` holds it, with the caret at its end.
-    /// Only [`Format::Area`] keeps line breaks, as in a browser.
+    /// Only a multiline format keeps line breaks, as in a browser.
     #[must_use]
     pub fn new(text: &str, format: Format) -> Self {
         let text = breaks(text, format);
@@ -226,7 +226,7 @@ impl Line {
 
 /// `text` with the line breaks an input of `format` keeps, each one a `\n`.
 fn breaks(text: &str, format: Format) -> String {
-    if format == Format::Area {
+    if format.is_multiline() {
         text.replace("\r\n", "\n").replace('\r', "\n")
     } else {
         text.replace(['\r', '\n'], "")

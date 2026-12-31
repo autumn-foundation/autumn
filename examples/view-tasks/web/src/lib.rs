@@ -50,6 +50,7 @@ use autumn_view::wire::{self, ACTION_PATH_HEADER, Limits, WireError};
 use autumn_view::{Action, ActionError, ActionOutcome, ActionRef, Effect, View};
 use autumn_web::config::{AutumnConfig, ConfigError, ConfigLoader, TomlEnvConfigLoader};
 use autumn_web::extract::Query;
+use autumn_web::flash::{FLASH_CSS_PATH, Flash, FlashMessage, flash_messages};
 use autumn_web::job::{JobAdminBackend, JobAdminBackendEntry, JobAdminQuery, job_admin_backend};
 use autumn_web::prelude::*;
 use autumn_web::reexports::axum::body::Bytes;
@@ -93,6 +94,7 @@ body{margin:0;background:var(--bg);color:var(--text);font-family:var(--font-fami
 .view-tasks{max-width:44rem;margin:0 auto;padding:var(--space-6) var(--space-4)}
 .view-tasks:has(.autumn-view-table){max-width:78rem}
 .view-tasks .autumn-card__body{overflow-x:auto}
+.view-tasks>.autumn-flash-group{margin-bottom:var(--space-4)}
 ";
 
 /// The shared task list.
@@ -399,10 +401,17 @@ async fn members_page(
     State(state): State<AppState>,
     negotiate: Negotiate,
     csrf: Option<CsrfToken>,
+    flash: Flash,
 ) -> AutumnResult<Response> {
     let view = members::list(&*members(&state)?).map_err(internal)?;
     let format = negotiate.format();
-    screen(
+    // A native client shows the message itself, so only a page takes it.
+    let messages = match format {
+        Format::Html => flash.consume().await,
+        Format::Json => Vec::new(),
+    };
+    screen_after(
+        &messages,
         "Members",
         &view,
         format,
@@ -449,14 +458,16 @@ async fn edit_member_page(
     )
 }
 
-/// Create or save a record, and answer with the list. A record the app
-/// refuses answers with the form, what the user typed and each reason.
+/// Create or save a record, and answer with the list and a message that says
+/// so. The message waits in the session for the next page: see [`Flash`]. A
+/// native client reads it from the outcome. A record the app refuses answers with the form, what the user typed and each reason.
 #[post("/members/action")]
 #[public]
 async fn members_action(
     State(state): State<AppState>,
     negotiate: Negotiate,
     headers: HeaderMap,
+    flash: Flash,
     body: Bytes,
 ) -> AutumnResult<Response> {
     let content_type = headers
@@ -475,13 +486,15 @@ async fn members_action(
             if !members.save(id, data) {
                 return Err(no_member());
             }
-            ActionOutcome::new().effect(Effect::Navigate {
-                path: members::PATH.to_owned(),
-            })
+            ActionOutcome::new().effect(Effect::navigate_with(members::PATH, form.saved()))
         }
         Err(problems) => form.refused(&action, &problems).map_err(internal)?,
     };
-    answer(&outcome, negotiate.format(), members::ACTION_PATH)
+    let format = negotiate.format();
+    if let (Format::Html, Some(message)) = (format, outcome.message()) {
+        flash.success(message).await;
+    }
+    answer(&outcome, format, members::ACTION_PATH)
 }
 
 fn members(state: &AppState) -> AutumnResult<Arc<Members>> {
@@ -653,6 +666,18 @@ fn screen(
     csrf: Option<&CsrfToken>,
     action_path: &'static str,
 ) -> AutumnResult<Response> {
+    screen_after(&[], title, view, format, csrf, action_path)
+}
+
+/// [`screen`], with what the last action left to say above a page.
+fn screen_after(
+    messages: &[FlashMessage],
+    title: &str,
+    view: &View,
+    format: Format,
+    csrf: Option<&CsrfToken>,
+    action_path: &'static str,
+) -> AutumnResult<Response> {
     match format {
         Format::Json => {
             let json = wire::encode(view).map_err(internal)?;
@@ -665,13 +690,16 @@ fn screen(
         }
         Format::Html => {
             let body = html::render(view, &options(action_path)).map_err(internal)?;
-            let mut document =
-                Document::new(title, maud::html! { main class="view-tasks" { (body) } })
-                    .stylesheet(WIDGETS_CSS_PATH)
-                    .stylesheet(VIEW_CSS_PATH)
-                    .stylesheet(PAGE_CSS_PATH)
-                    .script(HTMX_JS_PATH)
-                    .script(HTMX_CSRF_JS_PATH);
+            let mut document = Document::new(
+                title,
+                maud::html! { main class="view-tasks" { (flash_messages(messages)) (body) } },
+            )
+            .stylesheet(WIDGETS_CSS_PATH)
+            .stylesheet(FLASH_CSS_PATH)
+            .stylesheet(VIEW_CSS_PATH)
+            .stylesheet(PAGE_CSS_PATH)
+            .script(HTMX_JS_PATH)
+            .script(HTMX_CSRF_JS_PATH);
             if let Some(token) = csrf {
                 document = document.csrf_token(token.token());
             }

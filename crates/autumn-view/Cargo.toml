@@ -64,5 +64,10 @@ name = "controls"
 path = "tests/controls.rs"
 required-features = ["html", "wire"]
 
+[[test]]
+name = "form_gaps"
+path = "tests/form_gaps.rs"
+required-features = ["html", "wire"]
+
 [lints]
 workspace = true

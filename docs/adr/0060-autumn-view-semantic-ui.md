@@ -936,3 +936,62 @@ Two limits come from the design:
   keys with it. A column does, so the port writes `joined_on` as `joined-on`.
 
 A model-written document still has only the one-line input (amendment 12).
+
+## Amendment 14 (2026-12-31): the gaps of the record form
+
+Status stays Proposed. Amendment 13 lists what the port of the admin form
+loses. This one fills four of those gaps, on the web, on the headless screen
+and in the GPUI client. They change public types, so they come before the
+crate is published.
+
+### Required controls
+
+`Input` and `Select` have `required`. `View::missing` names the first required
+control of a form that holds nothing. A client asks it before a submit. While
+there is one, the client sends nothing, says so at that control and moves the
+focus there.
+
+- The rule is a browser's, so all clients agree: a space is text, and a select
+  holds nothing while its first option is chosen and has an empty value.
+- HTML writes `required`, and the browser does the rest. The GPUI client says
+  "Fill in this field." or "Choose an option." above the control.
+- A headless `click` fails the test, as a press would run nothing.
+  `Control::missing` says what is empty.
+- It helps the user and protects nothing. The server still checks each field.
+- A checkbox has no `required`. In a browser that means "must be checked", and
+  no screen needs it yet.
+
+GPUI has no attribute for a required control. The client says "Required." in
+the description of the control.
+
+### Code
+
+`Format::Code` is an area in the font of `--font-mono`. It holds as much text
+as an area and sends the same.
+
+### A link that looks like a button
+
+`View::Link` has an optional `variant`, and `link_button` sets it. It stays a
+link in the markup and for a screen reader, and it runs no action. autumn-ui's
+`.autumn-button` is now `border-box`, because an `<a>` with those classes was
+2 px higher than a button beside it.
+
+### A message for the next screen
+
+`Effect::Navigate` has an optional `message`. A message goes only with a
+navigate: an outcome that stays on the screen replaces a region to say
+something.
+
+A native client reads it from the outcome and shows it above the screen it
+opens. If that screen does not load, the error line has the message too. On the
+web the next page is a new request, and only the app has a session to keep the
+message in. So `autumn-view` writes no header for it. The handler takes
+`ActionOutcome::message` and gives it to autumn-web's `Flash`, and the next
+page shows it. This needs no script.
+
+### What the port still loses
+
+- A long text has a limit of 16 384 characters.
+- "Leave blank to keep current" is above the password box, not in it.
+- The GPUI client has no date picker. It asks for `YYYY-MM-DD`.
+- A form holds about five text areas.
