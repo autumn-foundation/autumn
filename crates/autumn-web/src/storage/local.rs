@@ -19,6 +19,8 @@ use futures::StreamExt as _;
 use http::StatusCode;
 use sha2::{Digest, Sha256};
 
+use crate::download::STREAM_CHUNK_BYTES;
+
 use super::blob::{Blob, BlobMeta};
 use super::{
     BlobFuture, BlobStore, BlobStoreError, ByteStream, direct_upload::PresignPutResult,
@@ -478,7 +480,7 @@ impl BlobStore for LocalBlobStore {
             };
             // `ReaderStream` owns the file handle, so the stream is `'static` and reads
             // incrementally.
-            let stream = tokio_util::io::ReaderStream::new(file)
+            let stream = tokio_util::io::ReaderStream::with_capacity(file, STREAM_CHUNK_BYTES)
                 .map(|chunk| chunk.map_err(BlobStoreError::io));
             let boxed: ByteStream<'static> = Box::pin(stream);
             Ok(boxed)
@@ -508,7 +510,10 @@ impl BlobStore for LocalBlobStore {
                 .map_err(BlobStoreError::io)?;
             let len = end.saturating_sub(start).saturating_add(1);
             let limited = file.take(len);
-            let stream = tokio_util::io::ReaderStream::new(limited)
+            // A slice shorter than one chunk gets a buffer of its own size.
+            let capacity =
+                usize::try_from(len).map_or(STREAM_CHUNK_BYTES, |len| len.min(STREAM_CHUNK_BYTES));
+            let stream = tokio_util::io::ReaderStream::with_capacity(limited, capacity)
                 .map(|chunk| chunk.map_err(BlobStoreError::io));
             let boxed: ByteStream<'static> = Box::pin(stream);
             Ok(boxed)
@@ -1477,6 +1482,33 @@ mod tests {
                 "text/plain"
             };
             assert_eq!(meta.content_type, want, "round {round}");
+        }
+    }
+
+    /// Each chunk is one trip to the blocking thread pool, so a stored file
+    /// must not stream in pages of 4 KB.
+    #[tokio::test]
+    async fn a_stored_file_streams_in_large_chunks() {
+        let dir = temp_root();
+        let store = store(dir.path());
+        let stored: Vec<u8> = (0..=250).cycle().take(150_000).collect();
+        store
+            .put("talk.mp4", "video/mp4", Bytes::from(stored.clone()))
+            .await
+            .unwrap();
+
+        let whole = store.get_stream("talk.mp4").await.unwrap();
+        let slice = store.get_range("talk.mp4", 1_000, 100_999).await.unwrap();
+        let short = store.get_range("talk.mp4", 149_990, 149_999).await.unwrap();
+
+        for (stream, want, sizes) in [
+            (whole, &stored[..], &[65_536, 65_536, 18_928][..]),
+            (slice, &stored[1_000..101_000], &[65_536, 34_464]),
+            (short, &stored[149_990..], &[10]),
+        ] {
+            let chunks: Vec<Bytes> = stream.map(Result::unwrap).collect().await;
+            assert_eq!(chunks.iter().map(Bytes::len).collect::<Vec<_>>(), sizes);
+            assert!(chunks.concat() == want, "the bytes differ");
         }
     }
 

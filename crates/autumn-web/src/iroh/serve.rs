@@ -162,8 +162,34 @@ fn is_own_authority(authority: &str, local: &str) -> bool {
 /// (`[server.http] max_connections`); a connection over the limit is closed.
 /// On shutdown, each connection sends GOAWAY and its in-flight requests get
 /// `settings.drain_grace` to finish, as on the TLS listener.
-pub async fn serve_app<S, B>(
+///
+/// The call itself registers the protocol, before the future is polled. The
+/// endpoint already accepts connections, and it refuses a peer that arrives
+/// while the protocol is not registered.
+pub fn serve_app<S, B>(
     node: IrohNode,
+    service: S,
+    settings: ConnSettings,
+    max_connections: Option<usize>,
+    shutdown: CancellationToken,
+) -> impl Future<Output = ()> + Send
+where
+    S: tower::Service<Request<axum::body::Body>, Response = Response<B>, Error = Infallible>
+        + Clone
+        + Send
+        + 'static,
+    S::Future: Send + 'static,
+    B: http_body::Body<Data = Bytes> + Send + 'static,
+    B::Error: Into<axum::BoxError>,
+{
+    let accepted = node.register(APP_ALPN);
+    serve_accepted(node, accepted, service, settings, max_connections, shutdown)
+}
+
+/// The accept loop of [`serve_app`].
+async fn serve_accepted<S, B>(
+    node: IrohNode,
+    mut accepted: tokio::sync::mpsc::Receiver<::iroh::endpoint::Connection>,
     service: S,
     settings: ConnSettings,
     max_connections: Option<usize>,
@@ -177,7 +203,6 @@ pub async fn serve_app<S, B>(
     B: http_body::Body<Data = Bytes> + Send + 'static,
     B::Error: Into<axum::BoxError>,
 {
-    let mut accepted = node.register(APP_ALPN);
     let slots = max_connections.map(|max| std::sync::Arc::new(tokio::sync::Semaphore::new(max)));
     let mut connections = JoinSet::new();
     loop {
@@ -590,6 +615,39 @@ mod tests {
             .expect("no panic");
         server.close().await;
         client.close().await;
+    }
+
+    /// The endpoint accepts connections before the serving task first runs.
+    /// It would refuse a peer that arrives in between.
+    #[tokio::test]
+    async fn the_app_protocol_is_registered_before_the_serving_task_runs() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = crate::config::IrohConfig {
+            serve_app: true,
+            serve_app_to_any_peer: true,
+            ..config(dir.path(), "server.key")
+        };
+        let server = IrohNode::bind(&config).await.unwrap();
+        let shutdown = CancellationToken::new();
+        let serving = spawn_app(
+            Some(&server),
+            &config,
+            app().into_service(),
+            &crate::http_server::HttpLimits::default(),
+            Duration::from_secs(2),
+            shutdown.clone(),
+        )
+        .expect("serve_app is on");
+        // No await since the spawn: on this one-thread runtime the task has
+        // not run yet.
+        assert!(server.lock_handlers().contains_key(APP_ALPN));
+
+        shutdown.cancel();
+        tokio::time::timeout(DEADLINE, serving)
+            .await
+            .expect("the server drains in time")
+            .expect("no panic");
+        server.close().await;
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
