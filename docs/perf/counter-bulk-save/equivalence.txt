@@ -1,0 +1,19 @@
+ setseed 
+---------
+ 
+(1 row)
+
+psql:equivalence.sql:6: NOTICE:  table "eq_a" does not exist, skipping
+psql:equivalence.sql:6: NOTICE:  table "eq_b" does not exist, skipping
+DROP TABLE
+CREATE TABLE
+INSERT 0 2000
+CREATE TABLE
+INSERT 0 2000
+psql:equivalence.sql:63: NOTICE:  1000 batches, 84318 rows written, 0 batches with another row count
+DO
+ rows | different | still_null 
+------+-----------+------------
+ 2000 |         0 |          0
+(1 row)
+

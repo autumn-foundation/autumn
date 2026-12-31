@@ -1,0 +1,110 @@
+SELECT 1000
+ANALYZE
+ 1000 parents of 32000
+
+BEGIN
+=== before: one of these for each parent
+PREPARE
+ Update on public.cb_users  (cost=0.29..8.31 rows=0 width=0) (actual time=0.748..0.748 rows=0 loops=1)
+   Buffers: shared hit=4 read=5 dirtied=1
+   ->  Index Scan using cb_users_pkey on public.cb_users  (cost=0.29..8.31 rows=1 width=14) (actual time=0.092..0.093 rows=1 loops=1)
+         Output: (comment_count + '1'::bigint), ctid
+         Index Cond: (cb_users.id = '7'::bigint)
+         Buffers: shared hit=1 read=2
+ Query Identifier: -6896305421301560339
+ Planning:
+   Buffers: shared hit=11 read=1
+ Planning Time: 0.300 ms
+ Execution Time: 1.093 ms
+
+PREPARE
+=== after: one for the batch, plan for these values
+SET
+ Update on public.cb_users  (cost=1351.46..2337.96 rows=0 width=0) (actual time=19.236..19.243 rows=0 loops=1)
+   Buffers: shared hit=5412 read=51 dirtied=343
+   ->  Hash Join  (cost=1351.46..2337.96 rows=1000 width=54) (actual time=9.215..14.922 rows=1000 loops=1)
+         Output: (cb_users.comment_count + __autumn_cc_batch.__value), cb_users.ctid, __autumn_cc_batch.*
+         Hash Cond: (cb_users.id = __autumn_cc_batch.__parent)
+         Buffers: shared hit=2070 dirtied=293
+         ->  Seq Scan on public.cb_users  (cost=0.00..854.00 rows=32000 width=22) (actual time=0.007..3.169 rows=32000 loops=1)
+               Output: cb_users.comment_count, cb_users.ctid, cb_users.id
+               Buffers: shared hit=534
+         ->  Hash  (cost=1338.96..1338.96 rows=1000 width=56) (actual time=9.167..9.172 rows=1000 loops=1)
+               Output: __autumn_cc_batch.__value, __autumn_cc_batch.*, __autumn_cc_batch.__parent
+               Buckets: 1024  Batches: 1  Memory Usage: 94kB
+               Buffers: shared hit=1536 dirtied=293
+               ->  Subquery Scan on __autumn_cc_batch  (cost=1316.46..1338.96 rows=1000 width=56) (actual time=7.782..8.992 rows=1000 loops=1)
+                     Output: __autumn_cc_batch.__value, __autumn_cc_batch.*, __autumn_cc_batch.__parent
+                     Buffers: shared hit=1536 dirtied=293
+                     ->  LockRows  (cost=1316.46..1328.96 rows=1000 width=62) (actual time=7.776..8.757 rows=1000 loops=1)
+                           Output: __autumn_cc_batch_p.id, __autumn_cc_batch_d.__value, __autumn_cc_batch_p.ctid, __autumn_cc_batch_d.*
+                           Buffers: shared hit=1536 dirtied=293
+                           ->  Sort  (cost=1316.46..1318.96 rows=1000 width=62) (actual time=7.765..8.052 rows=1000 loops=1)
+                                 Output: __autumn_cc_batch_p.id, __autumn_cc_batch_d.__value, __autumn_cc_batch_p.ctid, __autumn_cc_batch_d.*
+                                 Sort Key: __autumn_cc_batch_p.id
+                                 Sort Method: quicksort  Memory: 110kB
+                                 Buffers: shared hit=534
+                                 ->  Hash Join  (cost=1254.01..1266.63 rows=1000 width=62) (actual time=6.985..7.478 rows=1000 loops=1)
+                                       Output: __autumn_cc_batch_p.id, __autumn_cc_batch_d.__value, __autumn_cc_batch_p.ctid, __autumn_cc_batch_d.*
+                                       Inner Unique: true
+                                       Hash Cond: (__autumn_cc_batch_d.__parent = __autumn_cc_batch_p.id)
+                                       Buffers: shared hit=534
+                                       ->  Function Scan on __autumn_cc_batch_d  (cost=0.01..10.01 rows=1000 width=56) (actual time=0.142..0.339 rows=1000 loops=1)
+                                             Output: __autumn_cc_batch_d.__value, __autumn_cc_batch_d.*, __autumn_cc_batch_d.__parent
+                                             Function Call: unnest('{…}'::bigint[]), unnest('{…}'::bigint[])
+                                       ->  Hash  (cost=854.00..854.00 rows=32000 width=14) (actual time=6.762..6.763 rows=32000 loops=1)
+                                             Output: __autumn_cc_batch_p.id, __autumn_cc_batch_p.ctid
+                                             Buckets: 32768  Batches: 1  Memory Usage: 1694kB
+                                             Buffers: shared hit=534
+                                             ->  Seq Scan on public.cb_users __autumn_cc_batch_p  (cost=0.00..854.00 rows=32000 width=14) (actual time=0.003..3.004 rows=32000 loops=1)
+                                                   Output: __autumn_cc_batch_p.id, __autumn_cc_batch_p.ctid
+                                                   Buffers: shared hit=534
+ Settings: plan_cache_mode = 'force_custom_plan'
+ Query Identifier: 5590164264587903162
+ Planning:
+   Buffers: shared hit=40 read=5
+ Planning Time: 1.723 ms
+ Execution Time: 19.398 ms
+
+=== after: the plan a kept statement can switch to
+SET
+ Update on public.cb_users  (cost=83.61..166.62 rows=0 width=0) (actual time=9.810..9.819 rows=0 loops=1)
+   Buffers: shared hit=11763 read=125 dirtied=80
+   ->  Nested Loop  (cost=83.61..166.62 rows=10 width=54) (actual time=5.818..7.899 rows=1000 loops=1)
+         Output: (cb_users.comment_count + __autumn_cc_batch.__value), cb_users.ctid, __autumn_cc_batch.*
+         Inner Unique: true
+         Buffers: shared hit=6879 read=125
+         ->  Subquery Scan on __autumn_cc_batch  (cost=83.32..83.55 rows=10 width=56) (actual time=5.805..6.577 rows=1000 loops=1)
+               Output: __autumn_cc_batch.__value, __autumn_cc_batch.*, __autumn_cc_batch.__parent
+               Buffers: shared hit=3877 read=125
+               ->  LockRows  (cost=83.32..83.45 rows=10 width=62) (actual time=5.800..6.391 rows=1000 loops=1)
+                     Output: __autumn_cc_batch_p.id, __autumn_cc_batch_d.__value, __autumn_cc_batch_p.ctid, __autumn_cc_batch_d.*
+                     Buffers: shared hit=3877 read=125
+                     ->  Sort  (cost=83.32..83.35 rows=10 width=62) (actual time=5.792..5.857 rows=1000 loops=1)
+                           Output: __autumn_cc_batch_p.id, __autumn_cc_batch_d.__value, __autumn_cc_batch_p.ctid, __autumn_cc_batch_d.*
+                           Sort Key: __autumn_cc_batch_p.id
+                           Sort Method: quicksort  Memory: 110kB
+                           Buffers: shared hit=2877 read=125
+                           ->  Nested Loop  (cost=0.29..83.16 rows=10 width=62) (actual time=0.125..5.567 rows=1000 loops=1)
+                                 Output: __autumn_cc_batch_p.id, __autumn_cc_batch_d.__value, __autumn_cc_batch_p.ctid, __autumn_cc_batch_d.*
+                                 Inner Unique: true
+                                 Buffers: shared hit=2877 read=125
+                                 ->  Function Scan on __autumn_cc_batch_d  (cost=0.01..0.11 rows=10 width=56) (actual time=0.105..0.323 rows=1000 loops=1)
+                                       Output: __autumn_cc_batch_d.__value, __autumn_cc_batch_d.*, __autumn_cc_batch_d.__parent
+                                       Function Call: unnest($1), unnest($2)
+                                 ->  Index Scan using cb_users_pkey on public.cb_users __autumn_cc_batch_p  (cost=0.29..8.30 rows=1 width=14) (actual time=0.005..0.005 rows=1 loops=1000)
+                                       Output: __autumn_cc_batch_p.id, __autumn_cc_batch_p.ctid
+                                       Index Cond: (__autumn_cc_batch_p.id = __autumn_cc_batch_d.__parent)
+                                       Buffers: shared hit=2877 read=125
+         ->  Index Scan using cb_users_pkey on public.cb_users  (cost=0.29..8.30 rows=1 width=22) (actual time=0.001..0.001 rows=1 loops=1000)
+               Output: cb_users.comment_count, cb_users.ctid, cb_users.id
+               Index Cond: (cb_users.id = __autumn_cc_batch.__parent)
+               Buffers: shared hit=3002
+ Settings: plan_cache_mode = 'force_generic_plan'
+ Query Identifier: 5590164264587903162
+ Planning:
+   Buffers: shared hit=8
+ Planning Time: 0.332 ms
+ Execution Time: 10.176 ms
+
+ROLLBACK

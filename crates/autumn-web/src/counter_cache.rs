@@ -59,6 +59,8 @@
 use std::collections::HashMap;
 use std::fmt::Write as _;
 
+#[cfg(not(feature = "sqlite"))]
+use diesel::sql_types::Array;
 use diesel::sql_types::{BigInt, Nullable, Text};
 use diesel_async::RunQueryDsl as _;
 use scoped_futures::ScopedFutureExt as _;
@@ -967,10 +969,10 @@ pub async fn counter_cache_after_insert<M: Send + Sync + 'static>(
 
 /// [`counter_cache_after_insert`] over a batch of records (`save_many`).
 ///
-/// Children sharing a parent are folded into **one** `+ n` statement per parent,
-/// so inserting a 1000-row chunk issues one `UPDATE` per distinct parent rather
-/// than one per row — still a single atomic statement each, so the concurrency
-/// guarantee is unchanged.
+/// Children sharing a parent are folded into **one** `+ n` per parent. On
+/// Postgres one `UPDATE` applies a whole leg, so a 1000-row chunk costs one
+/// statement for each counter; `SQLite` issues one for each distinct parent.
+/// Each is a single atomic statement, so the concurrency guarantee is unchanged.
 ///
 /// # Errors
 ///
@@ -1058,10 +1060,139 @@ async fn apply_ordered<M: 'static>(
     if contributions.is_empty() {
         return Ok(());
     }
-    for (spec_index, parent_id, delta, scope) in fold_and_order(specs, contributions) {
+    let ordered = fold_and_order(specs, contributions);
+    #[cfg(not(feature = "sqlite"))]
+    for run in batchable_runs(specs, &ordered) {
+        if let [(spec_index, parent_id, delta, scope)] = run {
+            let spec = &specs[*spec_index];
+            counter_cache_apply_delta(conn, spec, *parent_id, *delta, scope.clone()).await?;
+        } else {
+            apply_run(conn, &specs[run[0].0], run).await?;
+        }
+    }
+    // `SQLite` runs in the process, so a statement costs no round trip there.
+    #[cfg(feature = "sqlite")]
+    for (spec_index, parent_id, delta, scope) in ordered {
         counter_cache_apply_delta(conn, &specs[spec_index], parent_id, delta, scope).await?;
     }
     Ok(())
+}
+
+/// Cut the ordered deltas into runs that one statement each can apply.
+///
+/// A run is consecutive deltas of one leg, so the lock order of the whole list
+/// does not change: two legs onto one parent table still alternate by parent.
+///
+/// An `UPDATE … FROM` applies only one of several source rows that match a
+/// target row. So a run names each `(parent, tenant)` once, and a second delta
+/// for the same one starts the next run. Two tenants of one parent can share a
+/// run, because the parent is in one of them at most. A delta scoped by a probe
+/// of its child row ([`TenantScope::SameTenantAsChild`]) stays alone.
+#[cfg(not(feature = "sqlite"))]
+fn batchable_runs<'a, M: 'static>(
+    specs: &'a [CounterCacheSpec<M>],
+    ordered: &'a [Contribution],
+) -> impl Iterator<Item = &'a [Contribution]> {
+    let mut rest = ordered;
+    std::iter::from_fn(move || {
+        let first = rest.first()?;
+        let tenanted = specs[first.0].tenant_column.is_some();
+        let batchable =
+            |scope: &TenantScope| !tenanted || matches!(scope, TenantScope::Captured(_));
+        let mut end = 1;
+        if batchable(&first.3) {
+            // Deltas for one parent are next to each other.
+            let mut parent_start = 0;
+            while let Some(next) = rest.get(end) {
+                if next.0 != first.0 || !batchable(&next.3) {
+                    break;
+                }
+                if next.1 != rest[parent_start].1 {
+                    parent_start = end;
+                } else if !tenanted || rest[parent_start..end].iter().any(|seen| seen.3 == next.3) {
+                    break;
+                }
+                end += 1;
+            }
+        }
+        let (run, tail) = rest.split_at(end);
+        rest = tail;
+        Some(run)
+    })
+}
+
+/// Apply a run from [`batchable_runs`] with one statement.
+#[cfg(not(feature = "sqlite"))]
+async fn apply_run<M: 'static>(
+    conn: &mut RuntimeConnection,
+    spec: &CounterCacheSpec<M>,
+    run: &[Contribution],
+) -> AutumnResult<()> {
+    let view = view(spec);
+    assert_spec_idents(&view);
+    refuse_ledgered_parent(&view)?;
+    let parents: Vec<i64> = run.iter().map(|delta| delta.1).collect();
+    let deltas: Vec<i64> = run.iter().map(|delta| delta.2).collect();
+    let query = diesel::sql_query(run_delta_sql(&view))
+        .bind::<Array<BigInt>, _>(parents)
+        .bind::<Array<BigInt>, _>(deltas);
+    if view.tenant_column.is_some() {
+        let tenants: Vec<Option<&str>> = run
+            .iter()
+            .map(|delta| match &delta.3 {
+                TenantScope::Captured(tenant) => tenant.as_deref(),
+                TenantScope::SameTenantAsChild(_) | TenantScope::Unscoped => None,
+            })
+            .collect();
+        cached(query.bind::<Array<Nullable<Text>>, _>(tenants))
+            .execute(conn)
+            .await
+    } else {
+        cached(query).execute(conn).await
+    }
+    .map_err(AutumnError::from)?;
+    Ok(())
+}
+
+/// The statement of [`apply_run`]. Its text comes from the spec alone.
+///
+/// The parents are locked in primary key order first, as in
+/// [`bulk_decrement_sql`]: a join alone gives no order, and two batches with
+/// parents in common could deadlock.
+#[cfg(not(feature = "sqlite"))]
+fn run_delta_sql(view: &SqlView) -> String {
+    let Quoted {
+        parent_table,
+        parent_pk,
+        counter_column,
+        ..
+    } = quoted(view);
+    let accumulator = accumulator(view, &counter_column);
+    let (tenant_bind, tenant_name, tenant_join) = view.tenant_column.map_or_else(
+        || (String::new(), "", String::new()),
+        |tenant_column| {
+            let tenant_column = quote_ident(tenant_column);
+            (
+                format!(", {PH3}::text[]"),
+                ", __tenant",
+                format!(
+                    " AND CAST({BATCH_ALIAS}_p.{tenant_column} AS TEXT) \
+                     {IS_NOT_DISTINCT_FROM} {BATCH_ALIAS}_d.__tenant"
+                ),
+            )
+        },
+    );
+    format!(
+        "UPDATE {parent_table} SET {counter_column} = {accumulator} + {BATCH_ALIAS}.__value \
+         FROM (SELECT {BATCH_ALIAS}_p.{parent_pk} AS __parent, {BATCH_ALIAS}_d.__value \
+               FROM unnest({PH1}::bigint[], {PH2}::bigint[]{tenant_bind}) \
+                 AS {BATCH_ALIAS}_d(__parent, __value{tenant_name}) \
+               JOIN {parent_table} AS {BATCH_ALIAS}_p \
+                 ON {BATCH_ALIAS}_p.{parent_pk} = {BATCH_ALIAS}_d.__parent{tenant_join} \
+               ORDER BY {BATCH_ALIAS}_p.{parent_pk} \
+               FOR NO KEY UPDATE OF {BATCH_ALIAS}_p) AS {BATCH_ALIAS} \
+         WHERE {parent_table}.{parent_pk} = {BATCH_ALIAS}.__parent"
+    )
 }
 
 /// The pure half of [`apply_ordered`]: fold, drop the no-ops, and put what is
@@ -2677,6 +2808,107 @@ mod tests {
         assert_eq!(
             ordered,
             vec![(0, 2, 2, in_tenant("acme")), (0, 9, 3, in_tenant("acme"))]
+        );
+    }
+
+    /// The length of each run.
+    #[cfg(not(feature = "sqlite"))]
+    fn run_lengths(specs: &[CounterCacheSpec<Dummy>], ordered: &[Contribution]) -> Vec<usize> {
+        let runs: Vec<&[Contribution]> = batchable_runs(specs, ordered).collect();
+        assert_eq!(runs.concat(), ordered, "every delta goes out, in order");
+        runs.iter().map(|run| run.len()).collect()
+    }
+
+    #[test]
+    #[cfg(not(feature = "sqlite"))]
+    fn the_parents_of_one_leg_go_out_in_one_run() {
+        let specs = [spec(false)];
+        let delta = |parent| (0, parent, 1, TenantScope::SameTenantAsChild(parent));
+        assert_eq!(run_lengths(&specs, &[]), Vec::<usize>::new());
+        assert_eq!(run_lengths(&specs, &[delta(1)]), [1]);
+        assert_eq!(run_lengths(&specs, &[delta(1), delta(2), delta(9)]), [3]);
+        // The two halves of a total that one `i64` cannot hold: an
+        // `UPDATE … FROM` would apply only one of them.
+        assert_eq!(run_lengths(&specs, &[delta(1), delta(2), delta(2)]), [2, 1]);
+    }
+
+    #[test]
+    #[cfg(not(feature = "sqlite"))]
+    fn two_legs_onto_one_table_keep_the_lock_order_of_the_parents() {
+        let mut second = spec(false);
+        second.counter_column = "reply_count";
+        let specs = [spec(false), second];
+        let ordered = fold_and_order(
+            &specs,
+            vec![
+                (0, 1, 1, TenantScope::Unscoped),
+                (0, 2, 1, TenantScope::Unscoped),
+                (1, 2, 1, TenantScope::Unscoped),
+                (1, 3, 1, TenantScope::Unscoped),
+            ],
+        );
+        assert_eq!(run_lengths(&specs, &ordered), [2, 2]);
+        let crossed = fold_and_order(
+            &specs,
+            vec![
+                (0, 1, 1, TenantScope::Unscoped),
+                (0, 2, 1, TenantScope::Unscoped),
+                (1, 1, 1, TenantScope::Unscoped),
+                (1, 2, 1, TenantScope::Unscoped),
+            ],
+        );
+        assert_eq!(run_lengths(&specs, &crossed), [1, 1, 1, 1]);
+    }
+
+    #[test]
+    #[cfg(not(feature = "sqlite"))]
+    fn a_tenant_scoped_run_names_each_parent_and_tenant_once() {
+        let specs = tenant_leg();
+        let none = || TenantScope::Captured(None);
+        let ordered = [
+            (0, 1, 1, in_tenant("acme")),
+            (0, 2, 1, in_tenant("acme")),
+            (0, 2, 1, in_tenant("globex")),
+            (0, 2, 1, none()),
+            (0, 3, 1, in_tenant("acme")),
+            (0, 3, 1, in_tenant("globex")),
+            (0, 3, 1, in_tenant("acme")),
+        ];
+        assert_eq!(run_lengths(&specs, &ordered), [6, 1]);
+        // A probe of the child row is not a bind, so it stays alone.
+        let probe = |child| (0, 4, 1, TenantScope::SameTenantAsChild(child));
+        let ordered = [
+            (0, 1, 1, none()),
+            probe(7),
+            probe(8),
+            (0, 5, 1, none()),
+            (0, 6, 1, none()),
+        ];
+        assert_eq!(run_lengths(&specs, &ordered), [1, 1, 1, 2]);
+    }
+
+    #[test]
+    #[cfg(not(feature = "sqlite"))]
+    fn a_run_locks_its_parents_in_order_and_binds_every_value() {
+        let sql = run_delta_sql(&view(&spec(false)));
+        assert!(
+            sql.contains("ORDER BY __autumn_cc_batch_p.\"id\" FOR NO KEY UPDATE OF"),
+            "{sql}"
+        );
+        assert!(!sql.contains("COALESCE") && !sql.contains("$3"), "{sql}");
+        let sql = run_delta_sql(&view(&tenant_leg()[0]));
+        assert!(sql.contains("$3::text[]"), "{sql}");
+        assert!(
+            sql.contains(
+                "CAST(__autumn_cc_batch_p.\"tenant_id\" AS TEXT) \
+                 IS NOT DISTINCT FROM __autumn_cc_batch_d.__tenant"
+            ),
+            "{sql}"
+        );
+        // A derivation can start on a column that is still NULL.
+        assert!(
+            run_delta_sql(&view(&sum_spec())).contains("COALESCE("),
+            "{sql}"
         );
     }
 
