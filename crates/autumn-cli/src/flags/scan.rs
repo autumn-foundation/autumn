@@ -65,10 +65,28 @@ struct Found {
     site: Site,
 }
 
+/// String constants by name. A name with two different values, such as one
+/// in each of two modules, stands for neither: `None`.
+#[derive(Default)]
+struct Constants(BTreeMap<String, Option<String>>);
+
+impl Constants {
+    fn add(&mut self, name: &str, value: Option<&str>) {
+        self.0
+            .entry(name.to_owned())
+            .and_modify(|seen| {
+                if seen.as_deref() != value {
+                    *seen = None;
+                }
+            })
+            .or_insert_with(|| value.map(str::to_owned));
+    }
+}
+
 #[derive(Default)]
 struct FileScan {
     found: Vec<Found>,
-    constants: BTreeMap<String, String>,
+    constants: Constants,
     literals: Vec<(String, Site)>,
     /// `mod x;` declarations under `#[cfg(test)]`.
     test_modules: Vec<String>,
@@ -137,17 +155,9 @@ fn module_paths(file: &Path, module: &str) -> [PathBuf; 2] {
 
 /// Look up constants and add up the files.
 fn resolve(mut scan: Scan, files: Vec<FileScan>) -> Scan {
-    // A name with two different values across files stands for neither.
-    let mut constants: BTreeMap<String, Option<String>> = BTreeMap::new();
-    for (name, value) in files.iter().flat_map(|file| &file.constants) {
-        constants
-            .entry(name.clone())
-            .and_modify(|seen| {
-                if seen.as_ref() != Some(value) {
-                    *seen = None;
-                }
-            })
-            .or_insert_with(|| Some(value.clone()));
+    let mut constants = Constants::default();
+    for (name, value) in files.iter().flat_map(|file| &file.constants.0) {
+        constants.add(name, value.as_deref());
     }
     scan.files = files.len();
     for file in files {
@@ -156,9 +166,11 @@ fn resolve(mut scan: Scan, files: Vec<FileScan>) -> Scan {
                 Key::Literal(key) => Some(key),
                 Key::Named(name) => file
                     .constants
+                    .0
                     .get(&name)
+                    .or_else(|| constants.0.get(&name))
                     .cloned()
-                    .or_else(|| constants.get(&name).cloned().flatten()),
+                    .flatten(),
                 Key::Computed => None,
             };
             match (key, what) {
@@ -373,6 +385,14 @@ impl Walk<'_> {
             if is_punct(trees.get(i), '#')
                 && let Some((attribute, next)) = attribute_at(&trees, i)
             {
+                if attribute.test && is_punct(trees.get(i + 1), '!') {
+                    // `#![cfg(test)]` holds for the rest of the file or
+                    // module, and for the files of the modules in it.
+                    for item in trees.windows(3) {
+                        self.note_test_module(item);
+                    }
+                    return;
+                }
                 if attribute.test {
                     i = self.skip_item(&trees, next);
                     continue;
@@ -415,7 +435,7 @@ impl Walk<'_> {
                     .filter(|value| is_punct(value.get(1), ';'))
                     .and_then(|value| string_value(&value[0]));
                 if let Some(value) = value {
-                    self.out.constants.insert(name.to_string(), value);
+                    self.out.constants.add(&name.to_string(), Some(&value));
                 }
             }
             ("enabled" | "is_enabled" | "with_default", Some(TokenTree::Group(group)))
@@ -502,8 +522,9 @@ impl Walk<'_> {
     }
 
     fn note_test_module(&mut self, item: &[TokenTree]) {
-        if let [.., TokenTree::Ident(keyword), TokenTree::Ident(name), _] = item
+        if let [.., TokenTree::Ident(keyword), TokenTree::Ident(name), end] = item
             && keyword == "mod"
+            && is_punct(Some(end), ';')
         {
             self.out.test_modules.push(name.to_string());
         }

@@ -95,6 +95,36 @@ fn constants_are_looked_up_in_the_file_then_in_the_app() {
 }
 
 #[test]
+fn a_constant_with_two_values_in_one_file_is_unresolved() {
+    let found = scan(&[r#"
+        mod a { const KEY: &str = "a"; fn f(flags: Flags) { flags.enabled(KEY); } }
+        mod b { const KEY: &str = "b"; fn f(flags: Flags) { flags.enabled(KEY); } }
+    "#]);
+    assert!(found.reads.is_empty(), "{found:?}");
+    assert_eq!(found.unresolved.len(), 2);
+}
+
+#[test]
+fn an_inner_test_attribute_covers_the_rest_of_its_module() {
+    let found = scan(&[
+        r#"
+            #![cfg(test)]
+            use super::*;
+            fn f(flags: Flags) { flags.enabled("test_file"); }
+        "#,
+        r#"
+            mod fixtures {
+                #![cfg(test)]
+                use super::*;
+                fn f(flags: Flags) { flags.enabled("test_module"); }
+            }
+            fn f(flags: Flags) { flags.enabled("live"); }
+        "#,
+    ]);
+    assert_eq!(keys(&found), ["live"]);
+}
+
+#[test]
 fn a_key_worked_out_at_run_time_is_reported_as_unresolved() {
     let found = scan(&[r#"
         fn f(gate: &autumn_web::feature_flags::Flags, svc: Arc<FeatureFlagService>, key: &str) {
@@ -160,6 +190,8 @@ fn walks_a_project_and_leaves_its_test_files_out() {
     write("src/shop.rs", "#[cfg(test)]\nmod checks;");
     write("src/shop/checks.rs", &read("nested_check"));
     write("src/shop/tests/lab.rs", &read("a_module_called_tests"));
+    write("src/inner.rs", "#![cfg(test)]\nuse a::b;\nmod deep;");
+    write("src/inner/deep.rs", &read("under_an_inner_attribute"));
     write("src/broken.rs", "fn f( {");
     write("tests/e2e.rs", &read("e2e"));
     write("benches/b.rs", &read("bench"));
@@ -170,7 +202,7 @@ fn walks_a_project_and_leaves_its_test_files_out() {
     let found = scan_roots(&[root.clone(), root.join("src")]);
     assert_eq!(keys(&found), ["a_module_called_tests"]);
     assert_eq!(found.reads["a_module_called_tests"].len(), 1);
-    assert_eq!(found.files, 3, "{found:?}");
+    assert_eq!(found.files, 4, "{found:?}");
     assert_eq!(found.skipped.len(), 1);
     assert!(found.skipped[0].ends_with("src/broken.rs"));
 }
