@@ -8,8 +8,11 @@
 //! largest part of the cost of the access log. Here the text is copied.
 //!
 //! The stock formatter still writes the events that need more than a copy:
-//! those of the `log` crate, whose metadata it must rebuild, and any span
-//! whose stored fields are not a JSON object.
+//! those of the `log` crate, whose metadata it must rebuild, those with an
+//! error value, and any span whose stored fields are not a JSON object. Whether
+//! the causes of an error are logged differs between releases of
+//! `tracing-subscriber` and `tracing-serde`, so the release that the app uses
+//! decides.
 
 // autumn-determinism-gate: production code in this module must read time and
 // mint identifiers through the framework's injected seams (ClockSource /
@@ -159,9 +162,13 @@ impl<T: FormatTime> JsonLine<T> {
         let mut fields = EventFields {
             out: &mut *out,
             first: true,
+            has_error: false,
             state: Ok(()),
         };
         event.record(&mut fields);
+        if fields.has_error {
+            return None;
+        }
         if let Err(error) = fields.state {
             return Some(Err(error));
         }
@@ -222,6 +229,8 @@ where
 struct EventFields<'a> {
     out: &'a mut Vec<u8>,
     first: bool,
+    /// An error value came by: the stock formatter must write the event.
+    has_error: bool,
     state: fmt::Result,
 }
 
@@ -272,6 +281,10 @@ impl Visit for EventFields<'_> {
     fn record_debug(&mut self, field: &Field, value: &dyn fmt::Debug) {
         self.push(field, &format_args!("{value:?}"));
     }
+
+    fn record_error(&mut self, _: &Field, _: &(dyn std::error::Error + 'static)) {
+        self.has_error = true;
+    }
 }
 
 /// Span field formatter with the output of
@@ -279,8 +292,8 @@ impl Visit for EventFields<'_> {
 ///
 /// The stock formatter puts the fields of a span in order of name through a
 /// map. Here they are written as they come, which is the same text when a
-/// span declares its fields in order of name. A span that does not is written
-/// by the stock formatter.
+/// span declares its fields in order of name. A span that does not, or that has
+/// an error value, is written by the stock formatter.
 #[derive(Debug)]
 pub struct JsonSpanFields {
     stock: JsonFields,
@@ -305,12 +318,12 @@ impl<'writer> FormatFields<'writer> for JsonSpanFields {
             let mut sorted = SortedFields {
                 out: &mut *out,
                 last: None,
-                in_order: true,
+                can_copy: true,
                 state: Ok(()),
             };
             fields.record(&mut sorted);
-            let (in_order, state) = (sorted.in_order, sorted.state);
-            in_order.then(|| {
+            let (can_copy, state) = (sorted.can_copy, sorted.state);
+            can_copy.then(|| {
                 state?;
                 out.push(b'}');
                 write_utf8(&mut writer, out)
@@ -346,14 +359,15 @@ impl<'writer> FormatFields<'writer> for JsonSpanFields {
 struct SortedFields<'a> {
     out: &'a mut Vec<u8>,
     last: Option<&'static str>,
-    in_order: bool,
+    /// `false` when the stock formatter must write the fields.
+    can_copy: bool,
     state: fmt::Result,
 }
 
 impl SortedFields<'_> {
     fn push(&mut self, name: &'static str, value: &(impl Serialize + ?Sized)) {
-        self.in_order &= self.last.is_none_or(|last| last < name);
-        if self.in_order && self.state.is_ok() {
+        self.can_copy &= self.last.is_none_or(|last| last < name);
+        if self.can_copy && self.state.is_ok() {
             self.state = push_member(self.out, self.last.is_none(), name, value);
             self.last = Some(name);
         }
@@ -393,6 +407,10 @@ impl Visit for SortedFields<'_> {
             let name = name.strip_prefix("r#").unwrap_or(name);
             self.push(name, &format_args!("{value:?}"));
         }
+    }
+
+    fn record_error(&mut self, _: &Field, _: &(dyn std::error::Error + 'static)) {
+        self.can_copy = false;
     }
 }
 
@@ -575,6 +593,43 @@ mod tests {
             let _other = tracing::info_span!("other", o = 2).entered();
             tracing::info!(parent: &parent, "another span entered");
             tracing::info!(parent: None, "no parent");
+        });
+    }
+
+    #[derive(Debug)]
+    struct Failed(Option<Box<Self>>);
+
+    impl fmt::Display for Failed {
+        fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+            f.write_str(if self.0.is_some() {
+                "outer"
+            } else {
+                "root \"cause\""
+            })
+        }
+    }
+
+    impl std::error::Error for Failed {
+        fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+            self.0.as_deref().map(|source| source as _)
+        }
+    }
+
+    /// Whether the causes are logged depends on the versions of
+    /// `tracing-subscriber` and `tracing-serde`.
+    #[test]
+    fn an_error_with_causes_is_the_same() {
+        let error = Failed(Some(Box::new(Failed(Some(Box::new(Failed(None)))))));
+        let error = &error as &(dyn std::error::Error + 'static);
+        assert_same(|| tracing::info!(before = 1, error, after = 2, "in an event"));
+        assert_same(|| {
+            let _span = tracing::info_span!("s", a = 1, error, z = 2).entered();
+            tracing::info!("in a span");
+        });
+        assert_same(|| {
+            let span = tracing::info_span!("s", a = 1, error = tracing::field::Empty);
+            span.record("error", error);
+            span.in_scope(|| tracing::info!("recorded later"));
         });
     }
 
