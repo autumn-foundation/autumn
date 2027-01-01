@@ -4,11 +4,11 @@ use super::*;
 use crate::cli::{
     A11ySubcommands, CacheSubcommands, CanaryCommands, CheckSubcommands, Commands, ConfigCommands,
     ContractsSubcommands, CredentialsCommands, DbCommands, DeployCommands, DrainCommands,
-    EdgeCommands, ExperimentsCommands, GenerateCommands, I18nSubcommands, IndexSubcommands,
-    JobsSubcommands, LoadShedCommands, LogsCommands, MaintenanceCommands, MigrateCommands,
-    OffsiteCommands, OpenApiSubcommands, PluginSubcommands, PostureSubcommands, ReleaseCommands,
-    RoutesSubcommands, ScheduleCommands, SchemaOrgSubcommands, ServeCommands, ShardSubcommand,
-    SloCommands, TokenCommands, db_retention_mode, normalize_pin,
+    EdgeCommands, ExperimentsCommands, FlagsCommands, GenerateCommands, I18nSubcommands,
+    IndexSubcommands, JobsSubcommands, LoadShedCommands, LogsCommands, MaintenanceCommands,
+    MigrateCommands, OffsiteCommands, OpenApiSubcommands, PluginSubcommands, PostureSubcommands,
+    ReleaseCommands, RoutesSubcommands, ScheduleCommands, SchemaOrgSubcommands, ServeCommands,
+    ShardSubcommand, SloCommands, TokenCommands, db_retention_mode, normalize_pin,
 };
 
 /// Parse `autumn fleet ...` into the `fleet` module's command.
@@ -382,6 +382,28 @@ fn parse_slo_suggest_reads_the_log_path_and_route_count() {
         assert_eq!(routes, expected);
     }
     assert!(Cli::try_parse_from(["autumn", "slo", "suggest"]).is_err());
+}
+
+#[test]
+fn parse_flags_audit_defaults_to_this_directory() {
+    let parse = |extra: &[&str]| {
+        let cli = Cli::try_parse_from(["autumn", "flags", "audit"].iter().chain(extra)).unwrap();
+        let Commands::Flags(FlagsCommands::Audit {
+            path,
+            stale_days,
+            ignore,
+            strict,
+        }) = cli.command
+        else {
+            panic!("expected flags audit");
+        };
+        (path, stale_days, ignore, strict)
+    };
+    assert_eq!(parse(&[]), (vec![".".into()], 30, vec![], false));
+    let args = ["--path", "a", "--path", "b", "--stale-days", "90"];
+    let args = [&args[..], &["--ignore", "k", "--strict"]].concat();
+    let expected = (vec!["a".into(), "b".into()], 90, vec!["k".to_owned()], true);
+    assert_eq!(parse(&args), expected);
 }
 
 #[test]

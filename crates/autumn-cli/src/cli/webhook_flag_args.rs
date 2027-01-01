@@ -175,6 +175,42 @@ pub enum FlagsCommands {
         #[arg(long, value_name = "ACTOR")]
         actor: Option<String>,
     },
+    /// Compare the flags the code reads with the flags in the store.
+    ///
+    /// Reports three things:
+    ///
+    ///   - flags the code reads that the store does not hold. Such a flag is
+    ///     off for everyone, so a misspelt key hides a feature without an error
+    ///   - flags that nobody has changed for a while. A flag that is on for
+    ///     everyone, or off for everyone, is a check you can delete
+    ///   - flags in the store that nothing in the code reads
+    ///
+    /// Reads the Rust source and the store. It changes neither.
+    ///
+    /// Exits 2 when the code reads a flag the store does not hold. With
+    /// `--strict`, the other two findings exit 2 as well.
+    ///
+    /// # Example
+    ///
+    ///   autumn flags audit
+    ///   autumn flags audit --stale-days 90 --ignore checkout_kill_switch
+    #[command(verbatim_doc_comment)]
+    Audit {
+        /// Directory with the application's source. Repeat it for crates
+        /// that live elsewhere.
+        #[arg(long, value_name = "DIR", default_value = ".")]
+        path: Vec<std::path::PathBuf>,
+        /// Report a flag that has not changed for this many days.
+        #[arg(long, value_name = "DAYS", default_value_t = 30)]
+        stale_days: u32,
+        /// Leave this flag out of the report, such as a kill switch that is
+        /// meant to stay. Repeat it for more flags.
+        #[arg(long, value_name = "KEY")]
+        ignore: Vec<String>,
+        /// Exit 2 on any finding.
+        #[arg(long)]
+        strict: bool,
+    },
 }
 
 /// Subcommands for `autumn experiments`.
