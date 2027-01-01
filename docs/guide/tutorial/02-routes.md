@@ -34,7 +34,7 @@ structure conventions for larger applications.
 
 ### Return Types
 
-What a handler can return: `&str`, `String`, `Markup`, `Json<T>`,
+What a handler can return: `&str`, `String`, `Html`, `Json<T>`,
 `AutumnResult<T>`. How Axum's `IntoResponse` trait works under the hood.
 
 ### Checkpoint

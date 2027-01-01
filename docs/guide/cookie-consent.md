@@ -27,7 +27,7 @@ use autumn_web::consent::Consent;
 const CONSENT_POLICY_VERSION: u32 = 1;
 
 #[get("/")]
-async fn index(consent: Consent) -> Markup {
+async fn index(consent: Consent) -> Html {
     html! {
         h1 { "Welcome" }
         @if consent.allows("analytics", CONSENT_POLICY_VERSION) {

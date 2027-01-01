@@ -72,7 +72,7 @@ impl LiveFragment for LivePfPost {
         Self::dom_id_for(self.id)
     }
 
-    fn render_fragment(&self) -> maud::Markup {
+    fn render_fragment(&self) -> maud::Html {
         html! {
             li id=(self.dom_id()) class="pf-post" {
                 (self.title) " [" (self.category) "]"
@@ -104,7 +104,7 @@ pub trait LivePfPostRepository {}
 // `LiveFragment::dom_id_for` default of `live-pf-post-{id}` so we can verify that
 // the delete uses the render-fn id, not the approximated one.
 
-fn render_custom_pf(post: &LivePfPost) -> maud::Markup {
+fn render_custom_pf(post: &LivePfPost) -> maud::Html {
     maud::html! {
         div id=(format!("custom-pf-{}", post.id)) class="custom-pf" {
             span { (post.title) }
@@ -147,7 +147,7 @@ impl LiveFragment for LivePfSimple {
         Self::dom_id_for(self.id)
     }
 
-    fn render_fragment(&self) -> maud::Markup {
+    fn render_fragment(&self) -> maud::Html {
         html! { li id=(self.dom_id()) { (self.name) } }
     }
 

@@ -281,7 +281,7 @@ fn filter_query<'a>(query: &'a str, drop_keys: &[&str]) -> String {
 /// Render a single clickable page/affordance anchor, wiring htmx attributes
 /// only when [`PagerOptions::hx_target`] is set (plain `<a href>` otherwise).
 #[cfg(feature = "maud")]
-fn anchor(href: &str, class: &str, content: &str, opts: &PagerOptions<'_>) -> maud::Markup {
+fn anchor(href: &str, class: &str, content: &str, opts: &PagerOptions<'_>) -> maud::Html {
     let hx_get = opts.hx_target.map(|_| href);
     let hx_push = if opts.hx_push_url && opts.hx_target.is_some() {
         Some("true")
@@ -312,7 +312,7 @@ fn anchor(href: &str, class: &str, content: &str, opts: &PagerOptions<'_>) -> ma
 /// See the [module docs](self) for a full example.
 #[cfg(feature = "maud")]
 #[must_use]
-pub fn pagination_nav<T>(page: &Page<T>, opts: &PagerOptions<'_>) -> maud::Markup {
+pub fn pagination_nav<T>(page: &Page<T>, opts: &PagerOptions<'_>) -> maud::Html {
     // Parse the query once; each page link only appends its page number.
     let filtered = filter_query(opts.query, &[opts.page_param, opts.size_param]);
     let prefix = if filtered.is_empty() {
@@ -377,7 +377,7 @@ pub fn pagination_nav<T>(page: &Page<T>, opts: &PagerOptions<'_>) -> maud::Marku
 /// See the [module docs](self) for a full example.
 #[cfg(feature = "maud")]
 #[must_use]
-pub fn cursor_pagination_nav<T>(page: &CursorPage<T>, opts: &PagerOptions<'_>) -> maud::Markup {
+pub fn cursor_pagination_nav<T>(page: &CursorPage<T>, opts: &PagerOptions<'_>) -> maud::Html {
     let cursor_filtered = filter_query(
         opts.query,
         &[opts.cursor_param, opts.page_param, opts.size_param],

@@ -561,7 +561,7 @@ pub async fn two_factor_status(
     mut db: Db,
     csrf: Option<CsrfToken>,
     csrf_field: Option<CsrfFormField>,
-) -> AutumnResult<Markup> {
+) -> AutumnResult<Html> {
     // Validates the tracked session row (401s immediately if revoked).
     let __SNAKE__ = require_tracked_session(&session, &mut db, &state).await?;
 
@@ -615,7 +615,7 @@ pub async fn two_factor_enable(
     csrf: Option<CsrfToken>,
     csrf_field: Option<CsrfFormField>,
     Form(form): Form<TotpEnableForm>,
-) -> AutumnResult<Markup> {
+) -> AutumnResult<Html> {
     // Enrollment stashes `totp_pending_secret` in the session. If the app
     // configured `[auth].session_key` to a reserved `totp_pending_*` name, that
     // write would clobber the live auth key and the account would later be
@@ -695,7 +695,7 @@ pub async fn two_factor_confirm(
     State(state): State<AppState>,
     mut db: Db,
     Form(form): Form<TotpCodeForm>,
-) -> AutumnResult<Markup> {
+) -> AutumnResult<Html> {
     // Validates the tracked session row (401s immediately if revoked).
     let __SNAKE__ = require_tracked_session(&session, &mut db, &state).await?;
 

@@ -39,7 +39,7 @@ bypass of one is not a bypass of the feature.
 
 The sanitizer is its own published crate, `autumn-rich-text`. autumn-web's
 `markdown` feature re-exports its items at `autumn_web::markdown` and adds
-`render_user_content`, which wraps the HTML in `maud::Markup`. A crate without
+`render_user_content`, which wraps the HTML in `maud::Html`. A crate without
 the web stack, such as a native client or a background tool, depends on
 `autumn-rich-text` directly and gets the same sanitizer.
 
@@ -173,7 +173,7 @@ including anything the allowlist strips:
 
 ```rust
 #[post("/posts/preview/body")]
-pub async fn preview_body(body: Bytes) -> Markup {
+pub async fn preview_body(body: Bytes) -> Html {
     let source = autumn_web::form::field_from_urlencoded(&body, "body")
         .unwrap_or_default();
     autumn_web::markdown::render_user_content(&source)

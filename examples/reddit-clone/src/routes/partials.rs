@@ -4,7 +4,7 @@
 //! build time. They render an anonymous nav skeleton and request this endpoint
 //! on page load so the correct auth state is swapped in without a full reload.
 
-use autumn_web::Markup;
+use autumn_web::Html;
 use autumn_web::prelude::*;
 
 use super::layout::nav_auth_content;
@@ -16,7 +16,7 @@ use super::layout::nav_auth_content;
 /// Returns `nav_auth_content` (no htmx trigger) so the swap doesn't loop.
 #[public]
 #[get("/_partials/nav-auth")]
-pub async fn nav_auth(session: Session) -> AutumnResult<Markup> {
+pub async fn nav_auth(session: Session) -> AutumnResult<Html> {
     let username: Option<String> = session.get("username").await;
     Ok(nav_auth_content(username.as_deref()))
 }

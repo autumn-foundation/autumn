@@ -240,7 +240,7 @@ async fn expect_hx_settle_waits_for_htmx() {
     use autumn_web::prelude::*;
 
     #[get("/")]
-    async fn index() -> Markup {
+    async fn index() -> Html {
         maud::html! {
             html {
                 head {
@@ -284,7 +284,7 @@ async fn click_triggering_full_page_navigation_does_not_break_polling() {
     use autumn_web::prelude::*;
 
     #[get("/")]
-    async fn form_page() -> Markup {
+    async fn form_page() -> Html {
         maud::html! {
             html {
                 body {

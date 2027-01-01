@@ -926,6 +926,73 @@ pages.invalidate("http:/products/1");
 **Automation:** `manual`. The key is a string, and the group's prefix is not
 visible at the call.
 
+### Templates: maud 0.28 renames `Markup` to `Html` and removes `PreEscaped`
+
+**Why:** Autumn moves from maud 0.27 to 0.28. maud now has one type for HTML,
+`Html`. Each call that skips escaping has a name that is easy to find in a
+review. A template with no dynamic value is now a constant and allocates
+nothing.
+
+**You are affected if your app, plugin or UI crate depends on `maud`.** The
+`html!` macro names the `maud` crate, so its version must match Autumn's. Set
+it to `0.28` in the same change as `autumn-web`.
+
+| Item | Before | After |
+| --- | --- | --- |
+| `Cargo.toml` | `maud = "0.27"` | `maud = "0.28"` |
+| A handler or helper that returns HTML | `Markup` | `Html` |
+| The doctype | `(PreEscaped("<!DOCTYPE html>"))` | `(maud::DOCTYPE)` |
+| Trusted HTML in a constant | `PreEscaped(CSS)` | `Html::from_already_escaped_const(CSS)` |
+| Trusted HTML in a `String` | `PreEscaped(html)` | `Html::from_already_escaped(html)` |
+| The inner text | `markup.0` | `html.into_string()` |
+| A type that renders itself | `impl Render`, `fn render_to(&self, &mut String)` | `impl ToHtml`, `fn append_html_to(&self, &mut Output)` |
+| To render such a type | `value.render()` | `value.to_html()` |
+| To escape into a buffer | `Escaper::new(&mut s)` | `Output::push(value)` |
+
+This includes the `autumn_web::a11y` controls and `HtmxFragments`: they
+implement `maud::ToHtml`, so `Button::new("Save").render()` is now
+`Button::new("Save").to_html()`.
+
+`autumn_web::Markup` and the prelude's `Markup` still work. They are the
+deprecated alias from maud, so the compiler prints a warning for each use.
+
+`autumn_web::Html` is the HTML of a template. It is not
+`axum::response::Html`, which marks any body as HTML. The prelude now exports
+the name `Html`. An explicit `use axum::response::Html` in your file still
+wins over the prelude. If a file needs both, write one of them with its path.
+
+**Before (`{X.Y}`):**
+
+```rust,ignore
+use autumn_web::prelude::*;
+
+fn layout(content: Markup) -> Markup {
+    html! { (PreEscaped("<!DOCTYPE html>")) html { body { (content) } } }
+}
+
+fn article(rendered: &str) -> Markup {
+    html! { article { (PreEscaped(rendered)) } }
+}
+```
+
+**After (`{(X+1).0}`):**
+
+```rust,ignore
+use autumn_web::prelude::*;
+
+fn layout(content: Html) -> Html {
+    html! { (maud::DOCTYPE) html { body { (content) } } }
+}
+
+fn article(rendered: &str) -> Html {
+    html! { article { (Html::from_already_escaped(rendered.to_owned())) } }
+}
+```
+
+**Automation:** `manual`. `autumn upgrade` renames function calls only, and
+`Markup` is a type. The replacement for `PreEscaped` depends on its argument: a
+constant or a `String`. The compiler names each site.
+
 ### {Area}: {Short description}
 
 **Why:** One or two sentences on the motivation.
@@ -999,6 +1066,9 @@ single most valuable section of the guide — keep it factual and short.
 | ``expected `&SessionId`, found `&str` `` | a `SessionStore` method or `MemoryStore::save` call | `&id.into()`, or take `&SessionId` in your impl |
 | ``expected `&JobId`, found `&String` `` | `JobAdminBackend::retry`, `discard` or `cancel` | pass the record's `id`, or `&JobId::new(id)` |
 | ``method `customer_by_id` has an incompatible type for trait`` | a custom `BillingStore` | take `&CustomerId` (and the other typed ids), see [Breaking changes › Billing] |
+| ``cannot find function, tuple struct or tuple variant `PreEscaped` `` | a template with raw HTML | `Html::from_already_escaped(..)`, or `maud::DOCTYPE`, see [Breaking changes › Templates](#templates-maud-028-renames-markup-to-html-and-removes-preescaped) |
+| ``no method named `render` found for struct `Button` `` | an `autumn_web::a11y` control | `use maud::ToHtml;` and `.to_html()` |
+| ``expected `Html`, found `PreEscaped<String>` `` | `Cargo.toml` still names `maud = "0.27"` | `maud = "0.28"` |
 
 ## Configuration changes
 

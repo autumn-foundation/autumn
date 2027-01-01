@@ -78,6 +78,15 @@ dhat_n = 20
 
 [[workload]]
 package = "autumn-web"
+bench = "file_upload"
+features = ["storage", "multipart"]
+mode = "marginal"
+args = ["--rounds", "{n}"]
+callgrind_n = 10
+dhat_n = 10
+
+[[workload]]
+package = "autumn-web"
 bench = "app_boot"
 mode = "whole"
 env = [

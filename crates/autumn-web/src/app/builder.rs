@@ -596,12 +596,12 @@ impl AppBuilder {
     ///
     /// ```rust,no_run
     /// use autumn_web::error_pages::{ErrorPageRenderer, ErrorContext};
-    /// use maud::{Markup, html};
+    /// use maud::{Html, html};
     ///
     /// struct MyErrors;
     ///
     /// impl ErrorPageRenderer for MyErrors {
-    ///     fn render_error(&self, ctx: &ErrorContext) -> Markup {
+    ///     fn render_error(&self, ctx: &ErrorContext) -> Html {
     ///         html! {
     ///             h1 { (ctx.status.as_u16()) " - Custom error page" }
     ///         }

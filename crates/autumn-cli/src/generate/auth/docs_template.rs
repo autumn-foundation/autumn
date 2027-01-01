@@ -212,7 +212,9 @@ pub(super) fn render_docs_file(
              ADD COLUMN IF NOT EXISTS confirm_token_digest TEXT NULL,\n  \
              ADD COLUMN IF NOT EXISTS confirm_token_expires_at TIMESTAMP NULL,\n  \
              ADD COLUMN IF NOT EXISTS email_confirmed_at TIMESTAMP NULL,\n  \
-             ADD COLUMN IF NOT EXISTS pending_email TEXT NULL;",
+             ADD COLUMN IF NOT EXISTS pending_email TEXT NULL;\n\
+             CREATE INDEX idx_{table}_confirm_token_digest ON {table} (confirm_token_digest)\n  \
+             WHERE confirm_token_digest IS NOT NULL;",
             "ALTER TABLE {table}\n  \
              DROP COLUMN IF EXISTS confirm_token_digest,\n  \
              DROP COLUMN IF EXISTS confirm_token_expires_at,\n  \
@@ -230,8 +232,12 @@ pub(super) fn render_docs_file(
             "ALTER TABLE {table} ADD COLUMN confirm_token_digest TEXT NULL;\n\
              ALTER TABLE {table} ADD COLUMN confirm_token_expires_at TEXT NULL;\n\
              ALTER TABLE {table} ADD COLUMN email_confirmed_at TEXT NULL;\n\
-             ALTER TABLE {table} ADD COLUMN pending_email TEXT NULL;",
-            "ALTER TABLE {table} DROP COLUMN confirm_token_digest;\n\
+             ALTER TABLE {table} ADD COLUMN pending_email TEXT NULL;\n\
+             CREATE INDEX idx_{table}_confirm_token_digest ON {table} (confirm_token_digest)\n  \
+             WHERE confirm_token_digest IS NOT NULL;",
+            // `DROP COLUMN` fails while an index names the column.
+            "DROP INDEX idx_{table}_confirm_token_digest;\n\
+             ALTER TABLE {table} DROP COLUMN confirm_token_digest;\n\
              ALTER TABLE {table} DROP COLUMN confirm_token_expires_at;\n\
              ALTER TABLE {table} DROP COLUMN email_confirmed_at;\n\
              ALTER TABLE {table} DROP COLUMN pending_email;",

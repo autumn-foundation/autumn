@@ -969,7 +969,7 @@ impl<P, C: NestedChild> NestedChangesetForm<P, C> {
     ///
     /// ```rust,ignore
     /// #[get("/orders/new")]
-    /// async fn new_order(csrf: CsrfToken, submit: SubmitToken) -> Markup {
+    /// async fn new_order(csrf: CsrfToken, submit: SubmitToken) -> Html {
     ///     let form = NestedChangesetForm::<NewOrder, NewLineItem>::blank(
     ///         NewOrder::default(),
     ///         Some(csrf.token().to_owned()),
@@ -1188,7 +1188,7 @@ impl<P, C: NestedChild> NestedChangesetForm<P, C> {
     /// unprotected.
     #[must_use]
     #[allow(clippy::needless_pass_by_value)]
-    pub fn form_tag(&self, action: &str, method: &str, content: maud::Markup) -> maud::Markup {
+    pub fn form_tag(&self, action: &str, method: &str, content: maud::Html) -> maud::Html {
         crate::form::form_tag_inner(
             action,
             method,
@@ -1368,7 +1368,7 @@ impl RowScope<'_> {
     /// pre-fill, `aria-invalid` / `aria-describedby`, and a `role="alert"`
     /// error block — but with the nested `name` and a per-row-unique `id`.
     #[must_use]
-    pub fn text_input(&self, sub: &str, label: &str) -> maud::Markup {
+    pub fn text_input(&self, sub: &str, label: &str) -> maud::Html {
         self.text_input_with(sub, label, &FieldOptions::new())
     }
 
@@ -1394,7 +1394,7 @@ impl RowScope<'_> {
     /// that all-blank rejection so
     /// neither the client nor the server treats the template row as a real child.
     #[must_use]
-    pub fn required_text_input(&self, sub: &str, label: &str) -> maud::Markup {
+    pub fn required_text_input(&self, sub: &str, label: &str) -> maud::Html {
         self.text_input_with(sub, label, &FieldOptions::new().required())
     }
 
@@ -1407,7 +1407,7 @@ impl RowScope<'_> {
         sub: &str,
         label: &str,
         options: &FieldOptions<'_>,
-    ) -> maud::Markup {
+    ) -> maud::Html {
         self.row_field(FieldKind::Text, sub, label, options)
     }
 
@@ -1416,14 +1416,14 @@ impl RowScope<'_> {
     /// Mirrors [`crate::form::number_input`] (leaving the browser-default
     /// `step`), with the nested `name` and a per-row-unique `id`.
     #[must_use]
-    pub fn number_input(&self, sub: &str, label: &str) -> maud::Markup {
+    pub fn number_input(&self, sub: &str, label: &str) -> maud::Html {
         self.number_input_with(sub, label, &FieldOptions::new())
     }
 
     /// [`RowScope::number_input`] for a required subfield. See
     /// [`RowScope::required_text_input`] for the template-row rule.
     #[must_use]
-    pub fn required_number_input(&self, sub: &str, label: &str) -> maud::Markup {
+    pub fn required_number_input(&self, sub: &str, label: &str) -> maud::Html {
         self.number_input_with(sub, label, &FieldOptions::new().required())
     }
 
@@ -1435,7 +1435,7 @@ impl RowScope<'_> {
         sub: &str,
         label: &str,
         options: &FieldOptions<'_>,
-    ) -> maud::Markup {
+    ) -> maud::Html {
         self.row_field(FieldKind::Number, sub, label, options)
     }
 
@@ -1444,14 +1444,14 @@ impl RowScope<'_> {
     /// Mirrors [`crate::form::textarea_input`]: the value is emitted as the
     /// element body, with the nested `name` and a per-row-unique `id`.
     #[must_use]
-    pub fn textarea_input(&self, sub: &str, label: &str) -> maud::Markup {
+    pub fn textarea_input(&self, sub: &str, label: &str) -> maud::Html {
         self.textarea_input_with(sub, label, &FieldOptions::new())
     }
 
     /// [`RowScope::textarea_input`] for a required subfield. See
     /// [`RowScope::required_text_input`] for the template-row rule.
     #[must_use]
-    pub fn required_textarea_input(&self, sub: &str, label: &str) -> maud::Markup {
+    pub fn required_textarea_input(&self, sub: &str, label: &str) -> maud::Html {
         self.textarea_input_with(sub, label, &FieldOptions::new().required())
     }
 
@@ -1463,7 +1463,7 @@ impl RowScope<'_> {
         sub: &str,
         label: &str,
         options: &FieldOptions<'_>,
-    ) -> maud::Markup {
+    ) -> maud::Html {
         self.row_field(FieldKind::Textarea, sub, label, options)
     }
 
@@ -1474,7 +1474,7 @@ impl RowScope<'_> {
         sub: &str,
         label: &str,
         options: &FieldOptions<'_>,
-    ) -> maud::Markup {
+    ) -> maud::Html {
         // Client-side `required` only on a submitted row not marked `_destroy`. On the blank
         // template row (`row: None`) or a destroyed row it would make the browser block a submit
         // the server accepts: blank rows are dropped and destroyed rows are not validated.
@@ -1501,7 +1501,7 @@ impl RowScope<'_> {
     /// Use this to carry an existing child's primary key (e.g. `id`) on an edit
     /// form so the decoder can match the submitted row back to a persisted record.
     #[must_use]
-    pub fn hidden_input(&self, sub: &str, value: &str) -> maud::Markup {
+    pub fn hidden_input(&self, sub: &str, value: &str) -> maud::Html {
         let name = self.field_name(sub);
         maud::html! {
             input type="hidden" name=(name) value=(value);
@@ -1519,7 +1519,7 @@ impl RowScope<'_> {
     /// progressive enhancement layered on top; this checkbox is the required
     /// mechanism.
     #[must_use]
-    pub fn destroy_checkbox(&self, label: &str) -> maud::Markup {
+    pub fn destroy_checkbox(&self, label: &str) -> maud::Html {
         let checked = self.is_destroyed();
         let name = self.field_name("_destroy");
         let id = self.element_id("_destroy");
@@ -1678,8 +1678,8 @@ impl Default for InputsForOptions {
 pub fn inputs_for<P, C: NestedChild>(
     nested: &NestedChangeset<P, C>,
     opts: &InputsForOptions,
-    render_row: impl Fn(&RowScope) -> maud::Markup,
-) -> maud::Markup {
+    render_row: impl Fn(&RowScope) -> maud::Html,
+) -> maud::Html {
     let collection = C::COLLECTION;
     let container_id = opts
         .container_id
@@ -1751,8 +1751,8 @@ pub fn inputs_for<P, C: NestedChild>(
 #[must_use]
 pub fn nested_row_fragment<C: NestedChild>(
     index: usize,
-    render_row: impl Fn(&RowScope) -> maud::Markup,
-) -> maud::Markup {
+    render_row: impl Fn(&RowScope) -> maud::Html,
+) -> maud::Html {
     let scope = RowScope {
         collection: C::COLLECTION,
         index,
@@ -2652,7 +2652,7 @@ mod maud_tests {
         decode_nested_urlencoded::<Order, LineItem>(&pairs).expect("parent decodes")
     }
 
-    fn render_row(row: &RowScope) -> maud::Markup {
+    fn render_row(row: &RowScope) -> maud::Html {
         maud::html! {
             (row.required_text_input("sku", "SKU"))
             (row.number_input("quantity", "Quantity"))

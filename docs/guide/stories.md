@@ -96,7 +96,7 @@ That imposes two rules:
   struct, a `vec!` of sample rows) so the snippet is a complete, copyable
   example.
 - **Blocks are zero-arg pure functions.** The block is coerced to a plain
-  `fn() -> Markup` pointer, so capturing anything from the surrounding
+  `fn() -> Html` pointer, so capturing anything from the surrounding
   environment — a `Db` handle, `AppState`, request data, any local — is a
   compile error. No extractors, no async, no I/O.
 

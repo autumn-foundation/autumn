@@ -22,11 +22,11 @@ use autumn_web::widgets::{
     AutocompleteConfig, NavBarConfig, NavItem, NavMenu, autocomplete_create_option,
     autocomplete_empty_state, autocomplete_input, autocomplete_option, nav_bar, tabs,
 };
-use maud::{DOCTYPE, Markup, html};
+use maud::{DOCTYPE, Html, html};
 
 const COLORS: &[(&str, &str)] = &[("1", "Green"), ("2", "Grey"), ("3", "Gold"), ("4", "Blue")];
 
-fn layout(dir: &str, body: &Markup) -> Markup {
+fn layout(dir: &str, body: &Html) -> Html {
     html! {
         (DOCTYPE)
         html lang="en" dir=(dir) {
@@ -42,7 +42,7 @@ fn layout(dir: &str, body: &Markup) -> Markup {
     }
 }
 
-fn settings_tabs(id: &str) -> Markup {
+fn settings_tabs(id: &str) -> Html {
     let panels = [
         (
             format!("{id}-profile"),
@@ -60,14 +60,14 @@ fn settings_tabs(id: &str) -> Markup {
             html! { p { "Billing body" } },
         ),
     ];
-    let panels: Vec<(&str, &str, Markup)> = panels
+    let panels: Vec<(&str, &str, Html)> = panels
         .iter()
         .map(|(panel, label, body)| (panel.as_str(), *label, body.clone()))
         .collect();
     tabs(id, None, &panels)
 }
 
-fn page_body() -> Markup {
+fn page_body() -> Html {
     let nav = NavBarConfig::new()
         .brand("Acme", "/")
         .item(NavItem::link("/", "Home"))
@@ -125,12 +125,12 @@ fn page_body() -> Markup {
 }
 
 #[get("/")]
-async fn index() -> Markup {
+async fn index() -> Html {
     layout("ltr", &page_body())
 }
 
 #[get("/rtl")]
-async fn rtl() -> Markup {
+async fn rtl() -> Html {
     let tags = AutocompleteConfig::new("/colors", "rtl_ids")
         .multiple()
         .selected(&[("1", "Green"), ("4", "Blue")]);
@@ -144,34 +144,34 @@ async fn rtl() -> Markup {
 }
 
 #[get("/fragment")]
-async fn fragment() -> Markup {
+async fn fragment() -> Html {
     settings_tabs("s")
 }
 
 /// Tabs `t` again, for an outerHTML swap that replaces the same root id.
 #[get("/fragment-same")]
-async fn fragment_same() -> Markup {
+async fn fragment_same() -> Html {
     settings_tabs("t")
 }
 
 /// The inner HTML of tabs `t`, for an innerHTML swap into its root.
 #[get("/fragment-inner")]
-async fn fragment_inner() -> Markup {
+async fn fragment_inner() -> Html {
     let html = settings_tabs("t").into_string();
     let start = html.find('>').map_or(0, |i| i + 1);
     let end = html.rfind("</div>").unwrap_or(html.len());
-    maud::PreEscaped(html[start..end].to_owned())
+    maud::Html::from_already_escaped(html[start..end].to_owned())
 }
 
 #[get("/fragment-outer")]
-async fn fragment_outer() -> Markup {
+async fn fragment_outer() -> Html {
     settings_tabs("o")
 }
 
 /// A tags form for an htmx swap. htmx parses it with scripts off, so its
 /// `<noscript>` select is live markup.
 #[get("/fragment-tags")]
-async fn fragment_tags() -> Markup {
+async fn fragment_tags() -> Html {
     let tags = AutocompleteConfig::new("/colors", "color_ids")
         .multiple()
         .fallback_options(COLORS)
@@ -190,7 +190,7 @@ struct Query {
 }
 
 #[get("/colors")]
-async fn colors(axum::extract::Query(query): axum::extract::Query<Query>) -> Markup {
+async fn colors(axum::extract::Query(query): axum::extract::Query<Query>) -> Html {
     let q = query.q.to_lowercase();
     let hits: Vec<_> = COLORS
         .iter()
@@ -208,7 +208,7 @@ async fn colors(axum::extract::Query(query): axum::extract::Query<Query>) -> Mar
 /// The colors that start with `q`, then a "create" entry when no color
 /// has the exact name.
 #[get("/colors-create")]
-async fn colors_create(axum::extract::Query(query): axum::extract::Query<Query>) -> Markup {
+async fn colors_create(axum::extract::Query(query): axum::extract::Query<Query>) -> Html {
     let q = query.q.trim();
     let lower = q.to_lowercase();
     let hits: Vec<_> = COLORS
@@ -247,7 +247,7 @@ async fn submitted_multi(
 
 /// An APG tree with nested groups: `src` (`lib.rs`, `bin` (`main.rs`)),
 /// `docs` (`guide.md`), `README.md`. All parents are closed.
-fn file_tree() -> Markup {
+const fn file_tree() -> Html {
     html! {
         ul id="t" role="tree" aria-label="Files" data-autumn-roving
             data-autumn-orientation="vertical" data-autumn-typeahead {
@@ -276,7 +276,7 @@ fn file_tree() -> Markup {
 
 /// The same tree with row items: `li role="none"` holds the item and its
 /// group, and the item names the group in `aria-owns`.
-fn row_tree() -> Markup {
+const fn row_tree() -> Html {
     html! {
         ul id="r" role="tree" aria-label="Files" data-autumn-roving
             data-autumn-orientation="vertical" {
@@ -303,7 +303,7 @@ fn row_tree() -> Markup {
 }
 
 /// A tree with a disabled parent: `d` (`x`) is disabled, `e` is not.
-fn disabled_tree() -> Markup {
+const fn disabled_tree() -> Html {
     html! {
         ul id="dt" role="tree" aria-label="Files" data-autumn-roving
             data-autumn-orientation="vertical" {
@@ -320,14 +320,14 @@ fn disabled_tree() -> Markup {
 }
 
 #[get("/tree-disabled")]
-async fn tree_disabled_page() -> Markup {
+async fn tree_disabled_page() -> Html {
     layout("ltr", &disabled_tree())
 }
 
 /// A tree whose owned group is far from its owner: after the other root
 /// item. The guide says to put the group just after its owner. `ArrowRight`
 /// and `ArrowLeft` still follow `aria-owns` here.
-fn far_owned_tree() -> Markup {
+const fn far_owned_tree() -> Html {
     html! {
         ul id="f" role="tree" aria-label="Files" data-autumn-roving
             data-autumn-orientation="vertical" {
@@ -343,22 +343,22 @@ fn far_owned_tree() -> Markup {
 }
 
 #[get("/tree-far")]
-async fn tree_far_page() -> Markup {
+async fn tree_far_page() -> Html {
     layout("ltr", &far_owned_tree())
 }
 
 #[get("/tree-rows")]
-async fn tree_rows_page() -> Markup {
+async fn tree_rows_page() -> Html {
     layout("ltr", &row_tree())
 }
 
 #[get("/tree")]
-async fn tree_page() -> Markup {
+async fn tree_page() -> Html {
     layout("ltr", &file_tree())
 }
 
 #[get("/tree-rtl")]
-async fn tree_rtl_page() -> Markup {
+async fn tree_rtl_page() -> Html {
     layout("rtl", &file_tree())
 }
 

@@ -20,7 +20,7 @@ use autumn_web::prelude::*;
 use autumn_web::storage::form_helper::{DirectUploadConfig, direct_upload_field};
 use autumn_web::system_test::{Page, SystemTest, SystemTestRunner};
 use autumn_web::widgets::{ButtonConfig, button};
-use maud::{DOCTYPE, Markup, html};
+use maud::{DOCTYPE, Html, html};
 
 /// A stored object: its content type and bytes.
 type Stored = (String, Vec<u8>);
@@ -52,11 +52,11 @@ struct PresignResponse {
     key: String,
 }
 
-fn page(script: bool, body: &Markup) -> Markup {
+fn page(script: bool, body: &Html) -> Html {
     page_with(script, false, body)
 }
 
-fn page_with(script: bool, htmx: bool, body: &Markup) -> Markup {
+fn page_with(script: bool, htmx: bool, body: &Html) -> Html {
     html! {
         (DOCTYPE)
         html lang="en" {
@@ -77,7 +77,7 @@ fn page_with(script: bool, htmx: bool, body: &Markup) -> Markup {
     }
 }
 
-fn form(action: &str, field: &Markup) -> Markup {
+fn form(action: &str, field: &Html) -> Html {
     html! {
         form id="f" method="post" action=(action) enctype="multipart/form-data" {
             (field)
@@ -87,7 +87,7 @@ fn form(action: &str, field: &Markup) -> Markup {
 }
 
 #[get("/")]
-async fn index() -> Markup {
+async fn index() -> Html {
     let field = direct_upload_field(
         "avatar",
         "/presign",
@@ -99,7 +99,7 @@ async fn index() -> Markup {
 }
 
 #[get("/multi")]
-async fn multi() -> Markup {
+async fn multi() -> Html {
     let field = direct_upload_field(
         "photos",
         "/presign",
@@ -109,7 +109,7 @@ async fn multi() -> Markup {
 }
 
 #[get("/images")]
-async fn images() -> Markup {
+async fn images() -> Html {
     let field = direct_upload_field(
         "pic",
         "/presign",
@@ -121,7 +121,7 @@ async fn images() -> Markup {
 /// htmx sends this form: from buttons in it, from a button outside it with
 /// `hx-include`, and from live validation on a text field.
 #[get("/hx")]
-async fn hx() -> Markup {
+async fn hx() -> Html {
     let field = direct_upload_field(
         "avatar",
         "/presign",
@@ -185,7 +185,7 @@ async fn hx() -> Markup {
 
 /// An autosave form. It sends on each change and on each new key.
 #[get("/hx-auto")]
-async fn hx_auto() -> Markup {
+async fn hx_auto() -> Html {
     let field = direct_upload_field(
         "avatar",
         "/presign",
@@ -218,7 +218,7 @@ async fn preview() -> &'static str {
 
 /// The same form, with no script: the no-JS fallback.
 #[get("/nojs")]
-async fn nojs() -> Markup {
+async fn nojs() -> Html {
     let field = direct_upload_field(
         "avatar",
         "/presign",

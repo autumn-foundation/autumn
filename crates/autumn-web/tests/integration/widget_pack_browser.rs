@@ -31,7 +31,7 @@ use autumn_web::prelude::*;
 use autumn_web::stories::Story;
 use autumn_web::system_test::{Page, SystemTest};
 use autumn_web::widget_pack::WidgetPack;
-use maud::{DOCTYPE, Markup, html};
+use maud::{DOCTYPE, Html, html};
 
 // ── The good pack ───────────────────────────────────────────────────────
 
@@ -71,7 +71,7 @@ const KGOOD_JS: &[u8] = b"\
 static KGOOD_ASSETS: PluginAssets =
     PluginAssets::from_files("kgood", &[("kgood.css", KGOOD_CSS), ("kgood.js", KGOOD_JS)]);
 
-fn kgood_toolbar() -> Markup {
+fn kgood_toolbar() -> Html {
     html! {
         div class="autumn-kgood-toolbar" role="toolbar" aria-label="Colors"
             data-kgood-toolbar data-autumn-roving="button" data-autumn-orientation="horizontal" {
@@ -84,7 +84,7 @@ fn kgood_toolbar() -> Markup {
 
 /// A right-to-left toolbar that does not wrap. `ArrowLeft` moves forward,
 /// so the keyboard check must not press `ArrowRight` on the first item.
-fn kgood_rtl_toolbar() -> Markup {
+fn kgood_rtl_toolbar() -> Html {
     html! {
         div dir="rtl" class="autumn-kgood-toolbar" role="toolbar" aria-label="Colors (RTL)"
             data-autumn-roving="button" data-autumn-orientation="horizontal"
@@ -97,7 +97,7 @@ fn kgood_rtl_toolbar() -> Markup {
 }
 
 /// A closed popup list. The keyboard check skips a list that is not shown.
-fn kgood_closed_list() -> Markup {
+const fn kgood_closed_list() -> Html {
     html! {
         button type="button" class="autumn-kgood-chip" aria-controls="kgood-list"
             aria-expanded="false" { "Choose" }
@@ -111,7 +111,7 @@ fn kgood_closed_list() -> Markup {
 
 /// A radio group with a hidden first radio and no checked radio. The Tab
 /// stop is the first visible radio.
-fn kgood_hidden_radio() -> Markup {
+const fn kgood_hidden_radio() -> Html {
     html! {
         fieldset {
             legend { "Size" }
@@ -130,7 +130,7 @@ impl FieldRenderer for KgoodInput {
         "kgood"
     }
 
-    fn render(&self, field: &FieldContext<'_>) -> Markup {
+    fn render(&self, field: &FieldContext<'_>) -> Html {
         field.control(
             "input",
             &[("type", "text"), ("class", "autumn-kgood-input")],
@@ -144,7 +144,7 @@ struct Paint {
     color: String,
 }
 
-fn kgood_field() -> Markup {
+fn kgood_field() -> Html {
     custom_input_with(
         &Changeset::new(Paint {
             color: "primary".into(),
@@ -185,11 +185,11 @@ fn kgood_pack() -> WidgetPack {
 
 // ── Canary packs ────────────────────────────────────────────────────────
 
-fn kaxe_story() -> Markup {
+const fn kaxe_story() -> Html {
     html! { input type="text" name="q" class="autumn-kaxe-input"; }
 }
 
-fn ktrap_story() -> Markup {
+const fn ktrap_story() -> Html {
     html! {
         div class="autumn-ktrap-box" {
             button type="button" class="autumn-ktrap-a" { "One" }
@@ -211,7 +211,7 @@ static KTRAP_ASSETS: PluginAssets = PluginAssets::from_files(
     )],
 );
 
-fn kerr_story() -> Markup {
+const fn kerr_story() -> Html {
     html! { p class="autumn-kerr-text" { "Text" } }
 }
 
@@ -327,7 +327,7 @@ async fn canary_console_fails_on_a_script_error() {
 // ── `autumn:init` (gap 3) ───────────────────────────────────────────────
 
 #[get("/kinit")]
-async fn kinit_page() -> Markup {
+async fn kinit_page() -> Html {
     html! {
         (DOCTYPE)
         html lang="en" {
@@ -352,7 +352,7 @@ async fn kinit_page() -> Markup {
 }
 
 #[get("/kinit/fragment")]
-async fn kinit_fragment() -> Markup {
+async fn kinit_fragment() -> Html {
     kgood_toolbar()
 }
 

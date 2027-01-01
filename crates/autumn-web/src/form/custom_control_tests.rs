@@ -19,7 +19,7 @@ impl FieldRenderer for DateLike {
         "datelike"
     }
 
-    fn render(&self, field: &FieldContext<'_>) -> maud::Markup {
+    fn render(&self, field: &FieldContext<'_>) -> maud::Html {
         field.control(
             "input",
             &[("type", "text"), ("class", "autumn-datelike-input")],
@@ -36,7 +36,7 @@ impl FieldRenderer for Hostile {
         "hostile"
     }
 
-    fn render(&self, field: &FieldContext<'_>) -> maud::Markup {
+    fn render(&self, field: &FieldContext<'_>) -> maud::Html {
         field.control(
             "div",
             &[
@@ -76,7 +76,7 @@ impl FieldRenderer for Radios {
         true
     }
 
-    fn render(&self, field: &FieldContext<'_>) -> maud::Markup {
+    fn render(&self, field: &FieldContext<'_>) -> maud::Html {
         maud::html! {
             @for choice in ["a", "b"] {
                 label {
@@ -109,7 +109,7 @@ impl FieldRenderer for Upload {
         true
     }
 
-    fn render(&self, field: &FieldContext<'_>) -> maud::Markup {
+    fn render(&self, field: &FieldContext<'_>) -> maud::Html {
         field.control("input", &[("type", "file")], maud::html! {})
     }
 }
@@ -253,7 +253,7 @@ fn control_panics_on_a_bad_tag() {
         fn name(&self) -> &'static str {
             "bad"
         }
-        fn render(&self, field: &FieldContext<'_>) -> maud::Markup {
+        fn render(&self, field: &FieldContext<'_>) -> maud::Html {
             field.control("div onclick=x", &[], maud::html! {})
         }
     }
@@ -281,7 +281,7 @@ fn group_item_does_not_mark_a_checkbox_required() {
             true
         }
 
-        fn render(&self, field: &FieldContext<'_>) -> maud::Markup {
+        fn render(&self, field: &FieldContext<'_>) -> maud::Html {
             maud::html! {
                 (field.group_item("input", "a", &[("type", "checkbox"), ("value", "a")], maud::html! {}))
                 (field.group_item("input", "b", &[("type", "CheckBox"), ("value", "b")], maud::html! {}))
@@ -450,7 +450,7 @@ impl FieldRenderer for Secret {
         "secret"
     }
 
-    fn render(&self, field: &FieldContext<'_>) -> maud::Markup {
+    fn render(&self, field: &FieldContext<'_>) -> maud::Html {
         maud::html! {
             (field.control("input", &[("type", "PASSWORD")], maud::html! {}))
             (field.control("button", &[("aria-label", "Show")], maud::html! { "Show" }))
@@ -478,7 +478,7 @@ impl FieldRenderer for Duplicates {
         "duplicates"
     }
 
-    fn render(&self, field: &FieldContext<'_>) -> maud::Markup {
+    fn render(&self, field: &FieldContext<'_>) -> maud::Html {
         field.control(
             "div",
             &[
@@ -540,7 +540,7 @@ fn field_context_exposes_all_values_of_a_repeated_field() {
         fn name(&self) -> &'static str {
             "tags"
         }
-        fn render(&self, field: &FieldContext<'_>) -> maud::Markup {
+        fn render(&self, field: &FieldContext<'_>) -> maud::Html {
             maud::html! { span { (field.values().join(",")) } }
         }
     }

@@ -332,7 +332,7 @@ Common return types:
 |-----------------------|-----------------------------------------|
 | `&str` / `String`    | 200, `text/plain`                       |
 | `Json<T>`            | 200, `application/json`                 |
-| `Markup` (Maud)      | 200, `text/html`                        |
+| `Html` (Maud)      | 200, `text/html`                        |
 | `AutumnResult<T>`    | `T` on success, JSON error on failure   |
 | `(StatusCode, T)`    | Custom status code + body               |
 | `Response`           | Full control                            |

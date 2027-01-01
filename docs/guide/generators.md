@@ -1225,7 +1225,7 @@ use autumn_web::form::method_input;
 use autumn_web::security::CsrfToken;
 
 #[get("/bookmarks/{id}/edit")]
-async fn edit_form(id: Path<i64>, csrf: Option<CsrfToken>) -> Markup {
+async fn edit_form(id: Path<i64>, csrf: Option<CsrfToken>) -> Html {
     html! {
         // Delete button as a plain HTML form — works without htmx.
         form method="post" action=(format!("/bookmarks/{}", *id)) {
@@ -2018,7 +2018,7 @@ autumn generate scaffold Bookmark url:String title:String tag:String alive:bool 
 | ------------------------------------- | ------------------------------------------------------------------------------------------ |
 | `src/models/<name>.rs`                | [`#[autumn_web::model]`](../../crates/autumn-macros-model/src/model.rs)                                 |
 | `src/repositories/<name>.rs`          | [`#[autumn_web::repository]`](../../crates/autumn-macros-repository/src/repository.rs)                       |
-| `src/routes/<plural>.rs`              | [`#[get]`/`#[post]` route macros](../../crates/autumn-macros/src/route.rs) returning `Maud Markup` |
+| `src/routes/<plural>.rs`              | [`#[get]`/`#[post]` route macros](../../crates/autumn-macros/src/route.rs) returning `Maud Html` |
 | `src/main.rs` `routes![…]`            | The [`routes!` collection macro](../../crates/autumn-macros/src/routes_macro.rs)                  |
 | `migrations/<ts>_create_<plural>/`    | Diesel migrations                                                                          |
 | `src/schema.rs`                       | Diesel `table!` blocks                                                                     |

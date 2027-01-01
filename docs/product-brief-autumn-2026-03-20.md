@@ -116,7 +116,7 @@ Autumn is an opinionated web application framework for Rust that assembles prove
 - **Automatic dependency wiring** — handler function signatures declare what they need (`Db`, `Path<T>`, `Form<T>`, `Json<T>`) and the framework wires it
 - **Convention-based configuration** — `autumn.toml` with sensible defaults, env var overrides
 - **Integrated rendering stack** — Maud + Tailwind CSS + htmx out of the box, styled and working
-- **JSON escape hatch** — return `Markup` for HTML, `Json<T>` for JSON; the return type is the contract
+- **JSON escape hatch** — return `Html` for HTML, `Json<T>` for JSON; the return type is the contract
 - **Transparent error handling** — `?` works everywhere with no turbofish, errors become appropriate HTTP responses automatically
 - **Production defaults** — structured logging, health checks, graceful shutdown, request tracing on by default
 - **Escape hatches at every level** — override any decision without ejecting from the framework
@@ -176,7 +176,7 @@ Autumn is an open-source ecosystem play. The goal is to become the default opini
 - `Db` extractor with diesel-async connection pool
 - `Path<T>`, `Form<T>`, `Json<T>` extractors with Autumn error handling
 - Config system (`autumn.toml` + env var overrides + framework defaults)
-- Maud integration (`Markup` return type → HTML response)
+- Maud integration (`Html` return type → HTML response)
 - htmx bundled and served automatically
 - Tailwind CSS standalone CLI integration via `build.rs`
 - Static asset serving (`static/` → `/static/`)
@@ -310,7 +310,7 @@ v0.1 on crates.io within 6 months (by September 2026). v1.0 aspirational at 2 ye
 **3-MONTH GUT CHECK:** Do proc macros work? Does `Db` extractor work? Would you use this yourself?
 
 **Month 3-4: RENDERING & ASSETS (blocks "looks like a real app")**
-- Maud integration (`Markup` → HTML response)
+- Maud integration (`Html` → HTML response)
 - Tailwind `build.rs` pipeline (standalone CLI auto-download)
 - htmx bundling & static asset serving
 - `Form<T>` extractor

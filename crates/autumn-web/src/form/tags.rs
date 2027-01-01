@@ -27,8 +27,8 @@ pub fn form_tag(
     action: &str,
     method: &str,
     csrf_token: Option<&str>,
-    content: maud::Markup,
-) -> maud::Markup {
+    content: maud::Html,
+) -> maud::Html {
     form_tag_inner(action, method, "_csrf", csrf_token, None, content)
 }
 
@@ -54,8 +54,8 @@ pub fn form_tag_inner(
     csrf_field: &str,
     csrf_token: Option<&str>,
     enctype: Option<&str>,
-    content: maud::Markup,
-) -> maud::Markup {
+    content: maud::Html,
+) -> maud::Html {
     let (browser_method, override_value) = browser_method_and_override(method);
     maud::html! {
         form action=(action) method=(browser_method) enctype=[enctype] {

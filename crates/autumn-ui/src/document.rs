@@ -5,7 +5,7 @@
 //! and scripts appear in the order the calls add them. Each asset URL comes
 //! from the [`AssetUrls`] given to [`Document::render`].
 
-use maud::{DOCTYPE, Markup, html};
+use maud::{DOCTYPE, Html, html};
 
 use crate::assets::AssetUrls;
 use crate::scripts::{CSRF_JS_PATH, THEME_JS_PATH};
@@ -55,14 +55,14 @@ pub struct Document {
     csrf: CsrfMeta,
     stylesheets: Vec<&'static str>,
     scripts: Vec<(&'static str, Load)>,
-    head: Markup,
-    body: Markup,
+    head: Html,
+    body: Html,
 }
 
 impl Document {
     /// A document with this title and body, in English, with no assets.
     #[must_use]
-    pub fn new(title: impl Into<String>, body: Markup) -> Self {
+    pub fn new(title: impl Into<String>, body: Html) -> Self {
         Self {
             title: title.into(),
             lang: "en".to_owned(),
@@ -182,14 +182,14 @@ impl Document {
 
     /// Extra markup at the end of `<head>`, such as `<meta>` tags.
     #[must_use]
-    pub fn head(mut self, head: Markup) -> Self {
+    pub fn head(mut self, head: Html) -> Self {
         self.head = head;
         self
     }
 
     /// The document as markup.
     #[must_use]
-    pub fn render(&self, assets: &dyn AssetUrls) -> Markup {
+    pub fn render(&self, assets: &dyn AssetUrls) -> Html {
         let density = (self.density != Density::Comfortable).then(|| self.density.as_str());
         html! {
             (DOCTYPE)

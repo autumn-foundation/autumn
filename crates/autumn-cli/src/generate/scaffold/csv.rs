@@ -532,7 +532,7 @@ fn import_form_body(
     submit_field: Option<&SubmitFormField>,
     commit: bool,
     error: Option<&str>,
-) -> Markup {
+) -> Html {
     html! {
         @if let Some(error) = error {
             p role="alert" { (error) }
@@ -579,7 +579,7 @@ fn import_report_view(
     write_failure: Option<&str>,
     write_failures: usize,
     __DISCARDED_PARAM__: bool,
-) -> Markup {
+) -> Html {
     html! {
         h2 {
             @if committed { __L_COMPLETE__ } @else { __L_PREVIEW__ }
@@ -663,7 +663,7 @@ pub async fn import_form(
     csrf_field: Option<CsrfFormField>,
     submit_token: Option<SubmitToken>,
     submit_field: Option<SubmitFormField>,
-) -> AutumnResult<Markup> {
+) -> AutumnResult<Html> {
     Ok(__LAYOUT__(__L_TITLE__, __CP_IMPORT____FLASH_ARG__, html! {
         h1 { __L_HEADING__ }
         (import_form_body(__LOCALE_ARG__csrf.as_ref(), csrf_field.as_ref(), submit_token.as_ref(), submit_field.as_ref(), false, None))

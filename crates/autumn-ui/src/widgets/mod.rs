@@ -1,6 +1,6 @@
 //! Server-rendered widgets: display primitives, charts and data views.
 //!
-//! Each widget is a pure function that returns [`maud::Markup`]. Widgets
+//! Each widget is a pure function that returns [`maud::Html`]. Widgets
 //! compose: pass the output of one as the body of another. Every widget is
 //! CSP-safe (no inline JS) and escapes the text it is given.
 //!
@@ -75,12 +75,7 @@ pub const DEFAULT_TOAST_DURATION: std::time::Duration = std::time::Duration::fro
 /// (`card`, `hero`, `modal`, ...) so an `HeadingLevel` variant is matched in
 /// one place.
 #[cfg(feature = "maud")]
-fn heading(
-    level: HeadingLevel,
-    id: Option<&str>,
-    class: &str,
-    content: &maud::Markup,
-) -> maud::Markup {
+fn heading(level: HeadingLevel, id: Option<&str>, class: &str, content: &maud::Html) -> maud::Html {
     maud::html! {
         @match level {
             HeadingLevel::H1 => h1 id=[id] class=(class) { (content) },
@@ -286,10 +281,10 @@ pub mod support {
 
     /// Close a tag: the body and the end tag, or nothing for a void tag.
     #[cfg(feature = "maud")]
-    pub fn close_element(out: &mut String, tag: &str, body: maud::Markup) {
+    pub fn close_element(out: &mut String, tag: &str, body: &str) {
         out.push('>');
         if !is_void_tag(tag) {
-            out.push_str(&body.into_string());
+            out.push_str(body);
             out.push_str("</");
             out.push_str(tag);
             out.push('>');
@@ -381,20 +376,21 @@ pub mod support {
     /// widget passes a literal tag, so this is a bug in the widget.
     #[cfg(feature = "maud")]
     #[must_use]
-    pub fn element(tag: &'static str, attrs: &[(&str, &str)], body: maud::Markup) -> maud::Markup {
+    pub fn element(tag: &'static str, attrs: &[(&str, &str)], body: maud::Html) -> maud::Html {
         assert!(
             is_valid_control_tag(tag),
             "widget tag {tag:?} is not [a-z][a-z0-9]*"
         );
         let attrs = clean_attrs(attrs, &[]);
-        let mut out = String::with_capacity(120usize.saturating_add(body.0.len()));
+        let body = body.into_string();
+        let mut out = String::with_capacity(120usize.saturating_add(body.len()));
         out.push('<');
         out.push_str(tag);
         for (name, value) in &attrs {
             push_attr(&mut out, name, value);
         }
-        close_element(&mut out, tag, body);
-        maud::PreEscaped(out)
+        close_element(&mut out, tag, &body);
+        maud::Html::from_already_escaped(out)
     }
 }
 

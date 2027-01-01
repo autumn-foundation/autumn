@@ -62,7 +62,7 @@ async fn login_admin(session: Session) -> &'static str {
 /// An application page that embeds the plugin's banner component in its own
 /// layout — the surface an operator actually sees while impersonating.
 #[autumn_web::get("/app")]
-async fn app_page(State(state): State<AppState>, session: Session) -> Markup {
+async fn app_page(State(state): State<AppState>, session: Session) -> Html {
     let banner =
         autumn_admin_plugin::impersonation_banner_for(&state, &session, "/admin", "", "").await;
     html! {

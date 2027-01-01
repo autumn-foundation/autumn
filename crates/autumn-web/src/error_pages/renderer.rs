@@ -1,7 +1,7 @@
 //! Error page renderer trait and context.
 
 use axum::http::StatusCode;
-use maud::Markup;
+use maud::Html;
 use std::collections::HashMap;
 
 /// Context passed to error page renderers.
@@ -36,12 +36,12 @@ pub struct ErrorContext {
 ///
 /// ```rust,no_run
 /// use autumn_web::error_pages::{ErrorPageRenderer, ErrorContext};
-/// use maud::{Markup, html};
+/// use maud::{Html, html};
 ///
 /// struct BrandedErrors;
 ///
 /// impl ErrorPageRenderer for BrandedErrors {
-///     fn render_error(&self, ctx: &ErrorContext) -> Markup {
+///     fn render_error(&self, ctx: &ErrorContext) -> Html {
 ///         html! {
 ///             html {
 ///                 body {
@@ -55,17 +55,17 @@ pub struct ErrorContext {
 /// ```
 pub trait ErrorPageRenderer: Send + Sync + 'static {
     /// Render a 404 Not Found page.
-    fn render_404(&self, ctx: &ErrorContext) -> Markup {
+    fn render_404(&self, ctx: &ErrorContext) -> Html {
         self.render_error(ctx)
     }
 
     /// Render a 500 Internal Server Error page.
-    fn render_500(&self, ctx: &ErrorContext) -> Markup {
+    fn render_500(&self, ctx: &ErrorContext) -> Html {
         self.render_error(ctx)
     }
 
     /// Render a 422 Unprocessable Entity page (validation errors).
-    fn render_422(&self, ctx: &ErrorContext) -> Markup {
+    fn render_422(&self, ctx: &ErrorContext) -> Html {
         self.render_error(ctx)
     }
 
@@ -74,5 +74,5 @@ pub trait ErrorPageRenderer: Send + Sync + 'static {
     /// This is the fallback used by the default implementations of
     /// `render_404`, `render_500`, and `render_422`. Override this
     /// to provide a single template for all error codes.
-    fn render_error(&self, ctx: &ErrorContext) -> Markup;
+    fn render_error(&self, ctx: &ErrorContext) -> Html;
 }

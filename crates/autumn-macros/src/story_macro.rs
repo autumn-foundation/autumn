@@ -14,7 +14,7 @@
 //! ::autumn_web::stories::Story::new(#group, #name, || #block, #source)
 //! ```
 //!
-//! The `|| #block` closure is coerced to a plain `fn() -> maud::Markup`
+//! The `|| #block` closure is coerced to a plain `fn() -> maud::Html`
 //! pointer by `Story::new`, so any environment capture (a `Db` handle,
 //! `AppState`, request data) is a compile error — stories are zero-arg pure
 //! functions by construction.
@@ -74,7 +74,7 @@ fn expand(input: TokenStream) -> syn::Result<TokenStream> {
     );
     let source_lit = proc_macro2::Literal::string(&source);
 
-    // `|| #block` is coerced to a plain `fn() -> maud::Markup` pointer by
+    // `|| #block` is coerced to a plain `fn() -> maud::Html` pointer by
     // `Story::new`, so any environment capture is a compile error.
     Ok(quote! {
         ::autumn_web::stories::Story::new(#group_lit, #name_lit, || #block, #source_lit)

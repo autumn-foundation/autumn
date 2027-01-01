@@ -127,7 +127,7 @@ markdown = ["dep:pulldown-cmark", "dep:autumn-rich-text", "autumn-constela?/mark
 # The engine is the autumn-constela crate, re-exported as `autumn_web::constela`.
 # Its dependencies (`http`, `serde`, `serde_json`, `maud`) are already in
 # autumn-web's graph. Implies `maud`: the module's whole output is a
-# `maud::Markup`, so there is no build where parsing a document is useful and
+# `maud::Html`, so there is no build where parsing a document is useful and
 # rendering it is not. The `markdown` node kind additionally requires the
 # `markdown` feature, which forwards `autumn-constela?/markdown`; without it a
 # document containing one fails validation with `constela.feature_required`
@@ -1019,6 +1019,13 @@ harness = false
 name = "file_download"
 harness = false
 required-features = ["storage"]
+
+# File upload workload for profilers: browser forms with a file, saved to the
+# local blob store over a loopback connection. See the file header.
+[[bench]]
+name = "file_upload"
+harness = false
+required-features = ["storage", "multipart"]
 
 # User-submitted rich-text workload for profilers, driving
 # `markdown::render_user_content_html` through the real pulldown-cmark parse +

@@ -52,7 +52,7 @@ fn write_target_model(tmp: &TempDir, base: &str, pascal: &str) {
 fn default_main() -> &'static str {
     r#"use autumn_web::prelude::*;
 
-pub fn layout(title: &str, current_path: &str, flash: maud::Markup, content: maud::Markup) -> maud::Markup {
+pub fn layout(title: &str, current_path: &str, flash: maud::Html, content: maud::Html) -> maud::Html {
     let _ = (current_path, flash);
     maud::html! {
         title { (title) }
@@ -191,7 +191,7 @@ fn generate_then_destroy_scaffold_round_trips_to_original_project_state() {
                 "[package]\nname = \"x\"\n\n\
                      [dependencies]\n\
                      autumn-web = \"0.6.0\"\n\
-                     maud = { version = \"0.27\", features = [\"axum\"] }\n\
+                     maud = { version = \"0.28\", features = [\"axum\"] }\n\
                      diesel_migrations = \"2\"\n\n\
                      [dev-dependencies]\n\
                      tokio = { version = \"1\", features = [\"rt\", \"macros\"] }\n",
@@ -1302,7 +1302,7 @@ fn execute_writes_changeset_validated_create_handler() {
     // 400s in `decode_form`.
     assert!(
         routes.contains("into_response()"),
-        "the changeset re-render returns a Response, not a bare Markup 400: {routes}"
+        "the changeset re-render returns a Response, not a bare Html 400: {routes}"
     );
 }
 
@@ -1614,7 +1614,7 @@ fn scaffold_emits_flash_messages_and_destroy_handler() {
     assert!(routes.contains("paths::delete(*id)"));
     // #1130: views render through the app's shared `crate::layout`.
     assert!(
-        !routes.contains("fn layout(title: &str, flash: Markup, content: Markup)"),
+        !routes.contains("fn layout(title: &str, flash: Html, content: Html)"),
         "standard scaffold must not define a private layout stub: {routes}"
     );
     assert!(
@@ -1854,7 +1854,7 @@ fn scaffold_live_without_shared_layout_succeeds() {
 fn scaffold_with_wrong_arity_layout_errors() {
     let wrong_arity_main = r#"use autumn_web::prelude::*;
 
-pub fn layout(title: &str, content: maud::Markup) -> maud::Markup {
+pub fn layout(title: &str, content: maud::Html) -> maud::Html {
     maud::html! {
         title { (title) }
         (content)
@@ -1900,7 +1900,7 @@ async fn main() {
 fn scaffold_with_decoy_layout_prefix_errors() {
     let decoy_main = r#"use autumn_web::prelude::*;
 
-pub fn layout_sidebar(title: &str) -> maud::Markup {
+pub fn layout_sidebar(title: &str) -> maud::Html {
     maud::html! { title { (title) } }
 }
 
@@ -1944,7 +1944,7 @@ fn scaffold_layout_commented_decoy_above_real_is_accepted() {
     let commented_then_real = r#"use autumn_web::prelude::*;
 
 // pub fn layout(title, content) -- old 2-arg signature, kept for reference
-pub fn layout(title: &str, current_path: &str, flash: maud::Markup, content: maud::Markup) -> maud::Markup {
+pub fn layout(title: &str, current_path: &str, flash: maud::Html, content: maud::Html) -> maud::Html {
     let _ = (current_path, flash);
     maud::html! {
         title { (title) }
@@ -2195,7 +2195,7 @@ fn smoke_test_uses_in_process_test_app_not_tcp_stream() {
 
 #[test]
 fn smoke_test_index_handler_returns_wrong_status_fails_the_assertion() {
-    // The handler renders real Markup and queries the DB, so a wrong status
+    // The handler renders real HTML and queries the DB, so a wrong status
     // or missing heading makes `assert_ok`/`assert_body_contains` fail.
     let tmp = project_with_main(default_main());
     let plan = plan_scaffold(tmp.path(), "Post", &[], "20260427000000").unwrap();
@@ -2204,7 +2204,7 @@ fn smoke_test_index_handler_returns_wrong_status_fails_the_assertion() {
 
     assert!(
         test.contains("Ok(html! {"),
-        "handler must actually render Markup that assert_body_contains can inspect: {test}"
+        "handler must actually render Html that assert_body_contains can inspect: {test}"
     );
     assert!(
         test.contains("h1 { \"Posts\" }"),
@@ -4837,7 +4837,7 @@ fn scaffold_without_state_machine_emits_no_transition_wiring() {
     );
     assert!(
         routes.contains(
-            "pub async fn show(id: Path<i64>, mut db: Db, flash: Flash) -> AutumnResult<Markup> {"
+            "pub async fn show(id: Path<i64>, mut db: Db, flash: Flash) -> AutumnResult<Html> {"
         ),
         "no-state-machine `show` signature must be unchanged: {routes}"
     );
@@ -6963,7 +6963,7 @@ fn richtext_scaffold_show_view_renders_through_the_sanitizer() {
         "the trusted-content renderer must never see user input:\n{routes}"
     );
     assert!(
-        !routes.contains("PreEscaped(&row.body)"),
+        !routes.contains("from_already_escaped"),
         "the raw source must never be emitted pre-escaped:\n{routes}"
     );
 }
@@ -8324,7 +8324,7 @@ fn project_with_scaffolded_parent() -> TempDir {
         "[package]\nname = \"x\"\n\n\
              [dependencies]\n\
              autumn-web = \"0.6.0\"\n\
-             maud = { version = \"0.27\", features = [\"axum\"] }\n\
+             maud = { version = \"0.28\", features = [\"axum\"] }\n\
              diesel_migrations = \"2\"\n\n\
              [dev-dependencies]\n\
              tokio = { version = \"1\", features = [\"rt\", \"macros\"] }\n",

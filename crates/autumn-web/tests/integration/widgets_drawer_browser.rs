@@ -21,9 +21,9 @@ use autumn_web::system_test::{Page, SystemTest, SystemTestRunner};
 use autumn_web::widgets::{
     DialogSize, DrawerConfig, DrawerSide, ModalConfig, drawer, drawer_trigger, modal, modal_trigger,
 };
-use maud::{DOCTYPE, Markup, html};
+use maud::{DOCTYPE, Html, html};
 
-fn layout(scripts: bool, body: &Markup) -> Markup {
+fn layout(scripts: bool, body: &Html) -> Html {
     html! {
         (DOCTYPE)
         html lang="en" {
@@ -40,7 +40,7 @@ fn layout(scripts: bool, body: &Markup) -> Markup {
     }
 }
 
-fn content(scripts: bool) -> Markup {
+fn content(scripts: bool) -> Html {
     let body = html! {
         p { "Body" }
         input id="inside" type="text" aria-label="Inside";
@@ -84,13 +84,13 @@ fn content(scripts: bool) -> Markup {
 }
 
 #[get("/")]
-async fn index() -> Markup {
+async fn index() -> Html {
     content(true)
 }
 
 /// Two open non-modal drawers: one ignores Escape, one closes on it.
 #[get("/escape")]
-async fn escape() -> Markup {
+async fn escape() -> Html {
     let body = html! { input type="text" aria-label="Inside"; };
     let pinned = DrawerConfig::new()
         .modal(false)
@@ -108,7 +108,7 @@ async fn escape() -> Markup {
 
 /// The same page with no `autumn-widgets.js`.
 #[get("/no-js")]
-async fn no_js() -> Markup {
+async fn no_js() -> Html {
     content(false)
 }
 

@@ -40,7 +40,7 @@ pub fn text_input<T: Serialize>(
     changeset: &Changeset<T>,
     field: &str,
     label: &str,
-) -> maud::Markup
+) -> maud::Html
 ```
 
 Renders a labelled `<input type="text">` with:
@@ -467,7 +467,7 @@ use std::process::Command;
 
 #[test]
 fn comment_form_is_accessible() {
-    // Render your `Markup` to a String however your app does it.
+    // Render your `Html` to a String however your app does it.
     let page = format!(
         r#"<html lang="en"><body><main>{}</main></body></html>"#,
         comment_form().into_string(),
@@ -550,7 +550,7 @@ without alt text, a button without a name, or an input without a label does not
 compile. This is accessibility conformance by construction, proven at build
 time by the framework's compile-fail test harness.
 
-Each primitive implements `maud::Render`, so it splices straight into an
+Each primitive implements `maud::ToHtml`, so it splices straight into an
 `html!` block, and maps to a specific WCAG 2.1 success criterion:
 
 | Primitive    | WCAG SC                                                      | Obligation                                       |
@@ -637,15 +637,15 @@ let _ = Link::new("/about");
 //        — a menu item must carry an accessible name
 let _ = MenuItem::new();
 
-// error[E0599]: no method named `render` found for struct `TextField<State>` in the current scope
+// error[E0599]: no method named `to_html` found for struct `TextField<State>` in the current scope
 //        method not found in `TextField<NoLabel>`
 //        — an unlabeled field cannot be turned into markup
-let _ = TextField::new("email").render();
+let _ = TextField::new("email").to_html();
 
-// error[E0599]: no method named `render` found for struct `RadioGroup<State>` in the current scope
+// error[E0599]: no method named `to_html` found for struct `RadioGroup<State>` in the current scope
 //        method not found in `RadioGroup<NoLabel>`
 //        — a radio group with no group name cannot be turned into markup
-let _ = RadioGroup::new("speed", RadioOption::new("standard", "Standard")).render();
+let _ = RadioGroup::new("speed", RadioOption::new("standard", "Standard")).to_html();
 ```
 
 These are the errors of the compile-fail fixtures
@@ -663,17 +663,17 @@ do not agree.
 let _ = Img::new("/logo.png", "Company logo");            // ✅ compiles
 let _ = Link::new("/about", "About us");                  // ✅ compiles
 let _ = MenuItem::new("Settings");                        // ✅ compiles
-let _ = TextField::new("email").label("Email").render();  // ✅ compiles
+let _ = TextField::new("email").label("Email").to_html();  // ✅ compiles
 let _ = RadioGroup::new("speed", RadioOption::new("standard", "Standard"))
     .label("Shipping speed")                              // ✅ compiles
-    .render();
+    .to_html();
 ```
 
 **Green** — the build passes only once every primitive carries its accessible
 name. `TextField::new(..)` returns a `TextField<NoLabel>`; attaching a label
 with `.label(..)`, `.aria_label(..)`, or `.labelled_by(..)` transitions it to
-`TextField<Labeled>`, the only state that implements `Render`. There is no
-`.render()`/`.build()` on the unlabeled state, so an unlabeled field is
+`TextField<Labeled>`, the only state that implements `ToHtml`. There is no
+`.to_html()`/`.build()` on the unlabeled state, so an unlabeled field is
 literally unrepresentable as markup.
 
 What this proves at compile time: the *presence* of an accessible name on every

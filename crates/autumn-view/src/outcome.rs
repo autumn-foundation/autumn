@@ -8,7 +8,7 @@
 
 use crate::action::ActionRef;
 use crate::key::Key;
-use crate::view::{View, ViewError, is_navigable};
+use crate::view::{View, ViewError, is_blank, is_navigable};
 
 /// The result of one action.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -87,6 +87,16 @@ pub enum Effect {
     Navigate {
         /// A path on the same app, starting with `/`.
         path: String,
+        /// What to tell the user on that screen, such as "Saved.".
+        ///
+        /// A native client shows it above the screen. On the web the next
+        /// page is a new request, so the app keeps
+        /// [`ActionOutcome::message`] in its session until then.
+        #[cfg_attr(
+            feature = "wire",
+            serde(default, skip_serializing_if = "Option::is_none")
+        )]
+        message: Option<String>,
     },
     /// Put the keyboard focus in an input that a replaced region shows: the
     /// one to correct, or the next one to fill in.
@@ -96,6 +106,26 @@ pub enum Effect {
         /// The name of its input.
         input: Key,
     },
+}
+
+impl Effect {
+    /// Show the screen at `path`.
+    #[must_use]
+    pub fn navigate(path: impl Into<String>) -> Self {
+        Self::Navigate {
+            path: path.into(),
+            message: None,
+        }
+    }
+
+    /// Show the screen at `path`, and tell the user `message` there.
+    #[must_use]
+    pub fn navigate_with(path: impl Into<String>, message: impl Into<String>) -> Self {
+        Self::Navigate {
+            path: path.into(),
+            message: Some(message.into()),
+        }
+    }
 }
 
 impl ActionOutcome {
@@ -130,9 +160,22 @@ impl ActionOutcome {
         self
     }
 
+    /// What to tell the user on the next screen: the message of a navigate
+    /// that is the first effect, the only one a client performs.
+    ///
+    /// A web handler puts it where the next page finds it, such as
+    /// autumn-web's `Flash`.
+    #[must_use]
+    pub fn message(&self) -> Option<&str> {
+        match self.effects.first() {
+            Some(Effect::Navigate { message, .. }) => message.as_deref(),
+            _ => None,
+        }
+    }
+
     /// Check every replaced view by [`View::check`] and every effect's own
-    /// rule: a navigate path is a same-app path of printable ASCII, and a
-    /// focused input is in a replaced view. A pending load needs a replaced
+    /// rule: a navigate path is a same-app path of printable ASCII, its message
+    /// is not blank, and a focused input is in a replaced view. A pending load needs a replaced
     /// region, where the user sees that work is left, and no navigate, which
     /// would leave the screen the rest of the action changes. A client checks
     /// an outcome before it applies any of it.
@@ -146,9 +189,13 @@ impl ActionOutcome {
         }
         for effect in &self.effects {
             match effect {
-                Effect::Navigate { path } if !is_navigable(path) => {
+                Effect::Navigate { path, .. } if !is_navigable(path) => {
                     return Err(ViewError::BadNavigate(path.clone()));
                 }
+                Effect::Navigate {
+                    message: Some(message),
+                    ..
+                } if is_blank(message) => return Err(ViewError::BlankMessage),
                 Effect::Navigate { .. } if self.pending.is_some() => {
                     return Err(ViewError::PendingNavigate);
                 }
@@ -201,11 +248,7 @@ mod tests {
 
     #[test]
     fn check_refuses_foreign_or_unprintable_navigate_paths() {
-        let go = |path: &str| {
-            ActionOutcome::new().effect(Effect::Navigate {
-                path: path.to_owned(),
-            })
-        };
+        let go = |path: &str| ActionOutcome::new().effect(Effect::navigate(path));
         assert_eq!(go("/done").check(), Ok(()));
         for bad in ["https://evil.test/", "//evil.test", "/t\u{e2}ches", "done"] {
             assert_eq!(
@@ -257,7 +300,7 @@ mod tests {
         assert_eq!(shown.check(), Ok(()));
         assert_eq!(shown.pending.as_ref().map(Pending::resume), Some(&resume));
 
-        let leaves = shown.effect(Effect::Navigate { path: "/".into() });
+        let leaves = shown.effect(Effect::navigate("/"));
         assert_eq!(leaves.check(), Err(ViewError::PendingNavigate));
     }
 

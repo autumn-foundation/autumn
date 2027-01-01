@@ -182,8 +182,8 @@ impl JsonLd {
     /// The `<script type="application/ld+json">` element.
     #[cfg(feature = "maud")]
     #[must_use]
-    pub fn render(&self) -> maud::Markup {
-        maud::PreEscaped(format!(
+    pub fn render(&self) -> maud::Html {
+        maud::Html::from_already_escaped(format!(
             r#"<script type="application/ld+json">{}</script>"#,
             self.to_json()
         ))
@@ -202,9 +202,9 @@ impl Serialize for JsonLd {
 }
 
 #[cfg(feature = "maud")]
-impl maud::Render for JsonLd {
-    fn render(&self) -> maud::Markup {
-        Self::render(self)
+impl maud::ToHtml for JsonLd {
+    fn append_html_to(&self, output: &mut maud::Output) {
+        output.push(self.render());
     }
 }
 
@@ -582,7 +582,7 @@ mod tests {
         );
         assert!(html.ends_with("}</script>"), "{html}");
         assert_eq!(html.matches("</script").count(), 1, "{html}");
-        assert_eq!(maud::Render::render(&node).into_string(), html);
+        assert_eq!(maud::ToHtml::to_html(&node).into_string(), html);
     }
 
     #[test]

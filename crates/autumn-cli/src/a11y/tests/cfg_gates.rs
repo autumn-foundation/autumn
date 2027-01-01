@@ -8,7 +8,7 @@ use super::*;
 fn a_block_after_for_in_does_not_end_a_gated_statement() {
     let src = r#"
             #[get("/a")]
-            async fn a() -> Markup {
+            async fn a() -> Html {
                 #[cfg(feature = "admin")]
                 for x in { xs() } { let _y = html! { img src="/x.png"; }; }
                 html! { span { "a" } }
@@ -21,7 +21,7 @@ fn a_block_after_for_in_does_not_end_a_gated_statement() {
 fn a_struct_pattern_in_a_gated_if_let_does_not_end_it() {
     let src = r#"
             #[get("/a")]
-            async fn a() -> Markup {
+            async fn a() -> Html {
                 #[cfg(feature = "admin")]
                 if let Row { id } = { row() } { let _y = html! { img src="/x.png"; }; }
                 html! { span { "a" } }
@@ -44,12 +44,12 @@ fn a_gated_statement_in_a_custom_macro_is_dropped() {
         let src = format!(
             r#"
                 #[get("/a")]
-                async fn a() -> Markup {{
+                async fn a() -> Html {{
                     {body}
                     html! {{ span {{ "a" }} }}
                 }}
 
-                fn admin() -> Markup {{ html! {{ img src="/x.png"; }} }}
+                fn admin() -> Html {{ html! {{ img src="/x.png"; }} }}
                 "#
         );
         assert!(routes_with_features(&src, &[]).is_empty(), "{body}");
@@ -60,7 +60,7 @@ fn a_gated_statement_in_a_custom_macro_is_dropped() {
 fn a_gated_macro_statement_does_not_hide_the_next_statement() {
     let src = r#"
             #[get("/a")]
-            async fn a() -> Markup {
+            async fn a() -> Html {
                 #[cfg(feature = "admin")]
                 my_macro! { a() }
                 html! { img src="/x.png"; }
@@ -74,13 +74,13 @@ fn a_file_that_syn_cannot_parse_falls_back_to_the_token_reader() {
     // `@` at the top level is not Rust, so syn rejects the file.
     let src = r#"
             #[get("/a")]
-            async fn a() -> Markup {
+            async fn a() -> Html {
                 #[cfg(feature = "admin")]
                 let _x = admin();
                 html! { span { "a" } }
             }
 
-            fn admin() -> Markup { html! { img src="/x.png"; } }
+            fn admin() -> Html { html! { img src="/x.png"; } }
             @
         "#;
     assert!(gate_ends(&TokenStream::from_str(src).unwrap()).is_empty());
@@ -107,7 +107,7 @@ fn an_inner_cfg_that_is_off_drops_the_file() {
             #![cfg(feature = "admin")]
 
             #[get("/admin")]
-            async fn admin() -> Markup { html! { img src="/x.png"; } }
+            async fn admin() -> Html { html! { img src="/x.png"; } }
         "#;
     let off = report_with_features(&[("admin.rs", src)], &[]);
     assert!(off.routes.is_empty(), "{:?}", off.routes);
@@ -120,11 +120,11 @@ fn an_inner_cfg_that_is_off_drops_the_file() {
 fn an_inner_cfg_that_is_off_drops_a_module() {
     let src = r#"
             #[get("/a")]
-            async fn a() -> Markup { html! { (admin::panel()) } }
+            async fn a() -> Html { html! { (admin::panel()) } }
 
             mod admin {
                 #![cfg_attr(feature = "db", cfg(feature = "admin"))]
-                pub fn panel() -> Markup { html! { img src="/x.png"; } }
+                pub fn panel() -> Html { html! { img src="/x.png"; } }
             }
         "#;
     assert!(routes_with_features(src, &["db"]).is_empty());
@@ -135,7 +135,7 @@ fn an_inner_cfg_that_is_off_drops_a_module() {
 fn an_inner_cfg_that_is_on_keeps_a_function() {
     let src = r#"
             #[get("/a")]
-            async fn a() -> Markup {
+            async fn a() -> Html {
                 #![cfg(feature = "admin")]
                 html! { img src="/x.png"; }
             }
@@ -165,7 +165,7 @@ fn module_crate(files: &[(&str, &str)]) -> tempfile::TempDir {
 
 const ADMIN_PAGE: &str = r#"
         #[get("/admin")]
-        async fn admin() -> Markup { html! { img src="/x.png"; } }
+        async fn admin() -> Html { html! { img src="/x.png"; } }
     "#;
 
 #[test]
@@ -258,7 +258,7 @@ fn module_dir_follows_the_rust_file_layout() {
 fn an_inner_cfg_that_is_off_drops_a_function() {
     let src = r#"
             #[get("/a")]
-            async fn a() -> Markup {
+            async fn a() -> Html {
                 #![cfg(feature = "admin")]
                 html! { img src="/x.png"; }
             }
@@ -272,12 +272,12 @@ fn an_inner_cfg_that_is_off_drops_a_function() {
 fn an_inner_cfg_that_is_off_drops_the_calls_of_a_block() {
     let src = r#"
             #[get("/a")]
-            async fn a() -> Markup {
+            async fn a() -> Html {
                 { #![cfg(feature = "admin")] let _w = admin(); }
                 html! { span { "a" } }
             }
 
-            fn admin() -> Markup { html! { img src="/x.png"; } }
+            fn admin() -> Html { html! { img src="/x.png"; } }
         "#;
     assert!(routes_with_features(src, &[]).is_empty());
     assert_eq!(
@@ -294,12 +294,12 @@ fn cfg_if_handler(body: &str) -> String {
     format!(
         r#"
             #[get("/a")]
-            async fn a() -> Markup {{
+            async fn a() -> Html {{
                 cfg_if::cfg_if! {{ {body} }}
                 html! {{ span {{ "a" }} }}
             }}
 
-            fn admin() -> Markup {{ html! {{ img src="/x.png"; }} }}
+            fn admin() -> Html {{ html! {{ img src="/x.png"; }} }}
             "#
     )
 }
@@ -338,17 +338,17 @@ fn cfg_if_keeps_a_branch_after_a_cfg_it_cannot_decide() {
 fn cfg_if_picks_one_of_two_items_with_one_name() {
     let src = r#"
             #[get("/a")]
-            async fn a() -> Markup { html! { (pick()) } }
+            async fn a() -> Html { html! { (pick()) } }
 
             cfg_if::cfg_if! {
                 if #[cfg(feature = "admin")] {
-                    fn pick() -> Markup { html! { span { "a" } } }
+                    fn pick() -> Html { html! { span { "a" } } }
                 } else {
-                    fn pick() -> Markup { admin() }
+                    fn pick() -> Html { admin() }
                 }
             }
 
-            fn admin() -> Markup { html! { img src="/x.png"; } }
+            fn admin() -> Html { html! { img src="/x.png"; } }
         "#;
     assert_eq!(routes_with_features(src, &[]), vec!["GET /a".to_owned()]);
     assert!(routes_with_features(src, &["admin"]).is_empty());

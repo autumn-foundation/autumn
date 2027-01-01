@@ -66,7 +66,7 @@ pub(super) fn parse_element(trees: &[TokenTree], start: usize) -> (Element, usiz
 /// Parse maud `#id` / `.class` shorthands, recording `#id` as an `id` attribute.
 ///
 /// Each shorthand's value is a maud `HtmlNameOrMarkup`: a static name (`#bar`,
-/// `.foo`), a dynamic splice (`#(expr)`, `.(expr)` — a paren-group Markup), a
+/// `.foo`), a dynamic splice (`#(expr)`, `.(expr)` — a paren-group Html), a
 /// braced markup group (`.{ … }`), or a MARKUP control value
 /// (`.@if primary { "primary" }`); a class may then carry a `[cond]` toggler
 /// (`.foo[active]`). A dynamic/markup id value is recorded as `Dynamic`

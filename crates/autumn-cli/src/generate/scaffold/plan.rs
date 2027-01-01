@@ -645,7 +645,7 @@ pub(super) fn plan_scaffold_with_options_impl(
                      so the generated views can render through \
                      `crate::layout(title, current_path, flash, content)` (4 args). Run this inside \
                      an app created by `autumn new`, or add a shared \
-                     `pub fn layout(title: &str, current_path: &str, flash: maud::Markup, content: maud::Markup) -> maud::Markup` \
+                     `pub fn layout(title: &str, current_path: &str, flash: maud::Html, content: maud::Html) -> maud::Html` \
                      to src/main.rs and re-run. (Use `--api` to scaffold JSON-only endpoints that need no layout.)"
                         .to_owned(),
                 ));
@@ -1733,8 +1733,8 @@ pub(super) fn plan_scaffold_with_options_impl(
         });
     }
 
-    // --live requires `ws` (sse::stream), `maud` (LiveFragment/Markup), and `htmx`.
-    // --live-validation alone also emits Markup-returning validate handlers and
+    // --live requires `ws` (sse::stream), `maud` (LiveFragment/Html), and `htmx`.
+    // --live-validation alone also emits Html-returning validate handlers and
     // references HTMX_JS_PATH, so it requires `htmx` + `maud` even without `ws`.
     if options_with_key.live || options_with_key.live_validation {
         let cargo_path = project_root.join("Cargo.toml");
@@ -1929,7 +1929,7 @@ pub(super) const ROUTES_FILE_RESERVED_NAMES: &[&str] = &[
     "Db",
     "AutumnError",
     "AutumnResult",
-    "Markup",
+    "Html",
     "RunQueryDsl",
     "ToString",
     "Changeset",

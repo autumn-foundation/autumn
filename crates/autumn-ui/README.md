@@ -23,16 +23,16 @@ so the preview and the production app render the same functions.
 ```rust
 use autumn_ui::fixture::{Catalogue, Fixture, Method, MockRequest};
 use autumn_ui::{AssetUrls, Document};
-use maud::{Markup, html};
+use maud::{Html, html};
 
-fn page(assets: &dyn AssetUrls) -> Markup {
+fn page(assets: &dyn AssetUrls) -> Html {
     Document::new("Contacts", html! { main { input name="q" hx-get="/search" hx-target="#hits"; ul id="hits" {} } })
         .stylesheet("/static/css/app.css")
         .script("/static/js/htmx.min.js")
         .render(assets)
 }
 
-fn hits(req: &MockRequest<'_>) -> Markup {
+fn hits(req: &MockRequest<'_>) -> Html {
     html! { li { "Match for " (req.param("q").unwrap_or_default()) } }
 }
 

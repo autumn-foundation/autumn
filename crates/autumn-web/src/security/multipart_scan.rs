@@ -11,11 +11,38 @@
 //! kept in lockstep here instead.
 
 /// Return the byte position of the first occurrence of `needle` in `haystack`.
-fn find_bytes(haystack: &[u8], needle: &[u8]) -> Option<usize> {
-    if needle.is_empty() {
+///
+/// A boundary search reads each byte of an uploaded file, so this is a
+/// Boyer-Moore-Horspool search: the last byte of the window says how far the
+/// window can move, which is the full length of the boundary for most bytes of
+/// a file.
+///
+/// `verification/multipart_boundary_search.rs` proves in Verus that it jumps
+/// over no match.
+pub fn find_bytes(haystack: &[u8], needle: &[u8]) -> Option<usize> {
+    let Some((&needle_last, needle_head)) = needle.split_last() else {
         return Some(0);
+    };
+    // For each byte value, the distance from its last place in `needle_head`
+    // to the end of the needle, or the full length when it is not there. A
+    // distance over 255 is cut to 255: a shorter move skips no match.
+    let mut shifts = [u8::try_from(needle.len()).unwrap_or(u8::MAX); 256];
+    for (distance, &byte) in (1..=needle_head.len()).rev().zip(needle_head) {
+        if let Some(shift) = shifts.get_mut(usize::from(byte)) {
+            *shift = u8::try_from(distance).unwrap_or(u8::MAX);
+        }
     }
-    haystack.windows(needle.len()).position(|w| w == needle)
+
+    let mut at = 0_usize;
+    loop {
+        let window = haystack.get(at..)?.get(..needle.len())?;
+        let &last = window.last()?;
+        if last == needle_last && window == needle {
+            return Some(at);
+        }
+        let shift = shifts.get(usize::from(last)).map_or(1, |&s| usize::from(s));
+        at = at.saturating_add(shift);
+    }
 }
 
 /// Scan a buffered `multipart/form-data` body for a named text field.
@@ -81,6 +108,34 @@ pub fn scan_multipart_field<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use proptest::prelude::*;
+
+    /// The definition of the search: try each position in turn.
+    fn first_position(haystack: &[u8], needle: &[u8]) -> Option<usize> {
+        (0..=haystack.len()).find(|&at| haystack[at..].starts_with(needle))
+    }
+
+    proptest! {
+        /// Few byte values, so that partial and overlapping matches are common.
+        #[test]
+        fn find_bytes_gives_the_first_position(
+            haystack in prop::collection::vec(0_u8..3, 0..64),
+            needle in prop::collection::vec(0_u8..3, 0..6),
+        ) {
+            prop_assert_eq!(find_bytes(&haystack, &needle), first_position(&haystack, &needle));
+        }
+
+        /// A needle longer than the largest move (255).
+        #[test]
+        fn find_bytes_finds_a_long_needle(
+            before in prop::collection::vec(0_u8..2, 0..600),
+            needle in prop::collection::vec(0_u8..2, 250..520),
+            after in prop::collection::vec(0_u8..2, 0..300),
+        ) {
+            let haystack = [before, needle.clone(), after].concat();
+            prop_assert_eq!(find_bytes(&haystack, &needle), first_position(&haystack, &needle));
+        }
+    }
 
     fn multipart_body(boundary: &str, fields: &[(&str, &str)]) -> String {
         use std::fmt::Write as _;

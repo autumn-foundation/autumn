@@ -50,7 +50,7 @@ use autumn_web::prelude::*;
 use autumn_web::security::SubmitToken;
 
 #[get("/form")]
-async fn form(submit_token: SubmitToken) -> Markup {
+async fn form(submit_token: SubmitToken) -> Html {
     html! {
         form method="POST" action="/submit" {
             input type="hidden" name="_submit_token" value=(submit_token.token());

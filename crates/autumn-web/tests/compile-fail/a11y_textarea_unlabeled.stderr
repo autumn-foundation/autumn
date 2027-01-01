@@ -1,5 +1,5 @@
-error[E0599]: no method named `render` found for struct `TextArea<State>` in the current scope
+error[E0599]: no method named `to_html` found for struct `TextArea<State>` in the current scope
   --> tests/compile-fail/a11y_textarea_unlabeled.rs:10:40
    |
-10 |     let _markup = TextArea::new("bio").render();
-   |                                        ^^^^^^ method not found in `TextArea<NoLabel>`
+10 |     let _markup = TextArea::new("bio").to_html();
+   |                                        ^^^^^^^ method not found in `TextArea<NoLabel>`

@@ -297,7 +297,7 @@ impl Repos {
     }
 
     /// Render the primary sidebar.
-    pub async fn sidebar(&self, settings: &Settings) -> AutumnResult<Markup> {
+    pub async fn sidebar(&self, settings: &Settings) -> AutumnResult<Html> {
         // Ordered and bounded in SQL. This renders on every public page, and
         // widgets are added through an ordinary form with no cap — so the cost
         // of the whole site was a function of how many somebody had placed.
@@ -576,8 +576,8 @@ pub async fn render(
     session: &Session,
     csrf: &Csrf,
     title: &str,
-    content: Markup,
-) -> AutumnResult<Markup> {
+    content: Html,
+) -> AutumnResult<Html> {
     let settings = repos.settings().await?;
     let chrome = repos.chrome(session, &settings, csrf).await?;
     Ok(theme::active_theme(&settings).layout(&chrome, title, content))
@@ -619,7 +619,7 @@ impl Csrf {
     /// Renders nothing when CSRF is disabled, so a form is never asked to
     /// submit a field the layer is not there to validate.
     #[must_use]
-    pub fn input(&self) -> Markup {
+    pub fn input(&self) -> Html {
         match (&self.token, &self.field) {
             (Some(token), Some(field)) => html! {
                 input type="hidden" name=(field.0) value=(token.token());

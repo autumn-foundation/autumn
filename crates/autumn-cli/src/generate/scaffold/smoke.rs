@@ -134,7 +134,7 @@ pub(super) fn render_index_smoke_test(
          }}\n\
          \n\
          #[get(\"/{plural}\")]\n\
-         async fn index(mut db: Db) -> AutumnResult<Markup> {{\n\
+         async fn index(mut db: Db) -> AutumnResult<Html> {{\n\
          let total: i64 = {plural}::table.count().get_result(&mut db).await?;\n\
          Ok(html! {{\n\
          h1 {{ \"{pascal_name}s\" }}\n\

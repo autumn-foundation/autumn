@@ -1,6 +1,6 @@
 //! Server-rendered widget helpers: display primitives and interactive search.
 //!
-//! All widgets return [`maud::Markup`] and are composable — pass the output of
+//! All widgets return [`maud::Html`] and are composable — pass the output of
 //! one as the body of another. Every widget is CSP-safe (no inline JS) and
 //! HTML-escapes caller-supplied text via Maud.
 //!
@@ -96,7 +96,7 @@
 //! struct SearchQuery { q: String }
 //!
 //! #[get("/posts")]
-//! async fn index() -> Markup {
+//! async fn index() -> Html {
 //!     let config = ActiveSearchConfig::new("/posts/search", "#post-results");
 //!     html! {
 //!         (active_search("post-search", "Search posts", &config))
@@ -107,7 +107,7 @@
 //! async fn search(
 //!     Query(params): Query<SearchQuery>,
 //!     repo: PgPostRepository,
-//! ) -> AutumnResult<Markup> {
+//! ) -> AutumnResult<Html> {
 //!     if params.q.trim().is_empty() {
 //!         return Ok(active_search_empty_state("Enter a search term"));
 //!     }
@@ -173,7 +173,7 @@ pub use social::*;
 /// ```
 #[cfg(feature = "maud")]
 #[must_use]
-pub fn error_summary<T>(changeset: &crate::form::Changeset<T>) -> Option<maud::Markup> {
+pub fn error_summary<T>(changeset: &crate::form::Changeset<T>) -> Option<maud::Html> {
     if changeset.is_valid() {
         return None;
     }

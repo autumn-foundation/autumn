@@ -32,7 +32,7 @@
 //! version from its children (e.g. `max(child.updated_at)`) so the outer
 //! re-renders whenever any child changes.
 
-use maud::{Markup, PreEscaped};
+use maud::Html;
 
 use super::{Cache, get_cached, insert_cached};
 
@@ -111,7 +111,7 @@ fn fragment_key(
 /// Cache a rendered Maud fragment keyed by `(identity, version)`, plus the
 /// ambient tenant when a tenant context is resolved.
 ///
-/// - **Hit**: returns the cached `Markup` without running `render`.
+/// - **Hit**: returns the cached `Html` without running `render`.
 /// - **Miss**: calls `render()`, stores the result, and returns it.
 /// - **No cache** (`cache = None`): calls `render()` on every call — no panic.
 ///
@@ -129,14 +129,14 @@ fn fragment_key(
 /// * `version`  — a token that changes when the underlying record changes
 ///   (e.g. `record.updated_at.timestamp()` or a sequence number)
 /// * `ttl`      — optional time-to-live forwarded to the backend (Redis etc.)
-/// * `render`   — closure that produces the `Markup`; **not called on a hit**
+/// * `render`   — closure that produces the `Html`; **not called on a hit**
 pub fn cache_fragment(
     cache: Option<&dyn Cache>,
     identity: impl std::fmt::Display,
     version: impl std::fmt::Display,
     ttl: Option<std::time::Duration>,
-    render: impl FnOnce() -> Markup,
-) -> Markup {
+    render: impl FnOnce() -> Html,
+) -> Html {
     let Some(cache) = cache else {
         return render();
     };
@@ -147,12 +147,12 @@ pub fn cache_fragment(
 
     if let Some(html) = get_cached::<String>(cache, &key) {
         // The cached HTML is already escaped.
-        return PreEscaped(html);
+        return Html::from_already_escaped(html);
     }
 
-    let markup = render();
-    insert_cached(cache, &key, markup.0.clone(), ttl);
-    markup
+    let markup = render().into_string();
+    insert_cached(cache, &key, markup.clone(), ttl);
+    Html::from_already_escaped(markup)
 }
 
 /// Cache a Maud fragment using the **process-global** cache backend.
@@ -167,7 +167,7 @@ pub fn cache_fragment(
 /// where you don't hold an `Arc<dyn Cache>` directly:
 ///
 /// ```rust,ignore
-/// fn post_card(post: &Post) -> Markup {
+/// fn post_card(post: &Post) -> Html {
 ///     cache_fragment_global(
 ///         format_args!("post:{}", post.id),
 ///         post.updated_at.timestamp(),
@@ -180,8 +180,8 @@ pub fn cache_fragment_global(
     identity: impl std::fmt::Display,
     version: impl std::fmt::Display,
     ttl: Option<std::time::Duration>,
-    render: impl FnOnce() -> Markup,
-) -> Markup {
+    render: impl FnOnce() -> Html,
+) -> Html {
     let global = super::global_cache();
     cache_fragment(global.as_deref(), identity, version, ttl, render)
 }
@@ -227,8 +227,8 @@ pub fn cache_fragment_in(
     identity: impl std::fmt::Display,
     version: impl std::fmt::Display,
     ttl: Option<std::time::Duration>,
-    render: impl FnOnce() -> Markup,
-) -> Markup {
+    render: impl FnOnce() -> Html,
+) -> Html {
     let Some(cache) = cache else {
         return render();
     };
@@ -251,19 +251,19 @@ pub fn cache_fragment_in(
     );
 
     if let Some(html) = get_cached::<String>(cache, &key) {
-        return PreEscaped(html);
+        return Html::from_already_escaped(html);
     }
 
     // The shared epoch fences out an invalidation on another replica. Reading it costs one round
     // trip, on a miss only.
     let shared = super::sample_fill_epoch(cache, namespace);
-    let markup = render();
+    let markup = render().into_string();
     // Check and insert as one step, as `#[cached]` does. A fenced-out fill still returns its
     // markup to this caller; it just does not publish it.
     super::coherence::with_fill_fence(&epoch, sampled, || {
-        super::insert_cached_fenced(cache, &key, markup.0.clone(), ttl, namespace, shared);
+        super::insert_cached_fenced(cache, &key, markup.clone(), ttl, namespace, shared);
     });
-    markup
+    Html::from_already_escaped(markup)
 }
 
 /// [`cache_fragment_in`] against the **process-global** cache backend.
@@ -276,8 +276,8 @@ pub fn cache_fragment_global_in(
     identity: impl std::fmt::Display,
     version: impl std::fmt::Display,
     ttl: Option<std::time::Duration>,
-    render: impl FnOnce() -> Markup,
-) -> Markup {
+    render: impl FnOnce() -> Html,
+) -> Html {
     let global = super::global_cache();
     cache_fragment_in(global.as_deref(), namespace, identity, version, ttl, render)
 }
@@ -289,7 +289,7 @@ mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::time::Duration;
 
-    use maud::{Markup, html};
+    use maud::{Html, html};
 
     use super::{
         cache_fragment, cache_fragment_global, cache_fragment_global_in, cache_fragment_in,
@@ -428,7 +428,7 @@ mod tests {
     // is served from cache.
 
     /// Render inner fragment `id` at `version`, counting closure invocations.
-    fn inner(cache: &dyn Cache, id: &str, version: &str, counter: &Arc<AtomicUsize>) -> Markup {
+    fn inner(cache: &dyn Cache, id: &str, version: &str, counter: &Arc<AtomicUsize>) -> Html {
         let counter = counter.clone();
         let version_owned = version.to_owned();
         cache_fragment(Some(cache), id, version, None, move || {
@@ -558,12 +558,12 @@ mod tests {
     fn cached_markup_matches_rendered_markup() {
         let cache = make_cache(10);
 
-        let first: Markup = cache_fragment(Some(&cache), "post:html", "v1", None, || {
+        let first: Html = cache_fragment(Some(&cache), "post:html", "v1", None, || {
             html! { article { h1 { "Hello" } p { "World" } } }
         });
         let first_html = first.into_string();
 
-        let second: Markup = cache_fragment(Some(&cache), "post:html", "v1", None, || {
+        let second: Html = cache_fragment(Some(&cache), "post:html", "v1", None, || {
             html! { span { "WRONG" } }
         });
         let second_html = second.into_string();
@@ -652,7 +652,7 @@ mod tests {
 
         let counter = Arc::new(AtomicUsize::new(0));
         let render = |counter: Arc<AtomicUsize>| {
-            move || -> Markup {
+            move || -> Html {
                 counter.fetch_add(1, Ordering::SeqCst);
                 html! { p { "sidebar" } }
             }
@@ -765,7 +765,7 @@ mod tests {
 
         let counter = Arc::new(AtomicUsize::new(0));
         let render = |counter: Arc<AtomicUsize>| {
-            move || -> Markup {
+            move || -> Html {
                 counter.fetch_add(1, Ordering::SeqCst);
                 html! { p { "sidebar" } }
             }
@@ -804,7 +804,7 @@ mod tests {
 
         let other = Arc::new(AtomicUsize::new(0));
         let render = |counter: Arc<AtomicUsize>| {
-            move || -> Markup {
+            move || -> Html {
                 counter.fetch_add(1, Ordering::SeqCst);
                 html! { p { "footer" } }
             }

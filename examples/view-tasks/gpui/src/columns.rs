@@ -38,8 +38,15 @@ pub fn shares(columns: &[String], rows: &[TableRow]) -> Vec<f32> {
 fn width(view: &View) -> usize {
     match view {
         View::Text { text, .. } | View::Heading { text, .. } => text.chars().count(),
-        View::Link { label, .. } | View::Details { summary: label, .. } => label.chars().count(),
-        View::Button { label, .. } | View::Submit { label, .. } => label.chars().count() + BUTTON,
+        View::Link {
+            label,
+            variant: None,
+            ..
+        }
+        | View::Details { summary: label, .. } => label.chars().count(),
+        View::Link { label, .. } | View::Button { label, .. } | View::Submit { label, .. } => {
+            label.chars().count() + BUTTON
+        }
         View::Row { children, .. } => children.iter().map(width).sum(),
         other => other.children().into_iter().map(width).max().unwrap_or(0),
     }

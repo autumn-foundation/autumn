@@ -43,7 +43,7 @@ use super::tags::{concat_suffix, fast_escape};
 ///         "color"
 ///     }
 ///
-///     fn render(&self, field: &FieldContext<'_>) -> maud::Markup {
+///     fn render(&self, field: &FieldContext<'_>) -> maud::Html {
 ///         field.control("input", &[("type", "color")], maud::html! {})
 ///     }
 /// }
@@ -66,7 +66,7 @@ pub trait FieldRenderer: Send + Sync + 'static {
     fn name(&self) -> &'static str;
 
     /// Write the control for `field`.
-    fn render(&self, field: &FieldContext<'_>) -> maud::Markup;
+    fn render(&self, field: &FieldContext<'_>) -> maud::Html;
 
     /// `true` when the control posts a file. Then [`form_for`] sets
     /// `enctype="multipart/form-data"`. The default is `false`.
@@ -258,8 +258,8 @@ impl<'a> FieldContext<'a> {
         &self,
         tag: &'static str,
         attrs: &[(&str, &str)],
-        body: maud::Markup,
-    ) -> maud::Markup {
+        body: maud::Html,
+    ) -> maud::Html {
         assert!(
             is_valid_control_tag(tag),
             "control tag {tag:?} is not [a-z][a-z0-9]* or loads code"
@@ -268,7 +268,8 @@ impl<'a> FieldContext<'a> {
         let find = |wanted: &str| attrs.iter().find(|(name, _)| *name == wanted).map(|a| a.1);
         let form_element = is_form_element(tag);
         let input_type = find("type").or_else(|| (tag == "button").then_some("button"));
-        let mut out = String::with_capacity(240usize.saturating_add(body.0.len()));
+        let body = body.into_string();
+        let mut out = String::with_capacity(240usize.saturating_add(body.len()));
 
         out.push('<');
         out.push_str(tag);
@@ -334,8 +335,8 @@ impl<'a> FieldContext<'a> {
                 push_attr(&mut out, name, value);
             }
         }
-        close_element(&mut out, tag, body);
-        maud::PreEscaped(out)
+        close_element(&mut out, tag, &body);
+        maud::Html::from_already_escaped(out)
     }
 
     /// Write one input of a grouped control, for example one radio.
@@ -357,14 +358,15 @@ impl<'a> FieldContext<'a> {
         tag: &'static str,
         suffix: &str,
         attrs: &[(&str, &str)],
-        body: maud::Markup,
-    ) -> maud::Markup {
+        body: maud::Html,
+    ) -> maud::Html {
         assert!(
             is_valid_control_tag(tag),
             "control tag {tag:?} is not [a-z][a-z0-9]* or loads code"
         );
         let attrs = clean_attrs(attrs, CONTROL_OWNED);
-        let mut out = String::with_capacity(160usize.saturating_add(body.0.len()));
+        let body = body.into_string();
+        let mut out = String::with_capacity(160usize.saturating_add(body.len()));
         out.push('<');
         out.push_str(tag);
         if let Some((_, input_type)) = attrs.iter().find(|(name, _)| *name == "type") {
@@ -401,8 +403,8 @@ impl<'a> FieldContext<'a> {
                 push_attr(&mut out, name, value);
             }
         }
-        close_element(&mut out, tag, body);
-        maud::PreEscaped(out)
+        close_element(&mut out, tag, &body);
+        maud::Html::from_already_escaped(out)
     }
 }
 
@@ -415,14 +417,15 @@ pub fn widget_element(
     tag: &'static str,
     attrs: &[(&str, &str)],
     options: &FieldOptions<'_>,
-    body: maud::Markup,
-) -> maud::Markup {
+    body: maud::Html,
+) -> maud::Html {
     assert!(
         is_valid_control_tag(tag),
         "widget tag {tag:?} is not [a-z][a-z0-9]*"
     );
     let attrs = clean_attrs(attrs, &[]);
-    let mut out = String::with_capacity(120usize.saturating_add(body.0.len()));
+    let body = body.into_string();
+    let mut out = String::with_capacity(120usize.saturating_add(body.len()));
     out.push('<');
     out.push_str(tag);
     for (name, value) in &attrs {
@@ -434,8 +437,8 @@ pub fn widget_element(
             push_attr(&mut out, &full, value);
         }
     }
-    close_element(&mut out, tag, body);
-    maud::PreEscaped(out)
+    close_element(&mut out, tag, &body);
+    maud::Html::from_already_escaped(out)
 }
 
 /// The names [`FieldContext::control`] and [`FieldContext::group_item`]
@@ -501,7 +504,7 @@ pub fn custom_input_with<T: Serialize>(
     label: &str,
     renderer: &dyn FieldRenderer,
     options: &FieldOptions<'_>,
-) -> maud::Markup {
+) -> maud::Html {
     let value = changeset.field_value(field);
     let values = changeset.field_values(field);
     let context = FieldContext {
@@ -514,18 +517,17 @@ pub fn custom_input_with<T: Serialize>(
         grouped: renderer.grouped(),
     };
     let control = renderer.render(&context);
-    render_custom_field(&context, &control)
+    render_custom_field(&context, &control.into_string())
 }
 
 /// Write the wrapper, label, hint and errors around a custom `control`.
 ///
+/// `control` is HTML that is already escaped.
+///
 /// A grouped control gets a `<fieldset>` and a `<legend>`, and the
 /// `<fieldset>` holds the `aria-*` links.
 #[cfg(feature = "maud")]
-pub(super) fn render_custom_field(
-    context: &FieldContext<'_>,
-    control: &maud::Markup,
-) -> maud::Markup {
+pub(super) fn render_custom_field(context: &FieldContext<'_>, control: &str) -> maud::Html {
     let field_html = fast_escape(context.field);
     let field_html = field_html.as_ref();
     let hint = context.options.hint.as_deref();
@@ -533,7 +535,7 @@ pub(super) fn render_custom_field(
         240usize
             .saturating_add(field_html.len().saturating_mul(4))
             .saturating_add(context.label.len())
-            .saturating_add(control.0.len()),
+            .saturating_add(control.len()),
     );
     let wrapper = if context.grouped { "fieldset" } else { "div" };
     out.push('<');
@@ -572,14 +574,14 @@ pub(super) fn render_custom_field(
     if let Some(hint) = hint {
         push_hint(&mut out, field_html, hint);
     }
-    out.push_str(&control.0);
+    out.push_str(control);
     if context.is_invalid() {
         push_errors(&mut out, field_html, context.errors);
     }
     out.push_str("</");
     out.push_str(wrapper);
     out.push('>');
-    maud::PreEscaped(out)
+    maud::Html::from_already_escaped(out)
 }
 
 // ── Tests ──────────────────────────────────────────────────────────

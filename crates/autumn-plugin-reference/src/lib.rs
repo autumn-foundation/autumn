@@ -292,7 +292,7 @@ pub const MIGRATIONS: autumn_web::migrate::EmbeddedMigrations =
 pub struct ReferenceErrorPages;
 
 impl autumn_web::error_pages::ErrorPageRenderer for ReferenceErrorPages {
-    fn render_error(&self, ctx: &autumn_web::error_pages::ErrorContext) -> Markup {
+    fn render_error(&self, ctx: &autumn_web::error_pages::ErrorContext) -> Html {
         html! { h1 { (ctx.status.as_u16()) } }
     }
 }

@@ -306,7 +306,7 @@ mod tabs_tests {
 
     #[test]
     fn empty_panel_list_renders_container_without_panic() {
-        let panels: [(&str, &str, maud::Markup); 0] = [];
+        let panels: [(&str, &str, maud::Html); 0] = [];
         let html = tabs("post-tabs", None, &panels).into_string();
         assert!(html.contains(r#"class="autumn-tabs""#), "{html}");
         assert!(!html.contains(r#"role="tab""#), "{html}");
@@ -338,7 +338,7 @@ mod test_client_integration {
     use maud::html;
 
     #[get("/posts/{id}")]
-    async fn show_post(Path(id): Path<i64>) -> Markup {
+    async fn show_post(Path(id): Path<i64>) -> Html {
         let panels = [
             (
                 "overview",

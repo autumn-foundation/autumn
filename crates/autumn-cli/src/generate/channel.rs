@@ -42,7 +42,7 @@ const CHANNEL_DEPS_BASE: &[(&str, &str)] =
     &[("serde", "{ version = \"1\", features = [\"derive\"] }")];
 
 /// Extra dependency needed by the SSE transport's Maud-rendered view.
-const CHANNEL_DEPS_MAUD: (&str, &str) = ("maud", "{ version = \"0.27\", features = [\"axum\"] }");
+const CHANNEL_DEPS_MAUD: (&str, &str) = ("maud", "{ version = \"0.28\", features = [\"axum\"] }");
 
 /// Compute the file actions for `autumn generate channel`.
 ///
@@ -114,7 +114,7 @@ pub fn plan_channel(
     let cargo_path = project_root.join("Cargo.toml");
     let cargo_existing = read_or_empty(&cargo_path);
     let mut updated_cargo = cargo_existing.clone();
-    // `channels`/`sse::stream`/`#[ws]` need "ws". The SSE view also uses `Markup`/`html!` and
+    // `channels`/`sse::stream`/`#[ws]` need "ws". The SSE view also uses `Html`/`html!` and
     // `HTMX_JS_PATH`/`HTMX_SSE_JS_PATH`, gated behind "maud"/"htmx": default features, but a
     // project with `default-features = false` needs them enabled explicitly.
     let autumn_web_features: &[&str] = match transport {
@@ -203,7 +203,7 @@ pub const TOPIC: &str = "{snake_name}";
 /// Server-rendered fragment for one message. Shared by the publish handler
 /// (rendered once, broadcast verbatim) so every SSE subscriber sees exactly
 /// what the publisher saw.
-fn message_fragment(text: &str) -> Markup {{
+fn message_fragment(text: &str) -> Html {{
     html! {{ li ."{snake_name}-message" {{ (text) }} }}
 }}
 
@@ -216,7 +216,7 @@ pub struct {struct_name}Form {{
 /// extension (loaded below) drive the `sse-connect`/`sse-swap` wiring
 /// declaratively.
 #[get("/{snake_name}")]
-pub async fn {snake_name}_page() -> Markup {{
+pub async fn {snake_name}_page() -> Html {{
     html! {{
         html {{
             head {{
@@ -372,7 +372,7 @@ fn render_smoke_test(snake_name: &str, transport: Transport) -> String {
     let struct_name = pascal(snake_name);
     let extra_helper = match transport {
         Transport::Sse => format!(
-            "\nfn message_fragment(text: &str) -> Markup {{\n    html! {{ li .\"{snake_name}-message\" {{ (text) }} }}\n}}"
+            "\nfn message_fragment(text: &str) -> Html {{\n    html! {{ li .\"{snake_name}-message\" {{ (text) }} }}\n}}"
         ),
         Transport::Ws => String::new(),
     };
@@ -914,7 +914,7 @@ async fn main() {
             "SSE smoke test must render through message_fragment, the same \
              as production: {test_src}"
         );
-        assert!(test_src.contains("Markup"), "{test_src}");
+        assert!(test_src.contains("Html"), "{test_src}");
 
         // Compare each file's brace-balanced chat_publish body, so trailing items (an inline
         // #[cfg(test)] module, the smoke test's own fn) are not swept in.
@@ -1013,7 +1013,7 @@ async fn main() {
 
     #[test]
     fn sse_transport_ensures_htmx_and_maud_autumn_web_features() {
-        // SSE code uses Markup/html!/HTMX_JS_PATH/HTMX_SSE_JS_PATH, gated behind "maud"/"htmx".
+        // SSE code uses Html/html!/HTMX_JS_PATH/HTMX_SSE_JS_PATH, gated behind "maud"/"htmx".
         // They are default features, but a `default-features = false` project needs them.
         let tmp = project_with_main(default_main());
         plan_channel(tmp.path(), "Chat", Transport::Sse)

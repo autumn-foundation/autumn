@@ -288,7 +288,7 @@ mod tests {
     fn an_outcome_and_an_action_round_trip() -> Result<(), WireError> {
         let outcome = ActionOutcome::new()
             .replace(k("summary"), muted("0 open"))
-            .effect(crate::outcome::Effect::Navigate { path: "/".into() });
+            .effect(crate::outcome::Effect::navigate("/"));
         let json = encode(&outcome)?;
         assert_eq!(decode_outcome(&json, &Limits::default())?, outcome);
 

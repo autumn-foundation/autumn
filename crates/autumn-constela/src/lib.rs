@@ -61,7 +61,7 @@
 //! ctx.state = document.initial_state();
 //!
 //! let ui = document.render(&ctx)?;
-//! assert_eq!(ui.body.0, r#"<p class="greeting">Hello, Autumn!</p>"#);
+//! assert_eq!(ui.body.clone().into_string(), r#"<p class="greeting">Hello, Autumn!</p>"#);
 //! # Ok::<(), autumn_constela::ConstelaError>(())
 //! ```
 //!
@@ -271,7 +271,7 @@ impl Document {
     /// let [Node::Element(button)] = ui.body() else { unreachable!() };
     /// assert_eq!(button.events()[0].action(), "save");
     /// assert_eq!(
-    ///     ui.to_rendered().body.0,
+    ///     ui.to_rendered().body.into_string(),
     ///     r#"<button data-constela-on-click="save">Save</button>"#
     /// );
     /// # Ok::<(), autumn_constela::ConstelaError>(())

@@ -472,7 +472,7 @@ fn allowlists_are_published_and_curated() {
 #[test]
 fn markup_helper_matches_string_helper() {
     let source = "Hello **world** [x](javascript:alert(1))";
-    let markup: maud::Markup = render_user_content(source);
+    let markup: maud::Html = render_user_content(source);
     assert_eq!(markup.into_string(), render_user_content_html(source));
 }
 

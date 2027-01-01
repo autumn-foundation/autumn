@@ -37,7 +37,7 @@ fn reset_store() {
 // ── Route handlers ────────────────────────────────────────────────────────
 
 #[get("/")]
-async fn index() -> Markup {
+async fn index() -> Html {
     let todos = TODOS.lock().unwrap().clone();
     maud::html! {
         html {
@@ -74,7 +74,7 @@ async fn index() -> Markup {
 #[post("/todos")]
 async fn create_todo(
     axum_form: axum::extract::Form<std::collections::HashMap<String, String>>,
-) -> Markup {
+) -> Html {
     let title = axum_form.0.get("title").cloned().unwrap_or_default();
     if !title.is_empty() {
         TODOS.lock().unwrap().push(title);

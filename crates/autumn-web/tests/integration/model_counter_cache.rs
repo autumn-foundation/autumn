@@ -968,6 +968,145 @@ async fn delete_many_leaves_another_tenants_counter_alone() {
     );
 }
 
+/// Count the `UPDATE` statements, not the rows, that write to `table`.
+async fn count_updates_of(conn: &mut AsyncPgConnection, table: &str) {
+    for stmt in [
+        "CREATE TABLE IF NOT EXISTS cc_statements (target TEXT NOT NULL)".to_owned(),
+        "CREATE OR REPLACE FUNCTION cc_count_statement() RETURNS trigger LANGUAGE plpgsql AS \
+         $$ BEGIN INSERT INTO cc_statements VALUES (TG_TABLE_NAME); RETURN NULL; END $$"
+            .to_owned(),
+        format!(
+            "CREATE TRIGGER cc_count_{table} AFTER UPDATE ON {table} \
+             FOR EACH STATEMENT EXECUTE PROCEDURE cc_count_statement()"
+        ),
+    ] {
+        diesel::sql_query(stmt).execute(conn).await.expect("count");
+    }
+}
+
+/// A batch moves all its parents with one statement, however many it names.
+#[tokio::test]
+#[ignore = "requires Docker (testcontainers)"]
+async fn a_bulk_save_moves_every_parent_in_one_statement() {
+    let (pool, _container) = setup_pool().await;
+    let repo = PgCcCommentRepository::with_pool_untracked(pool.clone());
+    let mut conn = pool.get().await.expect("conn");
+    seed_many_parents(&mut conn, false).await;
+    count_updates_of(&mut conn, "cc_posts").await;
+
+    // Two comments for each of 300 posts, in descending post order.
+    let batch: Vec<NewCcComment> = (0..600_i64)
+        .rev()
+        .map(|n| NewCcComment {
+            body: "batch".into(),
+            post_id: 1 + n / 2,
+        })
+        .collect();
+    let saved = repo.save_many(&batch).await.expect("save_many");
+    assert_eq!(row_count(&mut conn, "cc_statements", "TRUE").await, 1);
+    let up = row_count(&mut conn, "cc_posts", "id <= 300 AND cc_comment_count = 7").await;
+    assert_eq!(up, 300);
+    let kept = row_count(&mut conn, "cc_posts", "id > 300 AND cc_comment_count = 5").await;
+    assert_eq!(kept, 100);
+
+    // The other direction: 300 old posts go down, and one new post goes up.
+    let ids: Vec<i64> = saved.iter().map(|comment| comment.id).collect();
+    repo.update_many(
+        &ids,
+        &UpdateCcComment {
+            post_id: Patch::Set(400),
+            ..Default::default()
+        },
+    )
+    .await
+    .expect("update_many");
+    assert_eq!(row_count(&mut conn, "cc_statements", "TRUE").await, 2);
+    assert_eq!(total_post_drift(&mut conn).await, 0);
+    assert_eq!(
+        counter(&mut conn, "cc_posts", "cc_comment_count", 400).await,
+        605
+    );
+}
+
+/// The tenant check holds for each parent of a batch, not for the batch: a
+/// comment that names another tenant's post moves nothing.
+#[tokio::test]
+#[ignore = "requires Docker (testcontainers)"]
+async fn a_tenant_scoped_bulk_save_is_one_statement_too() {
+    let (pool, _container) = setup_pool().await;
+    let repo = PgCcTenantCommentRepository::with_pool_untracked(pool.clone());
+    let mut conn = pool.get().await.expect("conn");
+    seed_many_parents(&mut conn, true).await;
+    diesel::sql_query("UPDATE cc_tenant_posts SET tenant_id = 'globex' WHERE id % 10 = 0")
+        .execute(&mut conn)
+        .await
+        .expect("a second tenant");
+    count_updates_of(&mut conn, "cc_tenant_posts").await;
+
+    let batch: Vec<NewCcTenantComment> = (1..=400_i64)
+        .map(|post_id| NewCcTenantComment {
+            body: "batch".into(),
+            post_id,
+            tenant_id: "acme".into(),
+        })
+        .collect();
+    CURRENT_TENANT
+        .scope(Some("acme".into()), async {
+            repo.save_many(&batch).await.expect("save_many");
+        })
+        .await;
+
+    assert_eq!(row_count(&mut conn, "cc_statements", "TRUE").await, 1);
+    for (predicate, expected) in [
+        ("tenant_id = 'acme' AND cc_tenant_comment_count = 6", 360),
+        ("tenant_id = 'globex' AND cc_tenant_comment_count = 5", 40),
+    ] {
+        assert_eq!(
+            row_count(&mut conn, "cc_tenant_posts", predicate).await,
+            expected,
+            "{predicate}"
+        );
+    }
+}
+
+/// Batches with every post in common are saved at the same time, in opposite
+/// row orders. Each takes its post locks in id order, so none deadlocks and no
+/// increment is lost.
+#[tokio::test]
+#[ignore = "requires Docker (testcontainers)"]
+async fn concurrent_bulk_saves_with_common_parents_lose_nothing() {
+    let (pool, _container) = setup_pool().await;
+    let repo = Arc::new(PgCcCommentRepository::with_pool_untracked(pool.clone()));
+    let mut conn = pool.get().await.expect("conn");
+    seed_many_parents(&mut conn, false).await;
+
+    let mut handles = Vec::new();
+    for task in 0..5 {
+        let mut batch: Vec<NewCcComment> = (1..=400)
+            .map(|post_id| NewCcComment {
+                body: "batch".into(),
+                post_id,
+            })
+            .collect();
+        if task % 2 == 1 {
+            batch.reverse();
+        }
+        let repo = Arc::clone(&repo);
+        handles.push(tokio::spawn(async move {
+            for _ in 0..4 {
+                repo.save_many(&batch).await.expect("concurrent save");
+            }
+        }));
+    }
+    for handle in handles {
+        handle.await.expect("join");
+    }
+
+    let right = row_count(&mut conn, "cc_posts", "cc_comment_count = 25").await;
+    assert_eq!(right, 400);
+    assert_eq!(total_post_drift(&mut conn).await, 0);
+}
+
 /// Batches with no comment in common but every post in common run at the same
 /// time. Each takes its post locks in id order, so none deadlocks and no
 /// decrement is lost.

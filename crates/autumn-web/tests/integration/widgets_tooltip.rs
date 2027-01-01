@@ -7,7 +7,7 @@
 use autumn_web::widgets::{TooltipConfig, TooltipPlacement, tooltip, tooltip_with};
 use maud::html;
 
-fn copy_button(tip: &str) -> maud::Markup {
+fn copy_button(tip: &str) -> maud::Html {
     html! { button type="button" aria-describedby=(tip) { "Copy" } }
 }
 

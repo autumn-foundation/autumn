@@ -83,6 +83,8 @@ use bytes::Bytes;
 use http::{HeaderMap, StatusCode};
 use serde::Deserialize;
 
+use crate::security::multipart_scan::find_bytes as find_subslice;
+
 // ── SNS signature verification ────────────────────────────────────────────────
 
 #[cfg(feature = "inbound-ses")]
@@ -2066,14 +2068,6 @@ fn apply_header(parsed: &mut ParsedHeaders, name: &str, value: &str) {
 fn url_decode_form(body: &[u8]) -> HashMap<String, String> {
     let s = String::from_utf8_lossy(body);
     serde_urlencoded::from_str(&s).unwrap_or_default()
-}
-
-/// Find the first occurrence of `needle` in `haystack`, returning the start offset.
-fn find_subslice(haystack: &[u8], needle: &[u8]) -> Option<usize> {
-    if needle.is_empty() {
-        return Some(0);
-    }
-    haystack.windows(needle.len()).position(|w| w == needle)
 }
 
 /// Split `hay` at the first occurrence of `needle`, dropping the needle itself.

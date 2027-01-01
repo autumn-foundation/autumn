@@ -30,7 +30,7 @@ use autumn_web::prelude::*;
 use autumn_web::widgets::{ActiveSearchConfig, active_search};
 
 #[get("/posts")]
-async fn index() -> Markup {
+async fn index() -> Html {
     let config = ActiveSearchConfig::new("/posts/search", "#post-results")
         .placeholder("Search posts…")
         .debounce(400)       // ms before request fires (default: 300)
@@ -68,7 +68,7 @@ The search input receives:
 
 ### Search handler
 
-Your handler is an ordinary Autumn route that returns a `Markup` partial:
+Your handler is an ordinary Autumn route that returns a `Html` partial:
 
 ```rust
 use autumn_web::prelude::*;
@@ -82,7 +82,7 @@ struct SearchQuery { q: String }
 async fn search(
     Query(params): Query<SearchQuery>,
     repo: PgPostRepository,        // your repository
-) -> AutumnResult<Markup> {
+) -> AutumnResult<Html> {
     let q = params.q.trim();
     if q.is_empty() {
         return Ok(active_search_empty_state("Enter a search term"));
@@ -208,7 +208,7 @@ use autumn_web::widgets::{autocomplete_option, autocomplete_empty_state};
 async fn tags_autocomplete(
     Query(params): Query<SearchQuery>,
     mut db: Db,
-) -> AutumnResult<Markup> {
+) -> AutumnResult<Html> {
     let q = params.q.trim();
     if q.is_empty() {
         return Ok(autocomplete_empty_state("Type to search tags."));

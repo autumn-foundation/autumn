@@ -9,12 +9,12 @@
 //!
 //! ```rust,no_run
 //! use autumn_web::error_pages::{ErrorPageRenderer, ErrorContext};
-//! use maud::{Markup, html};
+//! use maud::{Html, html};
 //!
 //! struct MyErrorPages;
 //!
 //! impl ErrorPageRenderer for MyErrorPages {
-//!     fn render_error(&self, ctx: &ErrorContext) -> Markup {
+//!     fn render_error(&self, ctx: &ErrorContext) -> Html {
 //!         html! {
 //!             h1 { (ctx.status.as_u16()) " - " (ctx.path) }
 //!         }
@@ -48,7 +48,7 @@ pub use defaults::DefaultErrorPages;
 pub use renderer::{ErrorContext, ErrorPageRenderer};
 
 use axum::http::StatusCode;
-use maud::Markup;
+use maud::Html;
 use std::sync::Arc;
 
 /// Render an error page using the given renderer (or defaults).
@@ -58,7 +58,7 @@ pub(crate) fn render_error_page(
     renderer: &dyn ErrorPageRenderer,
     status: StatusCode,
     ctx: &ErrorContext,
-) -> Markup {
+) -> Html {
     match status {
         StatusCode::NOT_FOUND => renderer.render_404(ctx),
         StatusCode::UNPROCESSABLE_ENTITY => renderer.render_422(ctx),
@@ -83,19 +83,19 @@ mod tests {
     struct TestRenderer;
 
     impl ErrorPageRenderer for TestRenderer {
-        fn render_error(&self, ctx: &ErrorContext) -> Markup {
+        fn render_error(&self, ctx: &ErrorContext) -> Html {
             html! { "Custom " (ctx.status.as_u16()) }
         }
 
-        fn render_404(&self, _ctx: &ErrorContext) -> Markup {
+        fn render_404(&self, _ctx: &ErrorContext) -> Html {
             html! { "Custom 404" }
         }
 
-        fn render_422(&self, _ctx: &ErrorContext) -> Markup {
+        fn render_422(&self, _ctx: &ErrorContext) -> Html {
             html! { "Custom 422" }
         }
 
-        fn render_500(&self, _ctx: &ErrorContext) -> Markup {
+        fn render_500(&self, _ctx: &ErrorContext) -> Html {
             html! { "Custom 500" }
         }
     }

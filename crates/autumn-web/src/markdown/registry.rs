@@ -122,7 +122,7 @@ impl MarkdownRegistry {
     /// }
     ///
     /// #[static_get("/docs/{slug}", params = doc_params)]
-    /// async fn show_doc(Path(slug): Path<String>) -> AutumnResult<Markup> { ... }
+    /// async fn show_doc(Path(slug): Path<String>) -> AutumnResult<Html> { ... }
     /// ```
     #[must_use]
     pub fn static_params(&self) -> Vec<StaticParams> {
@@ -147,7 +147,7 @@ impl MarkdownRegistry {
     /// }
     ///
     /// #[static_get("/docs/{page}", params = doc_params)]
-    /// async fn show_doc(Path(page): Path<String>) -> AutumnResult<Markup> { ... }
+    /// async fn show_doc(Path(page): Path<String>) -> AutumnResult<Html> { ... }
     /// ```
     #[must_use]
     pub fn static_params_for(&self, param: &str) -> Vec<StaticParams> {

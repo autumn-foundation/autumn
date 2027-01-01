@@ -4,7 +4,7 @@
 //! Every story is authored with the [`story!`](crate::stories::story) macro,
 //! so the snippet shown in the gallery is byte-for-byte the code that
 //! rendered. Blocks are self-contained (demo data is defined inside), because
-//! they are coerced to zero-arg `fn() -> Markup` pointers — no environment
+//! they are coerced to zero-arg `fn() -> Html` pointers — no environment
 //! capture compiles.
 //!
 //! The CI coverage gate (`crates/autumn-web/tests/integration/stories.rs`) enforces that
@@ -704,10 +704,10 @@ fn builtin_stories() -> Vec<Story> {
                     "Barbara Liskov",
                     "Edsger Dijkstra",
                 ];
-                let members: Vec<maud::Markup> =
+                let members: Vec<maud::Html> =
                     names.iter().map(|n| avatar(n, &AvatarConfig::new())).collect();
                 let small = AvatarConfig::new().size(AvatarSize::Small);
-                let likes: Vec<maud::Markup> =
+                let likes: Vec<maud::Html> =
                     names.iter().take(3).map(|n| avatar(n, &small)).collect();
                 maud::html! {
                     // Six avatars: four show, and "+2" names the rest.

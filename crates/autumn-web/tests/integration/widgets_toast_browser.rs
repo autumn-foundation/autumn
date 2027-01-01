@@ -24,9 +24,9 @@ use autumn_web::widgets::{
     AlertVariant, DEFAULT_TOAST_REGION_ID, ModalConfig, ToastConfig, modal, modal_trigger,
     toast_region, toast_with,
 };
-use maud::{DOCTYPE, Markup, html};
+use maud::{DOCTYPE, Html, html};
 
-fn layout(body: &Markup) -> Markup {
+fn layout(body: &Html) -> Html {
     html! {
         (DOCTYPE)
         html lang="en" {
@@ -43,7 +43,7 @@ fn layout(body: &Markup) -> Markup {
 }
 
 #[get("/")]
-async fn index() -> Markup {
+async fn index() -> Html {
     let in_modal = html! {
         button id="modal-toast" hx-get="/toast/modal" hx-swap="none" { "Toast from the modal" }
         button id="modal-own" hx-get="/toast/modal-own" hx-swap="none" { "Toast in the modal" }
@@ -65,7 +65,7 @@ async fn index() -> Markup {
 
 /// A page with one inline toast, for the no-JS check.
 #[get("/inline")]
-async fn inline() -> Markup {
+async fn inline() -> Html {
     layout(&html! {
         h1 { "Inline" }
         (toast_region(DEFAULT_TOAST_REGION_ID))
@@ -76,7 +76,7 @@ async fn inline() -> Markup {
 /// A toast and a modal with no `autumn-widgets.js`, so nothing moves the
 /// region into the top layer. The canary for `expect_on_top`.
 #[get("/no-runtime")]
-async fn no_runtime() -> Markup {
+async fn no_runtime() -> Html {
     html! {
         (DOCTYPE)
         html lang="en" {
@@ -99,7 +99,7 @@ fn sticky() -> ToastConfig<'static> {
 }
 
 #[get("/toast/two")]
-async fn two() -> Markup {
+async fn two() -> Html {
     html! {
         (toast_with("First", AlertVariant::Info, &sticky()))
         (toast_with("Second", AlertVariant::Error, &sticky()))
@@ -111,7 +111,7 @@ async fn two() -> Markup {
 const DWELL: Duration = Duration::from_secs(4);
 
 #[get("/toast/short")]
-async fn short() -> Markup {
+async fn short() -> Html {
     toast_with(
         "Short",
         AlertVariant::Success,
@@ -120,7 +120,7 @@ async fn short() -> Markup {
 }
 
 #[get("/toast/pair")]
-async fn pair() -> Markup {
+async fn pair() -> Html {
     let config = ToastConfig::new().duration(DWELL);
     html! {
         (toast_with("One", AlertVariant::Success, &config))
@@ -129,23 +129,23 @@ async fn pair() -> Markup {
 }
 
 #[get("/toast/custom")]
-async fn custom() -> Markup {
+async fn custom() -> Html {
     let config = ToastConfig::new().duration(Duration::from_millis(8_250));
     toast_with("Custom", AlertVariant::Info, &config)
 }
 
 #[get("/toast/sticky")]
-async fn sticky_toast() -> Markup {
+async fn sticky_toast() -> Html {
     toast_with("Sticky", AlertVariant::Warning, &sticky())
 }
 
 #[get("/toast/modal")]
-async fn from_modal() -> Markup {
+async fn from_modal() -> Html {
     toast_with("From the modal", AlertVariant::Success, &sticky())
 }
 
 #[get("/toast/modal-own")]
-async fn modal_own() -> Markup {
+async fn modal_own() -> Html {
     let config = sticky().region("modal-toasts");
     toast_with("In the modal", AlertVariant::Success, &config)
 }

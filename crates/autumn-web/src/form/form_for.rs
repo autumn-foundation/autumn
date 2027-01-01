@@ -491,8 +491,8 @@ pub struct FormFor<'a, T: Serialize + FormModel> {
     field_overrides: Vec<(String, FieldControl)>,
     label_overrides: Vec<(String, String)>,
     field_options: Vec<(String, FieldOptions<'a>)>,
-    prepended: Vec<maud::Markup>,
-    appended: Vec<maud::Markup>,
+    prepended: Vec<maud::Html>,
+    appended: Vec<maud::Html>,
     submit_label: String,
     force_multipart: bool,
 }
@@ -552,7 +552,7 @@ impl<'a, T: Serialize + FormModel> FormFor<'a, T> {
 
     /// Insert extra markup before the submit button.
     #[must_use]
-    pub fn append(mut self, markup: maud::Markup) -> Self {
+    pub fn append(mut self, markup: maud::Html) -> Self {
         self.appended.push(markup);
         self
     }
@@ -566,7 +566,7 @@ impl<'a, T: Serialize + FormModel> FormFor<'a, T> {
     /// `<textarea>`) would otherwise push an appended token past the scan cap,
     /// leaving the request effectively token-less.
     #[must_use]
-    pub fn prepend(mut self, markup: maud::Markup) -> Self {
+    pub fn prepend(mut self, markup: maud::Html) -> Self {
         self.prepended.push(markup);
         self
     }
@@ -588,7 +588,7 @@ impl<'a, T: Serialize + FormModel> FormFor<'a, T> {
 
     /// Render the full `<form>` markup.
     #[must_use]
-    pub fn render(self) -> maud::Markup {
+    pub fn render(self) -> maud::Html {
         let Self {
             changeset,
             action,
@@ -721,7 +721,7 @@ pub(super) fn render_form_field<T: Serialize>(
     changeset: &Changeset<T>,
     field: &FormField,
     options: &FieldOptions<'_>,
-) -> maud::Markup {
+) -> maud::Html {
     if let Some(value_name) = field
         .value_name
         .as_deref()
@@ -748,7 +748,7 @@ pub(super) fn render_form_control<T: Serialize>(
     changeset: &Changeset<T>,
     field: &FormField,
     options: &FieldOptions<'_>,
-) -> maud::Markup {
+) -> maud::Html {
     // The model's NOT NULL does not make these controls required:
     // - a non-null `bool` is not a "must be checked" box;
     // - a password is never pre-filled, so a required one would block every edit form;

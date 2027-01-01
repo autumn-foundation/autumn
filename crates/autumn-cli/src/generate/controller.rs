@@ -20,7 +20,7 @@
 //!
 //! # Modes
 //!
-//! - HTML (default): each action returns a Maud `Markup` stub
+//! - HTML (default): each action returns a Maud `Html` stub
 //!   rendered through a local `layout(...)` helper → HTTP 200 with placeholder
 //!   content.
 //! - `--api`: each action returns `AutumnResult<Json<serde_json::Value>>` with a
@@ -146,9 +146,9 @@ fn render_html(actions: &[ControllerAction]) -> String {
          \n\
          use autumn_web::prelude::*;\n\
          \n\
-         fn layout(title: &str, content: Markup) -> Markup {\n\
+         fn layout(title: &str, content: Html) -> Html {\n\
          \x20   html! {\n\
-         \x20       (PreEscaped(\"<!DOCTYPE html>\"))\n\
+         \x20       (maud::DOCTYPE)\n\
          \x20       html lang=\"en\" {\n\
          \x20           head {\n\
          \x20               meta charset=\"utf-8\";\n\
@@ -171,7 +171,7 @@ fn render_html(actions: &[ControllerAction]) -> String {
         let _ = write!(
             out,
             "\n#[{method}(\"{path}\")]\n\
-             pub async fn {fn_name}() -> Markup {{\n\
+             pub async fn {fn_name}() -> Html {{\n\
              \x20   layout(\"{title}\", html! {{\n\
              \x20       h1 {{ \"{title}\" }}\n\
              \x20       p {{ \"Placeholder for the {fn_name} action — replace with real content.\" }}\n\

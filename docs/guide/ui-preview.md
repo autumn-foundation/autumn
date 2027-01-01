@@ -37,7 +37,7 @@ autumn generate ui price_tag
 ```
 
 This writes `shop-ui/src/components/price_tag.rs` with `PriceTagView`, the
-function `price_tag(&PriceTagView) -> Markup` and a `price-tag` fixture. It
+function `price_tag(&PriceTagView) -> Html` and a `price-tag` fixture. It
 adds `pub mod price_tag;` and `price_tag::register(catalogue)` to
 `components/mod.rs`, above the `// autumn:ui-modules` and
 `// autumn:ui-register` lines. Run it in the app or in the UI crate. `autumn
@@ -98,23 +98,23 @@ fixture builds the view model by hand.
 # ui/Cargo.toml
 [dependencies]
 autumn-ui = { version = "0.12", features = ["preview"] }
-maud = "0.27"
+maud = "0.28"
 ```
 
 ```rust
 use autumn_ui::fixture::{Catalogue, Fixture, Method, MockRequest};
 use autumn_ui::preview::Preview;
 use autumn_ui::{AssetUrls, Document, scripts};
-use maud::{Markup, html};
+use maud::{Html, html};
 
-fn shell(title: &str, body: Markup) -> Document {
+fn shell(title: &str, body: Html) -> Document {
     Document::new(title, body)
         .stylesheet("/static/css/app.css")
         .deferred_script(scripts::HTMX_JS_PATH)
         .deferred_script("/static/js/app.js")
 }
 
-fn todo_list(_: &dyn AssetUrls) -> Markup {
+fn todo_list(_: &dyn AssetUrls) -> Html {
     html! {
         form hx-post="/todos" hx-target="#todos" hx-swap="beforeend" {
             label for="title" { "New todo" }
@@ -125,7 +125,7 @@ fn todo_list(_: &dyn AssetUrls) -> Markup {
     }
 }
 
-fn add_todo(req: &MockRequest<'_>) -> Markup {
+fn add_todo(req: &MockRequest<'_>) -> Html {
     html! { li { (req.param("title").unwrap_or_default()) } }
 }
 

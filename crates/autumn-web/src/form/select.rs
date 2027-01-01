@@ -39,7 +39,7 @@ pub fn select_input<T: Serialize>(
     field: &str,
     label: &str,
     options: &[(&str, &str)],
-) -> maud::Markup {
+) -> maud::Html {
     select_input_with(changeset, field, label, options, &FieldOptions::new())
 }
 
@@ -52,7 +52,7 @@ pub fn select_input_with<T: Serialize>(
     label: &str,
     choices: &[(&str, &str)],
     options: &FieldOptions<'_>,
-) -> maud::Markup {
+) -> maud::Html {
     render_select(
         changeset,
         field,
@@ -72,7 +72,7 @@ pub(super) fn render_select<T: Serialize>(
     choices: SelectChoices<'_>,
     groups: SelectGroups<'_>,
     options: &FieldOptions<'_>,
-) -> maud::Markup {
+) -> maud::Html {
     let selected = select_values(changeset, field, options);
     let spec = FieldSpec {
         selected: &selected,
@@ -97,7 +97,7 @@ pub fn required_select_input<T: Serialize>(
     field: &str,
     label: &str,
     options: &[(&str, &str)],
-) -> maud::Markup {
+) -> maud::Html {
     select_input_with(
         changeset,
         field,
@@ -139,7 +139,7 @@ pub fn grouped_select_input<T: Serialize>(
     label: &str,
     choices: &[(&str, &str)],
     groups: &[(&str, &[(&str, &str)])],
-) -> maud::Markup {
+) -> maud::Html {
     grouped_select_input_with(
         changeset,
         field,
@@ -161,7 +161,7 @@ pub fn grouped_select_input_with<T: Serialize>(
     choices: &[(&str, &str)],
     groups: &[(&str, &[(&str, &str)])],
     options: &FieldOptions<'_>,
-) -> maud::Markup {
+) -> maud::Html {
     render_select(
         changeset,
         field,
@@ -182,7 +182,7 @@ pub fn required_grouped_select_input<T: Serialize>(
     label: &str,
     choices: &[(&str, &str)],
     groups: &[(&str, &[(&str, &str)])],
-) -> maud::Markup {
+) -> maud::Html {
     grouped_select_input_with(
         changeset,
         field,

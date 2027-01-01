@@ -33,7 +33,7 @@ use super::layout::{csrf_value, layout};
 // login handler takes the same wall time whether or not the account exists.
 const DUMMY_HASH: &str = "$2b$12$Ro0CUfOqk6cXEKf3dyaM7OhSCvnwM9s1Aw6lfLP2.GvpAfNXwi.2K";
 
-fn signup_page(min_len: usize, csrf_token: &str, email: &str, error: Option<&str>) -> Markup {
+fn signup_page(min_len: usize, csrf_token: &str, email: &str, error: Option<&str>) -> Html {
     layout(
         "Sign up",
         false,
@@ -68,7 +68,7 @@ fn signup_page(min_len: usize, csrf_token: &str, email: &str, error: Option<&str
 }
 
 #[get("/signup")]
-pub async fn signup_form(State(state): State<AppState>, csrf: Option<CsrfToken>) -> Markup {
+pub async fn signup_form(State(state): State<AppState>, csrf: Option<CsrfToken>) -> Html {
     signup_page(
         state.config_arc().auth.password.min_length,
         csrf_value(&csrf),
@@ -272,7 +272,7 @@ fn safe_next(next: Option<&str>) -> &str {
 pub async fn login_form(
     Query(query): Query<crate::models::NextQuery>,
     csrf: Option<CsrfToken>,
-) -> Markup {
+) -> Html {
     login_page(&query.next.unwrap_or_default(), "", csrf_value(&csrf), None)
 }
 
@@ -281,7 +281,7 @@ pub async fn login_form(
 /// error-path inventory — the message must sit adjacent to the form that
 /// caused it, and what the user already typed/was navigating to must not be
 /// thrown away).
-fn login_page(next: &str, email: &str, csrf_token: &str, error: Option<&str>) -> Markup {
+fn login_page(next: &str, email: &str, csrf_token: &str, error: Option<&str>) -> Html {
     layout(
         "Log in",
         false,

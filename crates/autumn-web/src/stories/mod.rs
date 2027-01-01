@@ -2,7 +2,7 @@
 //! registry for the built-in maud widgets (issue #1526).
 //!
 //! Mirrors the mail-preview registry precedent (`crate::mail::MailPreview` /
-//! `MailPreviewRegistry`): each story is a zero-arg pure `fn() -> Markup`
+//! `MailPreviewRegistry`): each story is a zero-arg pure `fn() -> maud::Html`
 //! paired with the source snippet that produced it, collected into a
 //! `StoryRegistry` served at `GET /_stories` (grouped index) and
 //! `GET /_stories/{slug}` (live render + Source + Rendered HTML tabs).
@@ -128,7 +128,7 @@ fn slugify(name: &str) -> String {
 ///
 /// Construct with the [`story!`](crate::stories::story) macro, which captures
 /// the render block's source text so the displayed snippet is provably the
-/// code that rendered. `render` is a plain `fn() -> Markup` pointer: no `Db`,
+/// code that rendered. `render` is a plain `fn() -> maud::Html` pointer: no `Db`,
 /// no `AppState`, no request data can be smuggled in.
 #[derive(Clone)]
 pub struct Story {
@@ -143,7 +143,7 @@ pub struct Story {
 #[derive(Clone)]
 enum Render {
     /// A `story!` block.
-    Block(fn() -> maud::Markup),
+    Block(fn() -> maud::Html),
     /// An autumn-ui fixture, with the catalogue that holds its shell.
     Fixture {
         catalogue: Arc<autumn_ui::fixture::Catalogue>,
@@ -174,7 +174,7 @@ impl Story {
     pub fn new(
         group: &'static str,
         name: &'static str,
-        render: fn() -> maud::Markup,
+        render: fn() -> maud::Html,
         source: &'static str,
     ) -> Self {
         let slug = slugify(name);
@@ -265,7 +265,7 @@ impl Story {
     ///
     /// Returns [`StoryRenderError::Panicked`] when the render function
     /// panics, so one broken story cannot unwind through the gallery.
-    pub fn render(&self) -> Result<maud::Markup, StoryRenderError> {
+    pub fn render(&self) -> Result<maud::Html, StoryRenderError> {
         let result = match &self.render {
             Render::Block(render) => std::panic::catch_unwind(*render),
             Render::Fixture { fixture, .. } => {
@@ -287,7 +287,7 @@ impl Story {
     /// Returns [`StoryRenderError::Panicked`] when the fixture or the shell
     /// panics.
     #[must_use]
-    pub fn render_page(&self) -> Option<Result<maud::Markup, StoryRenderError>> {
+    pub fn render_page(&self) -> Option<Result<maud::Html, StoryRenderError>> {
         let Render::Fixture { catalogue, fixture } = &self.render else {
             return None;
         };
@@ -929,12 +929,7 @@ const STORY_DENSITIES: [(&str, &str); 3] = [
 /// One radio group. Each radio's `:checked` state is matched by a
 /// `:root:has(#story-{group}-… :checked)` rule in [`STORY_GALLERY_CSS`].
 /// No JavaScript, so it holds under a strict `script-src` CSP.
-fn radio_switch(
-    group: &str,
-    legend: &str,
-    options: &[(&str, &str)],
-    default: &str,
-) -> maud::Markup {
+fn radio_switch(group: &str, legend: &str, options: &[(&str, &str)], default: &str) -> maud::Html {
     maud::html! {
         fieldset class=(format!("story-switch story-{group}-switch")) {
             legend { (legend) }
@@ -950,13 +945,13 @@ fn radio_switch(
 
 /// Scheme switcher: System / Light / Dark. Sets `color-scheme` on `:root`,
 /// which selects one side of each `light-dark()` token.
-fn theme_switch() -> maud::Markup {
+fn theme_switch() -> maud::Html {
     radio_switch("theme", "Theme", &STORY_THEMES, "system")
 }
 
 /// Density switcher: Compact / Comfortable / Spacious. Sets
 /// `--density-scale` on `:root`, which scales the `--space-*` tokens.
-fn density_switch() -> maud::Markup {
+fn density_switch() -> maud::Html {
     radio_switch("density", "Density", &STORY_DENSITIES, "comfortable")
 }
 
@@ -1002,9 +997,9 @@ fn density_switch() -> maud::Markup {
 fn story_page(
     registry: &StoryRegistry,
     title: &str,
-    body: &maud::Markup,
+    body: &maud::Html,
     nonce: Option<&crate::security::CspNonce>,
-) -> maud::Markup {
+) -> maud::Html {
     #[cfg(feature = "htmx")]
     let scripts: &[&str] = &[
         crate::htmx::HTMX_JS_PATH,
@@ -1046,7 +1041,7 @@ fn story_page(
                     script src=(src) defer {}
                 }
                 style nonce=[nonce.map(crate::security::CspNonce::value)] {
-                    (maud::PreEscaped(STORY_GALLERY_CSS))
+                    (maud::Html::from_already_escaped_const(STORY_GALLERY_CSS))
                 }
             }
             body {
@@ -1064,7 +1059,7 @@ fn story_page(
 fn render_story_index(
     registry: &StoryRegistry,
     nonce: Option<&crate::security::CspNonce>,
-) -> maud::Markup {
+) -> maud::Html {
     story_page(
         registry,
         "Widget stories",
@@ -1120,9 +1115,9 @@ fn render_story_index(
 fn render_story_detail(
     registry: &StoryRegistry,
     story: &Story,
-    rendered: &maud::Markup,
+    rendered: &maud::Html,
     nonce: Option<&crate::security::CspNonce>,
-) -> maud::Markup {
+) -> maud::Html {
     let rendered_html = rendered.clone().into_string();
     let page_url = format!("{STORIES_PATH}/{}/page", story.slug());
     story_page(
@@ -1188,7 +1183,7 @@ fn render_story_detail(
 mod tests {
     use super::*;
 
-    fn demo_markup() -> maud::Markup {
+    fn demo_markup() -> maud::Html {
         maud::html! { p { "demo" } }
     }
 
@@ -1282,7 +1277,7 @@ mod tests {
         );
     }
 
-    fn panicking_story() -> maud::Markup {
+    fn panicking_story() -> maud::Html {
         panic!("story exploded on purpose")
     }
 
@@ -1302,15 +1297,15 @@ mod tests {
         assert!(fine.render().is_ok());
     }
 
-    fn ui_card(assets: &dyn autumn_ui::AssetUrls) -> maud::Markup {
+    fn ui_card(assets: &dyn autumn_ui::AssetUrls) -> maud::Html {
         maud::html! { div class="ui-card" data-css=(assets.url("/static/css/app.css")) { "card" } }
     }
 
-    fn ui_page(_: &dyn autumn_ui::AssetUrls) -> maud::Markup {
+    fn ui_page(_: &dyn autumn_ui::AssetUrls) -> maud::Html {
         maud::html! { (maud::DOCTYPE) html { body { p { "whole page" } } } }
     }
 
-    fn ui_shell(title: &str, body: maud::Markup) -> autumn_ui::Document {
+    fn ui_shell(title: &str, body: maud::Html) -> autumn_ui::Document {
         autumn_ui::Document::new(title, body).stylesheet("/static/css/app.css")
     }
 
@@ -1421,7 +1416,7 @@ mod tests {
 
     #[test]
     fn a_shell_stylesheet_the_gallery_already_links_is_linked_once() {
-        fn shell(title: &str, body: maud::Markup) -> autumn_ui::Document {
+        fn shell(title: &str, body: maud::Html) -> autumn_ui::Document {
             autumn_ui::Document::new(title, body).stylesheet(crate::ui::WIDGETS_CSS_PATH)
         }
         let catalogue = ui_catalogue().shell(shell);

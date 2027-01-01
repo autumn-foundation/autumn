@@ -118,12 +118,12 @@ use proc_macro::TokenStream;
 /// use autumn_web::seo::SeoMeta;
 ///
 /// #[get("/about", seo(title = "About • My Blog", description = "Learn about us"))]
-/// async fn about(seo: SeoMeta) -> Markup {
+/// async fn about(seo: SeoMeta) -> Html {
 ///     html! { head { (seo.render()) } }
 /// }
 ///
 /// #[get("/posts/{slug}", seo(og_type = "article"))]
-/// async fn show(slug: Path<String>, seo: SeoMeta) -> Markup {
+/// async fn show(slug: Path<String>, seo: SeoMeta) -> Html {
 ///     let seo = seo.title(format!("{} • Blog", *slug));
 ///     html! { head { (seo.render()) } }
 /// }
@@ -463,8 +463,8 @@ pub fn mail_previews(input: TokenStream) -> TokenStream {
 /// The brace-delimited block is **both** executed for the live render and
 /// captured byte-for-byte (comments and formatting included) as the displayed
 /// source snippet, so the shown code is provably the code that rendered. The
-/// block must be a self-contained expression evaluating to `maud::Markup`:
-/// it is coerced to a plain `fn() -> Markup`, so capturing anything from the
+/// block must be a self-contained expression evaluating to `maud::Html`:
+/// it is coerced to a plain `fn() -> Html`, so capturing anything from the
 /// surrounding environment is a compile error.
 #[proc_macro]
 pub fn story(input: TokenStream) -> TokenStream {
@@ -737,7 +737,7 @@ pub fn task(attr: TokenStream, item: TokenStream) -> TokenStream {
 ///
 /// ```ignore
 /// #[static_get("/about", seo(title = "About • My Blog", og_type = "website"))]
-/// async fn about(seo: SeoMeta) -> Markup {
+/// async fn about(seo: SeoMeta) -> Html {
 ///     html! { head { (seo.render()) } }
 /// }
 /// ```
@@ -1057,7 +1057,7 @@ pub fn throttle(attr: TokenStream, item: TokenStream) -> TokenStream {
 ///
 /// #[get("/posts")]
 /// #[query_budget(2)]
-/// async fn index(repo: PgPostRepository) -> AutumnResult<Markup> {
+/// async fn index(repo: PgPostRepository) -> AutumnResult<Html> {
 ///     let posts = repo.find_all().await?;                              // 1
 ///     let posts = repo.preload(posts, Post::preload().author()).await?; // 2
 ///     Ok(render(&posts))
@@ -1209,7 +1209,7 @@ pub fn agent_operable(attr: TokenStream, item: TokenStream) -> TokenStream {
 ///
 /// #[get("/beta")]
 /// #[feature_flag("beta_dashboard")]
-/// async fn beta_dashboard() -> Markup {
+/// async fn beta_dashboard() -> Html {
 ///     html! { h1 { "Beta Dashboard" } }
 /// }
 /// ```
@@ -1341,7 +1341,7 @@ pub fn wire_client(input: TokenStream) -> TokenStream {
 ///
 /// ```rust,ignore
 /// #[contract_checked(client = CatalogClient)]
-/// async fn page(catalog: CatalogClient, id: Path<String>) -> AutumnResult<Markup> {
+/// async fn page(catalog: CatalogClient, id: Path<String>) -> AutumnResult<Html> {
 ///     let item = catalog.get_item(&*id, NoBody).await?;
 ///     Ok(html! { h1 { (item.name) } })
 /// }

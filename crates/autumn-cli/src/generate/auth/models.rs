@@ -161,6 +161,14 @@ pub(super) fn render_migration_up(
     );
     // `email` uniqueness uses the same index helper as `field:String:unique` (#1032).
     out.push_str(&unique_index_sql(table, "email", &[]));
+    // The emailed links look an account up by one of these digests. The index is partial, so an
+    // account with no open link adds no entry.
+    for column in ["reset_token_digest", "confirm_token_digest"] {
+        let _ = writeln!(
+            out,
+            "CREATE INDEX idx_{table}_{column} ON {table} ({column}) WHERE {column} IS NOT NULL;"
+        );
+    }
     if totp {
         let _ = write!(
             out,

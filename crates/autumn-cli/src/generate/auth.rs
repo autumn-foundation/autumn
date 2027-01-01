@@ -232,7 +232,7 @@ fn plan_auth_with_providers_ex_impl(
                  so the generated views can render through \
                  `crate::layout(title, current_path, flash, content)` (4 args). Run this inside \
                  an app created by `autumn new`, or add a shared \
-                 `pub fn layout(title: &str, current_path: &str, flash: maud::Markup, content: maud::Markup) -> maud::Markup` \
+                 `pub fn layout(title: &str, current_path: &str, flash: maud::Html, content: maud::Html) -> maud::Html` \
                  to src/main.rs and re-run."
                     .to_owned(),
             ));

@@ -28,7 +28,7 @@ static EMBEDDED_STATIC: autumn_web::include_dir::Dir = autumn_web::embed_static!
 //
 // `current_path` (from the `CurrentPath` extractor) lets nav_bar mark the
 // link matching the current page with `aria-current="page"`.
-pub fn layout(title: &str, current_path: &str, flash: maud::Markup, content: maud::Markup) -> maud::Markup {
+pub fn layout(title: &str, current_path: &str, flash: maud::Html, content: maud::Html) -> maud::Html {
     let nav = NavBarConfig::new()
         .brand("{{project_name}}", "/")
         .aria_label("Main navigation")
@@ -86,7 +86,7 @@ pub fn layout(title: &str, current_path: &str, flash: maud::Markup, content: mau
 // user or a dynamic policy check.
 #[get("/")]
 #[public]
-async fn index(flash: Flash, path: CurrentPath) -> maud::Markup {
+async fn index(flash: Flash, path: CurrentPath) -> maud::Html {
     layout("Welcome", path.as_str(), flash_messages(&flash.consume().await), maud::html! {
         h1 { "Welcome to {{project_name}}!" }
         p { "Edit " code { "src/main.rs" } " to get started." }

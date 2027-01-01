@@ -9,7 +9,7 @@ use std::collections::HashSet;
 use autumn_view::{Item, Key, Level, Space, TableRow, Tone, Variant, View, accessible_name};
 use gpui::{
     AnyElement, ClickEvent, Context, Div, FocusHandle, FontWeight, Role, ScrollHandle,
-    SharedString, canvas, div, point, prelude::*, px, relative, rgb,
+    SharedString, Stateful, canvas, div, point, prelude::*, px, relative, rgb,
 };
 
 use crate::app::{Client, Fields};
@@ -63,6 +63,8 @@ pub struct Painter<'a, 'b> {
     open: &'a HashSet<Key>,
     /// The select whose options show: its form and its name.
     pub(crate) choosing: Option<&'a (Key, Key)>,
+    /// The required control that stopped a submit: its form and its name.
+    pub(crate) missing: Option<&'a (Key, Key)>,
     /// What to scroll so that the control with the focus shows. `None` when
     /// the focus did not move.
     reveal: Option<&'a ScrollHandle>,
@@ -87,11 +89,18 @@ impl<'a, 'b> Painter<'a, 'b> {
             fields,
             open,
             choosing,
+            missing: None,
             reveal: None,
             in_cell: false,
             form: None,
             cx,
         }
+    }
+
+    /// This painter, which also says that `missing` stopped a submit.
+    pub const fn missing(mut self, missing: Option<&'a (Key, Key)>) -> Self {
+        self.missing = missing;
+        self
     }
 
     /// This painter, which also scrolls `scroll` to the control with the focus.
@@ -193,7 +202,22 @@ impl<'a, 'b> Painter<'a, 'b> {
                     },
                 )
             }
-            View::Link { label, href } => self.link(label, href, path),
+            View::Link {
+                label,
+                href,
+                variant: None,
+            } => self.link(label, href, path),
+            View::Link {
+                label,
+                href,
+                variant: Some(variant),
+            } => {
+                let href = href.clone();
+                let (face, hover) = self.face(Role::Link, label, label.clone(), *variant, path);
+                self.pressable(face, hover, move |client, cx| {
+                    client.navigate(href.clone(), cx);
+                })
+            }
             View::List { key, items } => self.list(key, items, path),
             View::Table {
                 key,
@@ -273,6 +297,10 @@ impl<'a, 'b> Painter<'a, 'b> {
             matches!(
                 node,
                 View::Button { .. }
+                    | View::Link {
+                        variant: Some(_),
+                        ..
+                    }
                     | View::Submit { .. }
                     | View::Input { .. }
                     | View::Select { .. }
@@ -516,6 +544,22 @@ impl<'a, 'b> Painter<'a, 'b> {
         path: &str,
         press: impl Fn(&mut Client, &mut Context<Client>) + 'static,
     ) -> AnyElement {
+        let (face, hover) = self.face(Role::Button, label, name, variant, path);
+        if disabled {
+            return face.opacity(0.5).cursor_not_allowed().into_any_element();
+        }
+        self.pressable(face, hover, press)
+    }
+
+    /// The look of a button, and its fill under the pointer.
+    fn face(
+        &self,
+        role: Role,
+        label: &str,
+        name: String,
+        variant: Variant,
+        path: &str,
+    ) -> (Stateful<Div>, u32) {
         let t = self.theme;
         let (bg, fg, border, hover) = match variant {
             Variant::Primary => (Some(t.primary), t.on_primary, None, t.primary_hover),
@@ -528,9 +572,9 @@ impl<'a, 'b> Painter<'a, 'b> {
             Variant::Ghost => (None, t.text, None, t.surface_muted),
             Variant::Destructive => (Some(t.danger), t.on_danger, None, t.danger_hover),
         };
-        let base = div()
+        let face = div()
             .id(SharedString::from(format!("button-{path}")))
-            .role(Role::Button)
+            .role(role)
             .aria_label(name)
             .flex()
             .flex_none()
@@ -550,11 +594,18 @@ impl<'a, 'b> Painter<'a, 'b> {
             .font_weight(FontWeight::MEDIUM)
             .whitespace_nowrap()
             .child(label.to_owned());
-        if disabled {
-            return base.opacity(0.5).cursor_not_allowed().into_any_element();
-        }
-        let ring = t.text;
-        base.focusable()
+        (face, hover)
+    }
+
+    /// `face` as something a user can press.
+    fn pressable(
+        &self,
+        face: Stateful<Div>,
+        hover: u32,
+        press: impl Fn(&mut Client, &mut Context<Client>) + 'static,
+    ) -> AnyElement {
+        let ring = self.theme.text;
+        face.focusable()
             .tab_stop(true)
             .cursor_pointer()
             .hover(move |s| s.bg(rgb(hover)))

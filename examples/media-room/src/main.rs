@@ -16,8 +16,7 @@ use std::sync::{Arc, Mutex};
 
 use autumn_media_plugin::{MediaConfig, MediaPlugin, RoomService};
 use autumn_web::{
-    AppState, AutumnError, AutumnResult, Json, Markup, PreEscaped, Redirect, State, get, html,
-    post, routes,
+    AppState, AutumnError, AutumnResult, Html, Json, Redirect, State, get, html, post, routes,
 };
 
 /// One created room, tracked by this demo so the home page can list them.
@@ -66,7 +65,7 @@ fn room_log(state: &AppState) -> AutumnResult<Arc<RoomLog>> {
 
 /// The home page: a create-room form plus the list of created rooms.
 #[get("/")]
-async fn index(State(state): State<AppState>) -> AutumnResult<Markup> {
+async fn index(State(state): State<AppState>) -> AutumnResult<Html> {
     let rooms = room_log(&state)?.snapshot();
     Ok(page(&rooms))
 }
@@ -93,9 +92,9 @@ async fn list_rooms(State(state): State<AppState>) -> AutumnResult<Json<Vec<Room
 }
 
 /// Render the home page.
-fn page(rooms: &[RoomEntry]) -> Markup {
+fn page(rooms: &[RoomEntry]) -> Html {
     html! {
-        (PreEscaped("<!DOCTYPE html>"))
+        (maud::DOCTYPE)
         html lang="en" {
             head {
                 meta charset="utf-8";
@@ -106,7 +105,7 @@ fn page(rooms: &[RoomEntry]) -> Markup {
                 // (so there is never a missing-stylesheet console error). The
                 // app's default CSP allows `style-src 'unsafe-inline'`.
                 style {
-                    (PreEscaped(
+                    (Html::from_already_escaped_const(
                         "body{font-family:system-ui,sans-serif;line-height:1.5;margin:0;\
                          color:#1a1a1a;background:#fafafa}\
                          main{max-width:44rem;margin:0 auto;padding:2rem 1.25rem}\

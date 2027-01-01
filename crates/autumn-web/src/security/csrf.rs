@@ -45,7 +45,7 @@
 //! use autumn_web::security::CsrfToken;
 //!
 //! #[get("/form")]
-//! async fn form(csrf: CsrfToken) -> Markup {
+//! async fn form(csrf: CsrfToken) -> Html {
 //!     html! {
 //!         form method="POST" action="/submit" {
 //!             input type="hidden" name="_csrf" value=(csrf.token());

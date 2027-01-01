@@ -3,12 +3,12 @@ use std::path::{Path, PathBuf};
 use super::*;
 use crate::cli::{
     A11ySubcommands, CacheSubcommands, CanaryCommands, CheckSubcommands, Commands, ConfigCommands,
-    ContractsSubcommands, CredentialsCommands, DbCommands, DeployCommands, EdgeCommands,
-    ExperimentsCommands, GenerateCommands, I18nSubcommands, IndexSubcommands, JobsSubcommands,
-    LoadShedCommands, LogsCommands, MaintenanceCommands, MigrateCommands, OffsiteCommands,
-    OpenApiSubcommands, PluginSubcommands, PostureSubcommands, ReleaseCommands, RoutesSubcommands,
-    ScheduleCommands, SchemaOrgSubcommands, ServeCommands, ShardSubcommand, SloCommands,
-    TokenCommands, db_retention_mode, normalize_pin,
+    ContractsSubcommands, CredentialsCommands, DbCommands, DeployCommands, DrainCommands,
+    EdgeCommands, ExperimentsCommands, GenerateCommands, I18nSubcommands, IndexSubcommands,
+    JobsSubcommands, LoadShedCommands, LogsCommands, MaintenanceCommands, MigrateCommands,
+    OffsiteCommands, OpenApiSubcommands, PluginSubcommands, PostureSubcommands, ReleaseCommands,
+    RoutesSubcommands, ScheduleCommands, SchemaOrgSubcommands, ServeCommands, ShardSubcommand,
+    SloCommands, TokenCommands, db_retention_mode, normalize_pin,
 };
 
 /// Parse `autumn fleet ...` into the `fleet` module's command.
@@ -5158,6 +5158,28 @@ fn parse_load_shed_replay_takes_one_log_per_replica() {
     assert_eq!(limit.map(std::num::NonZeroUsize::get), Some(64));
     assert!(parse(&[]).is_err());
     assert!(parse(&["--log", "a.log", "--limit", "0"]).is_err());
+}
+
+#[test]
+fn parse_drain_replay_reads_the_limits() {
+    let parse = |extra: &[&str]| {
+        let args = ["autumn", "drain", "replay"];
+        Cli::try_parse_from(args.iter().chain(extra))
+    };
+    let cli = parse(&["--log", "a.log", "--kill-after", "30", "--timeout", "0"]).unwrap();
+    let Commands::Drain(DrainCommands::Replay {
+        log,
+        kill_after,
+        timeout,
+    }) = cli.command
+    else {
+        panic!("expected drain replay");
+    };
+    assert_eq!(log, [PathBuf::from("a.log")]);
+    assert_eq!(kill_after.map(std::num::NonZeroU64::get), Some(30));
+    assert_eq!(timeout, Some(0));
+    assert!(parse(&[]).is_err());
+    assert!(parse(&["--log", "a.log", "--kill-after", "0"]).is_err());
 }
 
 #[test]

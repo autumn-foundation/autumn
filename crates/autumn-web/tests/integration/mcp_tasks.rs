@@ -748,6 +748,42 @@ async fn one_client_cannot_take_every_task_slot() {
     assert_ne!(rotated["result"]["resultType"], "task", "{rotated}");
 }
 
+/// An IPv6 client holds a whole /64 network. A new address from it is the same
+/// client, so it gets no new quota.
+#[tokio::test]
+async fn one_ipv6_network_cannot_take_every_task_slot() {
+    let mut config = AutumnConfig::default();
+    config.security.trusted_proxies.trust_forwarded_headers = true;
+    config.security.trusted_proxies.trusted_hops = Some(0);
+    let client = TestApp::new()
+        .routes(routes![build_report])
+        .config(config)
+        .mount_mcp("/mcp")
+        .mcp_tasks(McpTaskConfig::default().max_tasks_per_caller(1))
+        .build();
+    for (address, gets_a_task) in [
+        ("2001:db8:1:2::1", true),
+        ("2001:db8:1:2::2", false),
+        ("2001:db8:1:3::1", true),
+    ] {
+        let response = client
+            .post("/mcp")
+            .header("X-Forwarded-For", address)
+            .json(&json!({
+                "jsonrpc": "2.0", "id": 5, "method": "tools/call",
+                "params": { "name": "build_report", "arguments": {}, "_meta": task_meta() }
+            }))
+            .send()
+            .await;
+        let answer: Value = response.json();
+        assert_eq!(
+            answer["result"]["resultType"] == "task",
+            gets_a_task,
+            "{address}: {answer}"
+        );
+    }
+}
+
 #[tokio::test]
 async fn result_over_the_byte_budget_completes_with_is_error() {
     let client = TestApp::new()

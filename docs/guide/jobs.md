@@ -1307,7 +1307,7 @@ async fn export_orders(
 // Kick it off from a request handler and hand back a poll target — the
 // initiating request returns immediately instead of blocking on the export.
 #[post("/orders/export")]
-async fn start_export(state: AppState, session: Session) -> AutumnResult<Markup> {
+async fn start_export(state: AppState, session: Session) -> AutumnResult<Html> {
     let owner = TrackedJobOwner::from_session(&session, &state).await;
     let handle = ExportOrdersJob::enqueue_tracked_for(
         ExportOrdersArgs { account_id: 1 },

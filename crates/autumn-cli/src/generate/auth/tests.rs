@@ -634,7 +634,7 @@ fn project_with_main() -> TempDir {
 /// (`crate::layout`, issue #1353). The auth preflight requires this.
 fn main_with_layout() -> &'static str {
     "use autumn_web::prelude::*;\n\n\
-         pub fn layout(title: &str, current_path: &str, flash: maud::Markup, content: maud::Markup) -> maud::Markup {\n\
+         pub fn layout(title: &str, current_path: &str, flash: maud::Html, content: maud::Html) -> maud::Html {\n\
          \x20   let _ = (current_path, flash);\n\
          \x20   maud::html! {\n\
          \x20       title { (title) }\n\
@@ -666,7 +666,7 @@ fn main_without_layout() -> &'static str {
 /// `Revert::CargoDeps`).
 fn template_shipped_cargo_toml() -> &'static str {
     "[package]\nname=\"x\"\n\n[dependencies]\nautumn-web = \"0.3\"\n\
-         diesel_migrations = \"2\"\nmaud = { version = \"0.27\", features = [\"axum\"] }\n"
+         diesel_migrations = \"2\"\nmaud = { version = \"0.28\", features = [\"axum\"] }\n"
 }
 
 // ── generate/destroy round trips (issue #1048) ──────────────────────────
@@ -832,6 +832,71 @@ fn plan_auth_emits_sqlite_ddl_including_sessions() {
         assert!(
             !up.contains(leak),
             "SQLite up.sql leaked Postgres-only `{leak}`: {up}"
+        );
+    }
+}
+
+/// The emailed links find the account by a token digest. Each digest column has
+/// a partial index, so a link does not read the whole table, and an account with
+/// no open link adds no entry.
+#[test]
+fn the_emailed_links_find_the_account_by_index() {
+    use autumn_web::config::DatabaseBackend;
+    use diesel::connection::SimpleConnection as _;
+    use diesel::prelude::*;
+
+    #[derive(QueryableByName)]
+    struct Step {
+        #[diesel(sql_type = diesel::sql_types::Text)]
+        detail: String,
+    }
+
+    for backend in [DatabaseBackend::Postgres, DatabaseBackend::Sqlite] {
+        let up = render_migration_up(backend, "account", "accounts", AuthFeatures::default());
+        for column in ["reset_token_digest", "confirm_token_digest"] {
+            let index = format!(
+                "CREATE INDEX idx_accounts_{column} ON accounts ({column}) \
+                 WHERE {column} IS NOT NULL;"
+            );
+            assert!(up.contains(&index), "{backend:?}: missing `{index}`:\n{up}");
+        }
+    }
+
+    // SQLite runs the migration and plans the three lookups of the routes.
+    let mut conn = SqliteConnection::establish(":memory:").expect("in-memory sqlite");
+    conn.batch_execute(&render_migration_up(
+        DatabaseBackend::Sqlite,
+        "user",
+        "users",
+        AuthFeatures::default(),
+    ))
+    .expect("the up.sql must be valid SQLite DDL");
+    for (sql, index) in [
+        (
+            "SELECT id FROM users WHERE reset_token_digest = ? AND reset_token_expires_at > ?",
+            "idx_users_reset_token_digest",
+        ),
+        (
+            "SELECT id FROM users WHERE confirm_token_digest = ? \
+             AND confirm_token_expires_at > ? AND pending_email IS NOT NULL",
+            "idx_users_confirm_token_digest",
+        ),
+        (
+            "UPDATE users SET confirm_token_digest = NULL WHERE confirm_token_digest = ? \
+             AND confirm_token_expires_at > ? AND pending_email IS NULL",
+            "idx_users_confirm_token_digest",
+        ),
+    ] {
+        let plan: Vec<Step> = diesel::sql_query(format!("EXPLAIN QUERY PLAN {sql}"))
+            .bind::<diesel::sql_types::Text, _>("digest")
+            .bind::<diesel::sql_types::Text, _>("2027-01-01 00:00:00")
+            .load(&mut conn)
+            .expect("explain");
+        let plan: Vec<String> = plan.into_iter().map(|step| step.detail).collect();
+        assert!(
+            plan.iter()
+                .any(|step| step.contains("SEARCH") && step.contains(index)),
+            "`{sql}` must use {index}: {plan:?}"
         );
     }
 }
@@ -2998,7 +3063,7 @@ fn routes_file_emits_flash_messages() {
 fn auth_views_render_through_shared_layout() {
     let routes = render_routes_file("User", "user", "users", &[], AuthFeatures::default());
     assert!(
-        !routes.contains("fn layout(title: &str, content: Markup)"),
+        !routes.contains("fn layout(title: &str, content: Html)"),
         "the private 2-arg layout stub must be removed: {routes}"
     );
     assert!(
@@ -3044,7 +3109,7 @@ fn auth_totp_and_magic_link_views_render_through_shared_layout() {
         },
     );
     assert!(
-        !routes.contains("fn layout(title: &str, content: Markup)"),
+        !routes.contains("fn layout(title: &str, content: Html)"),
         "the private layout stub must be removed under --totp/--magic-link: {routes}"
     );
     assert!(

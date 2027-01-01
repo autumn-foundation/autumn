@@ -152,7 +152,7 @@ async fn appearance_page(
     new_menu: NewMenuValues<'_>,
     new_menu_error: Option<&str>,
     rejected: Option<&Rejected<'_>>,
-) -> AutumnResult<Markup> {
+) -> AutumnResult<Html> {
     // Bounded and batched. Every menu was loaded and then queried for its items
     // one at a time, so the screen's cost was the number of menus times the size
     // of each — and menus are created through the form on this very page, with

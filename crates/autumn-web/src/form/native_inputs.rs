@@ -32,7 +32,7 @@ pub(super) fn native_input<T: Serialize>(
     field: &str,
     label: &str,
     options: &FieldOptions<'_>,
-) -> maud::Markup {
+) -> maud::Html {
     let value = changeset.field_value(field).unwrap_or_default();
     let spec = FieldSpec {
         value: Some(&value),
@@ -55,7 +55,7 @@ pub fn switch_input<T: Serialize>(
     changeset: &Changeset<T>,
     field: &str,
     label: &str,
-) -> maud::Markup {
+) -> maud::Html {
     switch_input_with(changeset, field, label, &FieldOptions::new())
 }
 
@@ -66,7 +66,7 @@ pub fn required_switch_input<T: Serialize>(
     changeset: &Changeset<T>,
     field: &str,
     label: &str,
-) -> maud::Markup {
+) -> maud::Html {
     switch_input_with(changeset, field, label, &FieldOptions::new().required())
 }
 
@@ -78,7 +78,7 @@ pub fn switch_input_with<T: Serialize>(
     field: &str,
     label: &str,
     options: &FieldOptions<'_>,
-) -> maud::Markup {
+) -> maud::Html {
     let spec = FieldSpec {
         checked: changeset.field_value(field).as_deref() == Some("true"),
         ..FieldSpec::new(FieldKind::Switch, field, label)
@@ -99,7 +99,7 @@ pub fn range_input<T: Serialize>(
     field: &str,
     label: &str,
     step: Option<&str>,
-) -> maud::Markup {
+) -> maud::Html {
     range_input_with(changeset, field, label, step, &FieldOptions::new())
 }
 
@@ -112,7 +112,7 @@ pub fn range_input_with<T: Serialize>(
     label: &str,
     step: Option<&str>,
     options: &FieldOptions<'_>,
-) -> maud::Markup {
+) -> maud::Html {
     let value = changeset.field_value(field).unwrap_or_default();
     let spec = FieldSpec {
         value: Some(&value),
@@ -135,7 +135,7 @@ pub fn radio_group<T: Serialize>(
     field: &str,
     label: &str,
     choices: &[(&str, &str)],
-) -> maud::Markup {
+) -> maud::Html {
     radio_group_with(changeset, field, label, choices, &FieldOptions::new())
 }
 
@@ -148,7 +148,7 @@ pub fn required_radio_group<T: Serialize>(
     field: &str,
     label: &str,
     choices: &[(&str, &str)],
-) -> maud::Markup {
+) -> maud::Html {
     radio_group_with(
         changeset,
         field,
@@ -168,7 +168,7 @@ pub fn radio_group_with<T: Serialize>(
     label: &str,
     choices: &[(&str, &str)],
     options: &FieldOptions<'_>,
-) -> maud::Markup {
+) -> maud::Html {
     render_choice_group(
         ChoiceStyle::Radio,
         changeset,
@@ -196,7 +196,7 @@ pub fn checkbox_group<T: Serialize>(
     field: &str,
     label: &str,
     choices: &[(&str, &str)],
-) -> maud::Markup {
+) -> maud::Html {
     checkbox_group_with(changeset, field, label, choices, &FieldOptions::new())
 }
 
@@ -210,7 +210,7 @@ pub fn checkbox_group_with<T: Serialize>(
     label: &str,
     choices: &[(&str, &str)],
     options: &FieldOptions<'_>,
-) -> maud::Markup {
+) -> maud::Html {
     render_choice_group(
         ChoiceStyle::Checkbox,
         changeset,
@@ -234,7 +234,7 @@ pub fn segmented_control<T: Serialize>(
     field: &str,
     label: &str,
     choices: &[(&str, &str)],
-) -> maud::Markup {
+) -> maud::Html {
     segmented_control_with(changeset, field, label, choices, &FieldOptions::new())
 }
 
@@ -247,7 +247,7 @@ pub fn required_segmented_control<T: Serialize>(
     field: &str,
     label: &str,
     choices: &[(&str, &str)],
-) -> maud::Markup {
+) -> maud::Html {
     segmented_control_with(
         changeset,
         field,
@@ -267,7 +267,7 @@ pub fn segmented_control_with<T: Serialize>(
     label: &str,
     choices: &[(&str, &str)],
     options: &FieldOptions<'_>,
-) -> maud::Markup {
+) -> maud::Html {
     render_choice_group(
         ChoiceStyle::Segmented,
         changeset,
@@ -296,7 +296,7 @@ macro_rules! native_input_helpers {
             changeset: &Changeset<T>,
             field: &str,
             label: &str,
-        ) -> maud::Markup {
+        ) -> maud::Html {
             $with(changeset, field, label, &FieldOptions::new())
         }
 
@@ -309,7 +309,7 @@ macro_rules! native_input_helpers {
             changeset: &Changeset<T>,
             field: &str,
             label: &str,
-        ) -> maud::Markup {
+        ) -> maud::Html {
             $with(changeset, field, label, &FieldOptions::new().required())
         }
 
@@ -321,7 +321,7 @@ macro_rules! native_input_helpers {
             field: &str,
             label: &str,
             options: &FieldOptions<'_>,
-        ) -> maud::Markup {
+        ) -> maud::Html {
             native_input(FieldKind::$kind, changeset, field, label, options)
         }
     )*};
@@ -346,11 +346,7 @@ native_input_helpers! {
 /// when the input shows seconds). A `civil::Time` field reads both.
 #[cfg(feature = "maud")]
 #[must_use]
-pub fn time_input<T: Serialize>(
-    changeset: &Changeset<T>,
-    field: &str,
-    label: &str,
-) -> maud::Markup {
+pub fn time_input<T: Serialize>(changeset: &Changeset<T>, field: &str, label: &str) -> maud::Html {
     time_input_with(changeset, field, label, &FieldOptions::new())
 }
 
@@ -363,7 +359,7 @@ pub fn required_time_input<T: Serialize>(
     changeset: &Changeset<T>,
     field: &str,
     label: &str,
-) -> maud::Markup {
+) -> maud::Html {
     time_input_with(changeset, field, label, &FieldOptions::new().required())
 }
 
@@ -375,7 +371,7 @@ pub fn time_input_with<T: Serialize>(
     field: &str,
     label: &str,
     options: &FieldOptions<'_>,
-) -> maud::Markup {
+) -> maud::Html {
     let raw = changeset.field_value(field).unwrap_or_default();
     let (value, step) = normalize_time_value(&raw);
     let spec = FieldSpec {
@@ -392,11 +388,7 @@ pub fn time_input_with<T: Serialize>(
 /// browser posts `YYYY-MM`, so bind the control to a `String` field.
 #[cfg(feature = "maud")]
 #[must_use]
-pub fn month_input<T: Serialize>(
-    changeset: &Changeset<T>,
-    field: &str,
-    label: &str,
-) -> maud::Markup {
+pub fn month_input<T: Serialize>(changeset: &Changeset<T>, field: &str, label: &str) -> maud::Html {
     month_input_with(changeset, field, label, &FieldOptions::new())
 }
 
@@ -409,7 +401,7 @@ pub fn required_month_input<T: Serialize>(
     changeset: &Changeset<T>,
     field: &str,
     label: &str,
-) -> maud::Markup {
+) -> maud::Html {
     month_input_with(changeset, field, label, &FieldOptions::new().required())
 }
 
@@ -421,7 +413,7 @@ pub fn month_input_with<T: Serialize>(
     field: &str,
     label: &str,
     options: &FieldOptions<'_>,
-) -> maud::Markup {
+) -> maud::Html {
     let value = normalize_month_value(&changeset.field_value(field).unwrap_or_default());
     let spec = FieldSpec {
         value: Some(&value),
@@ -439,11 +431,7 @@ pub fn month_input_with<T: Serialize>(
 /// for an optional color.
 #[cfg(feature = "maud")]
 #[must_use]
-pub fn color_input<T: Serialize>(
-    changeset: &Changeset<T>,
-    field: &str,
-    label: &str,
-) -> maud::Markup {
+pub fn color_input<T: Serialize>(changeset: &Changeset<T>, field: &str, label: &str) -> maud::Html {
     color_input_with(changeset, field, label, &FieldOptions::new())
 }
 
@@ -455,7 +443,7 @@ pub fn color_input_with<T: Serialize>(
     field: &str,
     label: &str,
     options: &FieldOptions<'_>,
-) -> maud::Markup {
+) -> maud::Html {
     let value = changeset
         .field_value(field)
         .and_then(|raw| normalize_color_value(&raw));
@@ -472,7 +460,7 @@ pub fn color_input_with<T: Serialize>(
 /// hidden field with [`crate::widgets::error_summary`].
 #[cfg(feature = "maud")]
 #[must_use]
-pub fn hidden_input<T: Serialize>(changeset: &Changeset<T>, field: &str) -> maud::Markup {
+pub fn hidden_input<T: Serialize>(changeset: &Changeset<T>, field: &str) -> maud::Html {
     hidden_input_with(changeset, field, &FieldOptions::new())
 }
 
@@ -484,14 +472,14 @@ pub fn hidden_input_with<T: Serialize>(
     changeset: &Changeset<T>,
     field: &str,
     options: &FieldOptions<'_>,
-) -> maud::Markup {
+) -> maud::Html {
     let value = changeset.field_value(field).unwrap_or_default();
     render_hidden(field, &value, options)
 }
 
 /// Write `<input type="hidden" id name value>` and the passthrough.
 #[cfg(feature = "maud")]
-pub(super) fn render_hidden(field: &str, value: &str, options: &FieldOptions<'_>) -> maud::Markup {
+pub(super) fn render_hidden(field: &str, value: &str, options: &FieldOptions<'_>) -> maud::Html {
     let field_html = fast_escape(field);
     let mut out = String::with_capacity(
         60usize
@@ -506,7 +494,7 @@ pub(super) fn render_hidden(field: &str, value: &str, options: &FieldOptions<'_>
     push_attr(&mut out, "value", value);
     push_option_attrs(&mut out, Some(FieldKind::Hidden), options, &[]);
     out.push('>');
-    maud::PreEscaped(out)
+    maud::Html::from_already_escaped(out)
 }
 
 /// How a choice group looks.
@@ -528,7 +516,7 @@ pub(super) fn render_choice_group<T: Serialize>(
     label: &str,
     choices: SelectChoices<'_>,
     options: &FieldOptions<'_>,
-) -> maud::Markup {
+) -> maud::Html {
     // A missing value is `""`, as in `select_input`, so a `("", "None")`
     // choice is checked.
     let selected: Vec<String> = if style == ChoiceStyle::Checkbox {
@@ -547,7 +535,7 @@ pub(super) fn render_choice_group<T: Serialize>(
     };
     let mut items = String::new();
     push_choice_items(&mut items, style, &context, choices);
-    render_custom_field(&context, &maud::PreEscaped(items))
+    render_custom_field(&context, &items)
 }
 
 /// Append the inputs of a choice group.
@@ -739,7 +727,7 @@ pub(super) fn normalize_color_value(raw: &str) -> Option<String> {
 /// ```
 #[cfg(feature = "maud")]
 #[must_use]
-pub fn aria_live_region(id: &str, message: &str) -> maud::Markup {
+pub fn aria_live_region(id: &str, message: &str) -> maud::Html {
     maud::html! {
         div id=(id) role="status" aria-live="polite" aria-atomic="true" {
             (message)
@@ -761,7 +749,7 @@ pub fn aria_live_region(id: &str, message: &str) -> maud::Markup {
 /// ```
 #[cfg(feature = "maud")]
 #[must_use]
-pub fn skip_link(target: &str, label: &str) -> maud::Markup {
+pub fn skip_link(target: &str, label: &str) -> maud::Html {
     maud::html! {
         a href=(target) class="skip-link" { (label) }
     }

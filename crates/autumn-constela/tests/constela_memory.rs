@@ -501,7 +501,7 @@ fn large_ordinary_markdown_renders() {
         };
         ctx.state.extend(case.state);
         let ui = document.render(&ctx).expect("inside every default limit");
-        assert!(ui.body.0.len() > case.state_bytes);
+        assert!(ui.body.into_string().len() > case.state_bytes);
     }
 }
 
@@ -678,7 +678,11 @@ fn the_tree_mix_renders_at_the_default_limits() {
     ctx.state.extend(case.state);
     let ui = document.render(&ctx).expect("inside every default limit");
     assert_eq!(ui.portals.len(), 13_600);
-    assert!(ui.body.0.len() > 4_000_000, "{}", ui.body.0.len());
+    assert!(
+        ui.body.clone().into_string().len() > 4_000_000,
+        "{}",
+        ui.body.into_string().len()
+    );
 }
 
 /// A small, ordinary document uses less than 1 MiB. This checks that the
@@ -702,7 +706,7 @@ fn an_ordinary_document_is_far_under_the_bound() {
             ..RenderContext::default()
         };
         let ui = document.render(&ctx).expect("renders");
-        assert_eq!(ui.body.0, "<p>a</p><p>b</p><p>c</p>");
+        assert_eq!(ui.body.into_string(), "<p>a</p><p>b</p><p>c</p>");
     });
     assert!(info.bytes_max > 0, "the allocator counted nothing");
     assert!(
