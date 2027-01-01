@@ -2,7 +2,7 @@
 
 use autumn_web::i18n::Locale;
 use autumn_web::seo::SeoMeta;
-use autumn_web::{Markup, html, static_get};
+use autumn_web::{Html, html, static_get};
 
 use super::posts::layout_with_seo;
 
@@ -32,7 +32,7 @@ use super::posts::layout_with_seo;
         og_type = "website"
     )
 )]
-pub async fn about(locale: Locale, seo: SeoMeta) -> Markup {
+pub async fn about(locale: Locale, seo: SeoMeta) -> Html {
     layout_with_seo(
         &locale,
         // `/about` is excluded from locale-prefix routing (see the doc

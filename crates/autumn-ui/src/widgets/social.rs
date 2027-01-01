@@ -338,7 +338,7 @@ impl ReactionControls {
 /// assert!(html.contains(">7<"));
 /// ```
 #[must_use]
-pub fn reaction_controls(cfg: &ReactionControls) -> maud::Markup {
+pub fn reaction_controls(cfg: &ReactionControls) -> maud::Html {
     // Every class is a plain string literal (never `format!`), so the
     // widget-CSS coverage gate can extract it and prove `widgets.css` backs it.
     let up_pressed = cfg.current == Some(1);
@@ -820,7 +820,7 @@ pub const DEFAULT_COMMENT_MAX_DEPTH: usize = 5;
 /// assert!(html.contains("first!"));
 /// ```
 #[must_use]
-pub fn comment_thread(cfg: &CommentThread, comments: &[CommentView]) -> maud::Markup {
+pub fn comment_thread(cfg: &CommentThread, comments: &[CommentView]) -> maud::Html {
     // Every class is a plain string literal (never `format!`), so the
     // widget-CSS coverage gate can extract it and prove `widgets.css` backs it.
     maud::html! {
@@ -858,7 +858,7 @@ pub fn comment_thread(cfg: &CommentThread, comments: &[CommentView]) -> maud::Ma
 ///
 /// The top level is `aria-live="polite"`, so an htmx swap — which replaces the
 /// whole region without moving focus — is announced rather than silent.
-fn comment_list(cfg: &CommentThread, comments: &[CommentView], depth: usize) -> maud::Markup {
+fn comment_list(cfg: &CommentThread, comments: &[CommentView], depth: usize) -> maud::Html {
     let live = (depth == 0).then_some("polite");
     let next = cfg.next_page.filter(|_| depth == 0);
     maud::html! {
@@ -918,7 +918,7 @@ fn comment_node(
     comment: &CommentView,
     depth: usize,
     focus: bool,
-) -> maud::Markup {
+) -> maud::Html {
     let node_id = comment_dom_id(&cfg.dom_id, comment.id);
     // The write path rejects a reply deeper than `max_depth` with a 422, so the form is not
     // offered past it. `depth` is the parent's level; the reply lands one below.
@@ -960,7 +960,7 @@ fn comment_form(
     cfg: &CommentThread,
     reply_to: Option<i64>,
     reply_to_author: Option<&str>,
-) -> maud::Markup {
+) -> maud::Html {
     let textarea_id = reply_to.map_or_else(
         || format!("{}-body", cfg.dom_id),
         |id| format!("{}-c{id}-body", cfg.dom_id),
@@ -1168,7 +1168,7 @@ fn feed_next_url(config: &FeedConfig<'_>, cursor: &str) -> String {
 /// [`FeedMode::Button`] it uses htmx's default `click` trigger. htmx
 /// `preventDefault`s the anchor navigation whenever it handles the trigger, so
 /// the `<a href>` stays a pure no-JS fallback.
-fn feed_sentinel(next_cursor: &str, config: &FeedConfig<'_>) -> maud::Markup {
+fn feed_sentinel(next_cursor: &str, config: &FeedConfig<'_>) -> maud::Html {
     let next_url = feed_next_url(config, next_cursor);
     let trigger = match config.mode {
         // Include `click` so a user activating the visible "Load more" link
@@ -1197,7 +1197,7 @@ fn feed_sentinel(next_cursor: &str, config: &FeedConfig<'_>) -> maud::Markup {
 /// re-arms the loop; when `next_cursor` is `None` no sentinel is emitted, so no
 /// further request fires (the feed terminates cleanly).
 ///
-/// `items` is caller-rendered [`Markup`](maud::Markup) (already escaped by your
+/// `items` is caller-rendered [`Html`](maud::Html) (already escaped by your
 /// own Maud); pass the cursor from
 /// `CursorPage::next_cursor` via `.as_deref()`.
 ///
@@ -1223,10 +1223,10 @@ fn feed_sentinel(next_cursor: &str, config: &FeedConfig<'_>) -> maud::Markup {
 #[must_use]
 #[allow(clippy::needless_pass_by_value)]
 pub fn feed_page(
-    items: maud::Markup,
+    items: maud::Html,
     next_cursor: Option<&str>,
     config: &FeedConfig<'_>,
-) -> maud::Markup {
+) -> maud::Html {
     maud::html! {
         (items)
         @if let Some(cursor) = next_cursor {
@@ -1273,8 +1273,8 @@ pub fn feed_page(
 /// use autumn_ui::widgets::{infinite_feed, feed_page, FeedConfig, FeedMode};
 /// use maud::html;
 ///
-/// // Render each item however you like (this is caller-owned Markup):
-/// fn render(rows: &[&str]) -> maud::Markup {
+/// // Render each item however you like (this is caller-owned Html):
+/// fn render(rows: &[&str]) -> maud::Html {
 ///     html! { @for r in rows { article class="post" { (r) } } }
 /// }
 ///
@@ -1293,10 +1293,10 @@ pub fn feed_page(
 /// ```
 #[must_use]
 pub fn infinite_feed(
-    items: maud::Markup,
+    items: maud::Html,
     next_cursor: Option<&str>,
     config: &FeedConfig<'_>,
-) -> maud::Markup {
+) -> maud::Html {
     maud::html! {
         div class="autumn-feed" {
             (feed_page(items, next_cursor, config))

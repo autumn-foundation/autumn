@@ -244,7 +244,7 @@ Requires the `ws`, `maud`, and `htmx` Cargo features.
 
 ```rust
 use autumn_web::prelude::*;
-use maud::{Markup, html};
+use maud::{Html, html};
 
 pub struct Post { pub id: i64, pub title: String }
 
@@ -257,7 +257,7 @@ impl LiveFragment for Post {
         Self::dom_id_for(self.id)
     }
 
-    fn render_fragment(&self) -> Markup {
+    fn render_fragment(&self) -> Html {
         html! {
             li id=(self.dom_id()) { (self.title) }
         }
@@ -398,7 +398,7 @@ returns — either a populated error span or an empty one on success.
 
 ```rust
 #[post("/posts/validate/title")]
-pub async fn validate_title(body: Bytes) -> Markup {
+pub async fn validate_title(body: Bytes) -> Html {
     let value = /* parse form body */;
     let error: Option<&str> = if value.is_empty() {
         Some("required")

@@ -77,7 +77,7 @@ fn richtext_scaffold_emits_the_editor_preview_and_sanitized_render() {
         "show view must sanitize:\n{routes}"
     );
     assert!(
-        !routes.contains("maud::PreEscaped(&row.body)"),
+        !routes.contains("from_already_escaped"),
         "the raw source must never be emitted pre-escaped:\n{routes}"
     );
 

@@ -38,7 +38,7 @@ pub async fn list(
     seo: SeoMeta,
     session: Session,
     repo: PgSubredditRepository,
-) -> AutumnResult<Markup> {
+) -> AutumnResult<Html> {
     let current_user = session.get("username").await;
     let all = repo.find_all().await?;
 
@@ -93,7 +93,7 @@ pub async fn create_form(
     session: Session,
     csrf: CsrfToken,
     csrf_field: CsrfFormField,
-) -> AutumnResult<Markup> {
+) -> AutumnResult<Html> {
     let current_user = session.get("username").await;
     let blank = ChangesetForm::blank(CreateSubredditForm::default(), csrf.token())
         .with_csrf_field(csrf_field.0.clone());
@@ -132,7 +132,7 @@ pub struct CreateSubredditForm {
 /// would silently block server-valid names before the round trip below runs.
 /// The input stays hand-written rather than `autumn_web::a11y::TextField`;
 /// swapping to it is a separate variable and out of scope here.
-fn create_form_markup(form: &ChangesetForm<CreateSubredditForm>) -> Markup {
+fn create_form_markup(form: &ChangesetForm<CreateSubredditForm>) -> Html {
     let input_class = "flex-1 border border-gray-300 rounded px-3 py-2 text-sm \
                        focus:outline-none focus:ring-2 focus:ring-orange-400";
     let textarea_class = "w-full border border-gray-300 rounded px-3 py-2 text-sm \
@@ -332,7 +332,7 @@ pub async fn show(
     repo: PgSubredditRepository,
     mut db: Db,
     flash: Flash,
-) -> AutumnResult<Markup> {
+) -> AutumnResult<Html> {
     let current_user = session.get("username").await;
 
     let subs = repo.find_by_slug(slug.clone()).await?;

@@ -459,7 +459,7 @@ async fn cast_vote(
     csrf: &CsrfToken,
     posts_repo: &PgPostRepository,
     state: &AppState,
-) -> AutumnResult<Markup> { /* ... */ }
+) -> AutumnResult<Html> { /* ... */ }
 ```
 
 The same rule applies to the m2m mutation helpers (`add_*` / `remove_*` /
@@ -527,7 +527,7 @@ pub fn vote_controls(
     score: i64,
     current: Option<i16>,
     csrf: Option<&CsrfToken>,
-) -> Markup {
+) -> Html {
     reaction_controls(
         &ReactionControls::votes(
             format!("votes-{post_id}"),

@@ -87,7 +87,7 @@ pub fn transition_controls(
     can: impl Fn(&str) -> bool,
     csrf: Option<&crate::csrf::CsrfToken>,
     csrf_field: Option<&crate::csrf::CsrfFormField>,
-) -> maud::Markup {
+) -> maud::Html {
     transition_controls_with_labels(
         action,
         field,
@@ -172,7 +172,7 @@ pub fn transition_controls_with_labels(
     csrf: Option<&crate::csrf::CsrfToken>,
     csrf_field: Option<&crate::csrf::CsrfFormField>,
     labels: &TransitionLabels<'_>,
-) -> maud::Markup {
+) -> maud::Html {
     let csrf_field_name = csrf_field.map_or("_csrf", |f| f.0.as_str());
     maud::html! {
         div class="autumn-transition-controls" role="group" aria-label=(labels.group_label(field)) {
@@ -293,7 +293,7 @@ impl<'a> BulkActionsConfig<'a> {
 pub fn bulk_select_checkbox(
     value: impl std::fmt::Display,
     config: &BulkActionsConfig<'_>,
-) -> maud::Markup {
+) -> maud::Html {
     let value = value.to_string();
     let aria_label = format!("{} {value}", config.select_label);
     maud::html! {
@@ -358,7 +358,7 @@ pub fn bulk_select_checkbox(
 /// assert!(!html.contains("onclick"));
 /// ```
 #[must_use]
-pub fn bulk_actions_toolbar(config: &BulkActionsConfig<'_>) -> maud::Markup {
+pub fn bulk_actions_toolbar(config: &BulkActionsConfig<'_>) -> maud::Html {
     maud::html! {
         div class="autumn-bulk-actions" role="group" {
             button type="submit" { (config.submit_label) }
@@ -468,8 +468,8 @@ pub fn bulk_actions_form(
     csrf_field: Option<&str>,
     submit_token: Option<&str>,
     submit_field: Option<&str>,
-    content: maud::Markup,
-) -> maud::Markup {
+    content: maud::Html,
+) -> maud::Html {
     let csrf_field_name = csrf_field.unwrap_or("_csrf");
     let submit_field_name = submit_field.unwrap_or("_submit_token");
     maud::html! {

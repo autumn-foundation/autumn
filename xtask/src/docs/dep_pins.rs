@@ -9,7 +9,7 @@
 //! `E0599: the method into_changeset exists … but its trait bounds were not
 //! satisfied`, because autumn-web implements `IntoChangeset` for 0.21's
 //! `Validate`. Nothing in that message names the pin. The same holds for
-//! `maud` (`Markup` as a response), `serde`, `diesel` and every other crate
+//! `maud` (`Html` as a response), `serde`, `diesel` and every other crate
 //! whose types cross the framework boundary.
 //!
 //! `scripts/check-docs-versions.sh` gates the `autumn-*` pins and leaves

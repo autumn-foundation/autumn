@@ -260,7 +260,7 @@ companion for build-time rendering.
 
 ```rust
 #[static_get("/about")]
-async fn about() -> Markup {
+async fn about() -> Html {
     html! { h1 { "About" } }
 }
 ```
@@ -1341,7 +1341,7 @@ handler. Mirrors `#[secured]` but answers "are you allowed to act on
 ```rust
 #[get("/posts/{id}/edit")]
 #[authorize("update", resource = Post)]
-async fn edit_post(post: Post) -> AutumnResult<Markup> {
+async fn edit_post(post: Post) -> AutumnResult<Html> {
     Ok(html! { h1 { (post.title) } })
 }
 ```
@@ -1372,7 +1372,7 @@ async fn edit_post(
         return __autumn_error.into_response();
     }
     // … sunset check and idempotency-replay short-circuit …
-    let __autumn_inner: AutumnResult<Markup> = (async move {
+    let __autumn_inner: AutumnResult<Html> = (async move {
         Ok(html! { h1 { (post.title) } })
     }).await;
     __autumn_inner.into_response()
@@ -1434,7 +1434,7 @@ Gates the entire route on a feature flag, evaluated inside a dedicated
 ```rust
 #[get("/beta")]
 #[feature_flag("beta_dashboard")]
-async fn beta_dashboard() -> Markup {
+async fn beta_dashboard() -> Html {
     html! { h1 { "Beta!" } }
 }
 ```
@@ -1448,7 +1448,7 @@ instead:
 ```rust
 #[get("/experimental")]
 #[feature_flag("experimental_feature", fallback = feature_disabled)]
-async fn experimental() -> Markup { html! { "Experimental" } }
+async fn experimental() -> Html { html! { "Experimental" } }
 
 async fn feature_disabled() -> impl IntoResponse {
     (StatusCode::NOT_FOUND, "Feature not available yet")
@@ -1538,7 +1538,7 @@ the compile when that bound exceeds `N`.
 ```rust
 #[get("/posts")]
 #[query_budget(2)]
-async fn index(repo: PgPostRepository) -> AutumnResult<Markup> {
+async fn index(repo: PgPostRepository) -> AutumnResult<Html> {
     let posts = repo.find_all().await?;                                // 1
     let posts = repo.preload(posts, Post::preload().author()).await?;  // 2
     Ok(render(&posts))
@@ -1792,7 +1792,7 @@ Defines a widget story for the `/_stories` gallery:
 the live render **and** captured byte-for-byte (comments and formatting
 included) as the displayed source, so the shown code is provably the code that
 rendered. The block must be a self-contained expression evaluating to
-`maud::Markup` — it is coerced to a plain `fn() -> Markup`, so capturing
+`maud::Html` — it is coerced to a plain `fn() -> Html`, so capturing
 anything from the surrounding environment is a compile error.
 
 ### `paths![]` (typed path helpers)

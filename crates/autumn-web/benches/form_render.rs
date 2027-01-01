@@ -92,7 +92,7 @@ fn sample_changeset() -> Changeset<Article> {
     Changeset::from_errors(sample_article(), errors)
 }
 
-fn render_form(changeset: &Changeset<Article>) -> maud::Markup {
+fn render_form(changeset: &Changeset<Article>) -> maud::Html {
     maud::html! {
         form method="post" {
             (text_input(changeset, "title", "Title"))

@@ -6,7 +6,7 @@ Autumn's widget lane (`card`, `data_table`, `property_list`, `hero`,
 so apps stop hand-rolling `format!("${:.2}", price)` and ad-hoc relative-time
 math in every template.
 
-All helpers are pure functions that return HTML-escaped [`maud::Markup`],
+All helpers are pure functions that return HTML-escaped [`maud::Html`],
 so they're safe to interpolate directly into `html! { ... }` blocks. They
 ship in the `autumn_web::prelude` (behind the default `maud` feature), so
 no extra imports are needed beyond the usual `use autumn_web::prelude::*;`.
@@ -44,7 +44,7 @@ struct Order {
 }
 
 #[get("/orders")]
-async fn index(clock: Clock, orders: Vec<Order>) -> Markup {
+async fn index(clock: Clock, orders: Vec<Order>) -> Html {
     let cols: Vec<Column<Order>> = vec![
         Column::new("Total", |row: &Order| html! { (number_to_currency(row.total)) }),
         Column::new("Items", |row: &Order| html! { (pluralize(row.item_count, "item")) }),

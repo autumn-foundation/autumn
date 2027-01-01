@@ -6,9 +6,9 @@ use autumn_web::reexports::axum::response::Response;
 use crate::models::{Bookmark, NewBookmark};
 use crate::repositories::BookmarkRepository;
 
-fn layout(title: &str, content: Markup) -> Markup {
+fn layout(title: &str, content: Html) -> Html {
     html! {
-        (PreEscaped("<!DOCTYPE html>"))
+        (maud::DOCTYPE)
         // Light-only page colors: pin the light scheme (#3396).
         html lang="en" data-theme="light" {
             head {
@@ -41,7 +41,7 @@ fn layout(title: &str, content: Markup) -> Markup {
     }
 }
 
-fn bookmark_card(b: &Bookmark) -> Markup {
+fn bookmark_card(b: &Bookmark) -> Html {
     html! {
         li id=(format!("bookmark-{}", b.id))
            class="p-4 bg-white rounded shadow flex justify-between items-center" {
@@ -70,7 +70,7 @@ fn bookmark_card(b: &Bookmark) -> Markup {
 }
 
 #[get("/")]
-pub async fn list() -> AutumnResult<Markup> {
+pub async fn list() -> AutumnResult<Html> {
     let repo = BookmarkRepository;
     let all = repo.find_all().await?;
     Ok(layout(
@@ -96,7 +96,7 @@ pub async fn list() -> AutumnResult<Markup> {
 }
 
 #[get("/tag/{tag}")]
-pub async fn by_tag(Path(tag): Path<String>) -> AutumnResult<Markup> {
+pub async fn by_tag(Path(tag): Path<String>) -> AutumnResult<Html> {
     let repo = BookmarkRepository;
     let tagged = repo.find_by_tag(tag.clone()).await?;
     Ok(layout(
@@ -124,7 +124,7 @@ fn required_typed_input(
     field: &str,
     label: &str,
     input_type: &str,
-) -> Markup {
+) -> Html {
     let errors = changeset.errors_for(field);
     let has_errors = !errors.is_empty();
     let value = changeset.field_value(field).unwrap_or_default();
@@ -160,7 +160,7 @@ fn required_typed_input(
 /// exact same form with every field preserved and an inline error next to
 /// the offending input, instead of silently persisting bad data or
 /// redirecting away with the user's input dropped.
-fn new_bookmark_form(changeset: &Changeset<NewBookmark>) -> Markup {
+fn new_bookmark_form(changeset: &Changeset<NewBookmark>) -> Html {
     layout(
         "Add Bookmark",
         html! {
@@ -179,7 +179,7 @@ fn new_bookmark_form(changeset: &Changeset<NewBookmark>) -> Markup {
 }
 
 #[get("/new")]
-pub async fn new_form() -> Markup {
+pub async fn new_form() -> Html {
     let blank = NewBookmark {
         url: String::new(),
         title: String::new(),

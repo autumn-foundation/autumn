@@ -53,7 +53,7 @@ impl LiveFragment for LiveItem {
         Self::dom_id_for(self.id)
     }
 
-    fn render_fragment(&self) -> maud::Markup {
+    fn render_fragment(&self) -> maud::Html {
         html! {
             li id=(self.dom_id()) { (self.name) }
         }

@@ -44,12 +44,12 @@
 //!
 //! ```rust,ignore
 //! #[get("/docs/{slug}")]
-//! async fn show_doc(Path(slug): Path<String>) -> AutumnResult<Markup> {
+//! async fn show_doc(Path(slug): Path<String>) -> AutumnResult<Html> {
 //!     let page = docs().get(&slug)
 //!         .ok_or_else(|| AutumnError::not_found())?;
 //!     let out = render(&page.body, RenderOptions::default());
 //!     Ok(layout(&page.frontmatter.title, html! {
-//!         (PreEscaped(&out.html))
+//!         (Html::from_already_escaped(out.html.clone()))
 //!     }))
 //! }
 //! ```
@@ -68,7 +68,7 @@
 //! }
 //!
 //! #[static_get("/docs/{slug}", params = doc_params)]
-//! async fn show_doc_static(Path(slug): Path<String>) -> AutumnResult<Markup> {
+//! async fn show_doc_static(Path(slug): Path<String>) -> AutumnResult<Html> {
 //!     // same as the dynamic handler above
 //! }
 //!
@@ -118,9 +118,9 @@ pub use autumn_rich_text::{
     sanitize_user_html,
 };
 
-/// Render user-submitted Markdown to sanitized [`maud::Markup`].
+/// Render user-submitted Markdown to sanitized [`maud::Html`].
 ///
-/// This is the helper a handler or template calls; the returned `Markup` is
+/// This is the helper a handler or template calls; the returned `Html` is
 /// already escaped-safe, so it can be interpolated directly:
 ///
 /// ```rust,ignore
@@ -142,6 +142,6 @@ pub use autumn_rich_text::{
 /// ```
 #[cfg(feature = "maud")]
 #[must_use]
-pub fn render_user_content(source: &str) -> maud::Markup {
-    maud::PreEscaped(render_user_content_html(source))
+pub fn render_user_content(source: &str) -> maud::Html {
+    maud::Html::from_already_escaped(render_user_content_html(source))
 }

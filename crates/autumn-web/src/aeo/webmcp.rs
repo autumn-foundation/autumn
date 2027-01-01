@@ -181,7 +181,7 @@ fn hint(mcp: &Value, key: &str) -> Option<bool> {
 /// ```
 #[cfg(feature = "maud")]
 #[must_use]
-pub fn head_tags(csp_nonce: Option<&str>, csrf_token: Option<&str>) -> maud::Markup {
+pub fn head_tags(csp_nonce: Option<&str>, csrf_token: Option<&str>) -> maud::Html {
     head_tags_at("", csp_nonce, csrf_token)
 }
 
@@ -200,7 +200,7 @@ pub fn head_tags_at(
     base_path: &str,
     csp_nonce: Option<&str>,
     csrf_token: Option<&str>,
-) -> maud::Markup {
+) -> maud::Html {
     let catalog = format!("{base_path}{}", super::AI_CATALOG_PATH);
     let script = format!("{base_path}{WEBMCP_JS_PATH}");
     maud::html! {

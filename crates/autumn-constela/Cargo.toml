@@ -32,7 +32,7 @@ autumn-rich-text = { version = "0.12.0", path = "../autumn-rich-text", optional 
 http = { workspace = true }
 # Not the workspace pin: that one turns on maud's `axum`, which only
 # autumn-web needs.
-maud = { version = "0.27" }
+maud = { version = "0.28" }
 serde = { workspace = true }
 # `float_roundtrip`, as autumn-web has it: a number parses to the same `f64`
 # whether autumn-web is in the build or not.

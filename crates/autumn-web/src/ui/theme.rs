@@ -270,7 +270,7 @@ mod tests {
     #[cfg(feature = "maud")]
     #[tokio::test]
     async fn a_layout_renders_the_stored_theme() {
-        async fn page(theme: Theme) -> maud::Markup {
+        async fn page(theme: Theme) -> maud::Html {
             maud::html! { html data-theme=[theme.data_theme()] { body { "hi" } } }
         }
         let app = router::<()>().route("/", axum::routing::get(page));

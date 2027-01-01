@@ -1,7 +1,7 @@
 //! Default styled error pages using Maud and Tailwind.
 
 use super::renderer::{ErrorContext, ErrorPageRenderer};
-use maud::{Markup, PreEscaped, html};
+use maud::{Html, html};
 
 /// Default error page renderer using Maud templates with Tailwind styling.
 ///
@@ -13,7 +13,7 @@ use maud::{Markup, PreEscaped, html};
 pub struct DefaultErrorPages;
 
 impl ErrorPageRenderer for DefaultErrorPages {
-    fn render_404(&self, ctx: &ErrorContext) -> Markup {
+    fn render_404(&self, ctx: &ErrorContext) -> Html {
         error_page_layout(
             ctx,
             &html! {
@@ -37,7 +37,7 @@ impl ErrorPageRenderer for DefaultErrorPages {
         )
     }
 
-    fn render_500(&self, ctx: &ErrorContext) -> Markup {
+    fn render_500(&self, ctx: &ErrorContext) -> Html {
         error_page_layout(
             ctx,
             &html! {
@@ -62,7 +62,7 @@ impl ErrorPageRenderer for DefaultErrorPages {
         )
     }
 
-    fn render_422(&self, ctx: &ErrorContext) -> Markup {
+    fn render_422(&self, ctx: &ErrorContext) -> Html {
         error_page_layout(
             ctx,
             &html! {
@@ -98,7 +98,7 @@ impl ErrorPageRenderer for DefaultErrorPages {
         )
     }
 
-    fn render_error(&self, ctx: &ErrorContext) -> Markup {
+    fn render_error(&self, ctx: &ErrorContext) -> Html {
         let status_code = ctx.status.as_u16();
         let reason = ctx.status.canonical_reason().unwrap_or("Error");
 
@@ -129,7 +129,7 @@ impl ErrorPageRenderer for DefaultErrorPages {
 
 /// Shared HTML layout wrapper for all error pages.
 /// Reusable "Go to homepage" button for error pages
-fn home_link() -> Markup {
+const fn home_link() -> Html {
     html! {
         div class="mt-8" {
             a href="/"
@@ -140,7 +140,7 @@ fn home_link() -> Markup {
     }
 }
 
-fn error_page_layout(ctx: &ErrorContext, content: &Markup) -> Markup {
+fn error_page_layout(ctx: &ErrorContext, content: &Html) -> Html {
     let status_code = ctx.status.as_u16();
     let reason = ctx.status.canonical_reason().unwrap_or("Error");
     let title = format!("{status_code} {reason}");
@@ -153,7 +153,7 @@ fn error_page_layout(ctx: &ErrorContext, content: &Markup) -> Markup {
                 meta name="viewport" content="width=device-width, initial-scale=1";
                 title { (title) " | Autumn" }
                 // Fallback styles for when Tailwind CSS is not loaded.
-                (PreEscaped(FALLBACK_STYLES))
+                (Html::from_already_escaped_const(FALLBACK_STYLES))
             }
             body class="min-h-screen bg-white dark:bg-gray-950 flex items-center justify-center p-4" {
                 main class="w-full max-w-lg" {

@@ -85,7 +85,7 @@
 //! use autumn_web::security::CsrfToken;
 //!
 //! #[get("/form")]
-//! async fn form(csrf: CsrfToken) -> Markup {
+//! async fn form(csrf: CsrfToken) -> Html {
 //!     html! {
 //!         form method="POST" action="/submit" {
 //!             input type="hidden" name="_csrf" value=(csrf.token());
@@ -104,7 +104,7 @@
 //! use autumn_web::security::CspNonce;
 //!
 //! #[get("/page")]
-//! async fn page(nonce: CspNonce) -> Markup {
+//! async fn page(nonce: CspNonce) -> Html {
 //!     html! {
 //!         script nonce=(nonce.value()) { "console.log('ready')" }
 //!         style  nonce=(nonce.value()) { "body { margin: 0 }" }
@@ -120,7 +120,7 @@
 //! use autumn_web::security::captcha::bot_protection_widget;
 //!
 //! #[get("/signup")]
-//! async fn signup_form(config: AutumnConfig) -> Markup {
+//! async fn signup_form(config: AutumnConfig) -> Html {
 //!     html! {
 //!         form method="POST" action="/signup" {
 //!             input type="email" name="email";

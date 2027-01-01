@@ -27,7 +27,7 @@ use autumn_web::system_test::{Page, SystemTest, SystemTestRunner};
 use autumn_web::widgets::{
     ModalConfig, TooltipConfig, TooltipPlacement, modal, modal_trigger, tooltip, tooltip_with,
 };
-use maud::{DOCTYPE, Markup, html};
+use maud::{DOCTYPE, Html, html};
 
 /// `no-interest.js` removes `interestfor` support, so the runtime keeps the
 /// CSS mode. `page.css` gives the page token colors, for axe.
@@ -64,13 +64,13 @@ impl Mode {
     }
 }
 
-fn copy_tip() -> Markup {
+fn copy_tip() -> Html {
     tooltip("copy-tip", "Copy the link", |tip| {
         html! { button id="copy" type="button" aria-describedby=(tip) { "Copy" } }
     })
 }
 
-fn body() -> Markup {
+fn body() -> Html {
     let in_modal = html! {
         (tooltip("modal-tip", "Saves a draft", |tip| {
             html! { button id="modal-btn" type="button" aria-describedby=(tip) { "Draft" } }
@@ -142,7 +142,7 @@ fn body() -> Markup {
     }
 }
 
-fn layout(css_mode: bool, js: bool) -> Markup {
+fn layout(css_mode: bool, js: bool) -> Html {
     html! {
         (DOCTYPE)
         html lang="en" {
@@ -165,23 +165,23 @@ fn layout(css_mode: bool, js: bool) -> Markup {
 }
 
 #[get("/css")]
-async fn css_page() -> Markup {
+async fn css_page() -> Html {
     layout(true, true)
 }
 
 #[get("/interest")]
-async fn interest_page() -> Markup {
+async fn interest_page() -> Html {
     layout(false, true)
 }
 
 /// No widget runtime: the CSS baseline only.
 #[get("/no-runtime")]
-async fn no_runtime_page() -> Markup {
+async fn no_runtime_page() -> Html {
     layout(false, false)
 }
 
 /// The trigger that `/swap` replaces with `hx-swap="outerHTML"`.
-fn swap_button(tip: &str) -> Markup {
+fn swap_button(tip: &str) -> Html {
     html! {
         button id="swap" type="button" aria-describedby=(tip) hx-get="/swap"
             hx-swap="outerHTML" { "Copy" }
@@ -189,21 +189,21 @@ fn swap_button(tip: &str) -> Markup {
 }
 
 #[get("/swap")]
-async fn swap() -> Markup {
+async fn swap() -> Html {
     html! {
         button id="swapped" type="button" aria-describedby="swap-tip" { "Copied" }
     }
 }
 
 #[get("/swap-off")]
-async fn swap_off() -> Markup {
+async fn swap_off() -> Html {
     html! {
         button id="swappedoff" type="button" disabled aria-describedby="swapoff-tip" { "Sent" }
     }
 }
 
 #[get("/fragment")]
-async fn fragment() -> Markup {
+async fn fragment() -> Html {
     tooltip("late-tip", "Swapped in", |tip| {
         html! { button id="late" type="button" aria-describedby=(tip) { "Late" } }
     })

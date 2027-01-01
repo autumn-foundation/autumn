@@ -39,7 +39,7 @@ pub async fn render_thread(
     csrf: &Csrf,
     post: &Post,
     view: super::front::ThreadView,
-) -> AutumnResult<Markup> {
+) -> AutumnResult<Html> {
     let page = view.page;
     let settings = repos.settings().await?;
     let viewer = repos.current_user(session).await?;
@@ -207,7 +207,7 @@ fn render_nodes(
     views: &[autumn_web::widgets::CommentView],
     depth: usize,
     ctx: &ThreadCtx<'_>,
-) -> Markup {
+) -> Html {
     html! {
         ol class=(if depth == 0 { "space-y-6 mb-8" } else { "space-y-4 mt-4 ml-6 border-l border-gray-100 pl-4" })
            role="list" {
@@ -255,7 +255,7 @@ fn render_nodes(
 /// in what they collect or what they require. `suffix` keeps the `id`
 /// attributes unique on a page that renders many of these — a duplicated `id`
 /// is what makes a `<label for=…>` point at the wrong field.
-fn guest_fields(suffix: &str) -> Markup {
+fn guest_fields(suffix: &str) -> Html {
     html! {
         div class="grid grid-cols-1 sm:grid-cols-2 gap-3" {
             div {
@@ -279,7 +279,7 @@ fn guest_fields(suffix: &str) -> Markup {
 
 /// The inline form under one comment. Posts to the same endpoint as the
 /// top-level form, with `reply_to` naming the parent.
-fn reply_form(parent_id: i64, ctx: &ThreadCtx<'_>) -> Markup {
+fn reply_form(parent_id: i64, ctx: &ThreadCtx<'_>) -> Html {
     let suffix = format!("-reply-{parent_id}");
     html! {
         form action=(format!("/comments/{}", ctx.post_id)) method="post"
@@ -312,7 +312,7 @@ fn comment_form(
     viewer: Option<&crate::models::User>,
     moderated: bool,
     csrf: &Csrf,
-) -> Markup {
+) -> Html {
     html! {
         form action=(format!("/comments/{}", post.id)) method="post"
              class="space-y-3 max-w-lg" {
@@ -539,7 +539,7 @@ pub async fn post_comment(
 /// query type even declared, so the reader of a moderated site saw exactly the
 /// unchanged page this was written to prevent.
 #[must_use]
-fn unapproved_notice(moderated: bool) -> Markup {
+fn unapproved_notice(moderated: bool) -> Html {
     html! {
         @if moderated {
             p class="mb-6 px-4 py-3 rounded bg-amber-50 text-amber-900 text-sm" role="status" {

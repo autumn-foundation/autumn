@@ -248,7 +248,7 @@ autumn-web = { version = "0.12", features = ["db", "htmx", "maud"] }
 diesel = { version = "2", features = ["postgres"] }
 diesel-async = { version = "0.10", features = ["postgres"] }
 diesel_migrations = "2"
-maud = { version = "0.27", features = ["axum"] }
+maud = { version = "0.28", features = ["axum"] }
 mimalloc = "0.1" # global allocator, set in src/main.rs
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -406,10 +406,10 @@ error. See `docs/guide/getting-started.md` "Tuning the Tokio runtime".
 
 ```rust
 #[get("/posts")]
-async fn list(db: Db) -> AutumnResult<Markup> { /* ... */ }
+async fn list(db: Db) -> AutumnResult<Html> { /* ... */ }
 
 #[get("/posts/{id}")]
-async fn show(Path(id): Path<i64>, db: Db) -> AutumnResult<Markup> { /* ... */ }
+async fn show(Path(id): Path<i64>, db: Db) -> AutumnResult<Html> { /* ... */ }
 
 // `Valid<T>` needs `T` to declare who may submit it. The route guard must
 // meet that level, or the build fails.
@@ -419,20 +419,20 @@ struct CreatePost { #[validate(length(min = 1))] title: String }
 
 #[post("/posts")]
 #[secured]
-async fn create(db: Db, Valid(Form(input)): Valid<Form<CreatePost>>) -> AutumnResult<Markup> {
+async fn create(db: Db, Valid(Form(input)): Valid<Form<CreatePost>>) -> AutumnResult<Html> {
     /* ... */
 }
 
 #[patch("/posts/{id}")]
 #[secured]
-async fn patch(Path(id): Path<i64>, db: Db) -> AutumnResult<Markup> { /* ... */ }
+async fn patch(Path(id): Path<i64>, db: Db) -> AutumnResult<Html> { /* ... */ }
 
 #[delete("/posts/{id}")]
 #[secured]
-async fn delete_post(Path(id): Path<i64>, db: Db) -> AutumnResult<Markup> { /* ... */ }
+async fn delete_post(Path(id): Path<i64>, db: Db) -> AutumnResult<Html> { /* ... */ }
 
 #[static_get("/about")]
-async fn about() -> Markup { html! { h1 { "About" } } }
+async fn about() -> Html { html! { h1 { "About" } } }
 
 #[ws("/socket")]
 async fn ws() -> impl autumn_web::ws::WsHandler {
@@ -482,7 +482,7 @@ type is hard to set through `IntoResponse`. It applies to the pre-rendered page
 only. To force a download prefer `Content-Disposition: attachment`. Extensions outside Autumn's
 asset table (`.pdf`, `.zip`) are unaffected.
 
-Return `Markup` (or `Html<String>`) for HTML pages: on an extensionless route a
+Return `Html` (or `Html<String>`) for HTML pages: on an extensionless route a
 handler returning a bare `String` declares `text/plain; charset=utf-8`, which is
 what will now be served.
 A `dist/` built before this release records nothing and keeps its previous derived
@@ -501,13 +501,13 @@ that takes one receives a builder pre-populated with the declared values:
 use autumn_web::seo::SeoMeta;
 
 #[get("/about", seo(title = "About • My Blog", description = "Learn about us"))]
-async fn about(seo: SeoMeta) -> Markup { html! { head { (seo.render()) } } }
+async fn about(seo: SeoMeta) -> Html { html! { head { (seo.render()) } } }
 
 // Static default on the attribute, dynamic fields filled in by the handler.
 // The builder is consuming, so the handler's value wins for the keys it
 // touches while the untouched attribute keys survive.
 #[get("/posts/{slug}", seo(og_type = "article"))]
-async fn show(Path(slug): Path<String>, seo: SeoMeta, db: Db) -> AutumnResult<Markup> {
+async fn show(Path(slug): Path<String>, seo: SeoMeta, db: Db) -> AutumnResult<Html> {
     let post = Post::find_by_slug(&slug, db).await?;
     let seo = seo.title(format!("{} • Blog", post.title));
     Ok(layout_with_seo(seo, html! { /* ... */ }))
@@ -632,10 +632,10 @@ async fn doc_params(_router: autumn_web::reexports::axum::Router) -> Vec<StaticP
 }
 
 #[static_get("/docs/{slug}", params = doc_params)]
-async fn show(Path(slug): Path<String>) -> AutumnResult<Markup> {
+async fn show(Path(slug): Path<String>) -> AutumnResult<Html> {
     let page = docs().get(&slug).ok_or_else(AutumnError::not_found)?;
     let out = render(&page.body, RenderOptions::default());
-    Ok(layout(&page.frontmatter.title, html! { (PreEscaped(&out.html)) }))
+    Ok(layout(&page.frontmatter.title, html! { (Html::from_already_escaped(out.html.clone())) }))
 }
 ```
 
@@ -663,14 +663,14 @@ To serve an interface a model wrote, do **not** ask it for HTML — that is RCE
 with extra steps. Ask it for a [Constela](https://github.com/yuuichieguchi/constela)
 document: a constrained JSON UI language with no way to spell a function call or
 an event handler. `autumn_web::constela` parses it, validates it, and renders it
-to `Markup`.
+to `Html`.
 
 ```rust
 use autumn_web::constela::{Document, Limits, RenderContext};
 
 let document = Document::parse(&generated_json, &Limits::default())?;  // validates too
 let ctx = RenderContext { state: document.initial_state(), ..Default::default() };
-let ui = document.render(&ctx)?;   // ui.body is Markup; ui.portals/title/meta too
+let ui = document.render(&ctx)?;   // ui.body is Html; ui.portals/title/meta too
 ```
 
 `Document::parse` is the only way in besides `from_program`, and both validate,
@@ -1424,11 +1424,11 @@ payment-provider client. See `docs/guide/money.md`.
 ```rust
 #[get("/dashboard")]
 #[secured]
-async fn dashboard(session: Session) -> AutumnResult<Markup> { /* ... */ }
+async fn dashboard(session: Session) -> AutumnResult<Html> { /* ... */ }
 
 #[get("/admin")]
 #[secured("admin")]
-async fn admin_panel() -> AutumnResult<Markup> { /* ... */ }
+async fn admin_panel() -> AutumnResult<Html> { /* ... */ }
 
 // Record-level auth on repository-generated REST endpoints:
 #[autumn_web::repository(Post, api = "/api/posts", policy = PostPolicy, scope = PostScope)]
@@ -1439,7 +1439,7 @@ pub trait PostRepository {}
 // the pattern is explicit ownership checks in the body:
 #[post("/posts/{id}")]
 #[secured]
-async fn update_post(Path(id): Path<i64>, mut db: Db, session: Session) -> AutumnResult<Markup> {
+async fn update_post(Path(id): Path<i64>, mut db: Db, session: Session) -> AutumnResult<Html> {
     // session.get() returns Option<String>; parse to i64
     let user_id: i64 = session.get("user_id").await
         .ok_or_else(|| AutumnError::unauthorized_msg("Login required"))?
@@ -2415,7 +2415,7 @@ for the common cases:
 | `WidgetPack::new("pack").extend(stories).assets(&ASSETS)` + `app.widget_pack(pack)` (`autumn_web::widget_pack`) | Ship widgets as a plugin crate (0.10.0, #3400). Contract: `Render`, `&FieldOptions` passthrough, public tokens only (no raw colors, no setting `--primary`), `autumn-<pack>-*` classes, keyboard core `data-*` + `autumn:init` (no own arrow-key JS), CSP-safe, one story per widget with slug `<pack>-…`. `with_story_gallery` now ADDS (plugin galleries start from `StoryGallery::new()`). Non-input widgets write their root with `widget_pack::element(tag, attrs, &FieldOptions, body)`. Form inputs: `impl FieldRenderer` + `FieldContext::control` (radios: `grouped()` + `group_item`), then `custom_input_with(&cs, …)` or `form_for(..).override_field(f, FieldControl::custom(R))`. Check with `plugin_conformance::widgets::run_widget_conformance` and (feature `system-tests`) `browser::run_widget_browser_conformance(&pack, &axe_src)` (`docs/guide/widget-packs.md`) |
 | `autumn_web::ui::WIDGETS_CSS` / `WIDGETS_CSS_PATH` | One shipped stylesheet backing every `autumn-*` widget class — link `href=(WIDGETS_CSS_PATH)` instead of copying widget CSS into `input.css`. Accent now follows `var(--primary)` (violet), not the old hardcoded indigo (`docs/guide/widget-styling.md`) |
 | `theme_toggle(&ThemeToggleConfig::new(theme).csrf(token, "_csrf"))` + `ui::theme::{Theme, Density, router}` | Dark mode (0.10.0, #3396). Tokens are `light-dark()`: the OS selects the scheme, `data-theme="light\|dark"` overrides it, `data-density="compact\|comfortable\|spacious"` scales `--space-*`. `Theme` is an extractor for the `autumn.theme` cookie — render `html data-theme=[theme.data_theme()]` in the layout. `.merge(ui::theme::router())` mounts the no-JS `POST /_autumn/theme`; `autumn-widgets.js` applies it in place. Classes are `autumn-alert--<v>`, `autumn-badge--<v>`, `autumn-wizard-*` (no unprefixed `alert`/`badge`/`wizard-*`). Text on a `--primary`/`--danger` fill uses `--on-primary`/`--on-danger`, never white (`docs/guide/widget-styling.md`) |
-| `autumn_ui::{Document, fixture::{Catalogue, Fixture, Method, MockRequest}, tokens, theme}` | The design layer as its own crate (`crates/autumn-ui`, ADR 0054). It depends on `maud` only, so put an app's layouts and components in a sibling `<app>-ui` crate that depends on `autumn-ui`, not `autumn-web`: it rebuilds in seconds. Markup is a pure function of a view model: the handler loads, checks permissions and builds the model, then calls in. Name assets by served path and resolve them through `AssetUrls`. `Catalogue` lists `Fixture::page`/`Fixture::fragment` mocks (one per state: empty, redacted, read-only) and `Mock` routes (`{id}` segments, `req.param("q")`) that answer `hx-*` requests with no backend. `autumn_web::ui::{tokens, theme}` re-export it; `tokens::inspect::contrast` checks WCAG on a re-theme. `tokens::table` holds the tokens as Rust values (`Color::Primary.in_scheme(Scheme::Dark)`), for output that is not CSS. `autumn_ui::concat_const!` joins `const` CSS at compile time |
+| `autumn_ui::{Document, fixture::{Catalogue, Fixture, Method, MockRequest}, tokens, theme}` | The design layer as its own crate (`crates/autumn-ui`, ADR 0054). It depends on `maud` only, so put an app's layouts and components in a sibling `<app>-ui` crate that depends on `autumn-ui`, not `autumn-web`: it rebuilds in seconds. Html is a pure function of a view model: the handler loads, checks permissions and builds the model, then calls in. Name assets by served path and resolve them through `AssetUrls`. `Catalogue` lists `Fixture::page`/`Fixture::fragment` mocks (one per state: empty, redacted, read-only) and `Mock` routes (`{id}` segments, `req.param("q")`) that answer `hx-*` requests with no backend. `autumn_web::ui::{tokens, theme}` re-export it; `tokens::inspect::contrast` checks WCAG on a re-theme. `tokens::table` holds the tokens as Rust values (`Color::Primary.in_scheme(Scheme::Dark)`), for output that is not CSS. `autumn_ui::concat_const!` joins `const` CSS at compile time |
 | `StoryGallery::builtin().catalogue(app_ui::catalogue())` | Show a UI crate's autumn-ui fixtures in `/_stories`: slug `ui-<id>`, fixture group and title, the shell's stylesheets linked on each gallery page, `/_stories/{slug}/page` renders the fixture in the catalogue's shell (a page fixture is only linked, not inlined). Mock routes are not mounted. Render UI crate markup in a handler with `autumn_web::assets::Fingerprinted` as the `AssetUrls` (the URLs `asset_url` gives: framework scripts and plugin bundles always content-hashed, app files only in release builds or with embedded assets). See `docs/guide/stories.md` |
 | `autumn_ui::widgets`, `autumn_ui::links` | Widgets as pure maud functions a UI crate can call with no autumn-web dependency: layout (`card`, `modal`, `drawer`, `tabs`, `button`, ...), feedback (`alert`, `toast`, `progress`, `meter`, `confirm_action`, `error_summary` over `(field, &[String])` pairs), `property_list`, `data_table` (+ `SortDir`), `badge`, `avatar`, `avatar_group`, `kbd`, and with `widgets-charts` `sparkline`/`bar_chart`/`line_chart`. navigation (`nav_bar`, `breadcrumb`, `theme_toggle`, `dropdown_menu`, ...), with `widgets-search` `active_search`/`autocomplete_input` (`autocomplete_input_with_values` takes submitted values), with `widgets-social` `reaction_controls`/`comment_thread`/`infinite_feed`, with `widgets-workflow` `transition_controls`/`bulk_actions_form`. `autumn_ui::links` has `link_to`, `button_to` and `method_input`; a method is `impl AsRef<str>` (a string or `http::Method`). `autumn_ui::csrf` has `CsrfToken`/`CsrfFormField` (extractors with the `axum` feature). autumn-web re-exports them at `autumn_web::widgets`, `autumn_web::links` and `autumn_web::security` (`SortDir` also at `autumn_web::pagination`; there `error_summary` and `autocomplete_input_for` take a `&Changeset`). `CommentView::from_thread` and `CommentThread::from_spec` are methods of the prelude traits `CommentViewFromThread`/`CommentThreadFromSpec` (ADR 0054 amendments 5 to 8) |
 | `autumn_ui::widgets_css` | The widget CSS: `WIDGETS_CSS` (tokens + core + enabled families), `WIDGETS_COMPONENT_CSS`, `WIDGETS_CSS_PATH`. autumn-web re-exports them as `autumn_web::ui::*`; its `widgets-*` features turn on autumn-ui's features of the same name. Edit widget rules in `crates/autumn-ui/src/widgets.css` and `widgets/<family>.css` |
@@ -2524,7 +2524,7 @@ wire_client! {
 #[contract_checked(client = CatalogClient)]
 #[get("/items/{id}")]
 #[public]
-async fn show(id: Path<String>, http: Client) -> AutumnResult<Markup> {
+async fn show(id: Path<String>, http: Client) -> AutumnResult<Html> {
     let catalog = CatalogClient::new(catalog_url(), http);
     let item = catalog.get_item(&*id, NoBody).await?;   // NoBody = no request body
     Ok(html! { h1 { (item.name) } })

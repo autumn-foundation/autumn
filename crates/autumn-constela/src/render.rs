@@ -36,7 +36,7 @@ use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
-use maud::Markup;
+use maud::Html;
 use serde_json::{Map, Value};
 
 use super::ast::{EventHandler, Expr, Node, PayloadSpec, Prop};
@@ -171,14 +171,14 @@ pub struct RenderedPortal {
     /// `"head"` or `"body"`.
     pub target: String,
     /// The rendered content.
-    pub content: Markup,
+    pub content: Html,
 }
 
 /// The result of rendering a document.
 #[derive(Debug, Clone)]
 pub struct RenderedUi {
     /// The main markup. Safe to embed in a page.
-    pub body: Markup,
+    pub body: Html,
     /// Portal content, in the order each portal finished: a portal nested in
     /// another comes before it.
     ///
@@ -1565,9 +1565,17 @@ mod tests {
     /// buffer, so each buffer is sized exactly.
     fn assert_lengths_match(ui: &EvaluatedUi) {
         let rendered = ui.to_rendered();
-        assert_eq!(rendered.body.0.len(), ui.body_len, "body");
+        assert_eq!(
+            rendered.body.clone().into_string().len(),
+            ui.body_len,
+            "body"
+        );
         for (portal, written) in ui.portals.iter().zip(&rendered.portals) {
-            assert_eq!(written.content.0.len(), portal.html_len, "portal");
+            assert_eq!(
+                written.content.clone().into_string().len(),
+                portal.html_len,
+                "portal"
+            );
         }
     }
 
@@ -1611,7 +1619,7 @@ mod tests {
             [tree::Node::Text("é & <b>".into())].as_slice()
         );
         assert_eq!(
-            ui.to_rendered().body.0,
+            ui.to_rendered().body.into_string(),
             concat!(
                 r#"<a aria-labelledby="c-a c-b" class="x &quot;y&quot; &lt;z&gt;" data-n hidden"#,
                 r##" href="#c-top" id="c-top" target="_blank" rel="noopener noreferrer">"##,
@@ -1648,7 +1656,7 @@ mod tests {
         assert_eq!(events[1].payload_json(), None);
         assert_eq!(events[1].throttle_ms(), Some(10));
         assert_eq!(
-            ui.to_rendered().body.0,
+            ui.to_rendered().body.into_string(),
             concat!(
                 r#"<button type="button" data-constela-ref="btn" data-constela-on-click="save""#,
                 r#" data-constela-payload-click="{&quot;id&quot;:7,&quot;q&quot;:&quot;a\&quot;&lt;&quot;}""#,
@@ -1675,7 +1683,7 @@ mod tests {
             Some("c-cart")
         );
         assert_eq!(
-            ui.to_rendered().body.0,
+            ui.to_rendered().body.into_string(),
             r#"<div data-constela-island="cart" data-constela-strategy="visible"><div id="c-cart"></div></div>"#
         );
         assert_lengths_match(&ui);
@@ -1710,7 +1718,10 @@ mod tests {
             item.children(),
             [tree::Node::Text("b".into()), tree::Node::Text("!".into())].as_slice()
         );
-        assert_eq!(ui.to_rendered().body.0, "<ul><li>a!</li><li>b!</li></ul>");
+        assert_eq!(
+            ui.to_rendered().body.into_string(),
+            "<ul><li>a!</li><li>b!</li></ul>"
+        );
         assert_lengths_match(&ui);
     }
 
@@ -1731,7 +1742,7 @@ mod tests {
             [tree::Node::Text("<fn>".into())].as_slice()
         );
         assert_eq!(
-            ui.to_rendered().body.0,
+            ui.to_rendered().body.into_string(),
             r#"<pre><code class="language-rust">&lt;fn&gt;</code></pre>"#
         );
         assert_lengths_match(&ui);
@@ -1754,8 +1765,11 @@ mod tests {
             [tree::Node::Text("inner".into())].as_slice()
         );
         let rendered = ui.to_rendered();
-        assert_eq!(rendered.body.0, "<main></main>");
-        assert_eq!(rendered.portals[1].content.0, "<p>outer</p>");
+        assert_eq!(rendered.body.clone().into_string(), "<main></main>");
+        assert_eq!(
+            rendered.portals[1].content.clone().into_string(),
+            "<p>outer</p>"
+        );
         assert_lengths_match(&ui);
     }
 
@@ -1771,7 +1785,7 @@ mod tests {
         };
         assert!(html.as_str().contains("<em>hi</em>"), "{}", html.as_str());
         assert!(!html.as_str().contains("<script"), "{}", html.as_str());
-        assert_eq!(ui.to_rendered().body.0, html.as_str());
+        assert_eq!(ui.to_rendered().body.into_string(), html.as_str());
         assert_lengths_match(&ui);
     }
 
@@ -1882,12 +1896,18 @@ mod tests {
             Ok(ui) => {
                 let rendered = rendered.expect("render is evaluate, then write");
                 let written = ui.to_rendered();
-                assert_eq!(written.body.0, rendered.body.0);
+                assert_eq!(
+                    written.body.clone().into_string(),
+                    rendered.body.clone().into_string()
+                );
                 assert_eq!(written.title, rendered.title);
                 assert_eq!(written.meta, rendered.meta);
                 assert_eq!(written.portals.len(), rendered.portals.len());
                 for (a, b) in written.portals.iter().zip(&rendered.portals) {
-                    assert_eq!((&a.target, &a.content.0), (&b.target, &b.content.0));
+                    assert_eq!(
+                        (&a.target, &a.content.clone().into_string()),
+                        (&b.target, &b.content.clone().into_string())
+                    );
                 }
                 assert_lengths_match(&ui);
                 assert_eq!(
@@ -2075,7 +2095,7 @@ mod tests {
     fn an_attribute_flood_fails_on_the_markup_and_never_on_the_tree() {
         let (document, mut ctx) = attribute_flood(5_000, 20);
         let markup = render(&document, &ctx).expect("fits the default limits");
-        let written = markup.body.0.len();
+        let written = markup.body.clone().into_string().len();
         let element_len =
             "<i></i>".len() + (0..20).map(|i| format!(" data-a{i}").len()).sum::<usize>();
         assert_eq!(written, 5_000 * element_len);
@@ -2087,7 +2107,10 @@ mod tests {
         // tree, at about the size of the markup, is never what decides.
         ctx.limits.max_output_bytes = written + 56;
         let ui = evaluate(&document, &ctx).expect("the markup fits, so the tree fits");
-        assert_eq!(ui.to_rendered().body.0, markup.body.0);
+        assert_eq!(
+            ui.to_rendered().body.into_string(),
+            markup.body.into_string()
+        );
         assert_never_the_tree(&document, &ctx);
 
         ctx.limits.max_output_bytes = written + 55;
@@ -2148,7 +2171,7 @@ mod tests {
             let (document, mut ctx) = repeated(body, rows);
             ctx.limits.max_output_bytes = cap;
             let ui = evaluate(&document, &ctx).expect("the markup fits the cap");
-            let written = ui.to_rendered().body.0;
+            let written = ui.to_rendered().body.into_string();
             assert_eq!(written.len(), markup, "{body}");
             assert_never_the_tree(&document, &ctx);
         }

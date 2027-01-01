@@ -4408,7 +4408,7 @@ fn generate_scaffold_unique_field_routes_handle_duplicate_with_inline_error() {
     );
     assert!(
         !routes.contains(
-            "pub async fn create(flash: Flash, mut db: Db, body: Bytes) -> AutumnResult<Markup>"
+            "pub async fn create(flash: Flash, mut db: Db, body: Bytes) -> AutumnResult<Html>"
         ),
         "a scaffold with a unique field must not use the plain create signature \
          that can only ever 500 on a duplicate; got:\n{routes}"
@@ -6052,7 +6052,7 @@ fn generate_auth_in_fresh_project_creates_expected_files() {
     // stub, and pending flashes are threaded to the layout's 3rd argument via
     // the accessible `flash_messages()` helper (not the old `flash.render()`).
     assert!(
-        !routes.contains("fn layout(title: &str, content: Markup)"),
+        !routes.contains("fn layout(title: &str, content: Html)"),
         "the private 2-arg layout stub must be removed"
     );
     assert!(
@@ -8202,7 +8202,7 @@ fn live_validation_without_live_loads_htmx_script() {
     );
 
     // Cargo.toml must have htmx + maud features even when --live is not set,
-    // because the generated validate handlers return Markup and the layout
+    // because the generated validate handlers return Html and the layout
     // references HTMX_JS_PATH.
     let cargo = fs::read_to_string(project.join("Cargo.toml")).unwrap();
     assert!(

@@ -129,7 +129,7 @@ pub(crate) fn members_content(
     role_error: Option<&str>,
     invite_email: &str,
     invite_role: &str,
-) -> Markup {
+) -> Html {
     html! {
             h1 class="text-2xl font-bold mb-6" { "Members" }
 

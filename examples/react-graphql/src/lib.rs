@@ -70,9 +70,9 @@ static EMBEDDED_STATIC: autumn_web::include_dir::Dir = autumn_web::embed_static!
 /// and the tag is simply absent.
 #[get("/")]
 #[public]
-pub async fn index(csrf: Option<CsrfToken>) -> Markup {
+pub async fn index(csrf: Option<CsrfToken>) -> Html {
     html! {
-        (PreEscaped("<!DOCTYPE html>"))
+        (maud::DOCTYPE)
         html lang="en" {
             head {
                 meta charset="utf-8";

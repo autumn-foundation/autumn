@@ -250,7 +250,7 @@ pub fn render_field(
     spec: &FieldSpec<'_>,
     errors: &[String],
     opts: &FieldOptions<'_>,
-) -> maud::Markup {
+) -> maud::Html {
     let kind = spec.kind;
     let has_errors = !errors.is_empty();
     let required = opts.required && kind.takes_required();
@@ -424,7 +424,7 @@ pub fn render_field(
         push_errors(&mut out, field_html, errors);
     }
     out.push_str("</div>");
-    maud::PreEscaped(out)
+    maud::Html::from_already_escaped(out)
 }
 
 /// Append the `<option>` elements of a select, then each `<optgroup>`.

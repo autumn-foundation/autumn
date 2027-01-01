@@ -8,7 +8,7 @@ use super::*;
 fn finding_in_a_route_handler_is_keyed_to_that_route() {
     let src = r#"
             #[get("/settings")]
-            async fn settings() -> Markup {
+            async fn settings() -> Html {
                 html! { img src="/logo.png"; }
             }
         "#;
@@ -22,11 +22,11 @@ fn finding_in_a_route_handler_is_keyed_to_that_route() {
 fn finding_in_a_called_helper_inherits_the_route() {
     let src = r#"
             #[get("/settings")]
-            async fn settings() -> Markup {
+            async fn settings() -> Html {
                 html! { main { (sidebar()) } }
             }
 
-            fn sidebar() -> Markup {
+            fn sidebar() -> Html {
                 html! { img src="/logo.png"; }
             }
         "#;
@@ -40,12 +40,12 @@ fn finding_in_a_called_helper_inherits_the_route() {
 fn attribution_crosses_files() {
     let handler = r#"
             #[post("/settings")]
-            async fn save() -> Markup {
+            async fn save() -> Html {
                 html! { main { (sidebar()) } }
             }
         "#;
     let partial = r#"
-            fn sidebar() -> Markup {
+            fn sidebar() -> Html {
                 html! { img src="/logo.png"; }
             }
         "#;
@@ -59,12 +59,12 @@ fn attribution_crosses_files() {
 fn a_helper_reached_from_two_routes_lists_both() {
     let src = r#"
             #[get("/a")]
-            async fn a() -> Markup { html! { (sidebar()) } }
+            async fn a() -> Html { html! { (sidebar()) } }
 
             #[get("/b")]
-            async fn b() -> Markup { html! { (sidebar()) } }
+            async fn b() -> Html { html! { (sidebar()) } }
 
-            fn sidebar() -> Markup {
+            fn sidebar() -> Html {
                 html! { img src="/logo.png"; }
             }
         "#;
@@ -80,13 +80,13 @@ fn an_ambiguous_helper_name_is_not_traversed() {
     // than guessed.
     let handler = r#"
             #[get("/a")]
-            async fn a() -> Markup { html! { (sidebar()) } }
+            async fn a() -> Html { html! { (sidebar()) } }
         "#;
     let one = r#"
-            fn sidebar() -> Markup { html! { img src="/logo.png"; } }
+            fn sidebar() -> Html { html! { img src="/logo.png"; } }
         "#;
     let two = r#"
-            fn sidebar() -> Markup { html! { span { "hi" } } }
+            fn sidebar() -> Html { html! { span { "hi" } } }
         "#;
     assert!(
         routes_of_only_finding(&[("a.rs", handler), ("one.rs", one), ("two.rs", two)]).is_empty()
@@ -96,7 +96,7 @@ fn an_ambiguous_helper_name_is_not_traversed() {
 #[test]
 fn a_finding_outside_any_route_has_no_route() {
     let src = r#"
-            fn orphan() -> Markup { html! { img src="/logo.png"; } }
+            fn orphan() -> Html { html! { img src="/logo.png"; } }
         "#;
     let report = report_for(&[("views.rs", src)]);
     assert!(
@@ -111,11 +111,11 @@ fn a_finding_outside_any_route_has_no_route() {
 fn mutually_recursive_helpers_terminate() {
     let src = r#"
             #[get("/a")]
-            async fn a() -> Markup { html! { (left()) } }
+            async fn a() -> Html { html! { (left()) } }
 
-            fn left() -> Markup { html! { (right()) } }
+            fn left() -> Html { html! { (right()) } }
 
-            fn right() -> Markup { html! { (left()) img src="/logo.png"; } }
+            fn right() -> Html { html! { (left()) img src="/logo.png"; } }
         "#;
     assert_eq!(
         routes_of_only_finding(&[("views.rs", src)]),
@@ -128,9 +128,9 @@ fn method_calls_are_not_resolved_as_helpers() {
     // `page.sidebar()` is a method call, not a call to the free `sidebar`.
     let src = r#"
             #[get("/a")]
-            async fn a(page: Page) -> Markup { html! { (page.sidebar()) } }
+            async fn a(page: Page) -> Html { html! { (page.sidebar()) } }
 
-            fn sidebar() -> Markup { html! { img src="/logo.png"; } }
+            fn sidebar() -> Html { html! { img src="/logo.png"; } }
         "#;
     assert!(routes_of_only_finding(&[("views.rs", src)]).is_empty());
 }
@@ -139,10 +139,10 @@ fn method_calls_are_not_resolved_as_helpers() {
 fn routes_section_reports_per_route_status() {
     let src = r#"
             #[get("/settings")]
-            async fn settings() -> Markup { html! { img src="/logo.png"; } }
+            async fn settings() -> Html { html! { img src="/logo.png"; } }
 
             #[get("/about")]
-            async fn about() -> Markup { html! { img src="/logo.png" alt="Logo"; } }
+            async fn about() -> Html { html! { img src="/logo.png" alt="Logo"; } }
         "#;
     let report = report_for(&[("views.rs", src)]);
     let paths: Vec<_> = report
@@ -174,13 +174,13 @@ fn a_nested_fn_is_not_a_target_for_a_bare_call() {
     // Rust makes a nested item visible only inside its enclosing block, so
     // an unrelated route's bare `render()` cannot reach it.
     let src = r#"
-            fn outer() -> Markup {
-                fn render() -> Markup { html! { img src="/x.png"; } }
+            fn outer() -> Html {
+                fn render() -> Html { html! { img src="/x.png"; } }
                 html! { span { "hi" } }
             }
 
             #[get("/a")]
-            async fn a() -> Markup { html! { (render()) } }
+            async fn a() -> Html { html! { (render()) } }
         "#;
     assert!(routes_of_only_finding(&[("views.rs", src)]).is_empty());
 }
@@ -191,11 +191,11 @@ fn an_associated_fn_is_not_a_target_for_a_bare_call() {
     // neither of which this scan resolves.
     let src = r#"
             impl Card {
-                fn render(&self) -> Markup { html! { img src="/x.png"; } }
+                fn render(&self) -> Html { html! { img src="/x.png"; } }
             }
 
             #[get("/a")]
-            async fn a() -> Markup { html! { (render()) } }
+            async fn a() -> Html { html! { (render()) } }
         "#;
     assert!(routes_of_only_finding(&[("views.rs", src)]).is_empty());
 }
@@ -206,11 +206,11 @@ fn a_module_level_fn_is_still_a_target_for_a_bare_call() {
     // scoping must not cost the ordinary case.
     let src = r#"
             mod views {
-                fn sidebar() -> Markup { html! { img src="/x.png"; } }
+                fn sidebar() -> Html { html! { img src="/x.png"; } }
             }
 
             #[get("/a")]
-            async fn a() -> Markup { html! { (sidebar()) } }
+            async fn a() -> Html { html! { (sidebar()) } }
         "#;
     assert_eq!(
         routes_of_only_finding(&[("views.rs", src)]),
@@ -223,7 +223,7 @@ fn a_route_on_an_associated_fn_is_still_a_route() {
     let src = r#"
             impl Dashboard {
                 #[get("/a")]
-                async fn show(&self) -> Markup { html! { img src="/x.png"; } }
+                async fn show(&self) -> Html { html! { img src="/x.png"; } }
             }
         "#;
     assert_eq!(
@@ -238,9 +238,9 @@ fn a_shadowing_parameter_is_not_resolved_as_a_helper() {
     // happens to share the name.
     let src = r#"
             #[get("/a")]
-            async fn a(view: impl Fn() -> Markup) -> Markup { html! { (view()) } }
+            async fn a(view: impl Fn() -> Html) -> Html { html! { (view()) } }
 
-            fn view() -> Markup { html! { img src="/x.png"; } }
+            fn view() -> Html { html! { img src="/x.png"; } }
         "#;
     assert!(routes_of_only_finding(&[("views.rs", src)]).is_empty());
 }
@@ -249,12 +249,12 @@ fn a_shadowing_parameter_is_not_resolved_as_a_helper() {
 fn a_shadowing_local_is_not_resolved_as_a_helper() {
     let src = r#"
             #[get("/a")]
-            async fn a() -> Markup {
+            async fn a() -> Html {
                 let view = || html! { span { "local" } };
                 html! { (view()) }
             }
 
-            fn view() -> Markup { html! { img src="/x.png"; } }
+            fn view() -> Html { html! { img src="/x.png"; } }
         "#;
     assert!(routes_of_only_finding(&[("views.rs", src)]).is_empty());
 }
@@ -263,11 +263,11 @@ fn a_shadowing_local_is_not_resolved_as_a_helper() {
 fn a_shadowing_closure_parameter_is_not_resolved_as_a_helper() {
     let src = r#"
             #[get("/a")]
-            async fn a(rows: Vec<Row>) -> Markup {
+            async fn a(rows: Vec<Row>) -> Html {
                 html! { @for row in rows { (rows.iter().map(|view| view()).count()) } }
             }
 
-            fn view() -> Markup { html! { img src="/x.png"; } }
+            fn view() -> Html { html! { img src="/x.png"; } }
         "#;
     assert!(routes_of_only_finding(&[("views.rs", src)]).is_empty());
 }
@@ -277,12 +277,12 @@ fn shadowing_in_one_handler_does_not_hide_a_real_call_in_another() {
     // Bindings are per function: `b` really does call the free `sidebar`.
     let src = r#"
             #[get("/a")]
-            async fn a(sidebar: impl Fn() -> Markup) -> Markup { html! { (sidebar()) } }
+            async fn a(sidebar: impl Fn() -> Html) -> Html { html! { (sidebar()) } }
 
             #[get("/b")]
-            async fn b() -> Markup { html! { (sidebar()) } }
+            async fn b() -> Html { html! { (sidebar()) } }
 
-            fn sidebar() -> Markup { html! { img src="/x.png"; } }
+            fn sidebar() -> Html { html! { img src="/x.png"; } }
         "#;
     assert_eq!(
         routes_of_only_finding(&[("views.rs", src)]),
@@ -297,9 +297,9 @@ fn type_qualified_associated_calls_are_not_resolved_as_helpers() {
     // in an unrelated free `render`.
     let src = r#"
             #[get("/dash")]
-            async fn dash() -> Markup { html! { (Metrics::render()) } }
+            async fn dash() -> Html { html! { (Metrics::render()) } }
 
-            fn render() -> Markup { html! { img src="/logo.png"; } }
+            fn render() -> Html { html! { img src="/logo.png"; } }
         "#;
     assert!(routes_of_only_finding(&[("views.rs", src)]).is_empty());
 }
@@ -310,9 +310,9 @@ fn module_qualified_calls_are_resolved_as_helpers() {
     // still resolve — only type-qualified calls are dropped.
     let src = r#"
             #[get("/dash")]
-            async fn dash() -> Markup { html! { (crate::views::sidebar()) } }
+            async fn dash() -> Html { html! { (crate::views::sidebar()) } }
 
-            fn sidebar() -> Markup { html! { img src="/logo.png"; } }
+            fn sidebar() -> Html { html! { img src="/logo.png"; } }
         "#;
     assert_eq!(
         routes_of_only_finding(&[("views.rs", src)]),

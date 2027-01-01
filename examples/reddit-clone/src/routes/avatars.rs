@@ -43,7 +43,7 @@ pub async fn avatar_form(
     session: Session,
     csrf: CsrfToken,
     mut db: Db,
-) -> AutumnResult<Markup> {
+) -> AutumnResult<Html> {
     let username = session
         .get("username")
         .await

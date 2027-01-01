@@ -87,7 +87,14 @@ fn extractor_params_inline() -> String {
 
 /// The signature fragment the parent `show` handler must end with for the
 /// injection to be able to splice extractors in front of it.
-const SHOW_RETURN: &str = ") -> AutumnResult<Markup> {";
+///
+/// The second form is from an app that was generated before maud 0.28.
+const SHOW_RETURNS: [&str; 2] = [") -> AutumnResult<Html> {", ") -> AutumnResult<Markup> {"];
+
+/// The entry of [`SHOW_RETURNS`] that `line` ends with.
+fn show_return(line: &str) -> Option<&'static str> {
+    SHOW_RETURNS.into_iter().find(|ret| line.ends_with(ret))
+}
 
 /// The `show` handler shape this injection understands: the standard,
 /// `id`-keyed, non-state-machine handler a flat HTML scaffold emits.
@@ -567,7 +574,7 @@ fn find_show_signature_line(src: &str) -> Option<usize> {
 }
 
 /// The line index closing the `show` signature — the one carrying
-/// `) -> AutumnResult<Markup> {`. Equal to `start` for a one-line signature.
+/// `) -> AutumnResult<Html> {`. Equal to `start` for a one-line signature.
 ///
 /// Bounded so a `pub async fn show(` that never closes (a truncated or
 /// hand-mangled file) is reported as "not a shape we understand" instead of
@@ -576,9 +583,9 @@ fn signature_end_line(lines: &[&str], start: usize) -> Option<usize> {
     const MAX_SIGNATURE_LINES: usize = 40;
     let closes = |line: &str| {
         let trimmed = line.trim_start();
-        trimmed.starts_with(SHOW_RETURN)
+        SHOW_RETURNS.iter().any(|ret| trimmed.starts_with(ret))
     };
-    if lines[start].trim_end().ends_with(SHOW_RETURN)
+    if show_return(lines[start].trim_end()).is_some()
         || lines[start].trim_end().ends_with(EXTRACTORS_MARKER)
     {
         return Some(start);
@@ -668,10 +675,12 @@ pub(super) fn inject_into_parent_show(parent_src: &str, child_plural: &str) -> S
         if signature == signature_close {
             // One-line signature (as generated): splice the declarations in front of the return
             // type and stamp the marker on the line.
+            let show_return =
+                show_return(&lines[signature]).expect("signature_end_line matched this suffix");
             lines[signature] = format!(
-                "{}{}{SHOW_RETURN} {EXTRACTORS_MARKER}",
+                "{}{}{show_return} {EXTRACTORS_MARKER}",
                 lines[signature]
-                    .strip_suffix(SHOW_RETURN)
+                    .strip_suffix(show_return)
                     .expect("signature_end_line matched this suffix"),
                 extractor_params_inline(),
             );
@@ -820,14 +829,14 @@ pub(super) fn remove_nested_child_section(content: &str, child_plural: &str) -> 
 mod tests {
     use super::*;
 
-    const PARENT: &str = r#"pub async fn show(id: Path<i64>, mut db: Db, flash: Flash) -> AutumnResult<Markup> {
+    const PARENT: &str = r#"pub async fn show(id: Path<i64>, mut db: Db, flash: Flash) -> AutumnResult<Html> {
     let row: Post = posts::table
         .find(*id)
         .select(Post::as_select())
         .first(&mut *db)
         .await
         .map_err(AutumnError::not_found)?;
-    let props: Vec<(&str, maud::Markup)> = vec![
+    let props: Vec<(&str, maud::Html)> = vec![
         ("Id", maud::html! { (row.id) }),
     ];
     Ok(crate::layout(&format!("Post #{}", row.id), "/posts", flash_messages(&flash.consume().await), html! {
@@ -906,7 +915,7 @@ mod tests {
     __nested_csrf_field: Option<CsrfFormField>,
     __nested_submit_token: Option<SubmitToken>,
     __nested_submit_field: Option<SubmitFormField>,
-) -> AutumnResult<Markup> {
+) -> AutumnResult<Html> {
     // autumn:nested-extractors
     let row: Post = posts::table.find(*id).first(&mut *db).await?;
     let __autumn_children_comments = crate::routes::comments::children_section(
@@ -1006,15 +1015,26 @@ mod tests {
         // An older CLI's splice: the marker with a different parameter list. Unused parameters are
         // a warning; deleting the `show` signature is a broken build.
         let stale = PARENT.replace(
-            ") -> AutumnResult<Markup> {",
-            ", __nested_csrf: Option<CsrfToken>) -> AutumnResult<Markup> { // autumn:nested-extractors",
+            ") -> AutumnResult<Html> {",
+            ", __nested_csrf: Option<CsrfToken>) -> AutumnResult<Html> { // autumn:nested-extractors",
         );
         let out = remove_nested_child_section(&stale, "comments");
         assert!(
             out.contains("pub async fn show("),
             "the signature must survive an unrecognised splice:\n{out}"
         );
-        assert!(out.contains("-> AutumnResult<Markup> {"), "{out}");
+        assert!(out.contains("-> AutumnResult<Html> {"), "{out}");
+    }
+
+    #[test]
+    fn a_parent_generated_before_maud_0_28_keeps_its_markup_return_type() {
+        let old = PARENT.replace("AutumnResult<Html>", "AutumnResult<Markup>");
+        let nested = inject_into_parent_show(&old, "comments");
+        assert_eq!(
+            nested.replace("AutumnResult<Markup>", "AutumnResult<Html>"),
+            inject_into_parent_show(PARENT, "comments"),
+        );
+        assert_eq!(remove_nested_child_section(&nested, "comments"), old);
     }
 
     #[test]
@@ -1046,7 +1066,7 @@ mod tests {
     #[test]
     fn a_non_standard_parent_show_is_left_untouched() {
         let hand_rolled =
-            "pub async fn show(Path(slug): Path<String>) -> AutumnResult<Markup> {\n}\n";
+            "pub async fn show(Path(slug): Path<String>) -> AutumnResult<Html> {\n}\n";
         assert_eq!(
             inject_into_parent_show(hand_rolled, "comments"),
             hand_rolled

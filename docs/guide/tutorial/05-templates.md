@@ -17,7 +17,7 @@ comparison with Tera/Askama for context.
 ### Maud Syntax Primer
 
 Tags, attributes, text content, conditionals (`@if`/`@else`), loops
-(`@for`), and expressions. The `html!` macro and `Markup` return type.
+(`@for`), and expressions. The `html!` macro and `Html` return type.
 
 ### Building a Layout Function
 
@@ -34,9 +34,9 @@ state message. The new-todo form with a text input and submit button.
 Showing a single todo with its status and creation date. A back-link to the
 list.
 
-### The `PreEscaped` Escape Hatch
+### The `Html::from_already_escaped` Escape Hatch
 
-Using `autumn_web::PreEscaped` for raw HTML (like `<!DOCTYPE html>`). When and
+Using `autumn_web::Html::from_already_escaped` for raw HTML (`maud::DOCTYPE` covers the doctype). When and
 why to use it sparingly.
 
 ### Checkpoint

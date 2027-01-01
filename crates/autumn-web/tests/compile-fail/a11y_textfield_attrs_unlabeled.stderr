@@ -1,4 +1,4 @@
-error[E0599]: no method named `render` found for struct `TextField<State>` in the current scope
+error[E0599]: no method named `to_html` found for struct `TextField<State>` in the current scope
   --> tests/compile-fail/a11y_textfield_attrs_unlabeled.rs:22:10
    |
 13 |       let _markup = TextField::new("title")
@@ -8,7 +8,7 @@ error[E0599]: no method named `render` found for struct `TextField<State>` in th
 16 | |         .aria_invalid(true)
 ...  |
 21 | |         .maxlength(120)
-22 | |         .render();
-   | |         -^^^^^^ method not found in `TextField<NoLabel>`
+22 | |         .to_html();
+   | |         -^^^^^^^ method not found in `TextField<NoLabel>`
    | |_________|
    |

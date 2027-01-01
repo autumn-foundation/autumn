@@ -44,7 +44,7 @@
 //! use autumn_web::i18n::Locale;
 //!
 //! #[get("/")]
-//! async fn index(locale: Locale) -> Markup {
+//! async fn index(locale: Locale) -> Html {
 //!     html! { h1 { (t!(locale, "welcome.title")) } }
 //! }
 //! ```

@@ -26,7 +26,7 @@
 //! use autumn_web::time::Clock;
 //!
 //! #[get("/events")]
-//! async fn index(clock: Clock, tz: TimeZone) -> Markup {
+//! async fn index(clock: Clock, tz: TimeZone) -> Html {
 //!     let now = clock.now();
 //!     html! { p { (local_datetime(now, &tz)) } }
 //! }
@@ -420,7 +420,7 @@ fn push_pct_encoded(out: &mut String, byte: u8) {
 /// ```
 #[cfg(feature = "maud")]
 #[must_use]
-pub fn local_datetime(dt: Timestamp, tz: &Tz) -> maud::Markup {
+pub fn local_datetime(dt: Timestamp, tz: &Tz) -> maud::Html {
     let display = format_local(dt, tz, "%Y-%m-%d %H:%M %Z");
     let rfc = crate::time::compat::rfc3339(dt);
     maud::html! {
@@ -431,7 +431,7 @@ pub fn local_datetime(dt: Timestamp, tz: &Tz) -> maud::Markup {
 /// A semantic `<time>` element showing the local date (no time component).
 #[cfg(feature = "maud")]
 #[must_use]
-pub fn local_date(dt: Timestamp, tz: &Tz) -> maud::Markup {
+pub fn local_date(dt: Timestamp, tz: &Tz) -> maud::Html {
     let display = format_local(dt, tz, "%Y-%m-%d");
     let rfc = crate::time::compat::rfc3339(dt);
     maud::html! {
@@ -449,7 +449,7 @@ pub fn local_date(dt: Timestamp, tz: &Tz) -> maud::Markup {
 /// ```
 #[cfg(feature = "maud")]
 #[must_use]
-pub fn time_ago(dt: Timestamp, now: Timestamp, tz: &Tz) -> maud::Markup {
+pub fn time_ago(dt: Timestamp, now: Timestamp, tz: &Tz) -> maud::Html {
     let relative = crate::format::relative_time_words(dt, now);
     let rfc = crate::time::compat::rfc3339(dt);
     let display = format_local(dt, tz, "%Y-%m-%d %H:%M %Z");
@@ -520,12 +520,7 @@ pub fn to_local_input_value(dt: Timestamp, tz: &Tz) -> String {
 /// the UTC value converted to `tz`.
 #[cfg(feature = "maud")]
 #[must_use]
-pub fn datetime_local_input(
-    name: &str,
-    label: &str,
-    dt: Option<Timestamp>,
-    tz: &Tz,
-) -> maud::Markup {
+pub fn datetime_local_input(name: &str, label: &str, dt: Option<Timestamp>, tz: &Tz) -> maud::Html {
     let value = dt.map(|d| to_local_input_value(d, tz)).unwrap_or_default();
     maud::html! {
         div.field {

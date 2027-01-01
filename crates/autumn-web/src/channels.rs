@@ -464,7 +464,7 @@ impl Broadcast {
     pub fn publish_html(
         &self,
         topic: &str,
-        fragment: &maud::Markup,
+        fragment: &maud::Html,
     ) -> Result<usize, BroadcastError> {
         self.publish(topic, htmx_oob_envelope(fragment))
     }
@@ -493,19 +493,17 @@ impl Broadcast {
         topic: &str,
         id: &str,
         strategy: &crate::htmx::OobSwap,
-        fragment: &maud::Markup,
+        fragment: &maud::Html,
     ) -> Result<usize, BroadcastError> {
-        use maud::Render;
-        let html = fragment.render().into_string();
+        let html = fragment.clone().into_string();
         let envelope = sse_oob_envelope(id, strategy, &html);
         self.publish(topic, envelope)
     }
 }
 
 #[cfg(feature = "maud")]
-fn htmx_oob_envelope(fragment: &maud::Markup) -> String {
-    use maud::Render;
-    let html = fragment.render().into_string();
+fn htmx_oob_envelope(fragment: &maud::Html) -> String {
+    let html = fragment.clone().into_string();
     // A fragment that sets its own `hx-swap-oob` keeps it.
     if crate::htmx::has_oob_attribute(&html) {
         return html;
@@ -1602,7 +1600,7 @@ mod tests {
             maud::html! { li hx-swap-oob="beforeend:#feed" { "one" } },
             maud::html! { li data-hx-swap-oob="beforeend:#feed" { "one" } },
         ] {
-            let expected = fragment.0.clone();
+            let expected = fragment.clone().into_string().clone();
             broadcast
                 .publish_html("feed", &fragment)
                 .expect("html publish should succeed");

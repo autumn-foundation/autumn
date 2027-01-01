@@ -34,10 +34,10 @@ use crate::shortcodes;
 /// 3. **`the_content` filters.** Plugins get the last word, exactly as in
 ///    WordPress.
 #[must_use]
-pub fn render_content(markdown: &str) -> PreEscaped<String> {
+pub fn render_content(markdown: &str) -> Html {
     let sanitized = autumn_web::markdown::render_user_content_html(markdown);
     let expanded = shortcodes::expand(&sanitized);
-    PreEscaped(apply_filters(Filter::TheContent, expanded))
+    Html::from_already_escaped(apply_filters(Filter::TheContent, expanded))
 }
 
 /// A post's excerpt, passed through the `the_excerpt` filter. Escaped on
@@ -204,7 +204,7 @@ pub struct SidebarData {
 
 /// Render a sidebar's widgets in order.
 #[must_use]
-pub fn render_sidebar(data: &SidebarData) -> Markup {
+pub fn render_sidebar(data: &SidebarData) -> Html {
     let mut ordered: Vec<&Widget> = data.widgets.iter().collect();
     ordered.sort_by_key(|w| (w.position, w.id));
 
@@ -225,7 +225,7 @@ pub fn render_sidebar(data: &SidebarData) -> Markup {
     }
 }
 
-fn render_widget(kind: WidgetKind, widget: &Widget, data: &SidebarData) -> Markup {
+fn render_widget(kind: WidgetKind, widget: &Widget, data: &SidebarData) -> Html {
     match kind {
         WidgetKind::RecentPosts => {
             // `count` is the widget instance's own setting; an absent or
@@ -310,14 +310,14 @@ pub struct Chrome {
     /// navigation`, and nothing rendered it: an administrator could build a
     /// menu, assign it, save successfully and have visitors never see it.
     pub footer_nav: Vec<NavNode>,
-    pub sidebar: Option<Markup>,
+    pub sidebar: Option<Html>,
     pub current_user: Option<User>,
     /// The hidden CSRF input for the chrome's own logout form.
     ///
     /// Carried on the chrome rather than resolved inside the layout because a
     /// theme is a plain function of its inputs — giving it an extractor would
     /// make every theme method a handler.
-    pub csrf: Markup,
+    pub csrf: Html,
 }
 
 /// A front-end theme.
@@ -333,12 +333,12 @@ pub trait Theme: Send + Sync {
     fn name(&self) -> &'static str;
 
     /// The site chrome: everything outside the page's own content.
-    fn layout(&self, chrome: &Chrome, page_title: &str, content: Markup) -> Markup {
+    fn layout(&self, chrome: &Chrome, page_title: &str, content: Html) -> Html {
         default_layout(chrome, page_title, content)
     }
 
     /// One post as it appears in a listing. WordPress's `content.php`.
-    fn post_card(&self, post: &Post, url: &str, settings: &Settings) -> Markup {
+    fn post_card(&self, post: &Post, url: &str, settings: &Settings) -> Html {
         default_post_card(post, url, settings)
     }
 }
@@ -368,7 +368,7 @@ impl Theme for MinimalTheme {
     }
 
     /// Drops the excerpt and the metadata line — a title-and-date index.
-    fn post_card(&self, post: &Post, url: &str, settings: &Settings) -> Markup {
+    fn post_card(&self, post: &Post, url: &str, settings: &Settings) -> Html {
         html! {
             article class="py-3 border-b border-gray-100 flex items-baseline justify-between gap-4" {
                 a href=(url) class="text-lg text-indigo-700 hover:underline" {
@@ -400,7 +400,7 @@ pub fn active_theme(settings: &Settings) -> &'static dyn Theme {
         .unwrap_or(&DefaultTheme)
 }
 
-fn default_post_card(post: &Post, url: &str, settings: &Settings) -> Markup {
+fn default_post_card(post: &Post, url: &str, settings: &Settings) -> Html {
     html! {
         article class="py-6 border-b border-gray-100 last:border-0" {
             h2 class="text-xl font-semibold mb-1" {
@@ -427,7 +427,7 @@ fn default_post_card(post: &Post, url: &str, settings: &Settings) -> Markup {
     }
 }
 
-fn default_layout(chrome: &Chrome, page_title: &str, content: Markup) -> Markup {
+fn default_layout(chrome: &Chrome, page_title: &str, content: Html) -> Html {
     let settings = &chrome.settings;
     html! {
         (maud::DOCTYPE)

@@ -9,7 +9,7 @@
 //! item. So the 404 page for that path links to the SKU in the catalog.
 
 use autumn_web::error_pages::{ErrorContext, ErrorPageRenderer};
-use maud::{Markup, html};
+use maud::{Html, html};
 
 use crate::pages::layout;
 
@@ -17,7 +17,7 @@ use crate::pages::layout;
 pub struct StockroomErrorPages;
 
 impl ErrorPageRenderer for StockroomErrorPages {
-    fn render_404(&self, ctx: &ErrorContext) -> Markup {
+    fn render_404(&self, ctx: &ErrorContext) -> Html {
         let sku = ctx
             .path
             .strip_prefix("/products/")
@@ -35,7 +35,7 @@ impl ErrorPageRenderer for StockroomErrorPages {
         )
     }
 
-    fn render_error(&self, ctx: &ErrorContext) -> Markup {
+    fn render_error(&self, ctx: &ErrorContext) -> Html {
         let reason = ctx.status.canonical_reason().unwrap_or("Error");
         layout(
             reason,

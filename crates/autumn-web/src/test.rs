@@ -6003,7 +6003,7 @@ mod tests {
 
         /// The "original" notes index: a 3-row table where each `<tr>` links
         /// to `/notes/{id}`.
-        async fn notes_index_v1() -> maud::Markup {
+        async fn notes_index_v1() -> maud::Html {
             maud::html! {
                 table.notes {
                     tbody {
@@ -6020,7 +6020,7 @@ mod tests {
         /// The same index after a cosmetic refactor: attribute order changed,
         /// extra wrapping markup and classes, different nesting — but the same
         /// structural facts (3 rows, each linking to `/notes/{id}`).
-        async fn notes_index_v2() -> maud::Markup {
+        async fn notes_index_v2() -> maud::Html {
             maud::html! {
                 div.card {
                     table.notes.striped {
@@ -6044,7 +6044,7 @@ mod tests {
         }
 
         /// An htmx swap fragment: a bare `<tr>` with no enclosing `<table>`.
-        async fn note_row_fragment() -> maud::Markup {
+        async fn note_row_fragment() -> maud::Html {
             maud::html! {
                 tr.note-row #note-7 {
                     td.title { a.link href="/notes/7" { "Note 7" } }

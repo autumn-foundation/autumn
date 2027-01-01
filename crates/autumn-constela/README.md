@@ -20,7 +20,7 @@ fn greet() -> Result<String, ConstelaError> {
     }"#;
     let document = Document::parse(source, &Limits::default())?;
     let ctx = RenderContext { state: document.initial_state(), ..RenderContext::default() };
-    Ok(document.render(&ctx)?.body.0)
+    Ok(document.render(&ctx)?.body.into_string())
 }
 ```
 

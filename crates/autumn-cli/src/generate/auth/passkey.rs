@@ -192,7 +192,7 @@ pub async fn passkey_register_page(
     csrf: Option<CsrfToken>,
     csrf_header: Option<CsrfTokenHeader>,
     nonce: Option<CspNonce>,
-) -> AutumnResult<Markup> {
+) -> AutumnResult<Html> {
     // Validates the tracked session row (401s immediately if revoked).
     let _ = crate::routes::auth::require_tracked_session(&session, &mut db, &state).await?;
     let csrf_token = csrf.map(|t| t.token().to_owned()).unwrap_or_default();
@@ -209,7 +209,7 @@ pub async fn passkey_register_page(
                 h1 { "Register a Passkey" }
                 button id="register-btn" { "Register passkey" }
                 script nonce=[script_nonce] {
-                    (PreEscaped(r#"
+                    (Html::from_already_escaped_const(r#"
 const csrfToken = document.querySelector('meta[name="csrf-token"]')?.content ?? '';
 const csrfHeader = document.querySelector('meta[name="csrf-token-header"]')?.content ?? 'X-CSRF-Token';
 document.getElementById('register-btn').addEventListener('click', async () => {
@@ -387,7 +387,7 @@ pub async fn passkey_login_page(
     csrf: Option<CsrfToken>,
     csrf_header: Option<CsrfTokenHeader>,
     nonce: Option<CspNonce>,
-) -> AutumnResult<Markup> {
+) -> AutumnResult<Html> {
     let csrf_token = csrf.map(|t| t.token().to_owned()).unwrap_or_default();
     let csrf_header_name = csrf_header.map(|h| h.0.clone()).unwrap_or_else(|| "X-CSRF-Token".to_owned());
     let script_nonce = nonce.map(|n| n.value().to_owned());
@@ -402,7 +402,7 @@ pub async fn passkey_login_page(
                 h1 { "Sign in with a Passkey" }
                 button id="login-btn" { "Sign in with passkey" }
                 script nonce=[script_nonce] {
-                    (PreEscaped(r#"
+                    (Html::from_already_escaped_const(r#"
 const csrfToken = document.querySelector('meta[name="csrf-token"]')?.content ?? '';
 const csrfHeader = document.querySelector('meta[name="csrf-token-header"]')?.content ?? 'X-CSRF-Token';
 document.getElementById('login-btn').addEventListener('click', async () => {
@@ -585,7 +585,7 @@ pub async fn passkey_list(
     mut db: Db,
     csrf: Option<CsrfToken>,
     csrf_field: Option<CsrfFormField>,
-) -> AutumnResult<Markup> {
+) -> AutumnResult<Html> {
     // Validates the tracked session row (401s immediately if revoked).
     let __SNAKE___id: i64 = crate::routes::auth::require_tracked_session(&session, &mut db, &state)
         .await?

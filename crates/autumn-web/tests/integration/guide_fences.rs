@@ -175,7 +175,7 @@ mod bot_protection {
     use std::{future::Future, pin::Pin, sync::Arc};
 
     use autumn_web::security::captcha::{BotProtectionLayer, CaptchaProvider};
-    use autumn_web::{Markup, html};
+    use autumn_web::{Html, html};
 
     struct MyProvider;
 
@@ -191,7 +191,7 @@ mod bot_protection {
             "my-captcha-token"
         }
 
-        fn widget_markup(&self, site_key: &str) -> Markup {
+        fn widget_markup(&self, site_key: &str) -> Html {
             html! {
                 div data-my-captcha=(site_key) {}
                 script src="https://example.com/captcha.js" {}

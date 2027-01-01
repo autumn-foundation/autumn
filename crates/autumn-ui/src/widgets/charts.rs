@@ -251,7 +251,7 @@ fn chart_desc(points: &[(&str, f64)], config: &ChartConfig<'_>) -> String {
 }
 
 /// The visually-hidden `(label, value)` table fallback (AC #5).
-fn chart_table(points: &[(&str, f64)]) -> maud::Markup {
+fn chart_table(points: &[(&str, f64)]) -> maud::Html {
     maud::html! {
         table class="autumn-chart__table autumn-visually-hidden" {
             thead { tr { th { "Label" } th { "Value" } } }
@@ -275,8 +275,8 @@ fn chart_root(
     view_box: &str,
     points: &[(&str, f64)],
     config: &ChartConfig<'_>,
-    body: &maud::Markup,
-) -> maud::Markup {
+    body: &maud::Html,
+) -> maud::Html {
     let root = merge_class(&format!("autumn-chart autumn-chart--{kind}"), config.class);
     let label = config.title.unwrap_or_else(|| chart_default_title(kind));
     let desc = chart_desc(points, config);
@@ -314,14 +314,14 @@ fn chart_root(
 /// assert!(!html.contains("style="));
 /// ```
 #[must_use]
-pub fn sparkline(points: &[(&str, f64)]) -> maud::Markup {
+pub fn sparkline(points: &[(&str, f64)]) -> maud::Html {
     sparkline_with(points, &ChartConfig::default())
 }
 
 /// Render a sparkline with a [`ChartConfig`] (axis override, accessible name,
 /// table fallback). See [`sparkline`] for the common case.
 #[must_use]
-pub fn sparkline_with(points: &[(&str, f64)], config: &ChartConfig<'_>) -> maud::Markup {
+pub fn sparkline_with(points: &[(&str, f64)], config: &ChartConfig<'_>) -> maud::Html {
     const W: f64 = 100.0;
     const H: f64 = 30.0;
     const PAD: f64 = 2.0;
@@ -371,7 +371,7 @@ fn polyline_points(coords: &[(f64, f64)]) -> String {
 /// assert!(!html.contains("style="));
 /// ```
 #[must_use]
-pub fn bar_chart(series: &[(&str, f64)]) -> maud::Markup {
+pub fn bar_chart(series: &[(&str, f64)]) -> maud::Html {
     bar_chart_with(series, &ChartConfig::default())
 }
 
@@ -379,7 +379,7 @@ pub fn bar_chart(series: &[(&str, f64)]) -> maud::Markup {
 /// case.
 #[must_use]
 #[allow(clippy::cast_precision_loss, clippy::suboptimal_flops)]
-pub fn bar_chart_with(series: &[(&str, f64)], config: &ChartConfig<'_>) -> maud::Markup {
+pub fn bar_chart_with(series: &[(&str, f64)], config: &ChartConfig<'_>) -> maud::Html {
     const W: f64 = 100.0;
     const H: f64 = 40.0;
     const PAD: f64 = 2.0;
@@ -484,14 +484,14 @@ pub fn bar_chart_with(series: &[(&str, f64)], config: &ChartConfig<'_>) -> maud:
 /// // let v = *value; let point = v.unwrap_or(0) as f64;
 /// ```
 #[must_use]
-pub fn line_chart(series: &[(&str, f64)]) -> maud::Markup {
+pub fn line_chart(series: &[(&str, f64)]) -> maud::Html {
     line_chart_with(series, &ChartConfig::default())
 }
 
 /// Render a line chart with a [`ChartConfig`]. See [`line_chart`] for the
 /// common case.
 #[must_use]
-pub fn line_chart_with(series: &[(&str, f64)], config: &ChartConfig<'_>) -> maud::Markup {
+pub fn line_chart_with(series: &[(&str, f64)], config: &ChartConfig<'_>) -> maud::Html {
     const W: f64 = 100.0;
     const H: f64 = 40.0;
     const PAD: f64 = 3.0;

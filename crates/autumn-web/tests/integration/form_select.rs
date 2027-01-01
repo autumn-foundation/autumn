@@ -462,7 +462,7 @@ impl autumn_web::form::FieldRenderer for PackSelect {
         "pack-select"
     }
 
-    fn render(&self, field: &autumn_web::form::FieldContext<'_>) -> maud::Markup {
+    fn render(&self, field: &autumn_web::form::FieldContext<'_>) -> maud::Html {
         let options = maud::html! {
             @for (value, label) in TAGS {
                 option value=(value) selected[field.values().iter().any(|v| v == value)] {

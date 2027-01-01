@@ -1881,11 +1881,19 @@ mod shared_fence_tests {
             assert!(a.invalidate_namespace("ns"));
             maud::html! { "old" }
         });
-        assert_eq!(html.0, "old", "the fenced-out caller still gets its markup");
+        assert_eq!(
+            html.into_string(),
+            "old",
+            "the fenced-out caller still gets its markup"
+        );
         let again = fragment::cache_fragment_in(Some(&b), "ns", "id", "v1", None, || {
             maud::html! { "new" }
         });
-        assert_eq!(again.0, "new", "the stale markup must not be cached");
+        assert_eq!(
+            again.into_string(),
+            "new",
+            "the stale markup must not be cached"
+        );
     }
 
     /// A caller-owned shared store, registered with `register_namespace_store`,

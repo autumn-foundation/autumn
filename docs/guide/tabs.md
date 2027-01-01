@@ -18,7 +18,7 @@ use autumn_web::prelude::*;
 use maud::html;
 
 #[get("/posts/{id}")]
-async fn show(Path(id): Path<i64>) -> Markup {
+async fn show(Path(id): Path<i64>) -> Html {
     let panels = [
         ("overview", "Overview", html! { p { "Post " (id) " overview" } }),
         ("comments", "Comments", html! { p { "Comments for post " (id) } }),
@@ -42,13 +42,13 @@ JavaScript, `:target` CSS does this.
 pub fn tabs(
     id: &str,
     active_id: Option<&str>,
-    panels: &[(&str, &str, maud::Markup)],
-) -> maud::Markup
+    panels: &[(&str, &str, maud::Html)],
+) -> maud::Html
 ```
 
 Each tuple is `(panel_id, label, body)`, in display order. `panel_id` and
 `label` are `&str` (HTML-escaped by Maud); `body` is pre-rendered
-`maud::Markup` — the caller owns escaping for rich content, same as `card`'s
+`maud::Html` — the caller owns escaping for rich content, same as `card`'s
 `body` parameter.
 
 - `panel_id` becomes the panel's own `id`, so `#<panel_id>` in the URL

@@ -10,7 +10,7 @@ use autumn_web::{get, query_budget};
 
 #[get("/posts")]
 #[query_budget(2)]
-pub async fn index(repo: PgPostRepository) -> AutumnResult<Markup> {
+pub async fn index(repo: PgPostRepository) -> AutumnResult<Html> {
     let posts = repo.find_all().await?;                                // 1
     let posts = repo.preload(posts, Post::preload().author()).await?;  // 2
     Ok(render(&posts))
@@ -52,7 +52,7 @@ use autumn_web::{get, query_budget};
 
 #[get("/posts")]
 #[query_budget(2)]
-pub async fn index(repo: PgPostRepository) -> AutumnResult<Markup> {
+pub async fn index(repo: PgPostRepository) -> AutumnResult<Html> {
     let posts = repo.find_all().await?;
     let mut authors = Vec::new();
     for post in &posts {
@@ -92,7 +92,7 @@ use autumn_web::{get, query_budget};
 
 #[get("/posts")]
 #[query_budget(2)]
-pub async fn index(repo: PgPostRepository) -> AutumnResult<Markup> {
+pub async fn index(repo: PgPostRepository) -> AutumnResult<Html> {
     let posts = repo.find_all().await?;                                // 1
     let posts = repo.preload(posts, Post::preload().author()).await?;  // 2
     for post in &posts {
@@ -314,7 +314,7 @@ Use it when a helper's query count is known but not visible:
 
 ```rust
 #[query_budget(3)]
-pub async fn show(mut db: Db) -> AutumnResult<Markup> {
+pub async fn show(mut db: Db) -> AutumnResult<Html> {
     #[query_cost(2)]
     let links = load_links(&mut db, 1).await?;   // counted as 2
     let tags = tags::table.load(&mut *db).await?; // counted as 1
@@ -331,7 +331,7 @@ For a call the analysis flags but which issues nothing:
 
 ```rust
 #[query_budget(1)]
-pub async fn show(mut db: Db) -> AutumnResult<Markup> {
+pub async fn show(mut db: Db) -> AutumnResult<Html> {
     let posts = posts::table.load(&mut *db).await?;
     #[query_exempt(reason = "reads the warm cache only; verified query-free")]
     let banner = banner_for(&mut db).await?;
@@ -355,7 +355,7 @@ analysis walks through — pinned by the trybuild fixtures in
 ```rust
 #[get("/posts")]          // route macro outermost — preferred
 #[query_budget(2)]
-pub async fn index(repo: PgPostRepository) -> AutumnResult<Markup> { /* … */ }
+pub async fn index(repo: PgPostRepository) -> AutumnResult<Html> { /* … */ }
 ```
 
 Keeping the method attribute outermost matches the convention the other

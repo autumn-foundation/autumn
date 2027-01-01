@@ -60,9 +60,9 @@ pub struct DetailsStep {
 
 // ── Shared layout ──────────────────────────────────────────────────
 
-fn layout(title: &str, content: Markup) -> Markup {
+fn layout(title: &str, content: Html) -> Html {
     html! {
-        (PreEscaped("<!DOCTYPE html>"))
+        (maud::DOCTYPE)
         // Light-only page colors: pin the light scheme (#3396).
         html lang="en" data-theme="light" {
             head {

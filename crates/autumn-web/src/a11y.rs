@@ -32,7 +32,7 @@
 //!   [`TextField`](crate::a11y::TextField)`<NoLabel>` has no
 //!   way to render; only after a label is attached (producing a
 //!   [`TextField`](crate::a11y::TextField)`<Labeled>`) does the type implement
-//!   [`maud::Render`]. An
+//!   [`maud::ToHtml`]. An
 //!   unlabeled field is therefore unrepresentable as markup. The field can
 //!   still carry presentational and validation attributes — `class`,
 //!   `aria-invalid`/`aria-describedby` error wiring, and the HTML5 constraints
@@ -44,21 +44,21 @@
 //!   3.3.2 Labels or Instructions / 4.1.2 Name, Role, Value. The multi-line
 //!   counterpart to [`TextField`](crate::a11y::TextField): only
 //!   [`TextArea`](crate::a11y::TextArea)`<Labeled>` implements
-//!   [`maud::Render`], and the value is carried as the element's text content
+//!   [`maud::ToHtml`], and the value is carried as the element's text content
 //!   rather than a `value=` attribute.
 //! - [`Select`](crate::a11y::Select) (with [`SelectOption`](crate::a11y::SelectOption))
 //!   — WCAG 1.3.1 / 3.3.2 / 4.1.2. A `<select>` whose options are typed
 //!   [`SelectOption`](crate::a11y::SelectOption) values; only
 //!   [`Select`](crate::a11y::Select)`<Labeled>` implements
-//!   [`maud::Render`].
+//!   [`maud::ToHtml`].
 //! - [`Checkbox`](crate::a11y::Checkbox) — WCAG 1.3.1 / 3.3.2 / 4.1.2. A
 //!   single boolean `<input type="checkbox">`; only
 //!   [`Checkbox`](crate::a11y::Checkbox)`<Labeled>` implements
-//!   [`maud::Render`].
+//!   [`maud::ToHtml`].
 //! - [`FileField`](crate::a11y::FileField) — WCAG 1.3.1 / 3.3.2 / 4.1.2. A
 //!   typed, explicitly-labeled `<input type="file">`; only
 //!   [`FileField`](crate::a11y::FileField)`<Labeled>` implements
-//!   [`maud::Render`].
+//!   [`maud::ToHtml`].
 //!
 //! - [`RadioGroup`](crate::a11y::RadioGroup) (with
 //!   [`RadioOption`](crate::a11y::RadioOption)) — WCAG 1.3.1 / 3.3.2 / 4.1.2. A
@@ -66,7 +66,7 @@
 //!   [`RadioOption::new`](crate::a11y::RadioOption::new) requires the choice
 //!   label, and only
 //!   [`RadioGroup`](crate::a11y::RadioGroup)`<Labeled>` implements
-//!   [`maud::Render`].
+//!   [`maud::ToHtml`].
 //!
 //! The types prove that a name is *present*, not that it holds text:
 //! `Img::new(src, "")` compiles. Every entry point that takes a name has a
@@ -77,7 +77,7 @@
 //! `hx(name, value)` escape hatch, so the htmx (`--live-validation`) rendering
 //! path keeps the typed label obligation instead of dropping to raw markup.
 //!
-//! All of these implement [`maud::Render`], so they splice directly into an
+//! All of these implement [`maud::ToHtml`], so they splice directly into an
 //! `html!` block:
 //!
 //! ```rust
@@ -92,9 +92,7 @@
 //! assert!(page.into_string().contains("alt=\"Autumn logo\""));
 //! ```
 
-use std::fmt::Write as _;
-
-use maud::{Escaper, Markup, PreEscaped, Render, html};
+use maud::{Html, Output, ToHtml, html};
 
 /// An informative or decorative image with a mandatory accessible name
 /// (WCAG 1.1.1 Non-text Content).
@@ -117,9 +115,9 @@ impl Img {
     ///
     /// ```rust
     /// use autumn_web::a11y::Img;
-    /// use maud::Render;
+    /// use maud::ToHtml;
     ///
-    /// let markup = Img::new("/hero.png", "A field at sunrise").render();
+    /// let markup = Img::new("/hero.png", "A field at sunrise").to_html();
     /// assert!(markup.into_string().contains("alt=\"A field at sunrise\""));
     /// ```
     #[track_caller]
@@ -170,8 +168,12 @@ impl Img {
     }
 }
 
-impl Render for Img {
-    fn render(&self) -> Markup {
+impl ToHtml for Img {
+    fn append_html_to(&self, output: &mut Output) {
+        output.push(self.to_html());
+    }
+
+    fn to_html(&self) -> Html {
         html! {
             img
                 src=(self.src)
@@ -195,7 +197,7 @@ pub use autumn_ui::a11y::ButtonType;
 #[derive(Debug, Clone)]
 pub struct Button {
     accessible_name: String,
-    icon: Option<Markup>,
+    icon: Option<Html>,
     kind: ButtonType,
     class: Option<String>,
 }
@@ -206,9 +208,9 @@ impl Button {
     ///
     /// ```rust
     /// use autumn_web::a11y::Button;
-    /// use maud::Render;
+    /// use maud::ToHtml;
     ///
-    /// assert!(Button::new("Save").render().into_string().contains("Save"));
+    /// assert!(Button::new("Save").to_html().into_string().contains("Save"));
     /// ```
     #[track_caller]
     pub fn new(accessible_name: impl Into<String>) -> Self {
@@ -226,14 +228,14 @@ impl Button {
     /// ```rust
     /// use autumn_web::a11y::Button;
     /// use autumn_web::html;
-    /// use maud::Render;
+    /// use maud::ToHtml;
     ///
     /// let trash = html! { span aria-hidden="true" { "🗑" } };
-    /// let markup = Button::icon(trash, "Delete item").render().into_string();
+    /// let markup = Button::icon(trash, "Delete item").to_html().into_string();
     /// assert!(markup.contains("aria-label=\"Delete item\""));
     /// ```
     #[track_caller]
-    pub fn icon(icon: Markup, accessible_name: impl Into<String>) -> Self {
+    pub fn icon(icon: Html, accessible_name: impl Into<String>) -> Self {
         Self {
             accessible_name: checked_name("Button::icon", accessible_name),
             icon: Some(icon),
@@ -271,8 +273,12 @@ impl Button {
     }
 }
 
-impl Render for Button {
-    fn render(&self) -> Markup {
+impl ToHtml for Button {
+    fn append_html_to(&self, output: &mut Output) {
+        output.push(self.to_html());
+    }
+
+    fn to_html(&self) -> Html {
         self.icon.as_ref().map_or_else(
             || {
                 html! {
@@ -306,7 +312,7 @@ impl Render for Button {
 pub struct Link {
     href: String,
     accessible_name: String,
-    icon: Option<Markup>,
+    icon: Option<Html>,
     class: Option<String>,
     new_tab: bool,
 }
@@ -317,9 +323,9 @@ impl Link {
     ///
     /// ```rust
     /// use autumn_web::a11y::Link;
-    /// use maud::Render;
+    /// use maud::ToHtml;
     ///
-    /// let markup = Link::new("/about", "About us").render().into_string();
+    /// let markup = Link::new("/about", "About us").to_html().into_string();
     /// assert!(markup.contains("href=\"/about\""));
     /// assert!(markup.contains(">About us<"));
     /// ```
@@ -340,16 +346,16 @@ impl Link {
     /// ```rust
     /// use autumn_web::a11y::Link;
     /// use autumn_web::html;
-    /// use maud::Render;
+    /// use maud::ToHtml;
     ///
     /// let glyph = html! { span aria-hidden="true" { "gh" } };
     /// let markup = Link::icon("https://example.com", glyph, "GitHub")
-    ///     .render()
+    ///     .to_html()
     ///     .into_string();
     /// assert!(markup.contains("aria-label=\"GitHub\""));
     /// ```
     #[track_caller]
-    pub fn icon(href: impl Into<String>, icon: Markup, accessible_name: impl Into<String>) -> Self {
+    pub fn icon(href: impl Into<String>, icon: Html, accessible_name: impl Into<String>) -> Self {
         Self {
             href: href.into(),
             accessible_name: checked_name("Link::icon", accessible_name),
@@ -376,8 +382,12 @@ impl Link {
     }
 }
 
-impl Render for Link {
-    fn render(&self) -> Markup {
+impl ToHtml for Link {
+    fn append_html_to(&self, output: &mut Output) {
+        output.push(self.to_html());
+    }
+
+    fn to_html(&self) -> Html {
         let target = self.new_tab.then_some("_blank");
         let rel = self.new_tab.then_some("noopener noreferrer");
         self.icon.as_ref().map_or_else(
@@ -417,7 +427,7 @@ impl Render for Link {
 pub struct MenuItem {
     accessible_name: String,
     href: Option<String>,
-    icon: Option<Markup>,
+    icon: Option<Html>,
     class: Option<String>,
 }
 
@@ -427,9 +437,9 @@ impl MenuItem {
     ///
     /// ```rust
     /// use autumn_web::a11y::MenuItem;
-    /// use maud::Render;
+    /// use maud::ToHtml;
     ///
-    /// let markup = MenuItem::new("Settings").render().into_string();
+    /// let markup = MenuItem::new("Settings").to_html().into_string();
     /// assert!(markup.contains("role=\"menuitem\""));
     /// assert!(markup.contains(">Settings<"));
     /// ```
@@ -454,7 +464,7 @@ impl MenuItem {
     /// Add a leading icon. The visible label from [`MenuItem::new`] moves to
     /// `aria-label`, keeping the accessible name intact for icon-only items.
     #[must_use]
-    pub fn icon(mut self, icon: Markup) -> Self {
+    pub fn icon(mut self, icon: Html) -> Self {
         self.icon = Some(icon);
         self
     }
@@ -467,8 +477,12 @@ impl MenuItem {
     }
 }
 
-impl Render for MenuItem {
-    fn render(&self) -> Markup {
+impl ToHtml for MenuItem {
+    fn append_html_to(&self, output: &mut Output) {
+        output.push(self.to_html());
+    }
+
+    fn to_html(&self) -> Html {
         // An icon-only item routes its accessible name to `aria-label`; a text
         // item renders the name as visible content.
         let aria_label = self.icon.is_some().then_some(self.accessible_name.as_str());
@@ -502,12 +516,12 @@ impl Render for MenuItem {
 }
 
 /// Typestate marker: a [`TextField`] with no label attached yet. This state
-/// does **not** implement [`maud::Render`], so it cannot be turned into markup.
+/// does **not** implement [`maud::ToHtml`], so it cannot be turned into markup.
 #[derive(Debug, Clone, Copy)]
 pub struct NoLabel;
 
 /// Typestate marker: a [`TextField`] whose label has been attached. Only this
-/// state implements [`maud::Render`].
+/// state implements [`maud::ToHtml`].
 #[derive(Debug, Clone, Copy)]
 pub struct Labeled;
 
@@ -593,7 +607,7 @@ fn label_render_attrs(
 /// This mirrors the attribute-name validation in [`crate::links`]
 /// (`is_valid_attr_name`) but narrows the alphabet to the `hx-*` suffix
 /// grammar. It deliberately excludes whitespace and `=` — which
-/// [`maud::Escaper`] does **not** escape — so a caller-supplied name can never
+/// [`maud::ToHtml`] does **not** escape — so a caller-supplied name can never
 /// break out of the `hx-{name}="…"` attribute into a separate, injected
 /// attribute.
 fn is_valid_hx_suffix(name: &str) -> bool {
@@ -612,14 +626,14 @@ fn is_valid_hx_suffix(name: &str) -> bool {
 /// text and attribute values to `&gt;`, the first literal `>` in a rendered
 /// element is always the end of its opening tag, so inserting the attributes
 /// immediately before it is unambiguous. The value is HTML-attribute-escaped
-/// via [`maud::Escaper`], preserving maud's own escaping guarantees. An empty
+/// via [`maud::ToHtml`], preserving maud's own escaping guarantees. An empty
 /// set returns the element byte-for-byte unchanged.
 ///
 /// Each attribute name is validated against [`is_valid_hx_suffix`]: an invalid
 /// name trips a [`debug_assert`] (surfacing the developer error in debug
 /// builds) and is skipped in release builds, so a malformed or injected
 /// attribute is never emitted.
-fn with_hx_attrs(element: Markup, hx: &[(String, String)]) -> Markup {
+fn with_hx_attrs(element: Html, hx: &[(String, String)]) -> Html {
     if hx.is_empty() {
         return element;
     }
@@ -639,7 +653,7 @@ fn with_hx_attrs(element: Markup, hx: &[(String, String)]) -> Markup {
         // keeps maud's attribute escaping.
         attrs.push_str(name);
         attrs.push_str("=\"");
-        let _ = write!(Escaper::new(&mut attrs), "{value}");
+        attrs.push_str(&value.to_html().into_string());
         attrs.push('"');
     }
     match rendered.find('>') {
@@ -648,9 +662,9 @@ fn with_hx_attrs(element: Markup, hx: &[(String, String)]) -> Markup {
             out.push_str(&rendered[..idx]);
             out.push_str(&attrs);
             out.push_str(&rendered[idx..]);
-            PreEscaped(out)
+            Html::from_already_escaped(out)
         }
-        None => PreEscaped(rendered),
+        None => Html::from_already_escaped(rendered),
     }
 }
 
@@ -662,7 +676,7 @@ fn with_hx_attrs(element: Markup, hx: &[(String, String)]) -> Markup {
 /// render. Attaching a label with [`label`](TextField::label),
 /// [`aria_label`](TextField::aria_label), or
 /// [`labelled_by`](TextField::labelled_by) consumes it and returns a
-/// `TextField<Labeled>`, the only state that implements [`maud::Render`]. An
+/// `TextField<Labeled>`, the only state that implements [`maud::ToHtml`]. An
 /// unlabeled field therefore cannot be turned into markup — the accessible
 /// name obligation is discharged at compile time.
 ///
@@ -805,13 +819,13 @@ impl<State> TextField<State> {
     ///
     /// ```rust
     /// use autumn_web::a11y::TextField;
-    /// use maud::Render;
+    /// use maud::ToHtml;
     ///
     /// let markup = TextField::new("name")
     ///     .required()
     ///     .aria_required()
     ///     .label("Name")
-    ///     .render()
+    ///     .to_html()
     ///     .into_string();
     /// assert!(markup.contains("aria-required=\"true\""));
     /// ```
@@ -844,12 +858,12 @@ impl<State> TextField<State> {
     ///
     /// ```rust
     /// use autumn_web::a11y::TextField;
-    /// use maud::Render;
+    /// use maud::ToHtml;
     ///
     /// let markup = TextField::new("email")
     ///     .aria_invalid(true)
     ///     .label("Email address")
-    ///     .render()
+    ///     .to_html()
     ///     .into_string();
     /// assert!(markup.contains("aria-invalid=\"true\""));
     /// ```
@@ -865,13 +879,13 @@ impl<State> TextField<State> {
     ///
     /// ```rust
     /// use autumn_web::a11y::TextField;
-    /// use maud::Render;
+    /// use maud::ToHtml;
     ///
     /// let markup = TextField::new("email")
     ///     .described_by("email-error")
     ///     .aria_invalid(true)
     ///     .label("Email address")
-    ///     .render()
+    ///     .to_html()
     ///     .into_string();
     /// assert!(markup.contains("aria-describedby=\"email-error\""));
     /// ```
@@ -932,13 +946,13 @@ impl<State> TextField<State> {
     ///
     /// ```rust
     /// use autumn_web::a11y::TextField;
-    /// use maud::Render;
+    /// use maud::ToHtml;
     ///
     /// let markup = TextField::new("email")
     ///     .hx("post", "/validate/email")
     ///     .hx("trigger", "blur")
     ///     .label("Email address")
-    ///     .render()
+    ///     .to_html()
     ///     .into_string();
     /// assert!(markup.contains("hx-post=\"/validate/email\""));
     /// assert!(markup.contains("hx-trigger=\"blur\""));
@@ -950,8 +964,12 @@ impl<State> TextField<State> {
     }
 }
 
-impl Render for TextField<Labeled> {
-    fn render(&self) -> Markup {
+impl ToHtml for TextField<Labeled> {
+    fn append_html_to(&self, output: &mut Output) {
+        output.push(self.to_html());
+    }
+
+    fn to_html(&self) -> Html {
         // `label` is always `Some` in the `Labeled` state; `None` renders
         // unlabeled rather than panicking.
         let (visible_label, aria_label, aria_labelledby, aria_invalid, aria_required) =
@@ -992,7 +1010,7 @@ impl Render for TextField<Labeled> {
 /// Attaching a label with [`label`](TextArea::label),
 /// [`aria_label`](TextArea::aria_label), or
 /// [`labelled_by`](TextArea::labelled_by) consumes it and returns a
-/// `TextArea<Labeled>`, the only state that implements [`maud::Render`] — so an
+/// `TextArea<Labeled>`, the only state that implements [`maud::ToHtml`] — so an
 /// unlabeled `<textarea>` is unrepresentable as markup, exactly like
 /// [`TextField`].
 ///
@@ -1199,8 +1217,12 @@ impl<State> TextArea<State> {
     }
 }
 
-impl Render for TextArea<Labeled> {
-    fn render(&self) -> Markup {
+impl ToHtml for TextArea<Labeled> {
+    fn append_html_to(&self, output: &mut Output) {
+        output.push(self.to_html());
+    }
+
+    fn to_html(&self) -> Html {
         let (visible_label, aria_label, aria_labelledby, aria_invalid, aria_required) =
             label_render_attrs(self.label.as_ref(), self.aria_invalid, self.aria_required);
         let class = match (self.class.as_deref(), self.auto_grow) {
@@ -1284,7 +1306,7 @@ impl SelectOption {
 /// Attaching a label with [`label`](Select::label),
 /// [`aria_label`](Select::aria_label), or
 /// [`labelled_by`](Select::labelled_by) consumes it and returns a
-/// `Select<Labeled>`, the only state that implements [`maud::Render`]. A
+/// `Select<Labeled>`, the only state that implements [`maud::ToHtml`]. A
 /// nullable/tri-state boolean field is modelled as a `Select` (an empty-value
 /// placeholder option), not a [`Checkbox`], which is bool-only.
 #[derive(Debug, Clone)]
@@ -1451,8 +1473,12 @@ impl<State> Select<State> {
     }
 }
 
-impl Render for Select<Labeled> {
-    fn render(&self) -> Markup {
+impl ToHtml for Select<Labeled> {
+    fn append_html_to(&self, output: &mut Output) {
+        output.push(self.to_html());
+    }
+
+    fn to_html(&self) -> Html {
         let (visible_label, aria_label, aria_labelledby, aria_invalid, aria_required) =
             label_render_attrs(self.label.as_ref(), self.aria_invalid, self.aria_required);
         let select = html! {
@@ -1489,7 +1515,7 @@ impl Render for Select<Labeled> {
 /// Attaching a label with [`label`](Checkbox::label),
 /// [`aria_label`](Checkbox::aria_label), or
 /// [`labelled_by`](Checkbox::labelled_by) consumes it and returns a
-/// `Checkbox<Labeled>`, the only state that implements [`maud::Render`].
+/// `Checkbox<Labeled>`, the only state that implements [`maud::ToHtml`].
 ///
 /// A `Checkbox` models a plain `bool`. A nullable/tri-state boolean is **not** a
 /// checkbox — it reuses [`Select`] (with an empty-value placeholder option) —
@@ -1654,8 +1680,12 @@ impl<State> Checkbox<State> {
     }
 }
 
-impl Render for Checkbox<Labeled> {
-    fn render(&self) -> Markup {
+impl ToHtml for Checkbox<Labeled> {
+    fn append_html_to(&self, output: &mut Output) {
+        output.push(self.to_html());
+    }
+
+    fn to_html(&self) -> Html {
         let (visible_label, aria_label, aria_labelledby, aria_invalid, aria_required) =
             label_render_attrs(self.label.as_ref(), self.aria_invalid, self.aria_required);
         let input = html! {
@@ -1690,7 +1720,7 @@ impl Render for Checkbox<Labeled> {
 /// render. Attaching a label with [`label`](FileField::label),
 /// [`aria_label`](FileField::aria_label), or
 /// [`labelled_by`](FileField::labelled_by) consumes it and returns a
-/// `FileField<Labeled>`, the only state that implements [`maud::Render`].
+/// `FileField<Labeled>`, the only state that implements [`maud::ToHtml`].
 ///
 /// This is the typed, explicitly-labeled file input planned in issue #1933.
 /// With a visible label a `FileField` emits **no** competing `aria-label`, so
@@ -1855,8 +1885,12 @@ impl<State> FileField<State> {
     }
 }
 
-impl Render for FileField<Labeled> {
-    fn render(&self) -> Markup {
+impl ToHtml for FileField<Labeled> {
+    fn append_html_to(&self, output: &mut Output) {
+        output.push(self.to_html());
+    }
+
+    fn to_html(&self) -> Html {
         // With a visible label, emit no `aria-label`: the `<label for=…>` is the
         // accessible name, and an `aria-label` would override it (#1933).
         let (visible_label, aria_label, aria_labelledby, aria_invalid, aria_required) =
@@ -1939,7 +1973,7 @@ impl RadioOption {
 /// render. Attaching the group name with [`label`](RadioGroup::label),
 /// [`aria_label`](RadioGroup::aria_label), or
 /// [`labelled_by`](RadioGroup::labelled_by) consumes it and returns a
-/// `RadioGroup<Labeled>`, the only state that implements [`maud::Render`].
+/// `RadioGroup<Labeled>`, the only state that implements [`maud::ToHtml`].
 ///
 /// A group of choices with no choices is equally meaningless, so
 /// [`RadioGroup::new`] takes the first [`RadioOption`] as a required argument:
@@ -1957,13 +1991,13 @@ impl RadioOption {
 ///
 /// ```rust
 /// use autumn_web::a11y::{RadioGroup, RadioOption};
-/// use maud::Render;
+/// use maud::ToHtml;
 ///
 /// let markup = RadioGroup::new("speed", RadioOption::new("standard", "Standard"))
 ///     .option(RadioOption::new("express", "Express"))
 ///     .checked_value("express")
 ///     .label("Shipping speed")
-///     .render()
+///     .to_html()
 ///     .into_string();
 /// assert!(markup.contains("<legend>Shipping speed</legend>"));
 /// ```
@@ -2239,8 +2273,12 @@ fn selector_safe(part: &str) -> String {
     }
 }
 
-impl Render for RadioGroup<Labeled> {
-    fn render(&self) -> Markup {
+impl ToHtml for RadioGroup<Labeled> {
+    fn append_html_to(&self, output: &mut Output) {
+        output.push(self.to_html());
+    }
+
+    fn to_html(&self) -> Html {
         let (visible_label, aria_label, aria_labelledby, aria_invalid, aria_required) =
             label_render_attrs(self.label.as_ref(), self.aria_invalid, self.aria_required);
         let ids = radio_option_ids(self.id_prefix.as_deref(), &self.name, &self.options);
@@ -2306,37 +2344,39 @@ mod tests {
         let html = TextArea::new("bio")
             .auto_grow()
             .label("Bio")
-            .render()
+            .to_html()
             .into_string();
         assert!(html.contains(r#"class="autumn-auto-grow""#), "{html}");
         let html = TextArea::new("bio")
             .label("Bio")
             .class("wide")
             .auto_grow()
-            .render()
+            .to_html()
             .into_string();
         assert!(html.contains(r#"class="wide autumn-auto-grow""#), "{html}");
-        let html = TextArea::new("bio").label("Bio").render().into_string();
+        let html = TextArea::new("bio").label("Bio").to_html().into_string();
         assert!(!html.contains("autumn-auto-grow"), "{html}");
     }
 
     #[test]
     fn img_new_requires_and_renders_alt() {
-        let markup = Img::new("/logo.png", "Company logo").render().into_string();
+        let markup = Img::new("/logo.png", "Company logo")
+            .to_html()
+            .into_string();
         assert!(markup.contains("src=\"/logo.png\""));
         assert!(markup.contains("alt=\"Company logo\""));
     }
 
     #[test]
     fn img_decorative_sets_empty_alt() {
-        let markup = Img::decorative("/divider.png").render().into_string();
+        let markup = Img::decorative("/divider.png").to_html().into_string();
         assert!(markup.contains("alt=\"\""));
     }
 
     #[test]
     fn img_escapes_alt_text() {
         let markup = Img::new("/x.png", "a \"quoted\" & <tagged> name")
-            .render()
+            .to_html()
             .into_string();
         assert!(!markup.contains("<tagged>"));
         assert!(markup.contains("&lt;tagged&gt;"));
@@ -2344,7 +2384,7 @@ mod tests {
 
     #[test]
     fn button_new_renders_visible_label() {
-        let markup = Button::new("Save").submit().render().into_string();
+        let markup = Button::new("Save").submit().to_html().into_string();
         assert!(markup.contains("type=\"submit\""));
         assert!(markup.contains(">Save<"));
         assert!(!markup.contains("aria-label"));
@@ -2353,7 +2393,7 @@ mod tests {
     #[test]
     fn button_icon_uses_aria_label() {
         let icon = html! { span aria-hidden="true" { "x" } };
-        let markup = Button::icon(icon, "Close dialog").render().into_string();
+        let markup = Button::icon(icon, "Close dialog").to_html().into_string();
         assert!(markup.contains("aria-label=\"Close dialog\""));
     }
 
@@ -2362,7 +2402,7 @@ mod tests {
         let markup = TextField::new("email")
             .input_type("email")
             .label("Email address")
-            .render()
+            .to_html()
             .into_string();
         assert!(markup.contains("<label for=\"email\">Email address</label>"));
         assert!(markup.contains("id=\"email\""));
@@ -2374,7 +2414,7 @@ mod tests {
     fn text_field_aria_label_variant() {
         let markup = TextField::new("q")
             .aria_label("Search")
-            .render()
+            .to_html()
             .into_string();
         assert!(markup.contains("aria-label=\"Search\""));
     }
@@ -2383,7 +2423,7 @@ mod tests {
     fn text_field_labelled_by_variant() {
         let markup = TextField::new("q")
             .labelled_by("search-heading")
-            .render()
+            .to_html()
             .into_string();
         assert!(markup.contains("aria-labelledby=\"search-heading\""));
     }
@@ -2394,7 +2434,7 @@ mod tests {
             .value("Ada")
             .required()
             .label("Name")
-            .render()
+            .to_html()
             .into_string();
         assert!(markup.contains("value=\"Ada\""));
         assert!(markup.contains("required"));
@@ -2408,7 +2448,7 @@ mod tests {
             .aria_invalid(true)
             .described_by("email-error")
             .label("Email address")
-            .render()
+            .to_html()
             .into_string();
         assert!(
             markup.contains("class=\"autumn-field__input autumn-field__input--invalid\""),
@@ -2431,7 +2471,7 @@ mod tests {
         let markup = TextField::new("email")
             .aria_invalid(false)
             .label("Email address")
-            .render()
+            .to_html()
             .into_string();
         assert!(markup.contains("aria-invalid=\"false\""), "{markup}");
     }
@@ -2440,7 +2480,7 @@ mod tests {
     fn text_field_aria_invalid_omitted_when_unset() {
         let markup = TextField::new("email")
             .label("Email address")
-            .render()
+            .to_html()
             .into_string();
         assert!(!markup.contains("aria-invalid"), "{markup}");
         assert!(!markup.contains("aria-describedby"), "{markup}");
@@ -2454,7 +2494,7 @@ mod tests {
             .required()
             .aria_required()
             .label("Title")
-            .render()
+            .to_html()
             .into_string();
         assert!(markup.contains("minlength=\"3\""), "{markup}");
         assert!(markup.contains("maxlength=\"120\""), "{markup}");
@@ -2470,7 +2510,7 @@ mod tests {
             .max("1")
             .step("any")
             .label("Ratio")
-            .render()
+            .to_html()
             .into_string();
         assert!(markup.contains("type=\"number\""), "{markup}");
         assert!(markup.contains("min=\"0\""), "{markup}");
@@ -2483,7 +2523,7 @@ mod tests {
         let html = TextField::new("email")
             .label("Email address")
             .label_class("autumn-field__label")
-            .render()
+            .to_html()
             .into_string();
         assert!(
             html.contains(
@@ -2497,7 +2537,7 @@ mod tests {
     fn text_field_label_class_omitted_when_unset() {
         let html = TextField::new("email")
             .label("Email address")
-            .render()
+            .to_html()
             .into_string();
         assert!(
             html.contains(r#"<label for="email">Email address</label>"#),
@@ -2517,7 +2557,7 @@ mod tests {
             .class("search")
             .aria_invalid(true)
             .aria_label("Search")
-            .render()
+            .to_html()
             .into_string();
         assert!(markup.contains("aria-label=\"Search\""), "{markup}");
         assert!(markup.contains("class=\"search\""), "{markup}");
@@ -2531,7 +2571,7 @@ mod tests {
         assert!(is_valid_hx_suffix("on-2"));
         assert!(is_valid_hx_suffix("swap-oob"));
         // Invalid: empty, whitespace, '=', and other injection characters that
-        // `maud::Escaper` does not escape.
+        // `maud` does not escape.
         assert!(!is_valid_hx_suffix(""));
         assert!(!is_valid_hx_suffix("post autofocus"));
         assert!(!is_valid_hx_suffix("post=x"));
@@ -2564,7 +2604,7 @@ mod tests {
         let markup = RadioGroup::new("speed", RadioOption::new("standard", "Standard"))
             .option(RadioOption::new("express", "Express"))
             .label("Shipping speed")
-            .render()
+            .to_html()
             .into_string();
         assert!(markup.contains("<fieldset"), "{markup}");
         assert!(
@@ -2588,7 +2628,7 @@ mod tests {
     fn radio_group_aria_label_uses_radiogroup_role() {
         let markup = RadioGroup::new("speed", RadioOption::new("standard", "Standard"))
             .aria_label("Shipping speed")
-            .render()
+            .to_html()
             .into_string();
         assert!(markup.contains(r#"role="radiogroup""#), "{markup}");
         assert!(
@@ -2609,7 +2649,7 @@ mod tests {
     fn radio_group_labelled_by_uses_radiogroup_role() {
         let markup = RadioGroup::new("speed", RadioOption::new("standard", "Standard"))
             .labelled_by("speed-heading")
-            .render()
+            .to_html()
             .into_string();
         assert!(markup.contains(r#"role="radiogroup""#), "{markup}");
         assert!(
@@ -2623,7 +2663,7 @@ mod tests {
         let markup = RadioGroup::new("speed", RadioOption::new("standard", "Standard"))
             .option(RadioOption::new("express", "Express").checked())
             .label("Shipping speed")
-            .render()
+            .to_html()
             .into_string();
         assert_eq!(markup.matches(" checked").count(), 1, "{markup}");
         assert!(
@@ -2643,7 +2683,7 @@ mod tests {
                 RadioOption::new("a b", "A B third"),
             ])
             .label("Plan")
-            .render()
+            .to_html()
             .into_string();
         let ids: Vec<&str> = markup
             .match_indices(r#" id=""#)
@@ -2673,11 +2713,11 @@ mod tests {
         // another group's ids, so the id rule itself must keep them apart.
         let one = RadioGroup::new("a-b", RadioOption::new("c", "C"))
             .label("One")
-            .render()
+            .to_html()
             .into_string();
         let two = RadioGroup::new("a", RadioOption::new("b-c", "BC"))
             .label("Two")
-            .render()
+            .to_html()
             .into_string();
         let id_of = |markup: &str| {
             let at = markup.find(r#" id=""#).expect("an id") + 5;
@@ -2691,7 +2731,7 @@ mod tests {
     fn radio_group_ids_keep_the_plain_shape_when_nothing_needs_escaping() {
         let markup = RadioGroup::new("speed", RadioOption::new("standard", "Standard"))
             .label("Shipping speed")
-            .render()
+            .to_html()
             .into_string();
         assert!(markup.contains(r#"id="speed-standard""#), "{markup}");
     }
@@ -2703,7 +2743,7 @@ mod tests {
         let markup = RadioGroup::new("speed", RadioOption::new("standard", "Standard"))
             .id_prefix("row-7")
             .label("Shipping speed")
-            .render()
+            .to_html()
             .into_string();
         assert!(
             markup.contains(r#"id="row--2D7-speed-standard""#),
@@ -2726,7 +2766,7 @@ mod tests {
             .class("field")
             .label_class("field__legend")
             .label("Shipping speed")
-            .render()
+            .to_html()
             .into_string();
         // `required` marks the group by marking each control in it.
         assert_eq!(markup.matches(" required").count(), 2, "{markup}");
@@ -2756,7 +2796,7 @@ mod tests {
         let markup = RadioGroup::new("speed", RadioOption::new("standard", "Standard"))
             .hx("post", "/quote")
             .label("Shipping speed")
-            .render()
+            .to_html()
             .into_string();
         assert!(markup.contains(r#"hx-post="/quote""#), "{markup}");
     }
@@ -2766,7 +2806,7 @@ mod tests {
         let markup = RadioGroup::new("speed", RadioOption::new("standard", "Standard"))
             .option(RadioOption::new("overnight", "Overnight").disabled())
             .label("Shipping speed")
-            .render()
+            .to_html()
             .into_string();
         assert_eq!(markup.matches(" disabled").count(), 1, "{markup}");
         assert!(
@@ -2784,7 +2824,7 @@ mod tests {
         let markup = RadioGroup::new("speed", RadioOption::new("standard", "Standard"))
             .aria_required()
             .label("Shipping speed")
-            .render()
+            .to_html()
             .into_string();
         let group = open_tag_of_group(&markup);
         assert!(group.contains("<fieldset"), "{markup}");
@@ -2800,7 +2840,7 @@ mod tests {
         let markup = RadioGroup::new("speed", RadioOption::new("standard", "Standard").checked())
             .option(RadioOption::new("express", "Express").checked())
             .label("Shipping speed")
-            .render()
+            .to_html()
             .into_string();
         assert_eq!(markup.matches(" checked").count(), 1, "{markup}");
         assert!(
@@ -2815,7 +2855,7 @@ mod tests {
             .option(RadioOption::new("express", "Express"))
             .checked_value("express")
             .label("Shipping speed")
-            .render()
+            .to_html()
             .into_string();
         assert_eq!(markup.matches(" checked").count(), 1, "{markup}");
         let express = markup
@@ -2834,7 +2874,7 @@ mod tests {
             .aria_invalid(true)
             .described_by("speed-error")
             .label("Shipping speed")
-            .render()
+            .to_html()
             .into_string();
         assert_eq!(
             markup.matches(r#"aria-invalid="true""#).count(),
@@ -2855,7 +2895,7 @@ mod tests {
         let markup = RadioGroup::new("speed", RadioOption::new("standard", "Standard"))
             .label_class("field__legend")
             .aria_label("Shipping speed")
-            .render()
+            .to_html()
             .into_string();
         assert!(!markup.contains("field__legend"), "{markup}");
     }
@@ -2869,7 +2909,7 @@ mod tests {
             .option(RadioOption::new("express", "Express"))
             .hx("post", "/quote")
             .label("Shipping speed")
-            .render()
+            .to_html()
             .into_string();
         assert_eq!(markup.matches(r#"hx-post="/quote""#).count(), 2, "{markup}");
         assert!(!open_tag_of_group(&markup).contains("hx-post"), "{markup}");
@@ -3035,17 +3075,17 @@ mod tests {
         let markup = Select::new("s")
             .options([SelectOption::new("", "— Select —").disabled()])
             .label("Size")
-            .render()
+            .to_html()
             .into_string();
         assert!(markup.contains(r#"value="""#), "{markup}");
         let markup = RadioGroup::new("g", RadioOption::new("", "None"))
             .label("Choice")
-            .render()
+            .to_html()
             .into_string();
         assert!(markup.contains(r#"value="""#), "{markup}");
         assert!(
             Img::decorative("/x.png")
-                .render()
+                .to_html()
                 .into_string()
                 .contains(r#"alt="""#)
         );
@@ -3074,7 +3114,7 @@ mod tests {
     fn a_digit_led_group_name_gets_a_selector_safe_id() {
         let markup = RadioGroup::new("1plan", RadioOption::new("2x", "Two"))
             .label("Plan")
-            .render()
+            .to_html()
             .into_string();
         assert_eq!(first_id(&markup), "_1plan-2x", "{markup}");
         assert!(markup.contains(r#"for="_1plan-2x""#), "{markup}");
@@ -3084,7 +3124,7 @@ mod tests {
     fn an_empty_group_name_and_value_get_a_selector_safe_id() {
         let markup = RadioGroup::new("", RadioOption::new("", "None"))
             .label("Plan")
-            .render()
+            .to_html()
             .into_string();
         assert_eq!(first_id(&markup), "_-", "{markup}");
     }
@@ -3094,7 +3134,7 @@ mod tests {
         let markup = RadioGroup::new("speed", RadioOption::new("fast", "Fast"))
             .id_prefix("7")
             .label("Speed")
-            .render()
+            .to_html()
             .into_string();
         assert_eq!(first_id(&markup), "_7-speed-fast", "{markup}");
     }
@@ -3104,11 +3144,11 @@ mod tests {
         // `1plan` becomes `_1plan`, so `_1plan` itself must move too.
         let escaped = RadioGroup::new("1plan", RadioOption::new("a", "A"))
             .label("One")
-            .render()
+            .to_html()
             .into_string();
         let underscored = RadioGroup::new("_1plan", RadioOption::new("a", "A"))
             .label("Two")
-            .render()
+            .to_html()
             .into_string();
         assert_eq!(first_id(&underscored), "__1plan-a", "{underscored}");
         assert_ne!(first_id(&escaped), first_id(&underscored));
@@ -3123,7 +3163,7 @@ mod tests {
         ] {
             let markup = RadioGroup::new(name, RadioOption::new("a", "A"))
                 .label("Speed")
-                .render()
+                .to_html()
                 .into_string();
             assert_eq!(first_id(&markup), id, "{markup}");
         }

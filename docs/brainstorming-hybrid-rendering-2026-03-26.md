@@ -16,7 +16,7 @@
 
 1. **Macro attribute confusion** — developers write `#[static_get]` on a `POST` handler or a WebSocket route. The macro name implies GET semantics, but nothing prevents a developer from expecting it to work with other HTTP methods. Result: subtle misbehavior or confusing errors.
 
-2. **Return type mismatch at build time** — a `#[static_get]` handler returns `Result<Markup, AppError>` where `AppError` renders an HTML error page. At build time, if the handler errors, `autumn build` captures an error page HTML and writes it to `dist/` as if it were the real page. Silent data corruption.
+2. **Return type mismatch at build time** — a `#[static_get]` handler returns `Result<Html, AppError>` where `AppError` renders an HTML error page. At build time, if the handler errors, `autumn build` captures an error page HTML and writes it to `dist/` as if it were the real page. Silent data corruption.
 
 3. **Macro ordering with other attribute macros** — `#[tracing::instrument]` or `#[tower_http::trace]` stacked on a `#[static_get]` handler. Proc macro ordering in Rust is top-down. If another macro rewrites the function signature before `#[static_get]` sees it, the companion metadata function may generate incorrect type information.
 

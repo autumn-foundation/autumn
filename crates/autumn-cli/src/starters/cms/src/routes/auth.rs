@@ -37,8 +37,8 @@ async fn auth_page(
     session: &Session,
     csrf: &Csrf,
     title: &str,
-    content: Markup,
-) -> AutumnResult<Markup> {
+    content: Html,
+) -> AutumnResult<Html> {
     let settings = repos.settings().await?;
     let chrome = Chrome {
         nav: Vec::new(),
@@ -54,7 +54,7 @@ async fn auth_page(
     Ok(theme::active_theme(&settings).layout(&chrome, title, content))
 }
 
-fn login_form_markup(csrf: &Csrf, username: &str, error: Option<&str>) -> Markup {
+fn login_form_markup(csrf: &Csrf, username: &str, error: Option<&str>) -> Html {
     html! {
         h1 class="text-2xl font-bold mb-6" { "Log in" }
         @if let Some(error) = error {
@@ -84,7 +84,7 @@ fn login_form_markup(csrf: &Csrf, username: &str, error: Option<&str>) -> Markup
 }
 
 #[get("/login")]
-pub async fn login_form(repos: Repos, session: Session, csrf: Csrf) -> AutumnResult<Markup> {
+pub async fn login_form(repos: Repos, session: Session, csrf: Csrf) -> AutumnResult<Html> {
     let form = login_form_markup(&csrf, "", None);
     auth_page(&repos, &session, &csrf, "Log in", form).await
 }
@@ -174,7 +174,7 @@ fn register_form_markup(
     min_length: usize,
     form: (&str, &str),
     error: Option<&str>,
-) -> Markup {
+) -> Html {
     let (username, email) = form;
     html! {
         h1 class="text-2xl font-bold mb-6" { "Create an account" }
@@ -216,7 +216,7 @@ pub async fn register_form(
     csrf: Csrf,
     submit_token: Submit,
     State(state): State<AppState>,
-) -> AutumnResult<Markup> {
+) -> AutumnResult<Html> {
     let min_length = state.config_arc().auth.password.min_length;
     let form = register_form_markup(&csrf, submit_token.token(), min_length, ("", ""), None);
     auth_page(&repos, &session, &csrf, "Register", form).await

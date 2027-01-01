@@ -11,7 +11,7 @@ This is the view-layer companion to Autumn's other caching primitives:
 |-----------|--------|-------------|
 | `#[cached]` | repository / function results | data |
 | [`CacheResponseLayer`](#response-caching-cache-a-whole-page) | whole HTTP responses | per-URL |
-| **`cache_fragment`** | **rendered `Markup`** | **per-fragment** |
+| **`cache_fragment`** | **rendered `Html`** | **per-fragment** |
 
 For the first two rows, [`autumn cache audit`](cache-coherence.md) proves at
 build time that no `#[repository]` write can leave the value stale — declare a
@@ -41,7 +41,7 @@ request. Caching each fragment by `(identity, version)` means:
 ```rust
 use autumn_web::prelude::*;
 
-fn post_card(post: &Post) -> Markup {
+fn post_card(post: &Post) -> Html {
     cache_fragment_global(
         // identity: which fragment is this?
         format_args!("post_card:{}", post.id),
@@ -71,7 +71,7 @@ Use it in a list view exactly as you would any Maud component:
 
 ```rust
 #[get("/")]
-pub async fn index(mut db: Db) -> AutumnResult<Markup> {
+pub async fn index(mut db: Db) -> AutumnResult<Html> {
     let posts = Post::published(&mut db).await?;
     Ok(html! {
         div class="space-y-4" {
@@ -105,7 +105,7 @@ hand — for example from `AppState::cache()` in a handler:
 
 ```rust
 #[get("/")]
-pub async fn index(state: AppState, mut db: Db) -> AutumnResult<Markup> {
+pub async fn index(state: AppState, mut db: Db) -> AutumnResult<Html> {
     let cache = state.cache();           // Option<Arc<dyn Cache>>
     let posts = Post::published(&mut db).await?;
     Ok(html! {
@@ -176,7 +176,7 @@ Fragments compose. An outer fragment whose render closure calls
 `cache_fragment` for its children reuses the children's cached markup:
 
 ```rust
-fn comment_thread(thread: &Thread) -> Markup {
+fn comment_thread(thread: &Thread) -> Html {
     cache_fragment_global(
         format_args!("thread:{}", thread.id),
         // outer version derived from the children, so the outer re-renders
@@ -194,7 +194,7 @@ fn comment_thread(thread: &Thread) -> Markup {
     )
 }
 
-fn comment_card(comment: &Comment) -> Markup {
+fn comment_card(comment: &Comment) -> Html {
     cache_fragment_global(
         format_args!("comment:{}", comment.id),
         comment.updated_at,

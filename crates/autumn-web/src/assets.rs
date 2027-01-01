@@ -154,7 +154,7 @@ fn load_embedded_vendor_manifest() -> Option<VendorManifest> {
 /// for SRI. Never the framework's compiled copy: the pinned `integrity` hash
 /// describes the vendored file in `static/`, not the framework's bytes.
 #[cfg(feature = "maud")]
-fn render_javascript_tag(asset: &VendorAsset) -> maud::Markup {
+fn render_javascript_tag(asset: &VendorAsset) -> maud::Html {
     maud::html! {
         script
             src=(app_asset_url(&asset.file))
@@ -191,7 +191,7 @@ fn render_javascript_tag(asset: &VendorAsset) -> maud::Markup {
 #[cfg(feature = "maud")]
 #[must_use]
 #[allow(clippy::option_if_let_else)] // side-effecting else branch makes map_or_else harder to read
-pub fn javascript_include_tag(name: &str) -> maud::Markup {
+pub fn javascript_include_tag(name: &str) -> maud::Html {
     if let Some(asset) = load_vendor_manifest().and_then(|m| m.assets.get(name)) {
         render_javascript_tag(asset)
     } else {
@@ -209,7 +209,7 @@ pub fn javascript_include_tag(name: &str) -> maud::Markup {
 /// named asset.  Always contains an HTML comment visible in View Source; in
 /// debug builds also fires `console.error` so `DevTools` catches the gap early.
 #[cfg(feature = "maud")]
-fn missing_asset_markup(name: &str) -> maud::Markup {
+fn missing_asset_markup(name: &str) -> maud::Html {
     let comment = format!(
         "<!-- autumn: asset '{name}' not found in {VENDOR_MANIFEST_FILE}; \
          run `autumn assets add {name}@<version>` -->"
@@ -220,11 +220,11 @@ fn missing_asset_markup(name: &str) -> maud::Markup {
              \u{2014} run autumn assets add {name}@<version>');"
         );
         maud::html! {
-            (maud::PreEscaped(comment))
-            script { (maud::PreEscaped(console_err)) }
+            (maud::Html::from_already_escaped(comment))
+            script { (maud::Html::from_already_escaped(console_err)) }
         }
     } else {
-        maud::html! { (maud::PreEscaped(comment)) }
+        maud::html! { (maud::Html::from_already_escaped(comment)) }
     }
 }
 

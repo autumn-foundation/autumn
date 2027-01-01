@@ -45,7 +45,7 @@ full reasoning.
 
 ```rust
 #[get("/posts/{id}")]
-async fn get_post(Path(id): Path<i32>) -> AutumnResult<Markup> {
+async fn get_post(Path(id): Path<i32>) -> AutumnResult<Html> {
     if id < 0 {
         return Err(AutumnError::bad_request_msg("id must be positive"));
     }
@@ -61,7 +61,7 @@ ran before the error.
 
 ```rust
 #[get("/data")]
-async fn load_data(db: Db) -> AutumnResult<Markup> {
+async fn load_data(db: Db) -> AutumnResult<Html> {
     let rows = db.run(|conn| load_all(conn)).await?;  // ? becomes AutumnError
     // ...
 }

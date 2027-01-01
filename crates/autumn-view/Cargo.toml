@@ -39,7 +39,7 @@ constela = ["wire", "dep:autumn-constela", "dep:http", "dep:thiserror"]
 autumn-constela = { path = "../autumn-constela", optional = true }
 autumn-ui = { path = "../autumn-ui", default-features = false, features = ["maud"], optional = true }
 http = { workspace = true, optional = true }
-maud = { version = "0.27", optional = true }
+maud = { version = "0.28", optional = true }
 serde = { workspace = true, optional = true }
 serde_json = { workspace = true, optional = true }
 thiserror = { workspace = true, optional = true }

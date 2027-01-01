@@ -2755,12 +2755,12 @@ mod tests {
         // The only surviving caller of `common.save` lives outside `routes/`.
         std::fs::write(
             src.join("components").join("navigation.rs"),
-            "fn nav(locale: &Locale) -> Markup { html! { (t!(locale, \"common.save\")) } }\n",
+            "fn nav(locale: &Locale) -> Html { html! { (t!(locale, \"common.save\")) } }\n",
         )
         .unwrap();
         std::fs::write(
             src.join("routes").join("posts.rs"),
-            "fn show(locale: &Locale) -> Markup { html! { (t!(locale, \"post.new\")) } }\n",
+            "fn show(locale: &Locale) -> Html { html! { (t!(locale, \"post.new\")) } }\n",
         )
         .unwrap();
 
@@ -2783,7 +2783,7 @@ mod tests {
         std::fs::create_dir_all(src.join("components")).unwrap();
         std::fs::write(
             src.join("components").join("nav.rs"),
-            "fn nav(locale: &Locale) -> Markup { html! { (t!(locale, \"post.index.title\")) } }\n",
+            "fn nav(locale: &Locale) -> Html { html! { (t!(locale, \"post.index.title\")) } }\n",
         )
         .unwrap();
 

@@ -267,7 +267,7 @@ at while impersonating a customer:
 
 ```rust,ignore
 #[get("/")]
-async fn home(State(state): State<AppState>, session: Session, csrf: CsrfToken) -> Markup {
+async fn home(State(state): State<AppState>, session: Session, csrf: CsrfToken) -> Html {
     let banner = autumn_admin_plugin::impersonation_banner_for(
         &state, &session, "/admin", csrf.token(), "_csrf",
     ).await;

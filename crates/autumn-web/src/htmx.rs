@@ -392,7 +392,7 @@ impl OobSwap {
 struct OobFragment {
     id: String,
     strategy: OobSwap,
-    markup: maud::Markup,
+    markup: String,
 }
 
 #[cfg(feature = "maud")]
@@ -407,7 +407,7 @@ struct OobFragment {
 /// ```rust
 /// use autumn_web::prelude::*;
 /// use autumn_web::htmx::{HtmxFragments, OobSwap};
-/// use maud::Render;
+/// use maud::ToHtml;
 ///
 /// let primary = html! { div { "Task created successfully!" } };
 /// let flash = html! { div id="flash-message" class="autumn-alert autumn-alert--success" { "Succesfully saved!" } };
@@ -417,8 +417,8 @@ struct OobFragment {
 ///     .oob("flash-message", flash)
 ///     .oob_with_strategy("task-count", OobSwap::InnerHTML, counter);
 ///
-/// // HtmxFragments implements `IntoResponse` and `maud::Render`
-/// let rendered = response.render().into_string();
+/// // HtmxFragments implements `IntoResponse` and `maud::ToHtml`
+/// let rendered = response.to_html().into_string();
 /// assert!(rendered.contains("<div>Task created successfully!</div>"));
 /// // htmx 2 reads `hx-swap-oob` from the fragment root, not from a carrier.
 /// assert!(rendered.contains("<template><div hx-swap-oob=\"true\" id=\"flash-message\""));
@@ -429,7 +429,7 @@ struct OobFragment {
 /// ```
 #[derive(Debug, Clone)]
 pub struct HtmxFragments {
-    primary: Option<maud::Markup>,
+    primary: Option<maud::Html>,
     oob: Vec<OobFragment>,
 }
 
@@ -437,7 +437,7 @@ pub struct HtmxFragments {
 impl HtmxFragments {
     /// Create a new builder with a primary fragment.
     #[must_use]
-    pub const fn new(primary: maud::Markup) -> Self {
+    pub const fn new(primary: maud::Html) -> Self {
         Self {
             primary: Some(primary),
             oob: Vec::new(),
@@ -455,7 +455,7 @@ impl HtmxFragments {
 
     /// Attach an out-of-band fragment using the default `OobSwap::True` strategy.
     #[must_use]
-    pub fn oob(self, id: impl Into<String>, markup: maud::Markup) -> Self {
+    pub fn oob(self, id: impl Into<String>, markup: maud::Html) -> Self {
         self.oob_with_strategy(id, OobSwap::True, markup)
     }
 
@@ -465,12 +465,12 @@ impl HtmxFragments {
         mut self,
         id: impl Into<String>,
         strategy: OobSwap,
-        markup: maud::Markup,
+        markup: maud::Html,
     ) -> Self {
         self.oob.push(OobFragment {
             id: id.into(),
             strategy,
-            markup,
+            markup: markup.into_string(),
         });
         self
     }
@@ -533,13 +533,24 @@ pub fn inject_hx_swap_oob(html: &str, oob_value: &str) -> Option<String> {
 }
 
 #[cfg(feature = "maud")]
-impl maud::Render for HtmxFragments {
-    fn render_to(&self, w: &mut String) {
+impl maud::ToHtml for HtmxFragments {
+    fn append_html_to(&self, output: &mut maud::Output) {
         if let Some(primary) = &self.primary {
-            primary.render_to(w);
+            output.push(primary);
         }
+        let mut oob = String::new();
+        self.write_oob(&mut oob);
+        // XSS-SAFETY: each fragment is `Html`, and `write_oob` escapes the swap value.
+        output.push_already_escaped(&oob);
+    }
+}
+
+#[cfg(feature = "maud")]
+impl HtmxFragments {
+    /// Append each out-of-band fragment to `w`, in its swap carrier.
+    fn write_oob(&self, w: &mut String) {
         for oob in &self.oob {
-            let rendered = &oob.markup.0;
+            let rendered = &oob.markup;
             if has_oob_attribute(rendered) || matches!(oob.strategy, OobSwap::Raw) {
                 w.push_str(rendered);
             } else if let Some(root) = oob
@@ -585,18 +596,14 @@ impl maud::Render for HtmxFragments {
 #[cfg(feature = "maud")]
 impl IntoResponse for HtmxFragments {
     fn into_response(self) -> Response {
-        use maud::Render;
-
-        let mut capacity = 0;
-        if let Some(primary) = &self.primary {
-            capacity += primary.0.len();
-        }
-        for oob in &self.oob {
-            capacity += oob.markup.0.len() + 64;
-        }
-        let mut w = String::with_capacity(capacity);
-
-        self.render_to(&mut w);
+        let mut fragments = self;
+        let mut w = fragments
+            .primary
+            .take()
+            .map(maud::Html::into_string)
+            .unwrap_or_default();
+        w.reserve(fragments.oob.iter().map(|oob| oob.markup.len() + 64).sum());
+        fragments.write_oob(&mut w);
         axum::response::Html(w).into_response()
     }
 }
@@ -1206,7 +1213,7 @@ mod tests {
     #[tokio::test]
     async fn htmx_fragments_positional_oob_uses_div_carrier_with_real_children() {
         use axum::response::IntoResponse;
-        use maud::Render;
+        use maud::ToHtml;
 
         for (strategy, value) in [
             (OobSwap::BeforeEnd, "beforeend:#list"),
@@ -1217,7 +1224,7 @@ mod tests {
             let fragment = maud::html! { li { "row" } };
             let rendered = HtmxFragments::oob_only()
                 .oob_with_strategy("list", strategy, fragment)
-                .render()
+                .to_html()
                 .into_string();
 
             let open = format!("<div hx-swap-oob=\"{value}\">");
@@ -1265,7 +1272,7 @@ mod tests {
     #[cfg(feature = "maud")]
     #[tokio::test]
     async fn htmx_fragments_inner_html_oob_uses_div_carrier_with_real_children() {
-        use maud::Render;
+        use maud::ToHtml;
 
         for (strategy, value) in [
             (OobSwap::InnerHTML, "innerHTML:#count"),
@@ -1277,7 +1284,7 @@ mod tests {
             let fragment = maud::html! { span { "5" } };
             let rendered = HtmxFragments::oob_only()
                 .oob_with_strategy("count", strategy, fragment)
-                .render()
+                .to_html()
                 .into_string();
 
             let open = format!("<div hx-swap-oob=\"{value}\">");
@@ -1310,7 +1317,7 @@ mod tests {
     #[cfg(feature = "maud")]
     #[test]
     fn htmx_fragments_element_swap_puts_attribute_on_root() {
-        use maud::Render;
+        use maud::ToHtml;
 
         for (strategy, value) in [
             (OobSwap::True, "true"),
@@ -1326,7 +1333,7 @@ mod tests {
         ] {
             let rendered = HtmxFragments::oob_only()
                 .oob_with_strategy("badge", strategy, maud::html! { div id="badge" { "3" } })
-                .render()
+                .to_html()
                 .into_string();
             assert_eq!(
                 rendered,
@@ -1340,7 +1347,7 @@ mod tests {
     #[cfg(feature = "maud")]
     #[test]
     fn htmx_fragments_element_swap_wraps_extra_roots() {
-        use maud::Render;
+        use maud::ToHtml;
 
         let fragment = maud::html! {
             div id="badge" { "3" }
@@ -1348,7 +1355,7 @@ mod tests {
         };
         let rendered = HtmxFragments::oob_only()
             .oob("badge", fragment)
-            .render()
+            .to_html()
             .into_string();
         assert_eq!(
             rendered,
@@ -1360,11 +1367,11 @@ mod tests {
     #[cfg(feature = "maud")]
     #[test]
     fn htmx_fragments_delete_keeps_template_carrier() {
-        use maud::Render;
+        use maud::ToHtml;
 
         let rendered = HtmxFragments::oob_only()
             .oob_with_strategy("badge", OobSwap::Delete, maud::html! {})
-            .render()
+            .to_html()
             .into_string();
         assert_eq!(
             rendered,
@@ -1502,7 +1509,7 @@ mod tests {
     fn test_inject_on_maud_markup() {
         use maud::html;
         let oob = html! { li id="item-1" { "Item" } };
-        let injected = inject_hx_swap_oob(&oob.0, "beforeend:#container");
+        let injected = inject_hx_swap_oob(&oob.into_string(), "beforeend:#container");
         assert_eq!(
             injected,
             Some("<li hx-swap-oob=\"beforeend:#container\" id=\"item-1\">Item</li>".to_string())

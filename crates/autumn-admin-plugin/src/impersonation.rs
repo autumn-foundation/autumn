@@ -34,7 +34,7 @@
 //!
 //! ```rust,ignore
 //! #[get("/")]
-//! async fn home(State(state): State<AppState>, session: Session, csrf: CsrfToken) -> Markup {
+//! async fn home(State(state): State<AppState>, session: Session, csrf: CsrfToken) -> Html {
 //!     let banner = autumn_admin_plugin::impersonation_banner_for(
 //!         &state, &session, "/admin", csrf.token(), "_csrf",
 //!     ).await;
@@ -57,7 +57,7 @@ use autumn_web::{AppState, AutumnResult};
 use axum::extract::{FromRequestParts, State};
 use axum::http::request::Parts;
 use axum::response::{IntoResponse, Redirect, Response};
-use maud::Markup;
+use maud::Html;
 use serde::Deserialize;
 
 use crate::routes::AdminPrefix;
@@ -118,7 +118,7 @@ pub async fn impersonation_banner_for(
     admin_prefix: &str,
     csrf_token: &str,
     csrf_form_field: &str,
-) -> Option<Markup> {
+) -> Option<Html> {
     let active = impersonation::impersonation_state(state, session).await?;
     Some(impersonation_banner(&ImpersonationBanner::new(
         &active,

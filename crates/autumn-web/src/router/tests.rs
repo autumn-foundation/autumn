@@ -2783,10 +2783,10 @@ async fn story_pages_inline_style_carries_csp_header_nonce() {
 #[cfg(feature = "maud")]
 #[tokio::test]
 async fn story_page_route_serves_a_fixture_in_its_shell() {
-    fn card(_: &dyn autumn_ui::AssetUrls) -> maud::Markup {
+    fn card(_: &dyn autumn_ui::AssetUrls) -> maud::Html {
         maud::html! { div class="ui-card" { "card" } }
     }
-    fn shell(title: &str, body: maud::Markup) -> autumn_ui::Document {
+    fn shell(title: &str, body: maud::Html) -> autumn_ui::Document {
         autumn_ui::Document::new(title, body).stylesheet("/static/css/app.css")
     }
     let catalogue = autumn_ui::fixture::Catalogue::new()

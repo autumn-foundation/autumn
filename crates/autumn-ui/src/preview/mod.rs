@@ -45,7 +45,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use maud::{Markup, html};
+use maud::{Html, html};
 
 pub use self::http::{Request, Response};
 use crate::assets::Unhashed;
@@ -287,7 +287,7 @@ impl Preview {
         Response::new(200, "application/json", body)
     }
 
-    fn index(&self) -> Markup {
+    fn index(&self) -> Html {
         let fixtures = self.catalogue.fixtures();
         let mut groups: Vec<&str> = Vec::new();
         for fixture in fixtures {
@@ -322,7 +322,7 @@ impl Preview {
 }
 
 /// A full page, with the live-reload client added to its head.
-fn page(markup: Markup) -> Response {
+fn page(markup: Html) -> Response {
     let mut html = markup.into_string();
     let tag = format!(r#"<script src="{LIVE_RELOAD_SCRIPT_PATH}" defer></script>"#);
     match html.find("</head>") {
@@ -450,7 +450,7 @@ mod tests {
     use super::*;
     use crate::fixture::Fixture;
 
-    fn hello(_: &dyn crate::AssetUrls) -> maud::Markup {
+    fn hello(_: &dyn crate::AssetUrls) -> maud::Html {
         maud::html! { p { "Hello" } }
     }
 
@@ -488,11 +488,13 @@ mod tests {
 
     #[test]
     fn page_adds_the_reload_client_to_the_head_or_the_end() {
-        let with_head = page(maud::PreEscaped("<html><head></head></html>".to_owned()));
+        let with_head = page(maud::Html::from_already_escaped(
+            "<html><head></head></html>".to_owned(),
+        ));
         assert!(with_head.text().contains(&format!(
             r#"<script src="{LIVE_RELOAD_SCRIPT_PATH}" defer></script></head>"#
         )));
-        let bare = page(maud::PreEscaped("<p>x</p>".to_owned()));
+        let bare = page(maud::Html::from_already_escaped("<p>x</p>".to_owned()));
         assert!(bare.text().ends_with("defer></script>"));
     }
 

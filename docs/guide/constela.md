@@ -33,7 +33,7 @@ use autumn_web::constela::{Document, Limits, RenderContext};
 use autumn_web::prelude::*;
 
 #[get("/generated")]
-async fn generated() -> AutumnResult<Markup> {
+async fn generated() -> AutumnResult<Html> {
     // In a real app this string came back from a model.
     let source = r#"{
       "version": "1.0",
@@ -62,7 +62,7 @@ describe a renderable UI is malformed input, the same class of fault a
 ## The pipeline
 
 ```text
- JSON  ──parse──▶  Program  ──validate──▶  Document  ──evaluate──▶  EvaluatedUi  ──write──▶  Markup
+ JSON  ──parse──▶  Program  ──validate──▶  Document  ──evaluate──▶  EvaluatedUi  ──write──▶  Html
         limits              references,               policy,                   escaping
         depth               allowlists,               id prefixing,
         size                shapes                    render limits
@@ -277,7 +277,7 @@ use autumn_web::prelude::*;
 use serde_json::{Map, Value};
 
 /// The htmx target. Re-rendered on every interaction.
-fn panel(document: &Document, state: &Map<String, Value>) -> AutumnResult<Markup> {
+fn panel(document: &Document, state: &Map<String, Value>) -> AutumnResult<Html> {
     let ctx = RenderContext {
         state: state.clone(),
         ..RenderContext::default()
@@ -287,7 +287,7 @@ fn panel(document: &Document, state: &Map<String, Value>) -> AutumnResult<Markup
 }
 
 #[post("/panel/action")]
-async fn act(session: Session, Form(form): Form<ActionForm>) -> AutumnResult<Markup> {
+async fn act(session: Session, Form(form): Form<ActionForm>) -> AutumnResult<Html> {
     let document = load_document(&session)?;
     let mut state = session_state(&session);
 

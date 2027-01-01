@@ -5,7 +5,7 @@
 //! key. Without JavaScript, the input is a plain file field. It submits with
 //! the form (use `enctype="multipart/form-data"`).
 
-use maud::{Markup, html};
+use maud::{Html, html};
 
 /// Options for [`direct_upload_field`].
 ///
@@ -132,11 +132,7 @@ fn humanize(name: &str) -> String {
 /// }
 /// ```
 #[must_use]
-pub fn direct_upload_field(
-    name: &str,
-    presign_url: &str,
-    config: &DirectUploadConfig<'_>,
-) -> Markup {
+pub fn direct_upload_field(name: &str, presign_url: &str, config: &DirectUploadConfig<'_>) -> Html {
     let id = config.id.map_or_else(
         || format!("upload-{}", if name.is_empty() { "file" } else { name }),
         str::to_owned,
@@ -190,7 +186,7 @@ pub fn direct_upload_field(
 /// This is [`direct_upload_field`] with an optional `accept` filter. See that
 /// function for the script contract and the no-JavaScript path.
 #[must_use]
-pub fn direct_upload_input(name: &str, presign_url: &str, accept: Option<&str>) -> Markup {
+pub fn direct_upload_input(name: &str, presign_url: &str, accept: Option<&str>) -> Html {
     let config = DirectUploadConfig {
         accept,
         ..DirectUploadConfig::new()
