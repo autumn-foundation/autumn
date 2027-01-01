@@ -163,6 +163,21 @@ fn the_report_names_the_routes_the_worst_moment_and_the_fix() {
 }
 
 #[test]
+fn a_kill_within_the_grace_cuts_what_runs_at_the_kill() {
+    // Killed 3 s after the signal, 2 s before the listener would stop.
+    let traffic = traffic(&[("/reports", 100_000, 110_000)]);
+    let (report, found) = render(&traffic, window(5, 35, Some(3)), "a");
+    assert!(found);
+    assert_has(&report, "0 s to finish (killed 3 s after the signal");
+    assert_has(&report, "takes 3 s of that");
+    // The report starts at 12:01:40.
+    assert_has(
+        &report,
+        "the signal: 2026-12-28 12:01:37 UTC, which cuts 1.",
+    );
+}
+
+#[test]
 fn a_long_enough_window_cuts_nothing() {
     let requests = [("/reports", 0, 41_200)];
     let (report, found) = render(&traffic(&requests), window(5, 42, Some(47)), "a");

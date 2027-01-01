@@ -59,6 +59,13 @@ impl Window {
         self.prestop.saturating_add(self.timeout)
     }
 
+    /// The seconds from the signal until the listener stops, or until the
+    /// platform kills the process, when that comes first.
+    fn grace(self) -> u64 {
+        self.kill_after
+            .map_or(self.prestop, |limit| limit.min(self.prestop))
+    }
+
     /// The platform's limit, when it ends the drain before the app does.
     fn cut_short(self) -> Option<u64> {
         self.kill_after.filter(|&limit| limit < self.full())
@@ -86,7 +93,7 @@ pub struct Cuts {
     share: f64,
     /// The most requests one restart cuts.
     worst: usize,
-    /// When the listener stops in that restart, in microseconds.
+    /// When the window opens in that restart, in microseconds.
     worst_at: i64,
 }
 
@@ -158,7 +165,7 @@ pub fn render(traffic: &Traffic, window: Window, source: &str) -> (String, bool)
             format!(
                 "killed {limit} s after the signal, and server.prestop_grace_secs takes {} s \
                  of that",
-                window.prestop
+                window.grace()
             )
         },
     );
@@ -216,7 +223,7 @@ fn render_cuts(out: &mut String, traffic: &Traffic, window: Window, cuts: &Cuts)
     let _ = writeln!(
         out,
         "   Worst moment for the signal: {} UTC, which cuts {}.",
-        clock(cuts.worst_at.saturating_sub(micros(window.prestop))),
+        clock(cuts.worst_at.saturating_sub(micros(window.grace()))),
         cuts.worst,
     );
 
