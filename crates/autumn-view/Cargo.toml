@@ -69,5 +69,10 @@ name = "form_gaps"
 path = "tests/form_gaps.rs"
 required-features = ["html", "wire"]
 
+[[test]]
+name = "record_list"
+path = "tests/record_list.rs"
+required-features = ["html", "wire"]
+
 [lints]
 workspace = true

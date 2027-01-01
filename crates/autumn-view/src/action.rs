@@ -131,6 +131,13 @@ impl ActionRef {
         self.get(field) == Some(CHECKED)
     }
 
+    /// The keys of the rows picked in the table that sends `field`, in the
+    /// order of the rows: see [`Picks`](crate::Picks). None when no row was.
+    pub fn picked(&self, field: &str) -> impl Iterator<Item = &str> {
+        let keys = self.get(field).unwrap_or_default().split(' ');
+        keys.filter(|key| !key.is_empty())
+    }
+
     /// Every field, in order.
     #[must_use]
     pub fn fields(&self) -> &[(String, String)] {

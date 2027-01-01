@@ -6,7 +6,6 @@
 //! real screen a `View` can say. [`page`] is the port. [`SampleJobs`] is a
 //! backend with fixed jobs, so every client draws the same data.
 
-use std::collections::BTreeSet;
 use std::sync::{Mutex, PoisonError};
 
 use autumn_view::{
@@ -19,6 +18,8 @@ use autumn_web::job::{
     JobAdminBackend, JobAdminFuture, JobAdminPage, JobAdminQuery, JobAdminRecord, JobAdminSnapshot,
     JobAdminStatus, JobId, JobScheduleSummary,
 };
+
+use crate::pager;
 
 /// Where the page is served.
 pub const PATH: &str = "/jobs";
@@ -343,48 +344,21 @@ fn actions(job: &JobAdminRecord) -> Result<View, KeyError> {
 }
 
 fn pager(list: List, page: &JobAdminPage) -> View {
-    let to = |label: &str, number: u64| {
-        link(
-            label,
+    let (number, total) = (page.page, page.total_pages());
+    let mut parts = vec![muted(format!("Page {number} of {total}"))];
+    parts.extend(pager::links(
+        number,
+        total,
+        ("Previous", "Next"),
+        |number| {
             format!(
                 "{PATH}?{}_page={number}&per_page={}",
                 list.key(),
                 page.per_page
-            ),
-        )
-    };
-    let mut parts = vec![muted(format!(
-        "Page {} of {}",
-        page.page,
-        page.total_pages()
-    ))];
-    if page.page > 1 {
-        parts.push(to("Previous", page.page - 1));
-    }
-    let mut previous = 0;
-    for number in shown_pages(page.page, page.total_pages()) {
-        if number > previous + 1 {
-            parts.push(muted("…"));
-        }
-        parts.push(if number == page.page {
-            strong(number.to_string())
-        } else {
-            to(&number.to_string(), number)
-        });
-        previous = number;
-    }
-    if page.page < page.total_pages() {
-        parts.push(to("Next", page.page + 1));
-    }
+            )
+        },
+    ));
     row(Space::Md, parts)
-}
-
-/// The pages a pager names: the first, the last, and those next to `page`.
-fn shown_pages(page: u64, total: u64) -> BTreeSet<u64> {
-    let near = page.saturating_sub(1)..=page.saturating_add(1);
-    near.chain([1, total])
-        .filter(|number| (1..=total).contains(number))
-        .collect()
 }
 
 fn schedules(schedules: &[JobScheduleSummary]) -> Result<View, KeyError> {
@@ -682,7 +656,7 @@ mod tests {
 
     #[test]
     fn a_pager_names_the_pages_around_this_one_and_both_ends() {
-        let pages = |page, total| shown_pages(page, total).into_iter().collect::<Vec<_>>();
+        let pages = |page, total| pager::shown(page, total).into_iter().collect::<Vec<_>>();
         assert_eq!(pages(1, 2), [1, 2]);
         assert_eq!(pages(5, 9), [1, 4, 5, 6, 9]);
         assert_eq!(pages(9, 9), [1, 8, 9]);

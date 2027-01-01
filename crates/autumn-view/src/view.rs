@@ -302,7 +302,13 @@ pub enum View {
         /// The table's key, unique among the tables of the tree.
         key: Key,
         /// The header of each column.
-        columns: Vec<String>,
+        columns: Vec<Column>,
+        /// How the user picks rows. Only a table in a [`View::Form`] has it.
+        #[cfg_attr(
+            feature = "wire",
+            serde(default, skip_serializing_if = "Option::is_none")
+        )]
+        picks: Option<Picks>,
         /// The rows, in order. Each has one cell for each column.
         rows: Vec<TableRow>,
         /// What the table says when it has no rows.
@@ -367,12 +373,89 @@ pub struct Item {
     pub view: View,
 }
 
+/// The header of one column of a [`View::Table`].
+///
+/// A column that does not sort is its label alone in JSON.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(
+    feature = "wire",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(from = "column_on_wire::Column", into = "column_on_wire::Column")
+)]
+pub struct Column {
+    /// The visible header.
+    pub label: String,
+    /// How the user sorts the rows by this column, if they can.
+    pub sort: Option<Sort>,
+}
+
+/// How a user sorts a table by one column.
+///
+/// The header is a link to the same screen with its rows in another order.
+/// The app orders them, so a client never sorts one page of many.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "wire", derive(serde::Serialize, serde::Deserialize))]
+pub struct Sort {
+    /// The path the header opens, as in [`View::Link`].
+    pub href: String,
+    /// The order the rows have now by this column. `None` when they are
+    /// sorted by another one.
+    pub order: Option<Order>,
+}
+
+/// An order of rows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(
+    feature = "wire",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(rename_all = "camelCase")
+)]
+pub enum Order {
+    /// The smallest first.
+    Ascending,
+    /// The largest first.
+    Descending,
+}
+
+/// How a user picks rows of a [`View::Table`].
+///
+/// The form around the table sends the keys of the picked rows as one field,
+/// with a space between two: see [`ActionRef::picked`]. With no row picked it sends
+/// no field. However many rows there are, they take one of the action's
+/// fields.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "wire", derive(serde::Serialize, serde::Deserialize))]
+pub struct Picks {
+    /// The action field, unique in its form.
+    pub name: Key,
+    /// The accessible name of the checkbox that picks every row, such as
+    /// "Select all rows".
+    pub all: String,
+}
+
+/// The checkbox of a row a user can pick.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "wire", derive(serde::Serialize, serde::Deserialize))]
+pub struct Pick {
+    /// Its accessible name, such as "Select Ada Park".
+    pub label: String,
+    /// Whether the row is picked.
+    pub picked: bool,
+}
+
 /// One row of a [`View::Table`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "wire", derive(serde::Serialize, serde::Deserialize))]
 pub struct TableRow {
     /// The row's key, unique within its table.
     pub key: Key,
+    /// The row's checkbox, in a table with [`Picks`]. `None` for a row nobody
+    /// can pick.
+    #[cfg_attr(
+        feature = "wire",
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
+    pub pick: Option<Pick>,
     /// What each column shows, in column order.
     pub cells: Vec<View>,
 }
@@ -397,6 +480,13 @@ pub enum ViewError {
     NoColumns(Key),
     /// A row does not have one cell for each column.
     CellCount {
+        /// The table.
+        table: Key,
+        /// The row.
+        row: Key,
+    },
+    /// A row can be picked, but its table sends no picks.
+    PickUnsent {
         /// The table.
         table: Key,
         /// The row.
@@ -465,7 +555,8 @@ pub enum ViewError {
     /// A refresh is inside this form. On the web it would send the form's
     /// inputs.
     RefreshInForm(Key),
-    /// An action stopped with work left, but replaced no region that says so.
+    /// An action stopped with work left, but replaced no region. The region
+    /// says what goes on, and on the web page it also holds the rest.
     PendingUnseen,
     /// An action stopped with work left and also asks for another screen.
     PendingNavigate,
@@ -479,7 +570,8 @@ pub enum ViewError {
     /// byte an HTTP header cannot carry. Percent-encode anything outside
     /// printable ASCII.
     BadNavigate(String),
-    /// A navigate effect has a message with no text.
+    /// A navigate effect has a message, or a pending confirm a question, with
+    /// no text.
     BlankMessage,
 }
 
@@ -496,6 +588,10 @@ impl fmt::Display for ViewError {
             Self::CellCount { table, row } => write!(
                 f,
                 "row {row:?} of table {table:?} needs one cell for each column"
+            ),
+            Self::PickUnsent { table, row } => write!(
+                f,
+                "row {row:?} can be picked, but table {table:?} sends no picks"
             ),
             Self::DuplicateItem { list, item } => {
                 write!(f, "list {list:?} has two items keyed {item:?}")
@@ -545,10 +641,10 @@ impl fmt::Display for ViewError {
             ),
             Self::RefreshInForm(key) => write!(f, "form {key:?} holds a refresh"),
             Self::PendingUnseen => {
-                f.write_str("a pending load replaces no region, so nothing shows it")
+                f.write_str("a pending step replaces no region, so nothing shows it")
             }
             Self::PendingNavigate => {
-                f.write_str("a pending load cannot also navigate to another screen")
+                f.write_str("a pending step cannot also navigate to another screen")
             }
             Self::Unlabelled => {
                 f.write_str("a button, input, link or empty state has a blank label")
@@ -560,7 +656,7 @@ impl fmt::Display for ViewError {
                     "navigate path {path:?} is not a printable path on this app"
                 )
             }
-            Self::BlankMessage => f.write_str("a navigate has a blank message"),
+            Self::BlankMessage => f.write_str("a navigate or a confirm has a blank message"),
         }
     }
 }
@@ -745,6 +841,55 @@ impl View {
             .any(|child| child.set_input(input, text))
     }
 
+    /// Pick the row `row` of the table that sends the field `name` in the form
+    /// keyed `form`, or take the pick back. Returns whether the user can pick
+    /// that row.
+    pub fn pick(&mut self, form: &Key, name: &Key, row: &Key, picked: bool) -> bool {
+        self.picking(form, name).is_some_and(|rows| {
+            let pick = rows
+                .iter_mut()
+                .find(|own| own.key == *row)
+                .and_then(|own| own.pick.as_mut());
+            pick.is_some_and(|pick| {
+                pick.picked = picked;
+                true
+            })
+        })
+    }
+
+    /// Pick every row a user can pick in that table, or none. Returns whether
+    /// the table was found.
+    pub fn pick_all(&mut self, form: &Key, name: &Key, picked: bool) -> bool {
+        self.picking(form, name).is_some_and(|rows| {
+            for pick in rows.iter_mut().filter_map(|row| row.pick.as_mut()) {
+                pick.picked = picked;
+            }
+            true
+        })
+    }
+
+    /// The rows of the table that sends the field `name` in the form `form`.
+    fn picking(&mut self, form: &Key, name: &Key) -> Option<&mut Vec<TableRow>> {
+        if matches!(self, Self::Form { key, .. } if key == form) {
+            return self.picked_rows(name);
+        }
+        self.children_mut()
+            .into_iter()
+            .find_map(|child| child.picking(form, name))
+    }
+
+    fn picked_rows(&mut self, field: &Key) -> Option<&mut Vec<TableRow>> {
+        if matches!(self, Self::Table { picks: Some(picks), .. } if picks.name == *field) {
+            return match self {
+                Self::Table { rows, .. } => Some(rows),
+                _ => None,
+            };
+        }
+        self.children_mut()
+            .into_iter()
+            .find_map(|child| child.picked_rows(field))
+    }
+
     /// The first required control of this form that holds nothing, in document
     /// order. `None` when there is none, or this node is not a [`View::Form`].
     ///
@@ -788,8 +933,9 @@ impl View {
     }
 
     /// What a submit of this form runs: its action, with each input's text,
-    /// each select's value and each checked checkbox added as a field, in
-    /// document order. `None` when this node is not a [`View::Form`].
+    /// each select's value, each checked checkbox and the picked rows of each
+    /// table added as a field, in document order. `None` when this node is not
+    /// a [`View::Form`].
     ///
     /// Line breaks are dropped from one line of text, as a browser drops
     /// them. In a [`Format::Area`] and a [`Format::Code`] each one is a
@@ -820,6 +966,14 @@ impl View {
                     checked: true,
                     ..
                 } => (name, CHECKED.to_owned()),
+                Self::Table {
+                    picks: Some(picks),
+                    rows,
+                    ..
+                } => match sent_picks(rows) {
+                    Some(keys) => (&picks.name, keys),
+                    None => return,
+                },
                 _ => return,
             };
             if let Ok(action) = &submitted {
@@ -931,7 +1085,7 @@ impl<'a> Checker<'a> {
     fn table(
         &mut self,
         key: &'a Key,
-        columns: &[String],
+        columns: &[Column],
         rows: &'a [TableRow],
         empty: &str,
     ) -> Result<(), ViewError> {
@@ -941,8 +1095,13 @@ impl<'a> Checker<'a> {
         if columns.is_empty() {
             return Err(ViewError::NoColumns(key.clone()));
         }
-        if is_blank(empty) || columns.iter().any(|column| is_blank(column)) {
+        if is_blank(empty) || columns.iter().any(|column| is_blank(&column.label)) {
             return Err(ViewError::Unlabelled);
+        }
+        for sort in columns.iter().filter_map(|column| column.sort.as_ref()) {
+            if !is_local_path(&sort.href) {
+                return Err(ViewError::ExternalHref(sort.href.clone()));
+            }
         }
         let mut seen = BTreeSet::new();
         for row in rows {
@@ -960,6 +1119,45 @@ impl<'a> Checker<'a> {
             }
         }
         Ok(())
+    }
+
+    /// Check how the rows of the table `key` are picked, and count what the
+    /// picks can send.
+    fn picks(
+        &self,
+        key: &Key,
+        picks: Option<&'a Picks>,
+        rows: &[TableRow],
+        form: Option<&mut Form<'a>>,
+    ) -> Result<(), ViewError> {
+        let mut bytes = 0;
+        for row in rows {
+            let Some(pick) = &row.pick else { continue };
+            if picks.is_none() {
+                return Err(ViewError::PickUnsent {
+                    table: key.clone(),
+                    row: row.key.clone(),
+                });
+            }
+            if is_blank(&pick.label) {
+                return Err(ViewError::Unlabelled);
+            }
+            bytes += row.key.as_str().len() + usize::from(bytes > 0);
+        }
+        let Some(Picks { name, all }) = picks else {
+            return Ok(());
+        };
+        if is_blank(all) {
+            return Err(ViewError::Unlabelled);
+        }
+        if self.in_details {
+            return Err(ViewError::InputInDetails(all.clone()));
+        }
+        if bytes > MAX_VALUE_LEN {
+            return Err(ViewError::InputTooLong(name.clone()));
+        }
+        form.ok_or_else(|| ViewError::OutsideForm(all.clone()))?
+            .add(name, bytes)
     }
 
     fn node(&mut self, node: &'a View, form: Option<&mut Form<'a>>) -> Result<(), ViewError> {
@@ -992,9 +1190,13 @@ impl<'a> Checker<'a> {
             View::Table {
                 key,
                 columns,
+                picks,
                 rows,
                 empty,
-            } => self.table(key, columns, rows, empty)?,
+            } => {
+                self.table(key, columns, rows, empty)?;
+                self.picks(key, picks.as_ref(), rows, form)?;
+            }
             View::Details { key, .. } if !self.details.insert(key) => {
                 return Err(ViewError::DuplicateDetails(key.clone()));
             }
@@ -1164,6 +1366,58 @@ fn check_options(name: &Key, options: &[Choice], value: &str) -> Result<(), View
     } else {
         Err(ViewError::BadOptions(name.clone()))
     }
+}
+
+/// The JSON of a [`Column`]: its label, or an object once it sorts.
+#[cfg(feature = "wire")]
+mod column_on_wire {
+    use super::Sort;
+
+    #[derive(serde::Serialize, serde::Deserialize)]
+    #[serde(untagged)]
+    pub enum Column {
+        Plain(String),
+        Sorted { label: String, sort: Sort },
+    }
+
+    impl From<Column> for super::Column {
+        fn from(column: Column) -> Self {
+            match column {
+                Column::Plain(label) => Self { label, sort: None },
+                Column::Sorted { label, sort } => Self {
+                    label,
+                    sort: Some(sort),
+                },
+            }
+        }
+    }
+
+    impl From<super::Column> for Column {
+        fn from(super::Column { label, sort }: super::Column) -> Self {
+            match sort {
+                None => Self::Plain(label),
+                Some(sort) => Self::Sorted { label, sort },
+            }
+        }
+    }
+}
+
+/// The keys of the picked rows with a space between two, or `None` when there
+/// is none. A key has no space.
+pub(crate) fn sent_picks(rows: &[TableRow]) -> Option<String> {
+    let keys: Vec<&str> = rows
+        .iter()
+        .filter(|row| row.pick.as_ref().is_some_and(|pick| pick.picked))
+        .map(|row| row.key.as_str())
+        .collect();
+    (!keys.is_empty()).then(|| keys.join(" "))
+}
+
+/// Whether every row a user can pick is picked, and there is one.
+#[must_use]
+pub fn all_picked(rows: &[TableRow]) -> bool {
+    let mut picks = rows.iter().filter_map(|row| row.pick.as_ref()).peekable();
+    picks.peek().is_some() && picks.all(|pick| pick.picked)
 }
 
 /// What an input of `format` that holds `text` sends.
@@ -1358,15 +1612,97 @@ pub fn item(key: Key, view: impl Into<View>) -> Item {
 #[must_use]
 pub fn table(
     key: Key,
-    columns: impl IntoIterator<Item = impl Into<String>>,
+    columns: impl IntoIterator<Item = impl Into<Column>>,
     rows: impl IntoIterator<Item = TableRow>,
     empty: impl Into<String>,
 ) -> View {
     View::Table {
         key,
         columns: columns.into_iter().map(Into::into).collect(),
+        picks: None,
         rows: rows.into_iter().collect(),
         empty: empty.into(),
+    }
+}
+
+/// A [`table`] in a form, whose rows the user picks. Give a row its checkbox
+/// with [`TableRow::pick`].
+///
+/// ```
+/// use autumn_view::{
+///     ActionRef, Key, Space, form, pick_table, picks, stack, submit, table_row, text,
+/// };
+///
+/// let (field, row) = (Key::new("ids")?, Key::new("7")?);
+/// let people = pick_table(
+///     Key::new("people")?,
+///     picks(field.clone(), "Select all rows"),
+///     ["Name"],
+///     [table_row(row.clone(), [text("Ada")]).pick("Select Ada")],
+///     "No people.",
+/// );
+/// let bulk = Key::new("bulk")?;
+/// let mut view = form(
+///     bulk.clone(),
+///     ActionRef::new("people.delete")?,
+///     stack(Space::Sm, [people, submit("Delete").into()]),
+/// );
+/// assert!(view.pick(&bulk, &field, &row, true));
+/// let action = view.submission().expect("a form")?;
+/// assert_eq!(action.picked("ids").collect::<Vec<_>>(), ["7"]);
+/// # Ok::<(), autumn_view::KeyError>(())
+/// ```
+#[must_use]
+pub fn pick_table(
+    key: Key,
+    picks: Picks,
+    columns: impl IntoIterator<Item = impl Into<Column>>,
+    rows: impl IntoIterator<Item = TableRow>,
+    empty: impl Into<String>,
+) -> View {
+    View::Table {
+        key,
+        columns: columns.into_iter().map(Into::into).collect(),
+        picks: Some(picks),
+        rows: rows.into_iter().collect(),
+        empty: empty.into(),
+    }
+}
+
+/// Picks sent as the action field `name`. `all` names the checkbox that picks
+/// every row.
+#[must_use]
+pub fn picks(name: Key, all: impl Into<String>) -> Picks {
+    Picks {
+        name,
+        all: all.into(),
+    }
+}
+
+impl Column {
+    /// A column that does not sort.
+    #[must_use]
+    pub fn new(label: impl Into<String>) -> Self {
+        Self {
+            label: label.into(),
+            sort: None,
+        }
+    }
+
+    /// Let the user sort by this column: see [`Sort`].
+    #[must_use]
+    pub fn sort(mut self, href: impl Into<String>, order: Option<Order>) -> Self {
+        self.sort = Some(Sort {
+            href: href.into(),
+            order,
+        });
+        self
+    }
+}
+
+impl<T: Into<String>> From<T> for Column {
+    fn from(label: T) -> Self {
+        Self::new(label)
     }
 }
 
@@ -1375,7 +1711,21 @@ pub fn table(
 pub fn table_row(key: Key, cells: impl IntoIterator<Item = View>) -> TableRow {
     TableRow {
         key,
+        pick: None,
         cells: cells.into_iter().collect(),
+    }
+}
+
+impl TableRow {
+    /// Let the user pick this row with a checkbox named `label`. The table is
+    /// a [`pick_table`].
+    #[must_use]
+    pub fn pick(mut self, label: impl Into<String>) -> Self {
+        self.pick = Some(Pick {
+            label: label.into(),
+            picked: false,
+        });
+        self
     }
 }
 

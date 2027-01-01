@@ -995,3 +995,81 @@ page shows it. This needs no script.
 - "Leave blank to keep current" is above the password box, not in it.
 - The GPUI client has no date picker. It asks for `YYYY-MM-DD`.
 - A form holds about five text areas.
+
+## Amendment 15 (2027-01-01): a third real screen, the record list
+
+Status stays Proposed. `examples/view-tasks` now has the admin panel's list of
+records (`model_list_page`) as a `View`, at `/members`. It searches, filters,
+sorts and pages, and it runs an action on the records a user picks. It reads
+the same `AdminField`, `AdminAction` and `ListResult` as the original. Three
+things had no node. They are built on the web, on the headless screen and in
+the GPUI client.
+
+### A question before the rest of an action
+
+`Pending::Confirm { question, resume }` is a second step an action can stop at
+(amendment 5). The client shows the replaced regions, asks the question, and
+posts `resume` on a yes. On a no it does nothing.
+
+- The app writes the question, so it names the action and the number of
+  records. It asks only when there is something to ask: with no row picked,
+  the answer is a note and no question.
+- Nothing waits on the server. `resume` is an ordinary action, and the handler
+  checks it again. The question protects a user from a slip. It does not
+  protect the app from a client, which can post `resume` at once.
+- On the web it is `hx-confirm` on the element that `Pending::Load` uses, so it
+  needs no script. The browser draws the dialog. The GPUI client draws its
+  own. The focus starts on Cancel and stays in the dialog, and Escape says no.
+- That element now has `hx-history="false"`. htmx keeps a copy of a page a user
+  leaves, and a copy with the element would ask again on Back.
+- A test reads `Screen::asks`, then says yes with `resume` or no with
+  `decline`.
+
+The other design was a `confirm` text on a button. It cannot say how many rows
+are picked, and here the chosen option decides if there is a question.
+
+### Rows a user picks
+
+`pick_table` is a table in a form whose rows have a checkbox. The form sends the
+keys of the picked rows as **one** field, with a space between two, and
+`ActionRef::picked` reads them. A key has no space. One field per row would
+reach the limit of 32 fields, and a field name cannot repeat.
+
+- HTML sends one `p.<field>` per checked box, and `action_from_form` joins
+  them. So a browser and a native client send the same action.
+- A row without `.pick(…)` has no checkbox, such as a record with no id.
+- The header has a checkbox that picks every row. HTML has none, so
+  `html::VIEW_JS` is the first script of this crate: 22 lines, and only for
+  this. Without it a user picks each row.
+
+### Columns a user sorts by
+
+A `Column` has an optional `sort`: the path its header opens, and the order the
+rows have now. The app makes the path and orders the rows, because a client has
+one page of many. HTML writes `aria-sort`. GPUI has no attribute for it, so the
+client says the order in the name of the link.
+
+### What needed nothing new
+
+- **Search.** A form posts `list.find`, and the answer navigates to the URL of
+  that search. The form's own fields carry the sort and the filters. So the URL
+  holds the whole state on the web and in the GPUI client.
+- **Pages** are links, as on the Jobs page.
+
+### What the port loses
+
+| The original | The port |
+|---|---|
+| A search runs while the user types | It runs on Enter or on the button. |
+| "Download CSV" and "Import CSV" | Left out. A link opens a screen, and a native client has no way to save a file. |
+| Buttons in the title line of the card | A line above the card. The title line holds text. |
+| The page's own dialog | The browser's dialog on the web. |
+| "View" in each row | Left out, because the record page is not ported. |
+| Small buttons in each row | A link. A button has one size. |
+
+Ten "Edit" links have the same accessible name, as in the original. A button
+has `about` for that (amendment 8), and a link does not.
+
+The port also found a fault in autumn-admin-plugin: `AdminAction` has a public
+field of the type `ActionStyle`, which the crate did not export. So no app
+could declare a bulk action of its own. It is exported now.

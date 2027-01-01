@@ -17,6 +17,7 @@ use gpui::{
 };
 
 use crate::apply::{self, Next, apply};
+use crate::ask::Ask;
 use crate::controls::FILL_IN;
 use crate::field::{Field, FieldEvent};
 use crate::net::{self, NetError, Origin, Request, Session};
@@ -173,6 +174,9 @@ pub struct Client {
     keep_error: bool,
     /// What an action left to say on the screen it opened, until that shows.
     arriving: Option<String>,
+    /// What an action asks before the rest of it runs. Nothing else runs
+    /// until the user answers.
+    asking: Option<Ask>,
 }
 
 impl Client {
@@ -218,6 +222,7 @@ impl Client {
             reveal: false,
             keep_error: false,
             arriving: None,
+            asking: None,
         };
         client.load(path, cx);
         client
@@ -377,6 +382,37 @@ impl Client {
         cx.notify();
     }
 
+    /// Pick the row `row` of the table that sends `name`, or every row when
+    /// there is none, or take the pick back.
+    pub fn pick(
+        &mut self,
+        form: &Key,
+        name: &Key,
+        row: Option<&Key>,
+        picked: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if let Screen::Ready(Loaded { view, .. }) = &mut self.screen {
+            match row {
+                Some(row) => view.pick(form, name, row, picked),
+                None => view.pick_all(form, name, picked),
+            };
+        }
+        cx.notify();
+    }
+
+    /// Take the answer to the question, and run the rest of the action on a
+    /// yes.
+    pub fn answer(&mut self, yes: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(ask) = self.asking.take() {
+            ask.give_back(window, cx);
+            if yes {
+                self.run_action(&ask.rest, cx);
+            }
+        }
+        cx.notify();
+    }
+
     /// Show the options of the select `name` of the form keyed `form`, or
     /// hide them.
     pub fn choose(&mut self, form: &Key, name: &Key, cx: &mut Context<Self>) {
@@ -482,7 +518,7 @@ impl Client {
         let Source::Remote { session, agent, .. } = &self.source else {
             return None;
         };
-        if self.loading || self.acting {
+        if self.loading || self.acting || self.asking.is_some() {
             return None;
         }
         let request = self.screen.action_request(&lock(session), action).ok()?;
@@ -519,6 +555,9 @@ impl Client {
                         self.load(path, cx);
                     }
                     Next::Resume(rest) => self.start(&rest, true, cx),
+                    Next::Ask(question, rest) => {
+                        self.asking = Some(Ask::new(question, rest, cx));
+                    }
                     Next::Stay | Next::Refetch(_) | Next::Refuse(_) => {}
                 }
             }
@@ -635,6 +674,7 @@ impl Client {
         match next {
             Next::Stay => {}
             Next::Resume(rest) => self.start(&rest, true, cx),
+            Next::Ask(question, rest) => self.asking = Some(Ask::new(question, rest, cx)),
             Next::Navigate(path) => {
                 self.arriving = outcome.message().map(str::to_owned);
                 self.load(path, cx);
@@ -913,6 +953,9 @@ impl Render for Client {
             window.focus(&focus, cx);
             self.reveal = true;
         }
+        if let Some(ask) = &mut self.asking {
+            ask.take_focus(window, cx);
+        }
         let body = self.body(cx);
         self.reveal = false;
         let t = &self.theme;
@@ -920,10 +963,18 @@ impl Render for Client {
             .id("root")
             .track_focus(&self.focus)
             .on_action(cx.listener(|client, _: &FocusNext, window, cx| {
+                if let Some(ask) = &client.asking {
+                    ask.next(window, cx);
+                    return;
+                }
                 client.reveal = true;
                 window.focus_next(cx);
             }))
             .on_action(cx.listener(|client, _: &FocusPrev, window, cx| {
+                if let Some(ask) = &client.asking {
+                    ask.next(window, cx);
+                    return;
+                }
                 client.reveal = true;
                 window.focus_prev(cx);
             }))
@@ -954,6 +1005,7 @@ impl Render for Client {
                         ),
                     ),
             )
+            .children(self.asking.as_ref().map(|ask| ask.view(t, cx)))
     }
 }
 

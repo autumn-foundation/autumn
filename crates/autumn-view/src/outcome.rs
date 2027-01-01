@@ -52,6 +52,17 @@ pub enum Pending {
         /// The rest of the action.
         resume: ActionRef,
     },
+    /// Ask the user `question`, and run `resume` only when the answer is yes.
+    ///
+    /// The app writes the question, so it can say what the rest does and to
+    /// how many records. It protects a user from a slip, not the app from a
+    /// client: a client can post `resume` with no question.
+    Confirm {
+        /// What the user says yes or no to.
+        question: String,
+        /// The rest of the action.
+        resume: ActionRef,
+    },
 }
 
 impl Pending {
@@ -59,7 +70,7 @@ impl Pending {
     #[must_use]
     pub const fn resume(&self) -> &ActionRef {
         match self {
-            Self::Load { resume } => resume,
+            Self::Load { resume } | Self::Confirm { resume, .. } => resume,
         }
     }
 }
@@ -160,6 +171,18 @@ impl ActionOutcome {
         self
     }
 
+    /// Stop here until the user says yes to `question`. The client shows the
+    /// replaced regions, asks, and runs `resume` on a yes. See
+    /// [`Pending::Confirm`].
+    #[must_use]
+    pub fn confirm(mut self, question: impl Into<String>, resume: ActionRef) -> Self {
+        self.pending = Some(Pending::Confirm {
+            question: question.into(),
+            resume,
+        });
+        self
+    }
+
     /// What to tell the user on the next screen: the message of a navigate
     /// that is the first effect, the only one a client performs.
     ///
@@ -207,6 +230,11 @@ impl ActionOutcome {
                 }
                 Effect::Navigate { .. } | Effect::Focus { .. } => {}
             }
+        }
+        if let Some(Pending::Confirm { question, .. }) = &self.pending
+            && is_blank(question)
+        {
+            return Err(ViewError::BlankMessage);
         }
         if self.pending.is_some() && self.replaced.is_empty() {
             return Err(ViewError::PendingUnseen);

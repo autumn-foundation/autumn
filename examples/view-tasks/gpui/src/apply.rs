@@ -20,6 +20,8 @@ pub enum Next {
     Navigate(String),
     /// Show the screen, then run the rest of the action.
     Resume(ActionRef),
+    /// Show the screen, ask the user this, and run the rest on a yes.
+    Ask(String, ActionRef),
     /// The server asked for something the client refuses. The screen is
     /// left as the replacements made it.
     Refuse(String),
@@ -35,7 +37,7 @@ pub enum Next {
 /// - A focus effect does not end here: see [`focus`].
 /// - Otherwise a region key the screen lacks, or a screen that breaks a
 ///   [`View::check`] rule once patched, means a refetch.
-/// - Otherwise a pending load carries on.
+/// - Otherwise a pending load carries on, and a pending question is asked.
 #[must_use]
 pub fn apply(outcome: &ActionOutcome, screen: &mut View) -> Next {
     let missing = outcome.apply_to(screen);
@@ -61,6 +63,7 @@ pub fn apply(outcome: &ActionOutcome, screen: &mut View) -> Next {
     match &outcome.pending {
         None => Next::Stay,
         Some(Pending::Load { resume }) => Next::Resume(resume.clone()),
+        Some(Pending::Confirm { question, resume }) => Next::Ask(question.clone(), resume.clone()),
         Some(other) => Next::Refuse(format!("unknown pending step {other:?}")),
     }
 }
@@ -282,6 +285,18 @@ mod tests {
             .load(action("rest"));
         assert_eq!(apply(&loading, &mut screen()), Next::Resume(action("rest")));
         let missing = loading.replace(k("gone"), text("x"));
+        assert!(matches!(apply(&missing, &mut screen()), Next::Refetch(_)));
+    }
+
+    #[test]
+    fn a_question_is_asked_before_the_rest_runs() {
+        let asks = ActionOutcome::new()
+            .replace(k("tasks"), text("2 picked"))
+            .confirm("Delete 2?", action("rest"));
+        let next = apply(&asks, &mut screen());
+        assert_eq!(next, Next::Ask("Delete 2?".to_owned(), action("rest")));
+        // A screen that no longer fits is fetched again, and nothing runs.
+        let missing = asks.replace(k("gone"), text("x"));
         assert!(matches!(apply(&missing, &mut screen()), Next::Refetch(_)));
     }
 

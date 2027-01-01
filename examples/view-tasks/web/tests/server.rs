@@ -842,7 +842,7 @@ async fn the_record_form_draws_every_admin_field_but_no_secret() {
         .assert_body_contains("New Member")
         .assert_body_contains(">Create<");
     client
-        .get("/members/9/edit")
+        .get("/members/99/edit")
         .send()
         .await
         .assert_status(404);
@@ -984,4 +984,129 @@ async fn a_save_leaves_one_message_for_the_next_page() {
     assert_eq!(next.matches("Member created.").count(), 1, "{next}");
     assert!(next.contains(r#"role="status""#), "{next}");
     assert!(!list("text/html").await.text().contains("Member created."));
+}
+
+/// Post `form` to the list of records, as htmx does.
+async fn post_list(client: &TestClient, token: &str, form: &str) -> TestResponse {
+    client
+        .post("/members/list/action")
+        .header("hx-request", "true")
+        .header("x-csrf-token", token)
+        .form(form)
+        .send()
+        .await
+}
+
+fn header<'a>(response: &'a TestResponse, name: &str) -> Option<&'a str> {
+    response
+        .headers
+        .iter()
+        .find(|(own, _)| own.eq_ignore_ascii_case(name))
+        .map(|(_, value)| value.as_str())
+}
+
+#[tokio::test]
+async fn the_record_list_searches_sorts_and_pages() {
+    let client = client();
+    let page = client.get("/members").send().await;
+    page.assert_status(200)
+        .assert_body_contains("Members (12)")
+        .assert_body_contains("Showing 1–5 of 12")
+        .assert_body_contains(r#"<a href="/members?sort=name&amp;dir=asc">Name</a>"#)
+        .assert_body_contains(r#"href="/members?page=3""#)
+        .assert_body_contains(r#"aria-label="Select member #1""#)
+        .assert_body_contains(r#"src="/static/js/autumn-view.js""#);
+    assert!(!page.text().contains("sk-sample-ada"));
+    let token = csrf_cookie(&page);
+
+    // A search keeps the sort and the filters, and goes to the first page.
+    let form = "_action=list.find&f.sort=seats&f.dir=desc&f.filter.role=reader&f.q=A";
+    let found = post_list(&client, &token, form).await;
+    found.assert_status(200);
+    let path = header(&found, "HX-Location").expect("a path");
+    assert_eq!(path, "/members?q=A&sort=seats&dir=desc&filter.role=reader");
+    let page = client.get(path).send().await.text();
+    let order = ["Kaya Demir", "Hugo Brandt", "Dev Rao", "Finn Oduya"];
+    let at = order.map(|name| {
+        page.find(name)
+            .unwrap_or_else(|| panic!("no {name}: {page}"))
+    });
+    assert!(at.is_sorted(), "{at:?}");
+    assert!(!page.contains("Ada Park"), "{page}");
+    assert!(page.contains(r#"aria-sort="descending""#), "{page}");
+    assert!(page.contains(r#"value="A""#), "{page}");
+
+    let last = client.get("/members?page=3").send().await;
+    last.assert_body_contains("Showing 11–12 of 12");
+    let none = client.get("/members?q=zzz").send().await;
+    none.assert_body_contains("No records found.");
+}
+
+#[tokio::test]
+async fn a_delete_of_picked_records_asks_first() {
+    let client = client();
+    let token = token(&client).await;
+    let none = post_list(&client, &token, "_action=list.bulk&f.action=delete").await;
+    none.assert_status(200)
+        .assert_body_contains("Select at least one row first.");
+    assert!(!none.text().contains("hx-confirm"), "{}", none.text());
+
+    let picked = "p.ids=1&p.ids=2&f.action=delete&_action=list.bulk";
+    let asks = post_list(&client, &token, picked).await;
+    asks.assert_status(200)
+        .assert_body_contains("2 record(s)?")
+        .assert_body_contains("list.apply");
+    let list = client.get("/members").send().await;
+    list.assert_body_contains("Members (12)");
+
+    let yes = "_action=list.apply&f.action=delete&f.ids=1+2";
+    let done = post_list(&client, &token, yes).await;
+    done.assert_status(200);
+    assert_eq!(header(&done, "HX-Location"), Some("/members"));
+    let list = client.get("/members").send().await;
+    list.assert_body_contains("Members (10)");
+    assert!(!list.text().contains("Ada Park"));
+}
+
+#[tokio::test]
+async fn a_native_client_picks_asks_and_runs_with_the_same_action() {
+    let client = client();
+    let token = token(&client).await;
+    let post = |body: Value| {
+        client
+            .post("/members/list/action")
+            .header("accept", "application/json")
+            .header("content-type", "application/json")
+            .header("x-csrf-token", &token)
+            .json(&body)
+    };
+    let bulk = |name: &str, action: &str, ids: &str| serde_json::json!({ "name": name, "fields": [["action", action], ["ids", ids]] });
+    let asks = post(bulk("list.bulk", "delete", "3 4")).send().await;
+    asks.assert_status(200);
+    let asks: Value = asks.json();
+    assert_eq!(asks["pending"]["kind"], "confirm");
+    let question = "Apply 'Delete selected' to 2 record(s)?";
+    assert_eq!(asks["pending"]["question"], question);
+    let done = post(asks["pending"]["resume"].clone()).send().await;
+    done.assert_status(200);
+    let done: Value = done.json();
+    let said = "Applied 'delete' to 2 record(s).";
+    assert_eq!(done["effects"][0]["message"], said);
+
+    // An action that needs no question runs at once.
+    let done = post(bulk("list.bulk", "deactivate", "5")).send().await;
+    let done: Value = done.json();
+    assert_eq!(done.get("pending"), None);
+    assert_eq!(done["effects"][0]["path"], "/members");
+
+    for (name, action, ids) in [
+        ("list.bulk", "purge", "1"),
+        ("list.apply", "delete", "1 x"),
+        ("list.drop", "delete", "1"),
+    ] {
+        post(bulk(name, action, ids))
+            .send()
+            .await
+            .assert_status(400);
+    }
 }
