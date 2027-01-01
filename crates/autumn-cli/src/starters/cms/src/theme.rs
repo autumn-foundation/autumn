@@ -36,7 +36,10 @@ use crate::shortcodes;
 #[must_use]
 pub fn render_content(markdown: &str) -> PreEscaped<String> {
     let sanitized = autumn_web::markdown::render_user_content_html(markdown);
-    let expanded = shortcodes::expand(&sanitized);
+    // Expand only in text nodes. `expand` over the whole sanitized string would
+    // also rewrite inside a tag, so a shortcode in a link title or image `alt`
+    // expands inside that attribute and the handler's quotes break out of it.
+    let expanded = shortcodes::expand_in_text(&sanitized);
     PreEscaped(apply_filters(Filter::TheContent, expanded))
 }
 
