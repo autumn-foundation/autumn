@@ -51,6 +51,11 @@
 // Production code in this crate has no `unwrap()`. Keep it at zero.
 #![cfg_attr(not(test), deny(clippy::unwrap_used))]
 
+/// Compiles the examples of the README.
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+struct Readme;
+
 pub mod action;
 pub mod headless;
 pub mod key;
@@ -70,8 +75,9 @@ pub use key::{Key, KeyError};
 pub use outcome::{ActionOutcome, Effect, Pending, Replaced};
 pub use token::{Level, Space, Tone, Variant};
 pub use view::{
-    Button, Card, Choice, Format, Input, Item, MAX_AREA_LEN, MAX_INPUT_LEN, MAX_REFRESH_SECONDS,
-    Select, Submit, TableRow, View, ViewError, accessible_name, button, card, checkbox, choice,
-    details, empty, form, heading, input, is_blank, item, link, link_button, list, muted, refresh,
-    region, row, select, stack, stat, strong, submit, table, table_row, text, warning,
+    Button, Card, Choice, Column, Format, Input, Item, MAX_AREA_LEN, MAX_INPUT_LEN,
+    MAX_REFRESH_SECONDS, Order, Pick, Picks, Select, Sort, Submit, TableRow, View, ViewError,
+    accessible_name, all_picked, button, card, checkbox, choice, details, empty, form, heading,
+    input, is_blank, item, link, link_button, list, muted, pick_table, picks, refresh, region, row,
+    select, stack, stat, strong, submit, table, table_row, text, warning,
 };

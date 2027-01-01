@@ -26,7 +26,7 @@ use crate::action::ActionRef;
 use crate::key::Key;
 use crate::outcome::{ActionOutcome, Effect, Pending};
 use crate::token::Variant;
-use crate::view::{Format, View, ViewError, accessible_name};
+use crate::view::{Column, Format, Sort, TableRow, View, ViewError, accessible_name, sent_picks};
 
 /// A rendered view a test reads and drives.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -147,7 +147,7 @@ impl Screen {
                 empty,
                 ..
             } => {
-                out.extend(columns.iter().map(String::as_str));
+                out.extend(columns.iter().map(|column| column.label.as_str()));
                 if rows.is_empty() {
                     out.push(empty.as_str());
                 }
@@ -263,6 +263,76 @@ impl Screen {
         });
     }
 
+    /// Pick the one table row whose checkbox is labelled `label`, or take the
+    /// pick back.
+    ///
+    /// # Panics
+    ///
+    /// When no row, or more than one, has such a checkbox.
+    #[track_caller]
+    pub fn pick(&mut self, label: &str, picked: bool) {
+        let mut matches = Vec::new();
+        inputs(&self.root, None, &mut |form, node| {
+            if let View::Table {
+                picks: Some(picks),
+                rows,
+                ..
+            } = node
+            {
+                let named = rows
+                    .iter()
+                    .filter(|row| row.pick.as_ref().is_some_and(|pick| pick.label == label));
+                matches
+                    .extend(named.map(|row| (form.clone(), picks.name.clone(), row.key.clone())));
+            }
+        });
+        match matches.as_slice() {
+            [(form, name, row)] => {
+                self.root.pick(form, name, row, picked);
+            }
+            [] => panic!("no row to pick labelled {label:?}:\n{}", self.outline()),
+            _ => panic!(
+                "{} rows to pick are labelled {label:?}:\n{}",
+                matches.len(),
+                self.outline()
+            ),
+        }
+    }
+
+    /// Where the one link labelled `label` leads. The header of a column the
+    /// user sorts by is a link too.
+    ///
+    /// # Panics
+    ///
+    /// When no link, or more than one, has that label.
+    #[track_caller]
+    #[must_use]
+    pub fn href(&self, label: &str) -> &str {
+        let mut matches = Vec::new();
+        self.root.walk(&mut |node| match node {
+            View::Link {
+                label: own, href, ..
+            } if own == label => matches.push(href.as_str()),
+            View::Table { columns, .. } => matches.extend(
+                columns
+                    .iter()
+                    .filter(|column| column.label == label)
+                    .filter_map(|column| column.sort.as_ref())
+                    .map(|sort| sort.href.as_str()),
+            ),
+            _ => {}
+        });
+        match matches.as_slice() {
+            [one] => one,
+            [] => panic!("no link labelled {label:?}:\n{}", self.outline()),
+            _ => panic!(
+                "{} links are labelled {label:?}:\n{}",
+                matches.len(),
+                self.outline()
+            ),
+        }
+    }
+
     /// Set the one control labelled `label` that `text` gives a value for.
     #[track_caller]
     fn set(&mut self, kind: &str, label: &str, text: impl Fn(&View) -> Option<String>) {
@@ -369,8 +439,35 @@ impl Screen {
         self.pending.as_ref()
     }
 
+    /// What the last applied outcome asks the user, if anything: see
+    /// [`Pending::Confirm`]. [`Self::resume`] says yes and [`Self::decline`]
+    /// says no.
+    #[must_use]
+    pub fn asks(&self) -> Option<&str> {
+        match &self.pending {
+            Some(Pending::Confirm { question, .. }) => Some(question),
+            _ => None,
+        }
+    }
+
+    /// Say no to the question. The rest of the action does not run.
+    ///
+    /// # Panics
+    ///
+    /// When nothing is asked.
+    #[track_caller]
+    pub fn decline(&mut self) {
+        assert!(
+            self.asks().is_some(),
+            "nothing is asked:\n{}",
+            self.outline()
+        );
+        self.pending = None;
+    }
+
     /// Complete the pending step, as a client does, and take the action that
-    /// carries on. The test runs it and applies its outcome.
+    /// carries on. The test runs it and applies its outcome. For a question,
+    /// this says yes.
     ///
     /// # Panics
     ///
@@ -470,6 +567,22 @@ fn look(variant: Option<Variant>) -> String {
     variant.map_or_else(String::new, |variant| format!(" {variant:?}"))
 }
 
+/// A table with its headers and its picked rows, for the outline.
+fn table_line(key: &Key, columns: &[Column], rows: &[TableRow]) -> String {
+    let headers = columns.iter().map(|column| match &column.sort {
+        None => format!("{:?}", column.label),
+        Some(Sort { href, order: None }) => format!("{:?} -> {href}", column.label),
+        Some(Sort {
+            href,
+            order: Some(order),
+        }) => format!("{:?} {order:?} -> {href}", column.label),
+    });
+    let headers = headers.collect::<Vec<_>>().join(", ");
+    let picked = sent_picks(rows).map(|keys| format!(", picked {keys}"));
+    let picked = picked.unwrap_or_default();
+    format!("table {key} [{headers}] ({} rows{picked})", rows.len())
+}
+
 /// A control's error, for the outline.
 fn fault(error: Option<&str>) -> String {
     error.map_or_else(String::new, |error| format!(" (error: {error:?})"))
@@ -563,7 +676,7 @@ fn outline(node: &View, depth: usize, out: &mut String) {
         View::List { key, items } => format!("list {key} ({} items)", items.len()),
         View::Table {
             key, columns, rows, ..
-        } => format!("table {key} {columns:?} ({} rows)", rows.len()),
+        } => table_line(key, columns, rows),
         View::Stat { label, value } => format!("stat {label:?} = {value:?}"),
         View::Details { key, summary, .. } => format!("details {key} {summary:?}"),
         View::Refresh { seconds, action } => format!("refresh every {seconds} s -> {action}"),

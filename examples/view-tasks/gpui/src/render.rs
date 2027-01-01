@@ -6,14 +6,13 @@
 
 use std::collections::HashSet;
 
-use autumn_view::{Item, Key, Level, Space, TableRow, Tone, Variant, View, accessible_name};
+use autumn_view::{Item, Key, Level, Space, Tone, Variant, View, accessible_name};
 use gpui::{
     AnyElement, ClickEvent, Context, Div, FocusHandle, FontWeight, Role, ScrollHandle,
     SharedString, Stateful, canvas, div, point, prelude::*, px, relative, rgb,
 };
 
 use crate::app::{Client, Fields};
-use crate::columns;
 use crate::theme::{REM_PX, Theme, space};
 
 /// `--space-3`, 0.75 rem: the card header's bottom and the footer's
@@ -106,6 +105,12 @@ impl<'a, 'b> Painter<'a, 'b> {
     /// This painter, which also scrolls `scroll` to the control with the focus.
     pub const fn revealing(mut self, scroll: &'a ScrollHandle) -> Self {
         self.reveal = Some(scroll);
+        self
+    }
+
+    /// This painter, for what a table cell holds.
+    pub(crate) const fn in_a_cell(mut self) -> Self {
+        self.in_cell = true;
         self
     }
 
@@ -222,9 +227,10 @@ impl<'a, 'b> Painter<'a, 'b> {
             View::Table {
                 key,
                 columns,
+                picks,
                 rows,
                 empty,
-            } => self.table(key, columns, rows, empty, path),
+            } => self.table(key, columns, picks.as_ref(), rows, empty, path),
             View::Stat { label, value } => self.stat(label, value),
             View::Details {
                 key,
@@ -660,78 +666,6 @@ impl<'a, 'b> Painter<'a, 'b> {
                     .py(px(space(Space::Sm)))
                     .when(i > 0, |d| d.border_t_1().border_color(rgb(t.border)))
                     .child(self.view(&item.view, &format!("{path}.{}", item.key)))
-            }))
-            .into_any_element()
-    }
-
-    /// A table: muted headers, a rule below each row, and columns sized by
-    /// [`columns::shares`].
-    fn table(
-        &self,
-        key: &Key,
-        columns: &[String],
-        rows: &'a [TableRow],
-        empty: &str,
-        path: &str,
-    ) -> AnyElement {
-        let t = self.theme;
-        let line = || {
-            div()
-                .flex()
-                .flex_row()
-                .border_b_1()
-                .border_color(rgb(t.border))
-                .text_size(px(t.font_sm))
-        };
-        let shares = columns::shares(columns, rows);
-        let inside = Self {
-            in_cell: true,
-            ..*self
-        };
-        let cell = |i: usize| {
-            div()
-                .w(relative(shares[i]))
-                .min_w_0()
-                .p(px(space(Space::Sm)))
-        };
-        let id = |part: String| SharedString::from(format!("table-{key}-{part}"));
-        div()
-            .id(SharedString::from(format!("table-{key}")))
-            .role(Role::Table)
-            .flex()
-            .flex_col()
-            .w_full()
-            .child(line().id(id("head".to_owned())).role(Role::Row).children(
-                columns.iter().enumerate().map(|(i, column)| {
-                    cell(i)
-                        .id(id(format!("head-{i}")))
-                        .role(Role::ColumnHeader)
-                        .whitespace_nowrap()
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(rgb(t.text_muted))
-                        .child(column.clone())
-                }),
-            ))
-            .when(rows.is_empty(), |d| {
-                d.child(
-                    line().child(
-                        div()
-                            .p(px(space(Space::Sm)))
-                            .text_color(rgb(t.text))
-                            .child(empty.to_owned()),
-                    ),
-                )
-            })
-            .children(rows.iter().map(|row| {
-                line()
-                    .id(id(format!("row-{}", row.key)))
-                    .role(Role::Row)
-                    .children(row.cells.iter().enumerate().map(|(i, view)| {
-                        cell(i)
-                            .id(id(format!("row-{}-{i}", row.key)))
-                            .role(Role::Cell)
-                            .child(inside.view(view, &format!("{path}.{}.{i}", row.key)))
-                    }))
             }))
             .into_any_element()
     }

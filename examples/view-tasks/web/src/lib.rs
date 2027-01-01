@@ -11,7 +11,9 @@
 //! | `POST /generated/action` | the generated page's buttons; only the actions its allowlist offers | the same, as JSON |
 //! | `GET /jobs` | the admin panel's Jobs page, ported to a `View` | the same, as JSON |
 //! | `POST /jobs/action` | retry, discard or cancel a job, or read the counters | the same, as JSON |
-//! | `GET /members`, `/members/new`, `/members/{id}/edit` | sample records and the admin panel's create and edit form, ported to a `View` | the same, as JSON |
+//! | `GET /members` | the admin panel's list of records, ported to a `View` | the same, as JSON |
+//! | `POST /members/list/action` | search the list, or do something with the picked records | the same, as JSON |
+//! | `GET /members/new`, `/members/{id}/edit` | the admin panel's create and edit form, ported to a `View` | the same, as JSON |
 //! | `POST /members/action` | create or save a record | the same, as JSON |
 //!
 //! A JSON screen names the path its buttons post to in the
@@ -38,14 +40,18 @@
 pub mod generated;
 pub mod jobs;
 pub mod members;
+mod pager;
 pub mod record_form;
+pub mod record_list;
 
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use autumn_ui::{Document, Unhashed};
 use autumn_view::constela::Refusal;
-use autumn_view::html::{self, FormError, HtmlOptions, VIEW_CSS, VIEW_CSS_PATH};
+use autumn_view::html::{
+    self, FormError, HtmlOptions, VIEW_CSS, VIEW_CSS_PATH, VIEW_JS, VIEW_JS_PATH,
+};
 use autumn_view::wire::{self, ACTION_PATH_HEADER, Limits, WireError};
 use autumn_view::{Action, ActionError, ActionOutcome, ActionRef, Effect, View};
 use autumn_web::config::{AutumnConfig, ConfigError, ConfigLoader, TomlEnvConfigLoader};
@@ -63,6 +69,7 @@ use autumn_web::{AppState, AutumnError, AutumnResult, Route};
 use generated::GENERATED_ACTION_PATH;
 use jobs::JobAction;
 use members::Members;
+use record_list::{ListAction, ListQuery};
 use serde::Deserialize;
 use view_tasks::{TaskAction, TaskError, Tasks, Viewer, fixtures, handle, page};
 
@@ -141,10 +148,12 @@ pub fn routes() -> Vec<Route> {
         jobs_page,
         jobs_action,
         members_page,
+        members_list_action,
         new_member_page,
         edit_member_page,
         members_action,
         view_css,
+        view_js,
         page_css
     ]
 }
@@ -394,16 +403,21 @@ fn job_backend(state: &AppState) -> AutumnResult<Arc<dyn JobAdminBackend>> {
         .ok_or_else(|| AutumnError::service_unavailable_msg("job runtime is not initialized"))
 }
 
-/// The sample records, each with a link to its form.
+/// The admin panel's list of records as a `View`; see [`record_list`].
 #[get("/members")]
 #[public]
 async fn members_page(
     State(state): State<AppState>,
+    query: Query<Vec<(String, String)>>,
     negotiate: Negotiate,
     csrf: Option<CsrfToken>,
     flash: Flash,
 ) -> AutumnResult<Response> {
-    let view = members::list(&*members(&state)?).map_err(internal)?;
+    let pairs = query
+        .iter()
+        .map(|(name, value)| (name.as_str(), value.as_str()));
+    let query = ListQuery::read(pairs, &members::fields());
+    let view = members::list(&*members(&state)?, &query).map_err(internal)?;
     let format = negotiate.format();
     // A native client shows the message itself, so only a page takes it.
     let messages = match format {
@@ -416,8 +430,44 @@ async fn members_page(
         &view,
         format,
         csrf.as_ref(),
-        members::ACTION_PATH,
+        members::LIST_ACTION_PATH,
     )
+}
+
+/// Search the list, or do something with the records a user picked. An action
+/// that cannot be undone answers with a question first, and with the rest of
+/// the action for a yes. Nothing waits on the server in between.
+#[post("/members/list/action")]
+#[public]
+async fn members_list_action(
+    State(state): State<AppState>,
+    negotiate: Negotiate,
+    headers: HeaderMap,
+    flash: Flash,
+    body: Bytes,
+) -> AutumnResult<Response> {
+    let content_type = headers
+        .get(header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok());
+    let actions = members::actions();
+    let action = decode_action(content_type, &body)
+        .and_then(|action| {
+            ListAction::decode(&action, &members::fields(), &actions).map_err(Refused::Action)
+        })
+        .map_err(Refused::into_error)?;
+    let members = members(&state)?;
+    let outcome = action
+        .answer(members::PATH, &actions, |name, ids| {
+            members.apply(name, ids)
+        })
+        .map_err(internal)?;
+    answer_with(
+        &outcome,
+        negotiate.format(),
+        &flash,
+        members::LIST_ACTION_PATH,
+    )
+    .await
 }
 
 /// The admin panel's create form as a `View`; see [`record_form`].
@@ -490,11 +540,7 @@ async fn members_action(
         }
         Err(problems) => form.refused(&action, &problems).map_err(internal)?,
     };
-    let format = negotiate.format();
-    if let (Format::Html, Some(message)) = (format, outcome.message()) {
-        flash.success(message).await;
-    }
-    answer(&outcome, format, members::ACTION_PATH)
+    answer_with(&outcome, negotiate.format(), &flash, members::ACTION_PATH).await
 }
 
 fn members(state: &AppState) -> AutumnResult<Arc<Members>> {
@@ -514,6 +560,17 @@ async fn view_css() -> Response {
     (
         [(header::CONTENT_TYPE, "text/css; charset=utf-8")],
         VIEW_CSS,
+    )
+        .into_response()
+}
+
+/// The script behind the checkbox that picks every row of a table.
+#[get("/static/js/autumn-view.js")]
+#[public]
+async fn view_js() -> Response {
+    (
+        [(header::CONTENT_TYPE, "text/javascript; charset=utf-8")],
+        VIEW_JS,
     )
         .into_response()
 }
@@ -699,7 +756,8 @@ fn screen_after(
             .stylesheet(VIEW_CSS_PATH)
             .stylesheet(PAGE_CSS_PATH)
             .script(HTMX_JS_PATH)
-            .script(HTMX_CSRF_JS_PATH);
+            .script(HTMX_CSRF_JS_PATH)
+            .script(VIEW_JS_PATH);
             if let Some(token) = csrf {
                 document = document.csrf_token(token.token());
             }
@@ -732,6 +790,20 @@ fn answer(outcome: &ActionOutcome, format: Format, action_path: &str) -> AutumnR
             Ok(response)
         }
     }
+}
+
+/// [`answer`], with the outcome's message kept in the session for the next
+/// page. A native client reads it from the outcome.
+async fn answer_with(
+    outcome: &ActionOutcome,
+    format: Format,
+    flash: &Flash,
+    action_path: &str,
+) -> AutumnResult<Response> {
+    if let (Format::Html, Some(message)) = (format, outcome.message()) {
+        flash.success(message).await;
+    }
+    answer(outcome, format, action_path)
 }
 
 fn respond(content_type: &'static str, body: String) -> Response {

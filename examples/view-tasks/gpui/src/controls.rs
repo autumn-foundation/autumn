@@ -15,7 +15,7 @@ use crate::render::Painter;
 use crate::theme::{REM_PX, space};
 
 /// The side of a checkbox, 1 rem.
-const BOX_PX: f32 = REM_PX;
+pub const BOX_PX: f32 = REM_PX;
 
 /// What an input that holds nothing asks for.
 pub const FILL_IN: &str = "Fill in this field.";
@@ -301,6 +301,32 @@ impl<'a> Painter<'a, '_> {
             .into_any_element()
     }
 
+    /// The box of a checkbox, and the sign in it.
+    pub(crate) fn mark(&self, state: Toggled) -> AnyElement {
+        let t = self.theme;
+        let sign = match state {
+            Toggled::True => Some("✓"),
+            Toggled::Mixed => Some("−"),
+            Toggled::False => None,
+        };
+        let on = sign.is_some();
+        div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .justify_center()
+            .size(px(BOX_PX))
+            .rounded(px(t.radius / 2.0))
+            .border_1()
+            .border_color(rgb(if on { t.primary } else { t.control_border }))
+            .bg(rgb(if on { t.primary } else { t.surface }))
+            .text_color(rgb(t.on_primary))
+            .text_size(px(BOX_PX * 0.75))
+            .line_height(px(BOX_PX))
+            .children(sign)
+            .into_any_element()
+    }
+
     /// A box and its label on one line. A press on either one changes it.
     fn checkbox(
         &self,
@@ -314,20 +340,11 @@ impl<'a> Painter<'a, '_> {
         let ring = t.primary;
         let next = if checked { "false" } else { "true" };
         let (press_form, press_name) = (form.clone(), name.clone());
-        let mark = div()
-            .flex()
-            .flex_none()
-            .items_center()
-            .justify_center()
-            .size(px(BOX_PX))
-            .rounded(px(t.radius / 2.0))
-            .border_1()
-            .border_color(rgb(if checked { t.primary } else { t.control_border }))
-            .bg(rgb(if checked { t.primary } else { t.surface }))
-            .text_color(rgb(t.on_primary))
-            .text_size(px(BOX_PX * 0.75))
-            .line_height(px(BOX_PX))
-            .when(checked, |d| d.child("✓"));
+        let state = if checked {
+            Toggled::True
+        } else {
+            Toggled::False
+        };
         div()
             .flex()
             .child(
@@ -335,11 +352,7 @@ impl<'a> Painter<'a, '_> {
                     .id(SharedString::from(format!("checkbox-{form}_{name}")))
                     .role(Role::CheckBox)
                     .aria_label(label.to_owned())
-                    .aria_toggled(if checked {
-                        Toggled::True
-                    } else {
-                        Toggled::False
-                    })
+                    .aria_toggled(state)
                     .track_focus(&slot.focus_handle(self.cx))
                     .flex()
                     .flex_row()
@@ -357,7 +370,7 @@ impl<'a> Painter<'a, '_> {
                     .on_click(self.cx.listener(move |client, _: &ClickEvent, window, cx| {
                         client.set(&press_form, &press_name, next, window, cx);
                     }))
-                    .child(mark)
+                    .child(self.mark(state))
                     .child(label.to_owned()),
             )
             .into_any_element()

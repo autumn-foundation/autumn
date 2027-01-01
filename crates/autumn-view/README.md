@@ -55,7 +55,7 @@ let mut screen = Screen::new(form(
     ]),
 ))?;
 screen.fill("New task", "Water the plants");
-assert_eq!(screen.click("Add task").field("title"), Some("Water the plants"));
+assert_eq!(screen.click("Add task").get("title"), Some("Water the plants"));
 # Ok::<(), Box<dyn std::error::Error>>(())
 ```
 
@@ -92,10 +92,53 @@ The server keeps nothing between the two. So `resume` is checked like every
 other action: a client can post it on its own, or twice. If the slow part
 fails, answer with an outcome that says so. htmx does not swap an error reply.
 
+## A question first
+
+`ActionOutcome::confirm("Delete 2 members?", rest)` stops an action until the
+user answers. The client asks, and posts `rest` on a yes. A browser asks with
+htmx's `hx-confirm`, and the GPUI client draws a dialog. In a test,
+`Screen::asks` reads the question, `resume` says yes and `decline` says no.
+
+The question helps the user. A client can post `rest` with no question, so the
+handler checks it like every other action.
+
+## Rows to pick, and columns to sort by
+
+```rust
+use autumn_view::headless::Screen;
+use autumn_view::{
+    ActionRef, Column, Key, Order, Space, form, pick_table, picks, stack, submit, table_row, text,
+};
+
+let members = pick_table(
+    Key::new("members")?,
+    picks(Key::new("ids")?, "Select all rows"),
+    [Column::new("Name").sort("/members?sort=name&dir=desc", Some(Order::Ascending))],
+    [table_row(Key::new("7")?, [text("Ada")]).pick("Select Ada")],
+    "No members.",
+);
+let mut screen = Screen::new(form(
+    Key::new("bulk")?,
+    ActionRef::new("members.delete")?,
+    stack(Space::Sm, [members, submit("Delete").into()]),
+))?;
+screen.pick("Select Ada", true);
+let action = screen.click("Delete");
+assert_eq!(action.picked("ids").collect::<Vec<_>>(), ["7"]);
+# Ok::<(), Box<dyn std::error::Error>>(())
+```
+
+The picked rows are one field of the action, however many there are. On the web
+the checkbox that picks every row needs `html::VIEW_JS`. Serve it at
+`html::VIEW_JS_PATH` and link it with `defer`.
+
+A sorted header is a link. The app orders the rows, because a client has one
+page of many.
+
 ## What the proof of concept leaves out
 
-The autumn-web action route (ADR 0060, decision 8), file
-uploads, and effects with a result, such as a confirm. `examples/view-tasks`
+The autumn-web action route (ADR 0060, decision 8), and file uploads and
+downloads. `examples/view-tasks`
 shows the whole loop on the web, in tests and in a native GPUI window.
 
 ## Model-written UI

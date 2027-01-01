@@ -17,12 +17,14 @@
 mod app;
 mod apply;
 mod args;
+mod ask;
 mod columns;
 mod controls;
 mod edit;
 mod field;
 mod net;
 mod render;
+mod table;
 mod theme;
 
 use std::process::ExitCode;

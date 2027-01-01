@@ -14,7 +14,9 @@
 //! A form posts the same way, with each input named `f.<name>`, so the typed
 //! text arrives as fields of the form's action. An action that is not finished
 //! ([`Pending::Load`]) adds an element that posts the rest of it as soon as
-//! htmx swaps it in. Neither needs a script of its own.
+//! htmx swaps it in, and one that asks the user first ([`Pending::Confirm`])
+//! asks with `hx-confirm`. None of these needs a script of its own. Only the
+//! checkbox that picks every row of a table does: [`VIEW_JS`].
 //!
 //! ```
 //! use autumn_view::html::{HtmlOptions, render};
@@ -27,12 +29,13 @@
 //! # Ok::<(), Box<dyn std::error::Error>>(())
 //! ```
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use autumn_ui::links::{LinkToOptions, link_to_with};
 use autumn_ui::widgets::{
-    ButtonConfig, ButtonVariant, CardConfig, CollapsibleConfig, Column, DataTableConfig, button,
-    card, collapsible_with, data_table, empty_state, stat_card,
+    ButtonConfig, ButtonVariant, CardConfig, CollapsibleConfig, button, card, collapsible_with,
+    empty_state, stat_card,
 };
 use maud::{Html, html};
 
@@ -40,13 +43,21 @@ use crate::action::{ActionRef, CHECKED};
 use crate::key::{Key, KeyError};
 use crate::outcome::{ActionOutcome, Effect, Pending};
 use crate::token::{Level, Space, Tone, Variant};
-use crate::view::{Choice, Format, TableRow, View, ViewError, accessible_name};
+use crate::view::{
+    Choice, Column, Format, Order, Picks, Sort, TableRow, View, ViewError, accessible_name,
+    all_picked,
+};
 
 /// The form field that holds an action's name.
 pub const ACTION_FIELD: &str = "_action";
 
 /// The prefix of the form field that holds one action field, as in `f.id`.
 pub const FIELD_PREFIX: &str = "f.";
+
+/// The prefix of the form field that holds the key of one picked row, as in
+/// `p.ids`. A form sends it once for each picked row, and [`action_from_form`]
+/// makes one action field of them.
+pub const PICK_PREFIX: &str = "p.";
 
 /// How each post swaps its answer: the out-of-band regions are all of it, and
 /// they work at once.
@@ -56,11 +67,22 @@ pub const FIELD_PREFIX: &str = "f.";
 /// the new form without htmx and leave the page.
 const SWAP: &str = "none settle:0ms";
 
-/// The class of a table. autumn-ui's `data_table` leaves the look to the page.
+/// The class of a table, whose look [`VIEW_CSS`] holds.
 const TABLE_CLASS: &str = "autumn-view-table";
 
 /// Served path of [`VIEW_CSS`].
 pub const VIEW_CSS_PATH: &str = "/static/css/autumn-view.css";
+
+/// Served path of [`VIEW_JS`].
+pub const VIEW_JS_PATH: &str = "/static/js/autumn-view.js";
+
+/// The script behind the checkbox that picks every row of a table.
+///
+/// HTML has no such checkbox. Link the script with `defer` on a page that has
+/// a [`pick_table`](crate::pick_table). It listens on the document, so a table
+/// that htmx swaps in works at once, and it needs no inline script, so it runs
+/// under `script-src 'self'`. Without it a user picks each row.
+pub const VIEW_JS: &str = include_str!("html/pick_all.js");
 
 /// The layout rules the rendered markup uses.
 ///
@@ -92,6 +114,9 @@ pub const VIEW_CSS: &str = "\
 .autumn-view-table{width:100%;border-collapse:collapse;font-size:var(--font-size-sm)}
 .autumn-view-table th,.autumn-view-table td{padding:var(--space-2);text-align:left;vertical-align:top;border-bottom:1px solid var(--border)}
 .autumn-view-table th{color:var(--text-muted);font-weight:var(--font-weight-medium)}
+.autumn-view-table th a{color:inherit;text-decoration:none}
+.autumn-view-table th a:hover{text-decoration:underline}
+.autumn-view-table .autumn-view-pick{width:1%}
 .autumn-view-form .autumn-field{margin-bottom:0}
 .autumn-view-form .autumn-field__input{box-sizing:border-box}
 .autumn-view-form textarea.autumn-field__input{resize:vertical;font-family:inherit}
@@ -134,8 +159,11 @@ pub fn render(view: &View, opts: &HtmlOptions<'_>) -> Result<Html, ViewError> {
 /// whole answer.
 ///
 /// The input a first [`Effect::Focus`] names gets `autofocus`, which htmx
-/// honors in what it swaps in. A [`Pending::Load`] adds a hidden element to
+/// honors in what it swaps in. A [`Pending`] step adds a hidden element to
 /// the last region that posts the rest of the action when it is swapped in.
+/// For a [`Pending::Confirm`], htmx asks the user first and posts nothing on a
+/// no. htmx keeps no copy of a page with that element, so a user who comes back
+/// to it gets a new page, and the step does not run again.
 /// htmx swaps no error status, so a handler answers a load that failed with
 /// an outcome that says so, or the region keeps its loading text.
 ///
@@ -159,15 +187,25 @@ pub fn outcome_fragments(
         let fragment = html! {
             div id=(region_id(&replaced.key)) class="autumn-view-region" hx-swap-oob="outerHTML" {
                 (child)
-                @if let Some(Pending::Load { resume }) = pending {
+                @if let Some(pending) = pending {
                     span class="autumn-view-pending" hidden hx-post=(opts.action_path)
-                        hx-trigger="load" hx-swap=(SWAP) hx-vals=(hx_vals(resume)) {}
+                        hx-trigger="load" hx-confirm=[question(pending)] hx-history="false"
+                        hx-swap=(SWAP)
+                        hx-vals=(hx_vals(pending.resume())) {}
                 }
             }
         };
         out.push_str(&fragment.into_string());
     }
     Ok(Html::from_already_escaped(out))
+}
+
+/// What a pending step asks the user.
+const fn question(pending: &Pending) -> Option<&str> {
+    match pending {
+        Pending::Load { .. } => None,
+        Pending::Confirm { question, .. } => Some(question.as_str()),
+    }
 }
 
 /// The htmx response headers for an outcome's effects.
@@ -228,7 +266,9 @@ impl std::error::Error for FormError {
 /// Decode the action a rendered button or form posted, from the form's decoded
 /// name and value pairs.
 ///
-/// `_action` holds the name and each `f.<field>` holds a field. Other pairs
+/// `_action` holds the name and each `f.<field>` holds a field. Each
+/// `p.<field>` holds the key of one picked row, and those of one field become
+/// one value: see [`ActionRef::picked`]. Other pairs
 /// are ignored: htmx, a CSRF helper or an enclosing form may add their own.
 /// A name or field sent twice is refused rather than guessed at. Values are
 /// taken as they are: htmx reads a text area with each line break as one `\n`,
@@ -243,10 +283,28 @@ pub fn action_from_form(
 ) -> Result<ActionRef, FormError> {
     let mut name = None;
     let mut fields: Vec<(String, String)> = Vec::new();
+    // The picked rows seen so far, by field.
+    let mut picked: BTreeMap<String, BTreeSet<Key>> = BTreeMap::new();
     for (key, value) in pairs {
         if key == ACTION_FIELD {
             if name.replace(value).is_some() {
                 return Err(FormError::Repeated(key));
+            }
+        } else if let Some(field) = key.strip_prefix(PICK_PREFIX) {
+            let row = Key::new(value).map_err(FormError::Invalid)?;
+            let rows = picked.get_mut(field);
+            let sent = fields.iter_mut().find(|(seen, _)| seen == field);
+            match (rows, sent) {
+                (None, None) => {
+                    fields.push((field.to_owned(), row.to_string()));
+                    picked.insert(field.to_owned(), [row].into());
+                }
+                (Some(rows), Some((_, value))) if !rows.contains(&row) => {
+                    value.push(' ');
+                    value.push_str(row.as_str());
+                    rows.insert(row);
+                }
+                _ => return Err(FormError::Repeated(key)),
             }
         } else if let Some(field) = key.strip_prefix(FIELD_PREFIX) {
             if fields.iter().any(|(seen, _)| seen == field) {
@@ -368,10 +426,11 @@ fn node<'a>(view: &'a View, context: Context<'a>) -> Result<Html, ViewError> {
         }
         View::Table {
             columns,
+            picks,
             rows,
             empty,
             ..
-        } => table(columns, rows, empty, context)?,
+        } => table(columns, picks.as_ref(), rows, empty, context)?,
         View::Stat { label, value } => stat_card(label, value, None),
         View::Details {
             key,
@@ -455,9 +514,11 @@ fn refresh(seconds: u16, action: &ActionRef, context: Context<'_>) -> Html {
     }
 }
 
-/// A table through autumn-ui's `data_table`.
+/// A table in the markup of autumn-ui's `data_table`, which has no checkbox
+/// for a row and builds its own sort links.
 fn table<'a>(
-    columns: &[String],
+    columns: &[Column],
+    picks: Option<&Picks>,
     rows: &'a [TableRow],
     empty: &str,
     context: Context<'a>,
@@ -466,15 +527,67 @@ fn table<'a>(
     for row in rows {
         let cells: Result<Vec<Html>, ViewError> =
             row.cells.iter().map(|view| cell(view, context)).collect();
-        rendered.push(cells?);
+        rendered.push((row, cells?));
     }
-    let columns: Vec<Column<'_, Vec<Html>>> = columns
-        .iter()
-        .enumerate()
-        .map(|(i, header)| Column::new(header, move |row: &Vec<Html>| row[i].clone()))
-        .collect();
-    let config = DataTableConfig::new(empty).class(TABLE_CLASS);
-    Ok(data_table(&rendered, &columns, &config))
+    Ok(html! {
+        table class=(TABLE_CLASS) {
+            thead {
+                tr {
+                    @if let Some(picks) = picks {
+                        th scope="col" class="autumn-view-pick" {
+                            input type="checkbox" class="autumn-view-pick-all"
+                                aria-label=(picks.all) checked[all_picked(rows)];
+                        }
+                    }
+                    @for column in columns { (column_header(column)) }
+                }
+            }
+            tbody {
+                @if rows.is_empty() {
+                    tr {
+                        td colspan=(columns.len() + usize::from(picks.is_some())) {
+                            span role="status" { (empty) }
+                        }
+                    }
+                }
+                @for (row, cells) in &rendered {
+                    tr {
+                        @if let Some(picks) = picks {
+                            td class="autumn-view-pick" {
+                                @if let Some(pick) = &row.pick {
+                                    input type="checkbox" name={ (PICK_PREFIX) (picks.name) }
+                                        value=(row.key) aria-label=(pick.label)
+                                        checked[pick.picked];
+                                }
+                            }
+                        }
+                        @for cell in cells { td { (cell) } }
+                    }
+                }
+            }
+        }
+    })
+}
+
+/// A column header: its label, or the link that sorts by it and the order the
+/// rows have now.
+fn column_header(column: &Column) -> Html {
+    let Some(Sort { href, order }) = &column.sort else {
+        return html! { th scope="col" { (column.label) } };
+    };
+    let (state, mark) = match order {
+        None => ("none", None),
+        Some(Order::Ascending) => ("ascending", Some(" ▲")),
+        Some(Order::Descending) => ("descending", Some(" ▼")),
+    };
+    html! {
+        th scope="col" aria-sort=(state) {
+            a href=(href) {
+                (column.label)
+                @if let Some(mark) = mark { span aria-hidden="true" { (mark) } }
+            }
+        }
+    }
 }
 
 /// One table cell. Text sits in the cell itself, not in a paragraph.
@@ -1089,6 +1202,8 @@ mod tests {
 
     #[test]
     fn a_table_is_the_data_table_widget_byte_for_byte() {
+        use autumn_ui::widgets::{DataTableConfig, data_table};
+
         struct Job {
             name: &'static str,
             started: Option<&'static str>,
@@ -1103,9 +1218,9 @@ mod tests {
                 started: None,
             },
         ];
-        let columns: Vec<Column<'_, Job>> = vec![
-            Column::new("Job", |job: &Job| html! { (job.name) }),
-            Column::new("Started", |job: &Job| {
+        let columns: Vec<autumn_ui::widgets::Column<'_, Job>> = vec![
+            autumn_ui::widgets::Column::new("Job", |job: &Job| html! { (job.name) }),
+            autumn_ui::widgets::Column::new("Started", |job: &Job| {
                 job.started.map_or_else(
                     || html! { span class="autumn-view-muted" { "-" } },
                     |at| html! { (at) },

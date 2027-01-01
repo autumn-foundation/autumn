@@ -49,9 +49,9 @@ pub use impersonation::{AdminImpersonation, impersonation_banner_for};
 pub use registry::AdminRegistry;
 pub use templates::{IMPERSONATION_BANNER_CSS, ImpersonationBanner, impersonation_banner};
 pub use traits::{
-    AdminAction, AdminError, AdminField, AdminFieldKind, AdminFuture, AdminHistoryEntry,
-    AdminHistoryPage, AdminImportError, AdminImportReport, AdminImportRowResult, AdminModel,
-    CsvImportMode, ListParams, ListResult, SelectOption, SortDirection,
+    ActionStyle, AdminAction, AdminError, AdminField, AdminFieldKind, AdminFuture,
+    AdminHistoryEntry, AdminHistoryPage, AdminImportError, AdminImportReport, AdminImportRowResult,
+    AdminModel, CsvImportMode, ListParams, ListResult, SelectOption, SortDirection,
     dispatch_restore_purge_or_unhandled,
 };
 

@@ -61,10 +61,12 @@ halves: the first answers at once with "Importing…", and the client then posts
 | `POST /generated/action` | the generated page's buttons; the answer replaces the `generated` region | the same, as JSON |
 | `GET /jobs` | the admin panel's Jobs page, ported to a `View`, with sample jobs | the same, as JSON, with `autumn-view-action: /jobs/action` |
 | `POST /jobs/action` | retry, discard or cancel a job; the answer replaces the notice, the counters and the lists that changed. The page itself posts `job.counters` every 2 seconds, which replaces the counters | the same, as JSON |
-| `GET /members` | a short list of sample records, each a link to its form | the same, as JSON, with `autumn-view-action: /members/action` |
-| `GET /members/new`, `GET /members/{id}/edit` | the admin panel's create and edit form, ported to a `View` | the same, as JSON, with the same header |
+| `GET /members` | the admin panel's list of records, ported to a `View`. It reads `q`, `sort`, `dir`, `page` and `filter.role` | the same, as JSON, with `autumn-view-action: /members/list/action` |
+| `POST /members/list/action` | search, or run an action on the picked records; a delete asks first | the same, as JSON |
+| `GET /members/new`, `GET /members/{id}/edit` | the admin panel's create and edit form, ported to a `View` | the same, as JSON, with `autumn-view-action: /members/action` |
 | `POST /members/action` | create or save a record, then show the list; a refused record answers with the form and each reason | the same, as JSON |
 | `GET /static/css/autumn-view.css` | the layout rules the markup uses | - |
+| `GET /static/js/autumn-view.js` | the script of the checkbox that picks every row | - |
 | `GET /static/css/view-tasks.css` | the page frame: background, text color, font and column, from the same tokens the native client reads | - |
 
 An action that does not decode is `400`. A known action on a task that does
@@ -93,6 +95,14 @@ required field blank, and the client stops the submit. Type `{broken` in
 Settings to see the form come back with the reason. After a save the list says
 what was saved. Amendments 13 and 14 of ADR 0060 say what the port keeps and
 what it loses.
+
+## The record list
+
+`/members` is a third real screen, the list of records of autumn-admin-plugin
+(`web/src/record_list.rs`), with twelve sample members. Sort by a column, search
+with Enter, or open `/members?filter.role=reader`. Pick some rows and press
+Apply: a delete asks first, and "Deactivate selected" does not. Amendment 15 of
+ADR 0060 says what the port keeps and what it loses.
 
 ## The generated page
 
