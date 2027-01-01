@@ -479,7 +479,7 @@ pub fn presence_stream(
 /// can swap it in-place via htmx OOB on every join/leave event.
 #[must_use]
 #[cfg(feature = "maud")]
-pub fn presence_badge(count: usize) -> maud::Markup {
+pub fn presence_badge(count: usize) -> maud::Html {
     maud::html! {
         span id="presence-badge" { (count) " online" }
     }

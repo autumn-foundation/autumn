@@ -204,7 +204,7 @@ pub async fn summary(negotiate: Negotiate, mut db: Db) -> AutumnResult<impl Into
         // stays valid to hand to the JSON arm.
         move || {
             html! {
-                (autumn_web::PreEscaped("<!DOCTYPE html>"))
+                (maud::DOCTYPE)
                 html lang="en" {
                     head {
                         meta charset="utf-8";

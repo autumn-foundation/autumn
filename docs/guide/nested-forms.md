@@ -95,7 +95,7 @@ fn collection_form(
     form: &NestedChangesetForm<CollectionForm, LinkForm>,
     action: &str,
     submit_label: &str,
-) -> Markup {
+) -> Html {
     let opts = InputsForOptions::default();
     form.form_tag(action, "post", html! {
         // Parent field — `form` derefs to its inner `NestedChangeset`, whose
@@ -237,7 +237,7 @@ the no-JS `_destroy` removal works before the first submit:
 
 ```rust
 #[get("/collections/{id}/edit")]
-pub async fn edit_form(Path(id): Path<i64>, mut db: Db) -> AutumnResult<Markup> {
+pub async fn edit_form(Path(id): Path<i64>, mut db: Db) -> AutumnResult<Html> {
     let collection = load_collection(&mut db, id).await?;
     let links = load_links(&mut db, id).await?;
 

@@ -2,7 +2,7 @@
 
 use autumn_ui::AssetUrls;
 use autumn_ui::fixture::{Catalogue, Fixture, Method, MockRequest};
-use maud::{Markup, html};
+use maud::{Html, html};
 
 /// What the greeting card shows.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -23,7 +23,7 @@ impl GreetingView {
 
 /// The card. Its button asks the app's `GET /hello/{name}` for a reply.
 #[must_use]
-pub fn greeting(view: &GreetingView) -> Markup {
+pub fn greeting(view: &GreetingView) -> Html {
     html! {
         section class="rounded border p-4" {
             p { "Hello, " (view.name) "." }
@@ -35,12 +35,12 @@ pub fn greeting(view: &GreetingView) -> Markup {
     }
 }
 
-fn sample(_: &dyn AssetUrls) -> Markup {
+fn sample(_: &dyn AssetUrls) -> Html {
     greeting(&GreetingView::sample())
 }
 
 /// What the app's `/hello/{name}` route answers, for the preview.
-fn hello(request: &MockRequest<'_>) -> Markup {
+fn hello(request: &MockRequest<'_>) -> Html {
     let name = request.path_param("name").unwrap_or("you");
     html! { (format!("Hello, {name}!")) }
 }

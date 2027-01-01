@@ -39,7 +39,7 @@ fn a_null_value_is_refused() {
 #[test]
 fn a_non_object_payload_is_refused() {
     for payload in [json!(3), json!("3"), json!([3]), json!(true), Value::Null] {
-        refused(toggle_with(payload.clone()), codes::PAYLOAD);
+        refused(toggle_with(payload), codes::PAYLOAD);
     }
 }
 

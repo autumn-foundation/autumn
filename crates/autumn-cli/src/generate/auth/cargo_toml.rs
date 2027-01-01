@@ -6,7 +6,7 @@ use crate::generate::schema_edit::declares_package;
 /// Extra Cargo dependencies the auth generator needs on top of the model deps.
 pub(super) const AUTH_EXTRA_DEPS: &[(&str, &str)] = &[
     ("axum", "\"0.8\""),
-    ("maud", "{ version = \"0.27\", features = [\"axum\"] }"),
+    ("maud", "{ version = \"0.28\", features = [\"axum\"] }"),
     ("sha2", "{ version = \"0.11\", features = [] }"),
     ("hex", "\"0.4\""),
     ("rand", "{ version = \"0.10\", features = [\"sys_rng\"] }"),

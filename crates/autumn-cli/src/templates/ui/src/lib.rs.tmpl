@@ -11,12 +11,12 @@ pub mod components;
 use autumn_ui::fixture::{Catalogue, Fixture};
 use autumn_ui::preview::WIDGETS_CSS_PATH;
 use autumn_ui::{AssetUrls, Document, scripts};
-use maud::{Markup, html};
+use maud::{Html, html};
 
 /// The app's stylesheets and scripts. The preview shows each fragment
 /// fixture in it.
 #[must_use]
-pub fn shell(title: &str, body: Markup) -> Document {
+pub fn shell(title: &str, body: Html) -> Document {
     Document::new(title, body)
         .stylesheet(WIDGETS_CSS_PATH)
         .stylesheet("/static/css/autumn.css")
@@ -25,7 +25,7 @@ pub fn shell(title: &str, body: Markup) -> Document {
 
 /// The body of the welcome page. The app's `/` handler calls it.
 #[must_use]
-pub fn welcome(app_name: &str) -> Markup {
+pub fn welcome(app_name: &str) -> Html {
     let greeting = components::greeting::GreetingView::sample();
     html! {
         h1 { "Welcome to " (app_name) "!" }
@@ -37,7 +37,7 @@ pub fn welcome(app_name: &str) -> Markup {
     }
 }
 
-fn welcome_page(assets: &dyn AssetUrls) -> Markup {
+fn welcome_page(assets: &dyn AssetUrls) -> Html {
     shell("Welcome", welcome("{{project_name}}")).render(assets)
 }
 

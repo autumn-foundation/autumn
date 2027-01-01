@@ -10,7 +10,7 @@
 use autumn_web::extract::Path;
 use autumn_web::prelude::{IntoResponse, Json, StatusCode};
 use autumn_web::reexports::http::HeaderMap;
-use autumn_web::{AutumnError, AutumnResult, Db, Markup, delete, get, html, patch, post};
+use autumn_web::{AutumnError, AutumnResult, Db, Html, delete, get, html, patch, post};
 use diesel::prelude::*;
 use diesel_async::RunQueryDsl;
 use serde::Serialize;
@@ -181,9 +181,9 @@ pub async fn api_protected(
 
 // ── Server-rendered HTML ──────────────────────────────────────────────────────
 
-fn layout(title: &str, content: Markup) -> Markup {
+fn layout(title: &str, content: Html) -> Html {
     html! {
-        (autumn_web::PreEscaped("<!DOCTYPE html>"))
+        (maud::DOCTYPE)
         html lang="en" {
             head {
                 meta charset="utf-8";
@@ -198,7 +198,7 @@ fn layout(title: &str, content: Markup) -> Markup {
 
 /// Server-rendered list of the 50 most-recent posts.
 #[get("/posts")]
-pub async fn html_list(mut db: Db) -> AutumnResult<Markup> {
+pub async fn html_list(mut db: Db) -> AutumnResult<Html> {
     let all = Post::all(&mut db).await?;
     Ok(layout(
         "Posts",
@@ -220,7 +220,7 @@ pub async fn html_list(mut db: Db) -> AutumnResult<Markup> {
 
 /// Server-rendered single post detail.
 #[get("/posts/{id}")]
-pub async fn html_show(id: Path<i64>, mut db: Db) -> AutumnResult<Markup> {
+pub async fn html_show(id: Path<i64>, mut db: Db) -> AutumnResult<Html> {
     let p = Post::find(*id, &mut db).await?;
     Ok(layout(
         &p.title,

@@ -18,7 +18,7 @@
 //! }
 //!
 //! #[get("/items")]
-//! async fn list_items(flash: Flash) -> Markup {
+//! async fn list_items(flash: Flash) -> Html {
 //!     let messages = flash.consume().await;
 //!     html! {
 //!         // Accessible banners with correct `role`/`aria-live` per severity —
@@ -186,14 +186,14 @@ impl Flash {
     /// use autumn_web::prelude::*;
     ///
     /// #[get("/items")]
-    /// async fn list_items(flash: Flash) -> Markup {
+    /// async fn list_items(flash: Flash) -> Html {
     ///     html! {
     ///         (flash.render().await)
     ///         h1 { "Items" }
     ///     }
     /// }
     /// ```
-    pub async fn render(&self) -> maud::Markup {
+    pub async fn render(&self) -> maud::Html {
         self.render_inner(false).await
     }
 
@@ -204,11 +204,11 @@ impl Flash {
     /// and the flash container in the already-rendered page is replaced in place,
     /// so notices appear on htmx-driven swaps — not just full-page loads. For the
     /// header-based alternative see [`inject_hx_trigger`](Self::inject_hx_trigger).
-    pub async fn render_oob(&self) -> maud::Markup {
+    pub async fn render_oob(&self) -> maud::Html {
         self.render_inner(true).await
     }
 
-    async fn render_inner(&self, oob: bool) -> maud::Markup {
+    async fn render_inner(&self, oob: bool) -> maud::Html {
         let messages = self.consume().await;
         maud::html! {
             div id="flash" class="flash-messages" role="status" aria-live="polite"
@@ -228,7 +228,7 @@ impl Flash {
 /// strict `style-src 'self'` Content-Security-Policy, including nonce mode.
 #[cfg(feature = "maud")]
 #[must_use]
-pub fn flash_message_divs(messages: &[FlashMessage]) -> maud::Markup {
+pub fn flash_message_divs(messages: &[FlashMessage]) -> maud::Html {
     maud::html! {
         @for msg in messages {
             div class={ "flash flash-" (msg.level.as_str()) } role="alert" {
@@ -321,7 +321,7 @@ impl FlashMessagesConfig {
 /// ```
 #[cfg(feature = "maud")]
 #[must_use]
-pub fn flash_messages(messages: &[FlashMessage]) -> maud::Markup {
+pub fn flash_messages(messages: &[FlashMessage]) -> maud::Html {
     flash_messages_with(messages, &FlashMessagesConfig::new())
 }
 
@@ -332,10 +332,7 @@ pub fn flash_messages(messages: &[FlashMessage]) -> maud::Markup {
 /// slice still renders nothing.
 #[cfg(feature = "maud")]
 #[must_use]
-pub fn flash_messages_with(
-    messages: &[FlashMessage],
-    config: &FlashMessagesConfig,
-) -> maud::Markup {
+pub fn flash_messages_with(messages: &[FlashMessage], config: &FlashMessagesConfig) -> maud::Html {
     // An empty slice renders nothing — no container, no empty live region.
     if messages.is_empty() {
         return maud::html! {};

@@ -103,7 +103,7 @@ fn notes(state: &AppState) -> AutumnResult<Arc<Notes>> {
 /// The note index.
 #[get("/")]
 #[public]
-async fn index(State(state): State<AppState>) -> AutumnResult<Markup> {
+async fn index(State(state): State<AppState>) -> AutumnResult<Html> {
     let all = notes(&state)?.all();
     Ok(html! {
         (maud::DOCTYPE)
@@ -127,7 +127,7 @@ async fn index(State(state): State<AppState>) -> AutumnResult<Markup> {
 /// The editor. Everything live happens over the socket below.
 #[get("/notes/{id}")]
 #[public]
-async fn editor(State(state): State<AppState>, id: Path<i64>) -> AutumnResult<Markup> {
+async fn editor(State(state): State<AppState>, id: Path<i64>) -> AutumnResult<Html> {
     let note = notes(&state)?
         .get(*id)
         .ok_or_else(|| AutumnError::not_found_msg("no such note"))?;
@@ -210,7 +210,7 @@ async fn collaborate(state: AppState, hub: CollabHub, id: Path<i64>) -> impl WsH
     }
 }
 
-fn page_head(title: &str) -> Markup {
+fn page_head(title: &str) -> Html {
     html! {
         head {
             meta charset="utf-8";

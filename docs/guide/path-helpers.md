@@ -5,7 +5,7 @@ automatically emits a companion path-helper function alongside the handler:
 
 ```rust
 #[get("/posts/{id}")]
-pub async fn show(Path(id): Path<i64>, …) -> AutumnResult<Markup> { … }
+pub async fn show(Path(id): Path<i64>, …) -> AutumnResult<Html> { … }
 
 // Generated automatically:
 // pub fn __autumn_path_show(id: impl Display) -> String {
@@ -83,7 +83,7 @@ included in the prelude. Use it instead of hand-rolled meta-refresh HTML:
 
 ```rust
 // Before (do not use):
-fn redirect_to(url: &str) -> Markup {
+fn redirect_to(url: &str) -> Html {
     html! { meta http-equiv="refresh" content=(format!("0; url={url}")); }
 }
 

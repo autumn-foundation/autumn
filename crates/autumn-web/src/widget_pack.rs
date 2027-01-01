@@ -9,8 +9,8 @@
 //! A plugin widget obeys these rules. The rules are stable: a change is a
 //! breaking change.
 //!
-//! 1. **Render.** A widget value implements [`maud::Render`], or a widget
-//!    function returns [`maud::Markup`]. The markup is correct with
+//! 1. **Render.** A widget value implements [`maud::ToHtml`], or a widget
+//!    function returns [`maud::Html`]. The markup is correct with
 //!    JavaScript off.
 //! 2. **Passthrough.** Each widget takes
 //!    [`&FieldOptions`](crate::form::FieldOptions). A form input binds with
@@ -101,8 +101,8 @@ pub fn element(
     tag: &'static str,
     attrs: &[(&str, &str)],
     options: &FieldOptions<'_>,
-    body: maud::Markup,
-) -> maud::Markup {
+    body: maud::Html,
+) -> maud::Html {
     crate::form::widget_element(tag, attrs, options, body)
 }
 
@@ -201,7 +201,7 @@ impl WidgetPack {
     /// them in the layout `<head>`, after the core widget stylesheet and
     /// `autumn-widgets.js`.
     #[must_use]
-    pub fn head(&self) -> maud::Markup {
+    pub fn head(&self) -> maud::Html {
         let Some(assets) = self.assets else {
             return maud::html! {};
         };
@@ -302,7 +302,7 @@ mod tests {
         ],
     );
 
-    fn demo() -> maud::Markup {
+    fn demo() -> maud::Html {
         maud::html! { span class="autumn-wpacktest-a" { "demo" } }
     }
 

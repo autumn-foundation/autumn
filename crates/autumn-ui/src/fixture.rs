@@ -11,12 +11,12 @@
 //! ```
 //! use autumn_ui::fixture::{Catalogue, Fixture, Method, MockRequest};
 //! use autumn_ui::{AssetUrls, Unhashed};
-//! use maud::{Markup, html};
+//! use maud::{Html, html};
 //!
-//! fn card(_: &dyn AssetUrls) -> Markup {
+//! fn card(_: &dyn AssetUrls) -> Html {
 //!     html! { input name="q" hx-get="/search" hx-target="#hits"; ul id="hits" {} }
 //! }
-//! fn hits(req: &MockRequest<'_>) -> Markup {
+//! fn hits(req: &MockRequest<'_>) -> Html {
 //!     html! { li { (req.param("q").unwrap_or_default()) } }
 //! }
 //!
@@ -25,10 +25,10 @@
 //!     .mock(Method::Get, "/search", hits);
 //! assert_eq!(catalogue.validate(), Ok(()));
 //! let hit = catalogue.respond(&MockRequest::new(Method::Get, "/search").query("q=ada"));
-//! assert_eq!(hit.map(maud::Markup::into_string).as_deref(), Some("<li>ada</li>"));
+//! assert_eq!(hit.map(maud::Html::into_string).as_deref(), Some("<li>ada</li>"));
 //! ```
 
-use maud::Markup;
+use maud::Html;
 
 use crate::assets::AssetUrls;
 use crate::document::Document;
@@ -54,7 +54,7 @@ pub struct Fixture {
     /// A page, or a fragment.
     pub kind: Kind,
     /// Renders the markup.
-    pub render: fn(&dyn AssetUrls) -> Markup,
+    pub render: fn(&dyn AssetUrls) -> Html,
 }
 
 impl std::fmt::Debug for Fixture {
@@ -73,7 +73,7 @@ impl Fixture {
     pub const fn page(
         id: &'static str,
         title: &'static str,
-        render: fn(&dyn AssetUrls) -> Markup,
+        render: fn(&dyn AssetUrls) -> Html,
     ) -> Self {
         Self {
             id,
@@ -89,7 +89,7 @@ impl Fixture {
     pub const fn fragment(
         id: &'static str,
         title: &'static str,
-        render: fn(&dyn AssetUrls) -> Markup,
+        render: fn(&dyn AssetUrls) -> Html,
     ) -> Self {
         Self {
             id,
@@ -245,7 +245,7 @@ pub struct Mock {
     /// The path it answers. A `{name}` segment matches any one segment.
     pub path: &'static str,
     /// Builds the fragment.
-    pub respond: fn(&MockRequest<'_>) -> Markup,
+    pub respond: fn(&MockRequest<'_>) -> Html,
 }
 
 impl std::fmt::Debug for Mock {
@@ -314,7 +314,7 @@ impl std::fmt::Display for CatalogueError {
 impl std::error::Error for CatalogueError {}
 
 /// The document a fragment fixture is shown in.
-fn bare_shell(title: &str, body: Markup) -> Document {
+fn bare_shell(title: &str, body: Html) -> Document {
     Document::new(title, body)
 }
 
@@ -323,7 +323,7 @@ fn bare_shell(title: &str, body: Markup) -> Document {
 pub struct Catalogue {
     fixtures: Vec<Fixture>,
     mocks: Vec<Mock>,
-    shell: fn(&str, Markup) -> Document,
+    shell: fn(&str, Html) -> Document,
 }
 
 impl Default for Catalogue {
@@ -347,7 +347,7 @@ impl Catalogue {
     /// The document each fragment fixture is shown in, from its title and
     /// markup. Give it the app's stylesheets and scripts.
     #[must_use]
-    pub fn shell(mut self, shell: fn(&str, Markup) -> Document) -> Self {
+    pub fn shell(mut self, shell: fn(&str, Html) -> Document) -> Self {
         self.shell = shell;
         self
     }
@@ -365,7 +365,7 @@ impl Catalogue {
         mut self,
         method: Method,
         path: &'static str,
-        respond: fn(&MockRequest<'_>) -> Markup,
+        respond: fn(&MockRequest<'_>) -> Html,
     ) -> Self {
         self.mocks.push(Mock {
             method,
@@ -404,7 +404,7 @@ impl Catalogue {
     /// The fixture as a complete document: a page as it is, a fragment in
     /// the shell.
     #[must_use]
-    pub fn render(&self, fixture: &Fixture, assets: &dyn AssetUrls) -> Markup {
+    pub fn render(&self, fixture: &Fixture, assets: &dyn AssetUrls) -> Html {
         let markup = (fixture.render)(assets);
         match fixture.kind {
             Kind::Page => markup,
@@ -415,7 +415,7 @@ impl Catalogue {
     /// The fragment of the first mock route that matches `request`, or
     /// `None`.
     #[must_use]
-    pub fn respond(&self, request: &MockRequest<'_>) -> Option<Markup> {
+    pub fn respond(&self, request: &MockRequest<'_>) -> Option<Html> {
         self.mocks
             .iter()
             .filter(|mock| mock.method == request.method)
@@ -481,7 +481,7 @@ impl Catalogue {
 mod tests {
     use super::*;
 
-    fn styled_shell(title: &str, body: Markup) -> Document {
+    fn styled_shell(title: &str, body: Html) -> Document {
         Document::new(title, body)
             .stylesheet("/static/css/autumn.css")
             .stylesheet("/static/css/app.css")

@@ -22,15 +22,15 @@ use autumn_web::widgets::{
     MenuEntry, PopoverAlign, PopoverConfig, PopoverSide, dropdown_menu, popover,
 };
 use http::Method;
-use maud::{DOCTYPE, Markup, html};
+use maud::{DOCTYPE, Html, html};
 
-fn layout(dir: &str, body: &Markup) -> Markup {
+fn layout(dir: &str, body: &Html) -> Html {
     page(dir, body, true)
 }
 
 /// `runtime` off is the no-JS case. `Page::click` and `Page::press` wait on
 /// a script, so a test cannot turn JavaScript off and still send input.
-fn page(dir: &str, body: &Markup, runtime: bool) -> Markup {
+fn page(dir: &str, body: &Html, runtime: bool) -> Html {
     html! {
         (DOCTYPE)
         html lang="en" dir=(dir) {
@@ -45,7 +45,7 @@ fn page(dir: &str, body: &Markup, runtime: bool) -> Markup {
     }
 }
 
-fn actions() -> Markup {
+fn actions() -> Html {
     dropdown_menu(
         "Actions",
         &[
@@ -58,7 +58,7 @@ fn actions() -> Markup {
     )
 }
 
-fn index_body() -> Markup {
+fn index_body() -> Html {
     html! {
         h1 id="title" { "Popover" }
         (popover(
@@ -72,19 +72,19 @@ fn index_body() -> Markup {
 }
 
 #[get("/")]
-async fn index() -> Markup {
+async fn index() -> Html {
     layout("ltr", &index_body())
 }
 
 /// The same page with no `autumn-widgets.js`.
 #[get("/bare")]
-async fn bare() -> Markup {
+async fn bare() -> Html {
     page("ltr", &index_body(), false)
 }
 
 /// One popover per side and align, in the middle of the page.
 #[get("/pos")]
-async fn pos() -> Markup {
+async fn pos() -> Html {
     let cell = |id: &str, side, align| {
         popover(
             id,
@@ -110,7 +110,7 @@ async fn pos() -> Markup {
 
 /// A trigger at the bottom edge: the panel must flip above it.
 #[get("/flip")]
-async fn flip() -> Markup {
+async fn flip() -> Html {
     layout(
         "ltr",
         &html! {
@@ -126,7 +126,7 @@ async fn flip() -> Markup {
 }
 
 #[get("/rtl")]
-async fn rtl() -> Markup {
+async fn rtl() -> Html {
     layout(
         "rtl",
         &html! {

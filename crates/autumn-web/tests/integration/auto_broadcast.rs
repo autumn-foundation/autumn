@@ -27,7 +27,7 @@ mod tests {
     }
 
     // A model with a custom render function.
-    fn render_custom_post(post: &BroadcastPost) -> maud::Markup {
+    fn render_custom_post(post: &BroadcastPost) -> maud::Html {
         maud::html! {
             div data-id="123" id=(format!("custom-post-{}", post.id)) {
                 h2 { (post.title) }
@@ -45,7 +45,7 @@ mod tests {
             Self::dom_id_for(self.id)
         }
 
-        fn render_fragment(&self) -> Markup {
+        fn render_fragment(&self) -> Html {
             html! { li id=(self.dom_id()) { (self.title) } }
         }
 
@@ -99,7 +99,7 @@ mod tests {
             Self::dom_id_for(self.id)
         }
 
-        fn render_fragment(&self) -> Markup {
+        fn render_fragment(&self) -> Html {
             html! { li id=(self.dom_id()) { (self.title) } }
         }
 
@@ -149,7 +149,7 @@ mod tests {
             Self::dom_id_for(self.id)
         }
 
-        fn render_fragment(&self) -> Markup {
+        fn render_fragment(&self) -> Html {
             html! { li id=(self.dom_id()) { (self.title) } }
         }
 

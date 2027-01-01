@@ -78,7 +78,7 @@ sees the request first and the response last.
 #[get("/reports/{id}")]
 #[intercept(TenantLayer)]     // outermost: runs first on ingress
 #[intercept(CacheExpensive)]  // innermost: closest to the handler
-async fn report(Path(id): Path<i64>) -> Markup { /* … */ }
+async fn report(Path(id): Path<i64>) -> Html { /* … */ }
 ```
 
 A `const` holds only what is known at build time. A layer that needs runtime

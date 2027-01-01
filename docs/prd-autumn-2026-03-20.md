@@ -341,7 +341,7 @@ Returning `Json<T>` from a handler produces an `application/json` response. The 
 
 **Acceptance Criteria:**
 - [ ] `Json<T>` where `T: Serialize` serializes to JSON with `Content-Type: application/json`
-- [ ] A single application can have handlers returning `Markup` (HTML) and `Json<T>` (JSON) side by side
+- [ ] A single application can have handlers returning `Html` (HTML) and `Json<T>` (JSON) side by side
 - [ ] Error responses for JSON handlers are JSON-formatted (not HTML error pages)
 
 **Dependencies:** FR-005, FR-020
@@ -407,11 +407,11 @@ An `IntoAutumnError` trait allows developers to opt into custom HTTP status code
 **Priority:** Must Have
 
 **Description:**
-Handlers declare their response format via return type. `AutumnResult<Markup>` for HTML, `AutumnResult<Json<T>>` for JSON. The error handling system uses this to determine error response format.
+Handlers declare their response format via return type. `AutumnResult<Html>` for HTML, `AutumnResult<Json<T>>` for JSON. The error handling system uses this to determine error response format.
 
 **Acceptance Criteria:**
 - [ ] `AutumnResult<T>` is a type alias for `Result<T, AutumnError>`
-- [ ] Handlers returning `AutumnResult<Markup>` render HTML error pages on error
+- [ ] Handlers returning `AutumnResult<Html>` render HTML error pages on error
 - [ ] Handlers returning `AutumnResult<Json<T>>` render JSON error bodies on error
 - [ ] The explicit return type is required in v0.1 (no silent rewrite)
 - [ ] The pattern is recognizable to Spring Boot developers (`ResponseEntity` analog)
@@ -425,11 +425,11 @@ Handlers declare their response format via return type. `AutumnResult<Markup>` f
 **Priority:** Must Have
 
 **Description:**
-`Markup` (Maud's return type) is a valid handler return type that produces `text/html` responses. Maud's `html!{}` macro is available via Autumn's prelude.
+`Html` (Maud's return type) is a valid handler return type that produces `text/html` responses. Maud's `html!{}` macro is available via Autumn's prelude.
 
 **Acceptance Criteria:**
-- [ ] `use autumn_web::prelude::*` imports Maud's `html!` macro and `Markup` type
-- [ ] Returning `Markup` from a handler sends `Content-Type: text/html; charset=utf-8`
+- [ ] `use autumn_web::prelude::*` imports Maud's `html!` macro and `Html` type
+- [ ] Returning `Html` from a handler sends `Content-Type: text/html; charset=utf-8`
 - [ ] Maud templates compile at compile time (no runtime template parsing)
 - [ ] Tailwind CSS classes used in `html!{}` are picked up by the Tailwind build pipeline
 - [ ] Nested `html!{}` calls and component patterns work normally
@@ -1334,7 +1334,7 @@ JSON request/response handling and static file serving — the API escape hatch 
 **Priority:** Must Have
 
 **Business Value:**
-The "return type is the contract" design (Markup → HTML, Json<T> → JSON) is elegant and recognizable to Spring Boot developers (ResponseEntity pattern). Static asset serving completes the full-stack story.
+The "return type is the contract" design (Html → HTML, Json<T> → JSON) is elegant and recognizable to Spring Boot developers (ResponseEntity pattern). Static asset serving completes the full-stack story.
 
 ---
 
@@ -1436,7 +1436,7 @@ Detailed user stories will be created during sprint planning (Phase 4). Below ar
 - As a developer, I want to override any config value via environment variable so that I can configure my app without rebuilding.
 
 **EPIC-008: JSON & Static Assets**
-- As a developer, I want to return `Json<T>` from one handler and `Markup` from another in the same app so that I can serve both a web UI and an API.
+- As a developer, I want to return `Json<T>` from one handler and `Html` from another in the same app so that I can serve both a web UI and an API.
 
 **EPIC-009: Documentation**
 - As a developer who has never used Autumn, I want to go from "what is this?" to a running app by reading the README and getting started guide.
@@ -1483,7 +1483,7 @@ Knows Rust well (CLIs, libraries, infrastructure) but has never built a web app 
 2. Write SQL in up.sql/down.sql
 3. Run migration: diesel migration run
 4. Define model: #[derive(Model)] struct User { ... }
-5. Write handler: #[get("/users")] async fn list(db: Db) -> AutumnResult<Markup> { ... }
+5. Write handler: #[get("/users")] async fn list(db: Db) -> AutumnResult<Html> { ... }
 6. Add to routes: routes![list_users]
 7. Rebuild and visit: list of users rendered with Tailwind styling
 ```

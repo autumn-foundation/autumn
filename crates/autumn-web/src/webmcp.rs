@@ -232,7 +232,7 @@ pub(crate) fn serve_manifest(
 /// ```
 #[cfg(feature = "maud")]
 #[must_use]
-pub fn head_tags(csrf_token: Option<&str>) -> maud::Markup {
+pub fn head_tags(csrf_token: Option<&str>) -> maud::Html {
     let src = crate::assets::asset_url("js/autumn-webmcp.js");
     maud::html! {
         @if let Some(token) = csrf_token {
@@ -259,7 +259,7 @@ pub fn head_tags(csrf_token: Option<&str>) -> maud::Markup {
 /// ```
 #[cfg(feature = "maud")]
 #[must_use]
-pub fn form_tool(name: &str, description: &str) -> maud::Markup {
+pub fn form_tool(name: &str, description: &str) -> maud::Html {
     maud::html! {
         span hidden data-webmcp-tool=(name) data-webmcp-description=(description) {}
     }
@@ -269,7 +269,7 @@ pub fn form_tool(name: &str, description: &str) -> maud::Markup {
 /// the form does something that the user cannot undo.
 #[cfg(feature = "maud")]
 #[must_use]
-pub fn form_tool_confirm(name: &str, description: &str) -> maud::Markup {
+pub fn form_tool_confirm(name: &str, description: &str) -> maud::Html {
     maud::html! {
         span hidden data-webmcp-tool=(name) data-webmcp-description=(description)
             data-webmcp-confirm {}

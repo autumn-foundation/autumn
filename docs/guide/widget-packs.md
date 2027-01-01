@@ -14,7 +14,7 @@ breaking change.
 
 | Rule | What to do |
 |---|---|
-| Render | Implement `maud::Render`, or return `maud::Markup`. The markup works with JavaScript off. |
+| Render | Implement `maud::ToHtml`, or return `maud::Html`. The markup works with JavaScript off. |
 | Passthrough | Each widget takes `&FieldOptions`. A form input binds with `FieldRenderer`. Another widget writes its root with `widget_pack::element`. |
 | Tokens | Pack CSS uses only the public tokens and its own `--autumn-<pack>-*` properties. It has no raw color. It does not set a public token. |
 | Class names | A new class is `autumn-<pack>-*`. A widget can also use a core class, for example `autumn-field`. |
@@ -108,7 +108,7 @@ impl FieldRenderer for DatePicker {
         "datepicker"
     }
 
-    fn render(&self, field: &FieldContext<'_>) -> maud::Markup {
+    fn render(&self, field: &FieldContext<'_>) -> maud::Html {
         field.control(
             "input",
             &[("type", "date"), ("class", "autumn-datepicker-input")],
@@ -151,7 +151,7 @@ root element with `widget_pack::element`. The function adds the app
 use autumn_web::form::FieldOptions;
 use autumn_web::widget_pack::element;
 
-fn swatch_toolbar(label: &str, options: &FieldOptions<'_>) -> maud::Markup {
+fn swatch_toolbar(label: &str, options: &FieldOptions<'_>) -> maud::Html {
     element(
         "div",
         &[("class", "autumn-swatch-toolbar"), ("role", "toolbar"), ("aria-label", label)],

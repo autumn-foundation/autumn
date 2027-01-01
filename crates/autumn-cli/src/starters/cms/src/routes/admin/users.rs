@@ -72,7 +72,7 @@ struct RowError<'a> {
 /// The "Add user" card. `error`, when present, renders adjacent to the fields
 /// it applies to and is announced via `role="alert"` — the same pattern
 /// `/register`'s `register_form_markup` already uses for this example.
-fn add_user_form_markup(csrf: &Csrf, values: AddUserValues<'_>, error: Option<&str>) -> Markup {
+fn add_user_form_markup(csrf: &Csrf, values: AddUserValues<'_>, error: Option<&str>) -> Html {
     let (username, email, role) = values;
     html! {
         form action="/admin/users" method="post"
@@ -119,7 +119,7 @@ fn add_user_form_markup(csrf: &Csrf, values: AddUserValues<'_>, error: Option<&s
 /// The row shown directly under an account whose `update` or `delete` just
 /// failed: persistent (not a toast that deletes itself) and adjacent to the
 /// row it explains, announced to assistive tech via `role="alert"`.
-fn row_error_row(err: &RowError<'_>) -> Markup {
+fn row_error_row(err: &RowError<'_>) -> Html {
     html! {
         tr class="border-t border-gray-100 bg-red-50" {
             td colspan="4" class="px-4 py-2" {
@@ -144,7 +144,7 @@ async fn users_page(
     add_user: AddUserValues<'_>,
     add_user_error: Option<&str>,
     row_error: Option<&RowError<'_>>,
-) -> AutumnResult<Markup> {
+) -> AutumnResult<Html> {
     let may_edit = user.role().can(Capability::EditUsers);
 
     // Ordered and bounded in SQL. `find_all` loaded every account and this

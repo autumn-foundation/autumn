@@ -60,7 +60,7 @@ copy of the publish order.
 - `Input` derive, `input::SubmitAuthority`, `input::SubmitLevel` (`Valid<T>` needs `T: SubmitAuthority`)
 - `Redirect`
 - `PathExt`
-- `Markup`, `PreEscaped`, `html!`
+- `Html` (`Html::from_already_escaped` for trusted raw HTML), `html!`
 - `Json`, `Path`, `Form`, `Query`, `State`
 - `HTMX_JS_PATH`, `HTMX_CSRF_JS_PATH`, `HTMX_VERSION`
 
@@ -974,7 +974,7 @@ primitives (`TextArea`, `Select` + `SelectOption`, `Checkbox`, `FileField`,
 
 ### Labeled-typestate form primitives (`TextField` / `TextArea` / `Select` / `Checkbox` / `FileField` / `RadioGroup`)
 
-Each starts in a `NoLabel` typestate that does **not** implement `Render`. Only
+Each starts in a `NoLabel` typestate that does **not** implement `ToHtml`. Only
 after a label is attached — `.label(text)` (visible `<label for=…>`),
 `.aria_label(text)`, or `.labelled_by(id)` (`aria-labelledby`) — does it become
 the `Labeled` state, the only one that renders (e.g. `TextField::new(name)`
@@ -1052,7 +1052,7 @@ Per-primitive setters (in addition to the shared set):
   `.up_label(s)` / `.down_label(s)` / `.like_label(s)` (accessible names),
   `.hx_target(s)` (defaults `#{dom_id}`), `.csrf(Option<&CsrfToken>,
   Option<&CsrfFormField>)` or the `.csrf_token(s)` / `.csrf_field(s)`
-  primitives; render with `reaction_controls(&cfg) -> Markup`. Emits one
+  primitives; render with `reaction_controls(&cfg) -> Html`. Emits one
   no-JS `<form method="post">` per direction carrying `hx-post` / `hx-target`
   / `hx-swap="outerHTML"`, ARIA toggle buttons (`aria-pressed`, explicit
   `aria-label`, glyph in `aria-hidden` span) and an `aria-live="polite"`
@@ -1077,7 +1077,7 @@ Per-primitive setters (in addition to the shared set):
   and `.page(after, next)` (from a `ThreadPage`) for the "More comments" /
   "Earlier comments" links, with `.more_label(s)` / `.earlier_label(s)`.
   Render with `comment_thread(&cfg, &CommentView::from_thread(&nodes)) ->
-  Markup`; `CommentView` is a plain view struct so the widget compiles without
+  Html`; `CommentView` is a plain view struct so the widget compiles without
   `db` and can be built from any source. Nested `<ol>`s (depth is exposed to
   assistive technology, not just indented), one `<details>`-disclosed inline
   reply form per node, each an ordinary `<form method="post">` carrying
@@ -1102,7 +1102,7 @@ Per-primitive setters (in addition to the shared set):
   `"Delete selected"`), `.select_label(s)` (the `aria-label` prefix, default
   `"Select row"`). Render with
   `bulk_actions_form(&cfg, csrf_token, csrf_field, submit_token,
-  submit_field, content) -> Markup` — a plain `<form method="post"
+  submit_field, content) -> Html` — a plain `<form method="post"
   action=..>` holding the hidden submit-token and CSRF inputs, your
   `content`, then the `bulk_actions_toolbar` submit button — and put one
   `bulk_select_checkbox(row.id, &cfg)` in each row's first cell (typically
@@ -1134,7 +1134,7 @@ Per-primitive setters (in addition to the shared set):
   &AvatarConfig)` with `AvatarSize::{Small,Medium,Large}` (image or
   colored-initials fallback); `alert(AlertVariant, body)` / `alert_with(...,
   &AlertConfig)` with `AlertVariant::{Info,Success,Warning,Error}` and
-  `error_summary(&Changeset) -> Option<Markup>` (each entry links to
+  `error_summary(&Changeset) -> Option<Html>` (each entry links to
   `#field`; the root has `id="error-summary" tabindex="-1" autofocus`, so
   focus moves to it on a failed submit — one per page). All prelude
   re-exported.
@@ -1146,7 +1146,7 @@ Per-primitive setters (in addition to the shared set):
   `disabled`) and `.loading_on_request()` (`data-autumn-busy`: busy during its own
   request — it sends it, submits the form, or `hx-indicator` names it;
   `autumn-widgets.js` sets `aria-busy` on it and the swap target);
-  `.attrs` passes app attributes through (widget-owned names win); `button_group(label, &[Markup])` /
+  `.attrs` passes app attributes through (widget-owned names win); `button_group(label, &[Html])` /
   `button_group_with(.., &ButtonGroupConfig::new().vertical())`;
   `spinner(label)` / `spinner_with(.., &SpinnerConfig)` (`SpinnerSize`,
   `.indicator(id)`); `skeleton(SkeletonShape::{Line,Block,Circle})` /
@@ -1157,8 +1157,8 @@ Per-primitive setters (in addition to the shared set):
   (`low/high/optimum/visible_label/value_text`, values clamped);
   `separator()` / `separator_with(&SeparatorConfig::new().vertical()
   .decorative())`; `kbd(key)` / `kbd_combo(&[keys])`;
-  `empty_state(title, body, Option<&Markup>)` / `empty_state_with(..,
-  &EmptyStateConfig)`; `avatar_group(label, &[Markup])` /
+  `empty_state(title, body, Option<&Html>)` / `empty_state_with(..,
+  &EmptyStateConfig)`; `avatar_group(label, &[Html])` /
   `avatar_group_with(.., &AvatarGroupConfig)` (`max` counts the `+N` item,
   default `DEFAULT_AVATAR_GROUP_MAX` = 5; `.total`, `.size`,
   `.more_label("{count} more")`). `FieldOptions::auto_grow()` and
@@ -1341,11 +1341,11 @@ building, wired into `Download` and the embedded static-asset path.
 ## PDF generation (0.7.0)
 
 `autumn_web::pdf::Pdf` (`pdf` Cargo feature, off by default) — renders an
-HTML string, typically a `maud::Markup` view you already render on-screen,
+HTML string, typically a `maud::Html` view you already render on-screen,
 to a downloadable PDF `IntoResponse` built on `Download`.
 
 - Constructors: `Pdf::from_html(impl Into<String>)`, and (with the `maud`
-  feature) `Pdf::from_markup(maud::Markup)`.
+  feature) `Pdf::from_markup(maud::Html)`.
 - Setters (chained, `#[must_use]`): `.filename(name)` (defaults to
   `document.pdf`, RFC 6266-safe via the same sanitization as
   `Download::filename`), `.inline()` (defaults to `attachment`).
@@ -1577,7 +1577,7 @@ double-submits and replays.
   feature enabled).
   **Note**: `#[model]` and `#[repository]` are NOT in the prelude — use
   `#[autumn_web::model]` and `#[autumn_web::repository]` (qualified paths).
-- Rendering: `asset_url`, `Markup`, `PreEscaped`, `html!`. `asset_url` also
+- Rendering: `asset_url`, `Html` (`Html::from_already_escaped` for trusted raw HTML), `html!`. `asset_url` also
   returns content-hashed URLs for files compiled into a crate:
   `asset_url("js/htmx.min.js")` (the framework's own scripts; the htmx ones
   need the default-on `htmx` feature, else 404) and
@@ -1796,7 +1796,7 @@ user-content sanitizer, which is the `autumn-rich-text` crate re-exported at
 | `Document::render` | `fn(&self, &RenderContext) -> Result<RenderedUi, ConstelaError>` |
 | `Document::evaluate` | `fn(&self, &RenderContext) -> Result<EvaluatedUi, ConstelaError>` — the tree `render` writes, after every check `render` makes, with the same diagnostics |
 | `EvaluatedUi` | `body()`, `portals()`, `title()`, `meta()`; `to_rendered()` / `into_rendered()` write exactly what `render` returns |
-| `constela::tree::Node` | `#[non_exhaustive]` — `Element`, `Text` (unescaped), `Island`, `Markup` (sanitized `markdown` HTML); `to_markup()`. `if`/`each`/components/slots leave no node |
+| `constela::tree::Node` | `#[non_exhaustive]` — `Element`, `Text` (unescaped), `Island`, `Html` (sanitized `markdown` HTML); `to_markup()`. `if`/`each`/components/slots leave no node |
 | `Element` | `tag()`, `attributes()` (final values, unescaped, written order), `attribute(name)`, `element_ref()`, `events()`, `children()`, `is_void()` |
 | `EventBinding` | `event()`, `action()`, `payload_json()` (parse it under your own size bound), `debounce_ms()`, `throttle_ms()` |
 | `Document::dispatch` | `fn(&self, &str, &mut Map<String, Value>, &Map<String, Value>) -> Result<Dispatched, ConstelaError>` |
@@ -1804,7 +1804,7 @@ user-content sanitizer, which is the `autumn-rich-text` crate re-exported at
 | `parse` | free-function alias for `Document::parse` |
 | `parse_program` | `fn(&str, &Limits) -> Result<Program, ConstelaError>` — syntax only, no validation |
 | `validate` | `fn(&Program) -> Result<(), ConstelaError>` |
-| `RenderedUi` | `{ body: Markup, portals: Vec<RenderedPortal>, title: Option<String>, meta: BTreeMap<String, String> }`, plus `portals_for(target)` |
+| `RenderedUi` | `{ body: Html, portals: Vec<RenderedPortal>, title: Option<String>, meta: BTreeMap<String, String> }`, plus `portals_for(target)` |
 | `Dispatched` | `{ effects: Vec<Effect>, suspended_at: Option<String> }`, plus `is_pure()` / `is_suspended()`; dispatch stops at the first effect |
 | `Effect` | `#[non_exhaustive]` — `Fetch`, `Storage`, `Navigate`, `Delay`, `Interval`, `Focus` |
 | `ConstelaError` | `Limit` / `Syntax` / `Invalid(Vec<Diagnostic>)` / `Render`, plus `diagnostics()` and `to_json()`; maps to **422** |
@@ -1860,7 +1860,7 @@ tokio-stream = { version = "0.1", features = ["sync"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"
-maud = { version = "0.27", features = ["axum"] }
+maud = { version = "0.28", features = ["axum"] }
 toml = "1.1"
 tower = "0.5"
 tower-http = { version = "0.7", features = ["cors", "fs", "trace", "compression-gzip", "compression-br"] }
@@ -1977,7 +1977,7 @@ An `#[edge]` GET route also compiles into a `wasm32-wasip1` capsule
 
 | Item | Purpose |
 | --- | --- |
-| `autumn_edge::ui` (feature `ui`) | autumn-ui at the edge: `Document`, tokens, widgets; compiles for wasm. Add `maud = "0.27"` for `html!`; return `Html(doc.render(&assets).into_string())` |
+| `autumn_edge::ui` (feature `ui`) | autumn-ui at the edge: `Document`, tokens, widgets; compiles for wasm. Add `maud = "0.28"` for `html!`; return `Html(doc.render(&assets).into_string())` |
 | `ui::EdgeAssets` extractor | The origin's asset URLs on both lanes: origin = `assets::Fingerprinted` (autumn-web `edge`), capsule = the map `autumn build` bakes in (`assets::asset_map()`, `AUTUMN_DUMP_ASSET_MAP` → `AUTUMN_EDGE_ASSET_MAP`). No map: the route falls through |
 | `ui::Document::theme_from_cookie()` | Blocking `autumn-theme.js` first in `<head>`: applies the `autumn.theme` cookie before paint (the capsule sees no cookie). Keeps a `data-theme` the page set |
 | `ui::Document::csrf_from_origin()` + `ui::csrf::csrf_input_from_origin()` | Empty token slots marked `data-autumn-csrf`; deferred `autumn-csrf.js` fills them from `GET /_autumn/csrf` (`no-store`, mounted when `security.csrf.enabled`). Submits and writing htmx requests wait for the token |

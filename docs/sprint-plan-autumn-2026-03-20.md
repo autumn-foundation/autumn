@@ -87,7 +87,7 @@ This plan breaks Autumn's 11 epics and 48 functional requirements into 45 implem
 
 | ID | Title | Pts | FRs | Dependencies | Sprint |
 |----|-------|-----|-----|--------------|--------|
-| S-020 | Maud re-export + Markup as handler return type | 3 | FR-020 | S-012 | 6 |
+| S-020 | Maud re-export + Html as handler return type | 3 | FR-020 | S-012 | 6 |
 | S-021 | Tailwind build.rs template (CLI detection + CSS output) | 5 | FR-021 | None | 6 |
 | S-022 | htmx embedding (include_bytes!) + serving route | 3 | FR-022 | S-009 | 7 |
 | S-023 | Form<T> extractor re-export with Autumn error handling | 2 | FR-013 | S-012 | 7 |
@@ -250,11 +250,11 @@ This plan breaks Autumn's 11 epics and 48 functional requirements into 45 implem
 | S-017 | Db extractor (FromRequestParts) | 5 |
 | S-018 | #[derive(Model)] macro (remaining) | 3* |
 | S-019 | Database URL from config | 3 |
-| S-020 | Maud re-export + Markup return type | 3 |
+| S-020 | Maud re-export + Html return type | 3 |
 
 **Notes:** This is the sprint where Autumn becomes a real full-stack framework. A handler can take `db: Db`, query Diesel, and return Maud HTML.
 
-**Done when:** `#[get("/users")] async fn list(db: Db) -> AutumnResult<Markup> { ... }` queries the database and returns styled HTML.
+**Done when:** `#[get("/users")] async fn list(db: Db) -> AutumnResult<Html> { ... }` queries the database and returns styled HTML.
 
 **🎯 MILESTONE: 3-MONTH GUT CHECK**
 - ✅ Do the proc macros work?

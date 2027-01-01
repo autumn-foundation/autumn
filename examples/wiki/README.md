@@ -128,7 +128,7 @@ pub async fn doc_params(_router: autumn_web::reexports::axum::Router) -> Vec<Sta
 }
 
 #[static_get("/docs/{slug}", params = doc_params)]
-pub async fn show(Path(slug): Path<String>) -> AutumnResult<Markup> { ... }
+pub async fn show(Path(slug): Path<String>) -> AutumnResult<Html> { ... }
 ```
 
 Pre-render to `dist/` with:

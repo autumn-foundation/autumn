@@ -135,7 +135,7 @@ impl FieldErrors {
 }
 
 /// An alert paragraph for one field. It renders nothing without a message.
-fn field_error(id: &str, message: Option<&str>) -> Markup {
+fn field_error(id: &str, message: Option<&str>) -> Html {
     html! {
         @if let Some(message) = message {
             p #(id) class="text-sm text-red-700 mt-1" role="alert" { (message) }
@@ -144,7 +144,7 @@ fn field_error(id: &str, message: Option<&str>) -> Markup {
 }
 
 /// The settings form for `view`, with `errors` shown beside their fields.
-fn settings_body(csrf: &Csrf, view: &SettingsView, pages: &[Post], errors: &FieldErrors) -> Markup {
+fn settings_body(csrf: &Csrf, view: &SettingsView, pages: &[Post], errors: &FieldErrors) -> Html {
     html! {
         form action="/admin/settings" method="post" class="max-w-2xl space-y-6" {
             (csrf.input())

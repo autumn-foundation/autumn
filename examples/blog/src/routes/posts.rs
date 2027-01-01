@@ -11,7 +11,7 @@ use autumn_web::i18n::Locale;
 use autumn_web::prelude::{IntoResponse, StatusCode};
 use autumn_web::seo::{SeoMeta, locale_alternates};
 use autumn_web::widgets::{Crumb, HeroConfig, breadcrumb, hero, locale_switcher};
-use autumn_web::{AutumnError, AutumnResult, Db, Markup, Redirect, delete, get, html, post, t};
+use autumn_web::{AutumnError, AutumnResult, Db, Html, Redirect, delete, get, html, post, t};
 use diesel::prelude::*;
 use diesel_async::RunQueryDsl;
 
@@ -49,12 +49,7 @@ fn path_and_query(uri: &autumn_web::reexports::http::Uri) -> String {
 ///
 /// Accepts an optional [`SeoMeta`] to inject per-page meta tags. Falls back
 /// to a sensible site-wide description when omitted.
-pub fn layout(
-    locale: &Locale,
-    path_and_query: Option<&str>,
-    title: &str,
-    content: Markup,
-) -> Markup {
+pub fn layout(locale: &Locale, path_and_query: Option<&str>, title: &str, content: Html) -> Html {
     layout_with_seo(
         locale,
         path_and_query,
@@ -70,10 +65,10 @@ pub fn layout_with_seo(
     locale: &Locale,
     path_and_query: Option<&str>,
     seo: SeoMeta,
-    content: Markup,
-) -> Markup {
+    content: Html,
+) -> Html {
     html! {
-        (autumn_web::PreEscaped("<!DOCTYPE html>"))
+        (maud::DOCTYPE)
         // Light-only page colors: pin the light scheme (#3396).
         html lang=(locale.tag()) data-theme="light" {
             head {
@@ -153,7 +148,7 @@ pub fn layout_with_seo(
 /// `updated_at`, which changes the cache key and re-renders the card on the
 /// very next request — no manual eviction. When no cache backend is configured
 /// the helper renders directly, so this is safe in any environment.
-fn post_card(post: &Post) -> Markup {
+fn post_card(post: &Post) -> Html {
     cache_fragment_global(
         format_args!("blog:post_card:{}", post.id),
         // The full civil timestamp, fractional seconds included, so two edits
@@ -167,7 +162,7 @@ fn post_card(post: &Post) -> Markup {
 }
 
 /// The actual Maud render for a post card (executed only on a cache miss).
-fn render_post_card(post: &Post) -> Markup {
+fn render_post_card(post: &Post) -> Html {
     let date = post.created_at.strftime("%b %d, %Y");
     let preview: String = post.body.chars().take(200).collect::<String>();
     let preview = if post.body.len() > 200 {
@@ -223,7 +218,7 @@ fn field_error<'a>(errors: &'a [(&str, &str)], field: &str) -> Option<&'a str> {
 /// redisplay with the author's title/slug/body/published choice intact and a
 /// message next to the field that caused it, instead of losing the draft to
 /// a generic error page.
-fn post_form(action: &str, is_edit: bool, data: &NewPost, errors: &[(&str, &str)]) -> Markup {
+fn post_form(action: &str, is_edit: bool, data: &NewPost, errors: &[(&str, &str)]) -> Html {
     let title_error = field_error(errors, "title");
     let body_error = field_error(errors, "body");
 
@@ -322,7 +317,7 @@ pub async fn index(
     locale: Locale,
     uri: autumn_web::reexports::http::Uri,
     mut db: Db,
-) -> AutumnResult<Markup> {
+) -> AutumnResult<Html> {
     let published_posts = Post::published(&mut db).await?;
 
     Ok(layout(
@@ -365,7 +360,7 @@ pub async fn show(
     seo: SeoMeta,
     config: AutumnConfig,
     mut db: Db,
-) -> AutumnResult<Markup> {
+) -> AutumnResult<Html> {
     let p = Post::find_by_slug(&slug, &mut db).await?;
     let date = p.created_at.strftime("%B %d, %Y");
 
@@ -435,7 +430,7 @@ pub async fn show(
 
 /// Admin dashboard — list all posts (published and drafts).
 #[get("/admin")]
-pub async fn admin_list(locale: Locale, mut db: Db) -> AutumnResult<Markup> {
+pub async fn admin_list(locale: Locale, mut db: Db) -> AutumnResult<Html> {
     let all_posts = Post::all_listings(&mut db).await?;
     let published_count = all_posts.iter().filter(|p| p.published).count();
     let draft_count = all_posts.len() - published_count;
@@ -527,7 +522,7 @@ pub async fn admin_list(locale: Locale, mut db: Db) -> AutumnResult<Markup> {
 
 /// The new-post page body, shared by the GET route and the POST route's 422
 /// branch (see [`post_form`]).
-fn new_post_page(locale: &Locale, data: &NewPost, errors: &[(&str, &str)]) -> Markup {
+fn new_post_page(locale: &Locale, data: &NewPost, errors: &[(&str, &str)]) -> Html {
     layout(
         locale,
         None, // `/admin` is excluded from locale-prefixing.
@@ -547,7 +542,7 @@ fn new_post_page(locale: &Locale, data: &NewPost, errors: &[(&str, &str)]) -> Ma
 
 /// Show the new post form.
 #[get("/admin/new")]
-pub async fn new_form(locale: Locale) -> Markup {
+pub async fn new_form(locale: Locale) -> Html {
     new_post_page(&locale, &NewPost::default(), &[])
 }
 
@@ -594,7 +589,7 @@ fn edit_post_page(
     crumb_title: &str,
     data: &NewPost,
     errors: &[(&str, &str)],
-) -> Markup {
+) -> Html {
     layout(
         locale,
         None, // `/admin` is excluded from locale-prefixing.
@@ -614,7 +609,7 @@ fn edit_post_page(
 
 /// Show the edit form for a post.
 #[get("/admin/{id}/edit")]
-pub async fn edit_form(locale: Locale, id: Path<i64>, mut db: Db) -> AutumnResult<Markup> {
+pub async fn edit_form(locale: Locale, id: Path<i64>, mut db: Db) -> AutumnResult<Html> {
     let p = Post::find(*id, &mut db).await?;
     let data = NewPost {
         title: p.title.clone(),

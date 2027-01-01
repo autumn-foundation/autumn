@@ -13,7 +13,7 @@
 //!   `async fn` other than the optional `Theme` extractor. The one exception
 //!   is the `preview` module, the local server, behind the `preview`
 //!   feature.
-//! - Markup names each asset by its served path and asks an [`AssetUrls`]
+//! - Html names each asset by its served path and asks an [`AssetUrls`]
 //!   for the URL. autumn-web answers with a hashed URL; a preview answers
 //!   with the bare path.
 //!

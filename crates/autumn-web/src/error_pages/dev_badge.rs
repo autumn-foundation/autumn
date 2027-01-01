@@ -7,7 +7,7 @@
 //!
 //! The badge is **never** injected in production.
 
-use maud::{Markup, PreEscaped, html};
+use maud::{Html, html};
 
 /// A single frame in the error's stack trace.
 #[derive(Debug, Clone)]
@@ -119,7 +119,7 @@ impl Default for DevBadgeContext {
 /// Styled like Next.js/Phoenix: dark overlay, monospace font, red accent,
 /// expandable stack frames with source context.
 #[allow(clippy::too_many_lines)]
-fn render_stack_frames(frames: &[StackFrame]) -> Markup {
+fn render_stack_frames(frames: &[StackFrame]) -> Html {
     html! {
                     // ── Stack trace with source context ───────────────
                     @if !frames.is_empty() {
@@ -176,7 +176,7 @@ fn render_stack_frames(frames: &[StackFrame]) -> Markup {
     }
 }
 
-fn render_request_details(ctx: &DevBadgeContext) -> Markup {
+fn render_request_details(ctx: &DevBadgeContext) -> Html {
     let path = &ctx.path;
     let request_id = ctx.request_id.as_deref().unwrap_or("n/a");
     let source_loc = ctx.source_location.as_deref().unwrap_or("");
@@ -249,7 +249,7 @@ fn render_request_details(ctx: &DevBadgeContext) -> Markup {
     }
 }
 
-fn render_sql_queries(queries: &[SqlQueryInfo]) -> Markup {
+fn render_sql_queries(queries: &[SqlQueryInfo]) -> Html {
     html! {
                     // ── SQL queries ───────────────────────────────────
                     @if !queries.is_empty() {
@@ -273,13 +273,13 @@ fn render_sql_queries(queries: &[SqlQueryInfo]) -> Markup {
     }
 }
 
-pub fn dev_error_badge_html(ctx: &DevBadgeContext) -> Markup {
+pub fn dev_error_badge_html(ctx: &DevBadgeContext) -> Html {
     let status = ctx.status_code;
     let reason = &ctx.status_reason;
     let message = &ctx.message;
 
     html! {
-        (PreEscaped(DEV_BADGE_STYLES))
+        (Html::from_already_escaped_const(DEV_BADGE_STYLES))
         div #autumn-dev-error-badge {
             input #autumn-dev-badge-toggle type="checkbox" class="autumn-dev-toggle";
 

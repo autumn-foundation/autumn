@@ -86,7 +86,7 @@ can exceed `N` — every branch, tested or not:
 ```rust
 #[get("/posts")]
 #[query_budget(2)]
-pub async fn index(repo: PgPostRepository) -> AutumnResult<Markup> {
+pub async fn index(repo: PgPostRepository) -> AutumnResult<Html> {
     let posts = repo.find_all().await?;                                // 1
     let posts = repo.preload(posts, Post::preload().author()).await?;  // 2
     Ok(render(&posts))
@@ -289,7 +289,7 @@ Before shipping any route:
 // `_csrf` is the default field name; if you set `security.csrf.form_field`
 // in autumn.toml, use that value instead (or read it via CsrfConfig).
 #[get("/posts/new")]
-async fn new_post(csrf: CsrfToken) -> Markup {
+async fn new_post(csrf: CsrfToken) -> Html {
     html! {
         form method="POST" action="/posts" {
             input type="hidden" name="_csrf" value=(csrf.token());
@@ -329,7 +329,7 @@ Keep layout in a shared function. Avoid duplicating `DOCTYPE`, `<head>`, and
 `<nav>` across templates.
 
 ```rust
-pub fn layout(title: &str, content: Markup) -> Markup {
+pub fn layout(title: &str, content: Html) -> Html {
     html! {
         (maud::DOCTYPE)
         html lang="en" {
@@ -348,7 +348,7 @@ pub fn layout(title: &str, content: Markup) -> Markup {
     }
 }
 
-pub fn post_show(post: &Post) -> Markup {
+pub fn post_show(post: &Post) -> Html {
     layout(&post.title, html! {
         article {
             h1 { (post.title) }

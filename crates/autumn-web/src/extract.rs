@@ -1549,7 +1549,7 @@ mod tests {
 /// use autumn_web::prelude::*;
 ///
 /// #[get("/posts")]
-/// async fn index(CurrentPath(path): CurrentPath) -> Markup {
+/// async fn index(CurrentPath(path): CurrentPath) -> Html {
 ///     nav_link(&path, "/posts", "Posts")
 /// }
 /// ```

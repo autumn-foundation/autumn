@@ -3,7 +3,7 @@
 //! Autumn's widget lane (`crate::widgets`) renders *containers* — tables,
 //! cards, property lists — but stops short of formatting the scalar values
 //! that go inside them. This module fills that gap with small, pure,
-//! allocation-light helpers that return [`maud::Markup`] so their output is
+//! allocation-light helpers that return [`maud::Html`] so their output is
 //! HTML-escaped by construction and safe to interpolate directly into
 //! `html! { ... }` blocks.
 //!
@@ -90,9 +90,9 @@ impl<'a> CurrencyOptions<'a> {
         self
     }
 
-    /// Format `value` per this configuration, returning HTML-escaped [`maud::Markup`].
+    /// Format `value` per this configuration, returning HTML-escaped [`maud::Html`].
     #[must_use]
-    pub fn format(&self, value: Decimal) -> maud::Markup {
+    pub fn format(&self, value: Decimal) -> maud::Html {
         let text = format_currency(value, self);
         maud::html! { (text) }
     }
@@ -108,7 +108,7 @@ impl Default for CurrencyOptions<'_> {
 /// Format `value` as currency using [`CurrencyOptions`] defaults (`$1,234.50`).
 #[cfg(feature = "maud")]
 #[must_use]
-pub fn number_to_currency(value: Decimal) -> maud::Markup {
+pub fn number_to_currency(value: Decimal) -> maud::Html {
     CurrencyOptions::new().format(value)
 }
 
@@ -144,7 +144,7 @@ fn format_currency(value: Decimal, options: &CurrencyOptions<'_>) -> String {
 /// Rust integer types, plus `Decimal` itself).
 #[cfg(feature = "maud")]
 #[must_use]
-pub fn number_with_delimiter<T: Into<Decimal>>(value: T) -> maud::Markup {
+pub fn number_with_delimiter<T: Into<Decimal>>(value: T) -> maud::Html {
     let value: Decimal = value.into();
     let negative = value.is_sign_negative() && !value.is_zero();
     let digits = value.abs().to_string();
@@ -235,10 +235,10 @@ pub fn human_size(bytes: u64) -> String {
 }
 
 /// Render a byte count as a human-readable size (see [`human_size`]), as
-/// escaped [`maud::Markup`].
+/// escaped [`maud::Html`].
 #[cfg(feature = "maud")]
 #[must_use]
-pub fn number_to_human_size(bytes: u64) -> maud::Markup {
+pub fn number_to_human_size(bytes: u64) -> maud::Html {
     let text = human_size(bytes);
     maud::html! { (text) }
 }
@@ -252,7 +252,7 @@ pub fn number_to_human_size(bytes: u64) -> maud::Markup {
 /// rule misses.
 #[cfg(feature = "maud")]
 #[must_use]
-pub fn pluralize(count: i64, singular: &str) -> maud::Markup {
+pub fn pluralize(count: i64, singular: &str) -> maud::Html {
     if count == 1 {
         maud::html! { (count) " " (singular) }
     } else {
@@ -265,7 +265,7 @@ pub fn pluralize(count: i64, singular: &str) -> maud::Markup {
 /// misses.
 #[cfg(feature = "maud")]
 #[must_use]
-pub fn pluralize_with(count: i64, singular: &str, plural: &str) -> maud::Markup {
+pub fn pluralize_with(count: i64, singular: &str, plural: &str) -> maud::Html {
     let word = if count == 1 { singular } else { plural };
     maud::html! { (count) " " (word) }
 }
@@ -323,14 +323,14 @@ pub fn pluralize_word(word: &str) -> String {
 /// never splitting a UTF-8 character mid-byte.
 #[cfg(feature = "maud")]
 #[must_use]
-pub fn truncate(text: &str, len: usize) -> maud::Markup {
+pub fn truncate(text: &str, len: usize) -> maud::Html {
     truncate_with(text, len, "…")
 }
 
 /// Like [`truncate`], with a caller-supplied omission marker instead of `"…"`.
 #[cfg(feature = "maud")]
 #[must_use]
-pub fn truncate_with(text: &str, len: usize, omission: &str) -> maud::Markup {
+pub fn truncate_with(text: &str, len: usize, omission: &str) -> maud::Html {
     let char_count = text.chars().count();
     if char_count <= len {
         return maud::html! { (text) };
@@ -356,14 +356,14 @@ pub fn truncate_with(text: &str, len: usize, omission: &str) -> maud::Markup {
 /// Shorten `text` to at most `n` whitespace-delimited words.
 #[cfg(feature = "maud")]
 #[must_use]
-pub fn truncate_words(text: &str, n: usize) -> maud::Markup {
+pub fn truncate_words(text: &str, n: usize) -> maud::Html {
     truncate_words_with(text, n, "…")
 }
 
 /// Like [`truncate_words`], with a caller-supplied omission marker instead of `"…"`.
 #[cfg(feature = "maud")]
 #[must_use]
-pub fn truncate_words_with(text: &str, n: usize, omission: &str) -> maud::Markup {
+pub fn truncate_words_with(text: &str, n: usize, omission: &str) -> maud::Html {
     let words: Vec<&str> = text.split_whitespace().collect();
     if words.len() <= n {
         return maud::html! { (text) };
@@ -388,7 +388,7 @@ pub fn truncate_words_with(text: &str, n: usize, omission: &str) -> maud::Markup
 /// output.
 #[cfg(feature = "maud")]
 #[must_use]
-pub fn time_ago_in_words(dt: Timestamp, now: Timestamp) -> maud::Markup {
+pub fn time_ago_in_words(dt: Timestamp, now: Timestamp) -> maud::Html {
     let text = relative_time_words(dt, now);
     maud::html! { (text) }
 }
@@ -436,7 +436,7 @@ fn duration_words(secs: u64) -> String {
 /// ```
 #[cfg(feature = "maud")]
 #[must_use]
-pub fn format_datetime(dt: Timestamp, fmt: &str) -> maud::Markup {
+pub fn format_datetime(dt: Timestamp, fmt: &str) -> maud::Html {
     let text = jiff::fmt::strtime::format(fmt, &dt.to_zoned_datetime(jiff::tz::TimeZone::UTC))
         .unwrap_or_else(|_| {
             crate::time::compat::rfc3339_opts(dt, crate::time::compat::Digits::Secs, true)

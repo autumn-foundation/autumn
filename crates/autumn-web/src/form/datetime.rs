@@ -344,11 +344,7 @@ where
 /// [`text_input`]: super::text_inputs::text_input
 #[cfg(feature = "maud")]
 #[must_use]
-pub fn date_input<T: Serialize>(
-    changeset: &Changeset<T>,
-    field: &str,
-    label: &str,
-) -> maud::Markup {
+pub fn date_input<T: Serialize>(changeset: &Changeset<T>, field: &str, label: &str) -> maud::Html {
     date_input_with(changeset, field, label, &FieldOptions::new())
 }
 
@@ -360,7 +356,7 @@ pub fn date_input_with<T: Serialize>(
     field: &str,
     label: &str,
     options: &FieldOptions<'_>,
-) -> maud::Markup {
+) -> maud::Html {
     let value = normalize_date_value(&changeset.field_value(field).unwrap_or_default());
     let spec = FieldSpec {
         value: Some(&value),
@@ -380,7 +376,7 @@ pub fn required_date_input<T: Serialize>(
     changeset: &Changeset<T>,
     field: &str,
     label: &str,
-) -> maud::Markup {
+) -> maud::Html {
     date_input_with(changeset, field, label, &FieldOptions::new().required())
 }
 
@@ -423,7 +419,7 @@ pub fn datetime_input<T: Serialize>(
     changeset: &Changeset<T>,
     field: &str,
     label: &str,
-) -> maud::Markup {
+) -> maud::Html {
     datetime_input_with(changeset, field, label, &FieldOptions::new())
 }
 
@@ -435,7 +431,7 @@ pub fn datetime_input_with<T: Serialize>(
     field: &str,
     label: &str,
     options: &FieldOptions<'_>,
-) -> maud::Markup {
+) -> maud::Html {
     let value = normalize_datetime_local_value(&changeset.field_value(field).unwrap_or_default());
     let spec = FieldSpec {
         value: Some(&value),
@@ -456,6 +452,6 @@ pub fn required_datetime_input<T: Serialize>(
     changeset: &Changeset<T>,
     field: &str,
     label: &str,
-) -> maud::Markup {
+) -> maud::Html {
     datetime_input_with(changeset, field, label, &FieldOptions::new().required())
 }

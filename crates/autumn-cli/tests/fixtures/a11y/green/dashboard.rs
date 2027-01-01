@@ -19,10 +19,10 @@
 //! written through those primitives — it only nets the raw-`html!` escape hatch
 //! exercised here.
 
-use maud::{html, Markup};
+use maud::{html, Html};
 
 #[get("/settings")]
-pub async fn view() -> Markup {
+pub async fn view() -> Html {
     html! {
         main {
             h1 { "Account settings" }
@@ -32,7 +32,7 @@ pub async fn view() -> Markup {
     }
 }
 
-fn account_form() -> Markup {
+fn account_form() -> Html {
     html! {
         // `label` fixed — the input now has an associated `<label for>`.
         form {
@@ -52,7 +52,7 @@ fn account_form() -> Markup {
     }
 }
 
-fn logo_banner() -> Markup {
+fn logo_banner() -> Html {
     html! {
         // `image-alt` fixed — the image now has descriptive alt text.
         img src="/logo.png" alt="Company logo";
@@ -63,7 +63,7 @@ fn logo_banner() -> Markup {
 /// helper, so the manifest must report it separately and cleanly — proof that
 /// attribution is per route, not "blame every route for every finding".
 #[get("/about")]
-pub async fn about() -> Markup {
+pub async fn about() -> Html {
     html! {
         main {
             h1 { "About" }

@@ -736,7 +736,7 @@ mod meta_extra_tests {
 mod route_level_defaults_tests {
     use autumn_web::seo::{SeoMeta, SeoRouteDefaults};
     use autumn_web::test::TestApp;
-    use autumn_web::{Markup, get, html, routes, static_get};
+    use autumn_web::{Html, get, html, routes, static_get};
 
     // A route whose SEO metadata is fully declared on the attribute. The
     // handler does nothing but render what it was handed.
@@ -744,14 +744,14 @@ mod route_level_defaults_tests {
         "/about",
         seo(title = "About • My Blog", description = "Learn about us")
     )]
-    async fn about(seo: SeoMeta) -> Markup {
+    async fn about(seo: SeoMeta) -> Html {
         html! { head { (seo.render()) } }
     }
 
     // The issue's motivating example: a static default (`og_type`) declared on
     // the attribute, dynamic fields filled in by the handler.
     #[get("/posts/{slug}", seo(og_type = "article"))]
-    async fn show_post(seo: SeoMeta) -> Markup {
+    async fn show_post(seo: SeoMeta) -> Html {
         let seo = seo.title("Hello World • Blog").description("An excerpt");
         html! { head { (seo.render()) } }
     }
@@ -761,14 +761,14 @@ mod route_level_defaults_tests {
         "/override",
         seo(title = "Attribute Title", description = "Attribute desc")
     )]
-    async fn overridden(seo: SeoMeta) -> Markup {
+    async fn overridden(seo: SeoMeta) -> Html {
         html! { head { (seo.title("Handler Title").render()) } }
     }
 
     // No `seo(...)` on the attribute: the extractor must still resolve, to an
     // empty builder, rather than rejecting the request.
     #[get("/bare")]
-    async fn bare(seo: SeoMeta) -> Markup {
+    async fn bare(seo: SeoMeta) -> Html {
         html! { head { (seo.render()) } "bare-ok" }
     }
 
@@ -791,7 +791,7 @@ mod route_level_defaults_tests {
             robots = "noindex"
         )
     )]
-    async fn full(seo: SeoMeta) -> Markup {
+    async fn full(seo: SeoMeta) -> Html {
         html! { head { (seo.render()) } }
     }
 
@@ -801,14 +801,14 @@ mod route_level_defaults_tests {
         "/static-about",
         seo(title = "Static About", description = "Static desc")
     )]
-    async fn static_about(seo: SeoMeta) -> Markup {
+    async fn static_about(seo: SeoMeta) -> Html {
         html! { head { (seo.render()) } }
     }
 
     // A page that asks not to be indexed must not be advertised in the sitemap
     // the framework generates for it.
     #[static_get("/thanks", seo(title = "Thanks", robots = "noindex, nofollow"))]
-    async fn thanks(seo: SeoMeta) -> Markup {
+    async fn thanks(seo: SeoMeta) -> Html {
         html! { head { (seo.render()) } }
     }
 
@@ -840,7 +840,7 @@ mod route_level_defaults_tests {
 
     // Attribute defaults must survive alongside other route attribute keys.
     #[get("/mixed", name = "mixed_helper", seo(title = "Mixed Title"))]
-    async fn mixed(seo: SeoMeta) -> Markup {
+    async fn mixed(seo: SeoMeta) -> Html {
         html! { head { (seo.render()) } }
     }
 
@@ -987,32 +987,32 @@ mod route_level_defaults_tests {
 mod route_level_defaults_isolation_tests {
     use autumn_web::seo::SeoMeta;
     use autumn_web::test::TestApp;
-    use autumn_web::{Markup, get, html, post, routes};
+    use autumn_web::{Html, get, html, post, routes};
 
     #[get("/tagged", seo(title = "Tagged Page"))]
-    async fn tagged(seo: SeoMeta) -> Markup {
+    async fn tagged(seo: SeoMeta) -> Html {
         html! { head { (seo.render()) } "tagged" }
     }
 
     #[get("/untagged")]
-    async fn untagged(seo: SeoMeta) -> Markup {
+    async fn untagged(seo: SeoMeta) -> Html {
         html! { head { (seo.render()) } "untagged" }
     }
 
     // Same path, different verbs: only the GET leg declares `seo(...)`.
     #[get("/shared", seo(title = "Shared GET"))]
-    async fn shared_get(seo: SeoMeta) -> Markup {
+    async fn shared_get(seo: SeoMeta) -> Html {
         html! { head { (seo.render()) } "shared-get" }
     }
 
     #[post("/shared")]
-    async fn shared_post(seo: SeoMeta) -> Markup {
+    async fn shared_post(seo: SeoMeta) -> Html {
         html! { head { (seo.render()) } "shared-post" }
     }
 
     // Scoped groups mount through a separate code path from `.routes(...)`.
     #[get("/dashboard", seo(title = "Dashboard • App"))]
-    async fn dashboard(seo: SeoMeta) -> Markup {
+    async fn dashboard(seo: SeoMeta) -> Html {
         html! { head { (seo.render()) } "dashboard" }
     }
 

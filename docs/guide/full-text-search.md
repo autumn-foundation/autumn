@@ -182,7 +182,7 @@ Using the framework's default Maud + HTMX capabilities, you can build a debounce
 
 ### Maud Template and Search Bar (Page List View)
 ```rust
-pub fn search_bar_markup() -> Markup {
+pub fn search_bar_markup() -> Html {
     html! {
         div class="mb-6 bg-white p-4 rounded shadow flex items-center" {
             input type="search" 
@@ -214,7 +214,7 @@ pub struct SearchParams {
 pub async fn search(
     repo: PgPageRepository,
     Query(params): Query<SearchParams>,
-) -> AutumnResult<Markup> {
+) -> AutumnResult<Html> {
     let term = params.q.trim();
     let pages = if term.is_empty() {
         repo.find_all().await?

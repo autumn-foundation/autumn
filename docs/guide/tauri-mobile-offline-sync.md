@@ -661,7 +661,7 @@ fn notes_store() -> SyncStore {
 }
 
 #[get("/notes")]
-async fn notes_index() -> maud::Markup {
+async fn notes_index() -> maud::Html {
     let notes: Vec<(String, Note)> = notes_store().list("notes").unwrap_or_default();
     maud::html! {
         h1 { "Notes (" (notes.len()) ")" }

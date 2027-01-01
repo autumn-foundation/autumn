@@ -41,7 +41,7 @@ pub const METHOD_OVERRIDE_FIELD: &str = "_method";
 /// ```
 #[cfg(feature = "maud")]
 #[must_use]
-pub fn method_input(method: &str) -> maud::Markup {
+pub fn method_input(method: &str) -> maud::Html {
     let normalized = method.trim();
     let value = if normalized.eq_ignore_ascii_case("PUT") {
         "PUT"
@@ -281,7 +281,7 @@ impl<'a> ButtonToOptions<'a> {
 /// ```
 #[cfg(feature = "maud")]
 #[must_use]
-pub fn link_to(label: &str, href: &str) -> maud::Markup {
+pub fn link_to(label: &str, href: &str) -> maud::Html {
     link_to_with(label, href, &LinkToOptions::new())
 }
 
@@ -322,7 +322,7 @@ pub fn link_to(label: &str, href: &str) -> maud::Markup {
 /// ```
 #[cfg(feature = "maud")]
 #[must_use]
-pub fn link_to_with(label: &str, href: &str, options: &LinkToOptions<'_>) -> maud::Markup {
+pub fn link_to_with(label: &str, href: &str, options: &LinkToOptions<'_>) -> maud::Html {
     let rel = effective_rel(options.target, options.rel);
 
     let mut out = String::with_capacity(64 + href.len() + label.len());
@@ -352,7 +352,7 @@ pub fn link_to_with(label: &str, href: &str, options: &LinkToOptions<'_>) -> mau
     push_escaped_text(&mut out, label);
     out.push_str("</a>");
 
-    maud::PreEscaped(out)
+    maud::Html::from_already_escaped(out)
 }
 
 /// Compute the effective `rel` value for a link: when `target="_blank"`
@@ -404,12 +404,7 @@ fn effective_rel<'a>(target: Option<&str>, rel: Option<&'a str>) -> Option<Cow<'
 #[cfg(feature = "maud")]
 #[must_use]
 #[allow(clippy::needless_pass_by_value)]
-pub fn button_to(
-    label: &str,
-    href: &str,
-    method: impl AsRef<str>,
-    csrf_token: &str,
-) -> maud::Markup {
+pub fn button_to(label: &str, href: &str, method: impl AsRef<str>, csrf_token: &str) -> maud::Html {
     button_to_with(label, href, method, csrf_token, &ButtonToOptions::new())
 }
 
@@ -483,7 +478,7 @@ pub fn button_to_with(
     method: impl AsRef<str>,
     csrf_token: &str,
     options: &ButtonToOptions<'_>,
-) -> maud::Markup {
+) -> maud::Html {
     let method = method.as_ref();
     assert!(
         matches!(method, "GET" | "POST" | "PUT" | "PATCH" | "DELETE"),
@@ -514,7 +509,7 @@ pub fn button_to_with(
     button.push('>');
     push_escaped_text(&mut button, label);
     button.push_str("</button>");
-    let button = maud::PreEscaped(button);
+    let button = maud::Html::from_already_escaped(button);
 
     let csrf_field = options.csrf_field.unwrap_or("_csrf");
 

@@ -634,7 +634,7 @@ fn project_with_main() -> TempDir {
 /// (`crate::layout`, issue #1353). The auth preflight requires this.
 fn main_with_layout() -> &'static str {
     "use autumn_web::prelude::*;\n\n\
-         pub fn layout(title: &str, current_path: &str, flash: maud::Markup, content: maud::Markup) -> maud::Markup {\n\
+         pub fn layout(title: &str, current_path: &str, flash: maud::Html, content: maud::Html) -> maud::Html {\n\
          \x20   let _ = (current_path, flash);\n\
          \x20   maud::html! {\n\
          \x20       title { (title) }\n\
@@ -666,7 +666,7 @@ fn main_without_layout() -> &'static str {
 /// `Revert::CargoDeps`).
 fn template_shipped_cargo_toml() -> &'static str {
     "[package]\nname=\"x\"\n\n[dependencies]\nautumn-web = \"0.3\"\n\
-         diesel_migrations = \"2\"\nmaud = { version = \"0.27\", features = [\"axum\"] }\n"
+         diesel_migrations = \"2\"\nmaud = { version = \"0.28\", features = [\"axum\"] }\n"
 }
 
 // ── generate/destroy round trips (issue #1048) ──────────────────────────
@@ -3063,7 +3063,7 @@ fn routes_file_emits_flash_messages() {
 fn auth_views_render_through_shared_layout() {
     let routes = render_routes_file("User", "user", "users", &[], AuthFeatures::default());
     assert!(
-        !routes.contains("fn layout(title: &str, content: Markup)"),
+        !routes.contains("fn layout(title: &str, content: Html)"),
         "the private 2-arg layout stub must be removed: {routes}"
     );
     assert!(
@@ -3109,7 +3109,7 @@ fn auth_totp_and_magic_link_views_render_through_shared_layout() {
         },
     );
     assert!(
-        !routes.contains("fn layout(title: &str, content: Markup)"),
+        !routes.contains("fn layout(title: &str, content: Html)"),
         "the private layout stub must be removed under --totp/--magic-link: {routes}"
     );
     assert!(

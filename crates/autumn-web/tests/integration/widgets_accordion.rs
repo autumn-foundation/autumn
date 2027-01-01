@@ -9,7 +9,7 @@ use autumn_web::widgets::{
 };
 use maud::html;
 
-fn items() -> Vec<(&'static str, maud::Markup)> {
+fn items() -> Vec<(&'static str, maud::Html)> {
     vec![
         ("Shipping", html! { p { "Ships in 2 days." } }),
         ("Returns", html! { p { "30 day returns." } }),

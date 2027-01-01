@@ -103,7 +103,7 @@ fn format_cents(cents: u64) -> String {
 }
 
 /// The single view shared by the on-screen detail page and the PDF export.
-fn invoice_view(invoice: &Invoice, generated_at: Timestamp) -> Markup {
+fn invoice_view(invoice: &Invoice, generated_at: Timestamp) -> Html {
     html! {
         h1 { "Invoice #" (invoice.id) }
         p { "Billed to: " (invoice.customer) }
@@ -128,9 +128,9 @@ fn invoice_view(invoice: &Invoice, generated_at: Timestamp) -> Markup {
 /// `invoice_view` stays a bare content fragment so `Pdf::from_markup`
 /// (`invoice_pdf` below) keeps rendering exactly that fragment, not a full
 /// document with a `<head>` a PDF renderer would draw as visible text.
-fn page(title: &str, content: Markup) -> Markup {
+fn page(title: &str, content: Html) -> Html {
     html! {
-        (PreEscaped("<!DOCTYPE html>"))
+        (maud::DOCTYPE)
         html lang="en" {
             head {
                 meta charset="utf-8";
@@ -146,7 +146,7 @@ fn page(title: &str, content: Markup) -> Markup {
 
 #[get("/invoices/{id}")]
 #[public]
-pub async fn invoice_detail(id: Path<i64>, clock: Clock) -> Markup {
+pub async fn invoice_detail(id: Path<i64>, clock: Clock) -> Html {
     let invoice = Invoice::demo(*id);
     let title = format!("Invoice #{}", invoice.id);
     page(&title, invoice_view(&invoice, clock.now()))

@@ -27,14 +27,14 @@ use autumn_web::prelude::*;
 use autumn_web::stories::{self, Story};
 use autumn_web::system_test::{Page, SystemTest, SystemTestRunner};
 use autumn_web::widgets::tabs;
-use maud::{DOCTYPE, Markup, html};
+use maud::{DOCTYPE, Html, html};
 
 // ── Harness ─────────────────────────────────────────────────────────────
 
 /// A page with a known axe violation: an unlabelled input and an image
 /// with no `alt`.
 #[get("/seeded/axe")]
-async fn seeded_axe() -> Markup {
+async fn seeded_axe() -> Html {
     html! {
         (DOCTYPE)
         html lang="en" {
@@ -46,7 +46,7 @@ async fn seeded_axe() -> Markup {
 
 /// Tabs without `autumn-widgets.js`, so arrow keys do nothing.
 #[get("/seeded/tabs")]
-async fn seeded_tabs() -> Markup {
+async fn seeded_tabs() -> Html {
     html! {
         (DOCTYPE)
         html lang="en" {
@@ -64,7 +64,7 @@ async fn seeded_tabs() -> Markup {
 const DEMO_SAVE: &str = "/_stories/demo/save";
 
 /// A page with htmx and the widget runtime.
-fn busy_page(body: &Markup) -> Markup {
+fn busy_page(body: &Html) -> Html {
     html! {
         (DOCTYPE)
         html lang="en" {
@@ -84,7 +84,7 @@ fn busy_page(body: &Markup) -> Markup {
 /// indicator marks the request. Each `-decoy`, `-inner` and `-outer`
 /// element matches the selector, but htmx does not select it.
 #[get("/seeded/busy-indicators")]
-async fn seeded_busy_indicators() -> Markup {
+async fn seeded_busy_indicators() -> Html {
     busy_page(&html! {
         span id="prev-decoy" class="ind" data-autumn-busy {}
         span id="prev-ind" class="ind" data-autumn-busy {}
@@ -126,7 +126,7 @@ async fn seeded_busy_indicators() -> Markup {
 /// app set. `#hist-load` sends a request on load, so it sends one again when
 /// htmx restores it from the snapshot.
 #[get("/seeded/busy-history")]
-async fn seeded_busy_history() -> Markup {
+async fn seeded_busy_history() -> Html {
     busy_page(&html! {
         span id="hist-app" data-autumn-busy aria-busy="true" { "Busy" }
         button type="button" id="hist-save" data-autumn-busy hx-get=(DEMO_SAVE)
@@ -142,7 +142,7 @@ async fn seeded_busy_history() -> Markup {
 /// A form with a tags box, an ID box and a reset button. Each box starts
 /// with a server value. Empty without `widgets-search`.
 #[get("/seeded/search-reset")]
-async fn seeded_search_reset() -> Markup {
+async fn seeded_search_reset() -> Html {
     #[cfg(feature = "widgets-search")]
     {
         search_reset_page()
@@ -154,7 +154,7 @@ async fn seeded_search_reset() -> Markup {
 }
 
 #[cfg(feature = "widgets-search")]
-fn search_reset_page() -> Markup {
+fn search_reset_page() -> Html {
     use autumn_web::widgets::{AutocompleteConfig, autocomplete_input};
 
     let tags = AutocompleteConfig::new("/_stories/demo/tags/suggest", "tags")
@@ -172,7 +172,7 @@ fn search_reset_page() -> Markup {
 }
 
 /// The markup of the Tabs story.
-fn story_tabs() -> Markup {
+fn story_tabs() -> Html {
     let panels = [
         (
             "demo-profile",

@@ -55,9 +55,7 @@ use autumn_web::prelude::{HxRequest, IntoResponse, StatusCode, Validate};
 use autumn_web::security::CsrfToken;
 use autumn_web::time::tz::TimeZone;
 use autumn_web::time::{Timestamp, civil};
-use autumn_web::{
-    AutumnError, AutumnResult, Db, Markup, Redirect, delete, get, html, post, public,
-};
+use autumn_web::{AutumnError, AutumnResult, Db, Html, Redirect, delete, get, html, post, public};
 use diesel::prelude::*;
 use diesel_async::RunQueryDsl;
 use serde::{Deserialize, Serialize};
@@ -83,9 +81,9 @@ pub struct TodoForm {
 // ── Helpers ──────────────────────────────────────────────────────
 
 /// Base HTML layout wrapping page content.
-fn layout(title: &str, content: Markup) -> Markup {
+fn layout(title: &str, content: Html) -> Html {
     html! {
-        (autumn_web::PreEscaped("<!DOCTYPE html>"))
+        (maud::DOCTYPE)
         // Light-only page colors: pin the light scheme (#3396).
         html lang="en" data-theme="light" {
             head {
@@ -116,7 +114,7 @@ fn layout(title: &str, content: Markup) -> Markup {
 }
 
 /// Render a single todo item as a list element with htmx controls.
-fn todo_item(todo: &Todo) -> Markup {
+fn todo_item(todo: &Todo) -> Html {
     let (check_classes, check_icon) = if todo.completed {
         (
             "w-5 h-5 shrink-0 rounded border-2 border-amber-500 bg-amber-500 \
@@ -183,7 +181,7 @@ fn todo_item(todo: &Todo) -> Markup {
                           group-has-[:focus-visible]:opacity-100 text-stone-400 \
                           hover:text-red-500 transition-all cursor-pointer p-1" {
                 // Trash icon (SVG)
-                (autumn_web::PreEscaped(r#"<svg xmlns="http://www.w3.org/2000/svg" class="w-4 h-4" aria-hidden="true" focusable="false" viewBox="0 0 20 20" fill="currentColor"><path fill-rule="evenodd" d="M9 2a1 1 0 00-.894.553L7.382 4H4a1 1 0 000 2v10a2 2 0 002 2h8a2 2 0 002-2V6a1 1 0 100-2h-3.382l-.724-1.447A1 1 0 0011 2H9zM7 8a1 1 0 012 0v6a1 1 0 11-2 0V8zm5-1a1 1 0 00-1 1v6a1 1 0 102 0V8a1 1 0 00-1-1z" clip-rule="evenodd" /></svg>"#))
+                (autumn_web::Html::from_already_escaped_const(r#"<svg xmlns="http://www.w3.org/2000/svg" class="w-4 h-4" aria-hidden="true" focusable="false" viewBox="0 0 20 20" fill="currentColor"><path fill-rule="evenodd" d="M9 2a1 1 0 00-.894.553L7.382 4H4a1 1 0 000 2v10a2 2 0 002 2h8a2 2 0 002-2V6a1 1 0 100-2h-3.382l-.724-1.447A1 1 0 0011 2H9zM7 8a1 1 0 012 0v6a1 1 0 11-2 0V8zm5-1a1 1 0 00-1 1v6a1 1 0 102 0V8a1 1 0 00-1-1z" clip-rule="evenodd" /></svg>"#))
             }
         }
     }
@@ -212,7 +210,7 @@ enum Focus {
 /// block. With [`Focus::Move`], the input takes focus, and its description
 /// reads the errors. With [`Focus::Keep`], focus is on a different element,
 /// so the block is an alert.
-fn title_field_partial(form: &ChangesetForm<TodoForm>, focus: Focus) -> Markup {
+fn title_field_partial(form: &ChangesetForm<TodoForm>, focus: Focus) -> Html {
     let errors = form.errors_for("title");
     let has_errors = !errors.is_empty();
     let value = form.field_value("title").unwrap_or_default();
@@ -247,7 +245,7 @@ fn title_field_partial(form: &ChangesetForm<TodoForm>, focus: Focus) -> Markup {
 }
 
 /// Render the new-todo form, re-populating the title and showing errors on failure.
-fn new_todo_form(pending: &ChangesetForm<TodoForm>) -> Markup {
+fn new_todo_form(pending: &ChangesetForm<TodoForm>) -> Html {
     let form = pending.form_tag(
         &paths::create(),
         "post",
@@ -268,7 +266,7 @@ fn new_todo_form(pending: &ChangesetForm<TodoForm>) -> Markup {
 }
 
 /// Render Previous / page-indicator / Next pagination controls.
-fn pagination_controls(page: &Page<Todo>, base_url: &str) -> Markup {
+fn pagination_controls(page: &Page<Todo>, base_url: &str) -> Html {
     if page.total_pages <= 1 {
         return html! {};
     }
@@ -308,7 +306,7 @@ fn pagination_controls(page: &Page<Todo>, base_url: &str) -> Markup {
 ///
 /// With [`Focus::Move`], the count takes focus. A screen reader then reads
 /// the new total.
-fn todo_count_badge(total: i64, done: i64, focus: Focus) -> Markup {
+fn todo_count_badge(total: i64, done: i64, focus: Focus) -> Html {
     let take_focus = focus == Focus::Move;
     html! {
         div id="todo-count"
@@ -340,7 +338,7 @@ async fn list_page(
     mut db: Db,
     page_req: &PageRequest,
     pending: &ChangesetForm<TodoForm>,
-) -> AutumnResult<Markup> {
+) -> AutumnResult<Html> {
     let page_data = Todo::page(page_req, &mut db).await?;
     let done_count = page_data.content.iter().filter(|t| t.completed).count() as i64;
 
@@ -394,7 +392,7 @@ pub async fn index() -> Redirect {
 /// Defaults to 20 items per page ordered newest-first.
 #[get("/todos")]
 #[public]
-pub async fn list(page: PageRequest, db: Db) -> AutumnResult<Markup> {
+pub async fn list(page: PageRequest, db: Db) -> AutumnResult<Html> {
     let blank = ChangesetForm::without_csrf(TodoForm {
         title: String::new(),
     });
@@ -407,7 +405,7 @@ pub async fn list(page: PageRequest, db: Db) -> AutumnResult<Markup> {
 /// can be unit-tested without spinning up a database. The `csrf_token`
 /// parameter mirrors what `#[get("/todos/{id}")]` receives in real
 /// requests: `None` when CSRF protection is disabled (e.g. dev profile).
-fn detail_view(todo: &Todo, csrf_token: Option<&str>) -> Markup {
+fn detail_view(todo: &Todo, csrf_token: Option<&str>) -> Html {
     layout(
         &format!("Todo: {}", todo.title),
         html! {
@@ -522,7 +520,7 @@ fn unix_seconds(utc: civil::DateTime) -> i64 {
 /// the full `#[post("/todos")]` handler validates the whole form instead.
 #[post("/todos/validate/title")]
 #[public]
-pub async fn validate_title(form: ChangesetForm<TodoForm>) -> Markup {
+pub async fn validate_title(form: ChangesetForm<TodoForm>) -> Html {
     title_field_partial(&form, Focus::Keep)
 }
 
@@ -558,7 +556,7 @@ pub async fn create(db: Db, form: ChangesetForm<TodoForm>) -> AutumnResult<impl 
 /// export runs as a background job instead of blocking this thread.
 #[post("/todos/export")]
 #[public]
-pub async fn start_export() -> AutumnResult<Markup> {
+pub async fn start_export() -> AutumnResult<Html> {
     let handle =
         crate::jobs::ExportTodosCsvJob::enqueue_tracked(crate::jobs::ExportTodosArgs {}).await?;
     Ok(export_status_fragment(&handle.status_path()))
@@ -566,7 +564,7 @@ pub async fn start_export() -> AutumnResult<Markup> {
 
 /// The self-polling fragment embedded by [`start_export`] and re-rendered by
 /// the built-in `GET /_autumn/jobs/{token}` route on every 2s poll.
-fn export_status_fragment(poll_path: &str) -> Markup {
+fn export_status_fragment(poll_path: &str) -> Html {
     html! {
         div id="export-status"
             hx-get=(poll_path)

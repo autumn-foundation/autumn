@@ -64,7 +64,7 @@ use autumn_web::prelude::*;
         og_type = "website"
     )
 )]
-pub async fn about(seo: SeoMeta) -> Markup {
+pub async fn about(seo: SeoMeta) -> Html {
     layout_with_seo(seo, html! { h1 { "About" } })
 }
 ```
@@ -133,7 +133,7 @@ pub async fn show(
     Path((sub_slug, post_slug)): Path<(String, String)>,
     seo: SeoMeta,
     mut db: Db,
-) -> AutumnResult<Markup> {
+) -> AutumnResult<Html> {
     let post = load_post(&mut db, &sub_slug, &post_slug).await?;
 
     let seo = seo
@@ -151,13 +151,13 @@ you can chain the calls.
 
 ## Render the tags in your layout
 
-`SeoMeta::render` returns Maud `Markup`. Put one call in the `<head>` of your
+`SeoMeta::render` returns Maud `Html`. Put one call in the `<head>` of your
 layout. Every page then gets the same treatment.
 
 ```rust,ignore
-pub fn layout_with_seo(seo: SeoMeta, content: Markup) -> Markup {
+pub fn layout_with_seo(seo: SeoMeta, content: Html) -> Html {
     html! {
-        (PreEscaped("<!DOCTYPE html>"))
+        (maud::DOCTYPE)
         html lang="en" {
             head {
                 meta charset="utf-8";
@@ -178,7 +178,7 @@ Keep the old plain-title entry point if your application has many pages. Let it
 build a `SeoMeta` and call the new function:
 
 ```rust,ignore
-pub fn layout(title: &str, content: Markup) -> Markup {
+pub fn layout(title: &str, content: Html) -> Html {
     layout_with_seo(SeoMeta::new().title(format!("{title} — Autumn Reddit")), content)
 }
 ```
@@ -238,7 +238,7 @@ Set `robots` on the route:
 ```rust,ignore
 #[secured]
 #[get("/submit", seo(title = "Submit a post", robots = "noindex, nofollow"))]
-pub async fn submit_form(seo: SeoMeta) -> AutumnResult<Markup> { /* … */ }
+pub async fn submit_form(seo: SeoMeta) -> AutumnResult<Html> { /* … */ }
 ```
 
 The directive has two effects:
@@ -517,7 +517,7 @@ them:
 use autumn_web::seo::{SeoMeta, locale_alternates};
 
 #[get("/posts", seo(title = "Posts"))]
-async fn index(locale: Locale, seo: SeoMeta) -> Markup {
+async fn index(locale: Locale, seo: SeoMeta) -> Html {
     let seo = seo.hreflang_alternates(locale_alternates(
         "https://example.com",
         "/posts",

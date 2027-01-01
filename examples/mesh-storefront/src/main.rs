@@ -27,7 +27,7 @@ fn catalog_base_url() -> String {
 #[contract_checked(client = CatalogClient)]
 #[get("/items/{id}")]
 #[public]
-async fn show_item(id: Path<String>, http: Client) -> AutumnResult<Markup> {
+async fn show_item(id: Path<String>, http: Client) -> AutumnResult<Html> {
     let catalog = CatalogClient::new(catalog_base_url(), http);
     let item = catalog.get_item(&*id, NoBody).await?;
     Ok(html! {
@@ -40,7 +40,7 @@ async fn show_item(id: Path<String>, http: Client) -> AutumnResult<Markup> {
 #[contract_checked(client = CatalogClient)]
 #[post("/items")]
 #[public]
-async fn add_item(http: Client) -> AutumnResult<Markup> {
+async fn add_item(http: Client) -> AutumnResult<Html> {
     let catalog = CatalogClient::new(catalog_base_url(), http);
     // `request_id` is required by the catalog AND dropped from the body when
     // it is empty, so a `..rest` initializer that left it out would send a

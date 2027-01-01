@@ -96,7 +96,7 @@ macro_rules! require_capability {
 /// The menu is filtered by capability, so a Contributor does not see a
 /// "Settings" link that would 403 — a nav item you cannot use is a bug report
 /// waiting to happen.
-pub fn layout(user: &User, csrf: &Csrf, current: &str, title: &str, body: Markup) -> Markup {
+pub fn layout(user: &User, csrf: &Csrf, current: &str, title: &str, body: Html) -> Html {
     let role = user.role();
     html! {
         (maud::DOCTYPE)
@@ -302,7 +302,7 @@ pub async fn dashboard(repos: Repos, session: Session, csrf: Csrf) -> AutumnResu
 
 /// Shared helper: a role `<select>` for the user screens.
 #[must_use]
-pub fn role_options(selected: Role) -> Markup {
+pub fn role_options(selected: Role) -> Html {
     html! {
         @for role in crate::capabilities::ALL_ROLES {
             option value=(role.slug()) selected[*role == selected] { (role.label()) }

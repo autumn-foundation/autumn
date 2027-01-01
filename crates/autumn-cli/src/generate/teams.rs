@@ -47,7 +47,7 @@
 //!   wired into `routes![...]`.
 //! - `Cargo.toml` — ensures the `mail` and `maud` Cargo features are enabled
 //!   on the `autumn-web` dependency (needed for `InvitationMailer`'s
-//!   `#[mailer]` and the generated routes' `Markup`/`html!` respectively —
+//!   `#[mailer]` and the generated routes' `Html`/`html!` respectively —
 //!   `maud` matters even on non-`--api` projects, which already have it, but
 //!   is required for `--api` projects, whose starter strips it), and ensures
 //!   the generated code's own direct dependencies (`diesel`, `diesel-async`,
@@ -106,9 +106,9 @@ const TEAMS_DEPS: &[(&str, &str)] = &[
         "validator",
         "{ version = \"0.21\", features = [\"derive\"] }",
     ),
-    // The generated routes render `Markup` via `html!`. An `--api` project strips both the direct
+    // The generated routes render `Html` via `html!`. An `--api` project strips both the direct
     // `maud` dependency and autumn-web's `maud` feature, so `teams` adds the pair back.
-    ("maud", "{ version = \"0.27\", features = [\"axum\"] }"),
+    ("maud", "{ version = \"0.28\", features = [\"axum\"] }"),
 ];
 
 /// [`TEAMS_DEPS`] for a `SQLite` app (issue #1927).
@@ -144,7 +144,7 @@ const TEAMS_DEPS_SQLITE: &[(&str, &str)] = &[
         "validator",
         "{ version = \"0.21\", features = [\"derive\"] }",
     ),
-    ("maud", "{ version = \"0.27\", features = [\"axum\"] }"),
+    ("maud", "{ version = \"0.28\", features = [\"axum\"] }"),
 ];
 
 /// The direct dependencies the generated `src/teams/*` code needs on `backend`
@@ -954,7 +954,7 @@ use autumn_web::security::CsrfToken;
 /// signature/branding (see `crate::teams`'s composition-boundary note).
 /// Swap these handlers to render through your own layout once you've wired
 /// the integration seam.
-pub(super) fn minimal_page(title: &str, content: Markup) -> Markup {
+pub(super) fn minimal_page(title: &str, content: Html) -> Html {
     html! {
         (maud::DOCTYPE)
         html lang="en" {
@@ -1753,7 +1753,7 @@ fn parse_tenant_id(tenant_id: &str) -> AutumnResult<i64> {
         .map_err(|_| AutumnError::internal_server_error_msg("Corrupt tenant id"))
 }
 
-fn invitation_error_page(message: &str) -> Markup {
+fn invitation_error_page(message: &str) -> Html {
     minimal_page(
         "Invitation",
         html! {
@@ -2429,7 +2429,7 @@ async fn members_page(
     invitation_repo: &PgInvitationRepository,
     csrf: &Option<CsrfToken>,
     form: InviteFormView<'_>,
-) -> AutumnResult<Markup> {
+) -> AutumnResult<Html> {
     let memberships = membership_repo.find_all().await?;
     let pending_invitations: Vec<Invitation> = invitation_repo
         .find_all()
@@ -2457,7 +2457,7 @@ fn members_content(
     pending_invitations: &[Invitation],
     csrf_token: &str,
     form: InviteFormView<'_>,
-) -> Markup {
+) -> Html {
     let can_manage = caller_role.at_least(Role::Admin);
     let owners = owner_count(memberships);
     html! {
@@ -3243,7 +3243,7 @@ async fn main() {
         assert!(cargo.contains("\"mail\""), "{cargo}");
     }
 
-    /// The generated routes render `Markup` via `html!`/`maud::DOCTYPE`
+    /// The generated routes render `Html` via `html!`/`maud::DOCTYPE`
     /// (`minimal_page`), so the `maud` Cargo feature/dependency must be
     /// ensured too — not just `mail` — even on a project shaped like
     /// `autumn new --api`, whose starter strips both (Codex review finding).

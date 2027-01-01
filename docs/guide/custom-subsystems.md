@@ -235,15 +235,15 @@ helpers.
 
 ```rust,no_run
 # use autumn_web::error_pages::{ErrorContext, ErrorPageRenderer};
-# use maud::{html, Markup};
+# use maud::{html, Html};
 # struct MyRenderer;
 #
 # impl ErrorPageRenderer for MyRenderer {
-#     fn render_404(&self, ctx: &ErrorContext) -> Markup {
+#     fn render_404(&self, ctx: &ErrorContext) -> Html {
 #         html! { h1 { "Custom 404 for " (ctx.path) } }
 #     }
 #
-#     fn render_500(&self, ctx: &ErrorContext) -> Markup {
+#     fn render_500(&self, ctx: &ErrorContext) -> Html {
 #         html! {
 #             h1 { "Something went wrong." }
 #             @if let Some(id) = &ctx.request_id {
@@ -252,14 +252,14 @@ helpers.
 #         }
 #     }
 #
-#     fn render_422(&self, ctx: &ErrorContext) -> Markup {
+#     fn render_422(&self, ctx: &ErrorContext) -> Html {
 #         html! {
 #             h1 { "Validation failed" }
 #             p { (ctx.message) }
 #         }
 #     }
 #
-#     fn render_error(&self, ctx: &ErrorContext) -> Markup {
+#     fn render_error(&self, ctx: &ErrorContext) -> Html {
 #         html! { h1 { (ctx.status.as_u16()) " " (ctx.message) } }
 #     }
 # }

@@ -27,7 +27,7 @@
 //!
 //! ```rust,ignore
 //! #[post("/users/validate/email")]
-//! async fn validate_email(form: ChangesetForm<UserForm>) -> Markup {
+//! async fn validate_email(form: ChangesetForm<UserForm>) -> Html {
 //!     text_input_htmx(&form.changeset, "email", "Email", "/users/validate/email")
 //! }
 //! ```
@@ -95,7 +95,7 @@
 //!     email: String,
 //! }
 //!
-//! fn greet_form_partial(form: &ChangesetForm<GreetForm>, action: &str) -> Markup {
+//! fn greet_form_partial(form: &ChangesetForm<GreetForm>, action: &str) -> Html {
 //!     form.form_tag(action, "post", html! {
 //!         (form.text_input("name", "Full name"))
 //!         (form.text_input("email", "Email"))
@@ -104,7 +104,7 @@
 //! }
 //!
 //! #[get("/greet/new")]
-//! async fn new_greet(csrf: CsrfToken) -> Markup {
+//! async fn new_greet(csrf: CsrfToken) -> Html {
 //!     let blank = ChangesetForm::blank(GreetForm { name: String::new(), email: String::new() },
 //!                                     csrf.token());
 //!     greet_form_partial(&blank, "/greet")

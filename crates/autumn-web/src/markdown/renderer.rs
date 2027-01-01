@@ -31,7 +31,7 @@ use crate::markdown::types::{RenderOptions, RenderedMarkdown, TocItem};
 ///
 /// For anything a request body carried in — posts, comments, wiki bodies —
 /// use [`render_user_content_html`](crate::markdown::render_user_content_html)
-/// (or `render_user_content` for `maud::Markup`) instead, which disables
+/// (or `render_user_content` for `maud::Html`) instead, which disables
 /// raw-HTML passthrough and runs the output through an allowlist sanitizer.
 ///
 /// # Example

@@ -15,7 +15,7 @@ assert!(!html.contains("javascript:"));
 
 Most apps never name this crate. autumn-web re-exports every item at
 `autumn_web::markdown` behind its `markdown` feature, and adds
-`markdown::render_user_content`, which returns a `maud::Markup`.
+`markdown::render_user_content`, which returns a `maud::Html`.
 autumn-constela renders its `markdown` node kind through the same function.
 Depend on this crate directly only where you need the sanitizer without the
 web stack.

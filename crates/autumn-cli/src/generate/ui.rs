@@ -147,7 +147,7 @@ fn render_component(snake_name: &str, pascal_name: &str) -> String {
 
 use autumn_ui::AssetUrls;
 use autumn_ui::fixture::{{Catalogue, Fixture}};
-use maud::{{Markup, html}};
+use maud::{{Html, html}};
 
 /// What the {title} component shows.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -168,7 +168,7 @@ impl {pascal_name}View {{
 
 /// The markup. A handler builds the view from its data and calls this.
 #[must_use]
-pub fn {snake_name}(view: &{pascal_name}View) -> Markup {{
+pub fn {snake_name}(view: &{pascal_name}View) -> Html {{
     html! {{
         section class="rounded border p-4" {{
             h2 {{ (view.title) }}
@@ -176,7 +176,7 @@ pub fn {snake_name}(view: &{pascal_name}View) -> Markup {{
     }}
 }}
 
-fn sample(_: &dyn AssetUrls) -> Markup {{
+fn sample(_: &dyn AssetUrls) -> Html {{
     {snake_name}(&{pascal_name}View::sample())
 }}
 
@@ -234,7 +234,7 @@ mod tests {
         let component = fs::read_to_string(ui.join("src/components/price_tag.rs")).unwrap();
         assert!(component.contains("pub struct PriceTagView"), "{component}");
         assert!(
-            component.contains("pub fn price_tag(view: &PriceTagView) -> Markup"),
+            component.contains("pub fn price_tag(view: &PriceTagView) -> Html"),
             "{component}"
         );
         assert!(

@@ -121,7 +121,7 @@ an `ApiDoc` at compile time from the path and the handler signature:
 
 Only these shapes are recognized deliberately: an unknown wrapper type is left
 alone rather than guessed at, because a wrong schema is worse than an absent
-one. A handler returning `impl IntoResponse`, `Markup`, `Sse`, or a redirect
+one. A handler returning `impl IntoResponse`, `Html`, `Sse`, or a redirect
 contributes an operation with no response body schema.
 
 Several places where the generated document can describe a request the handler

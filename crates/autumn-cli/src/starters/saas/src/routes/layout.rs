@@ -6,7 +6,7 @@ use autumn_web::prelude::*;
 ///
 /// `signed_in` toggles the nav between "Log in / Sign up" and "Dashboard /
 /// Log out" so every page reflects the session state.
-pub fn layout(title: &str, signed_in: bool, content: Markup) -> Markup {
+pub fn layout(title: &str, signed_in: bool, content: Html) -> Html {
     html! {
         (maud::DOCTYPE)
         html lang="en" {

@@ -41,7 +41,7 @@ fn dashboard_page(
     projects: &[Project],
     name: &str,
     error: Option<&str>,
-) -> Markup {
+) -> Html {
     layout(
         "Dashboard",
         true,

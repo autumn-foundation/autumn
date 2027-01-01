@@ -65,13 +65,13 @@ fn routes_with_features(src: &str, features: &[&str]) -> Vec<String> {
 
 const CFG_GATED: &str = r#"
         #[get("/a")]
-        async fn a() -> Markup {
+        async fn a() -> Html {
             #[cfg(feature = "admin")]
             let side = sidebar();
             html! { span { "a" } }
         }
 
-        fn sidebar() -> Markup { html! { img src="/x.png"; } }
+        fn sidebar() -> Html { html! { img src="/x.png"; } }
     "#;
 
 #[test]

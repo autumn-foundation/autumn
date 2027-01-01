@@ -8,7 +8,7 @@
 //!
 //! autumn-web re-exports every item here at `autumn_web::markdown` (its
 //! `markdown` feature), and adds `markdown::render_user_content`, which wraps
-//! [`render_user_content_html`] in a `maud::Markup`. autumn-constela renders
+//! [`render_user_content_html`] in a `maud::Html`. autumn-constela renders
 //! its `markdown` node kind through [`render_user_content_html_bounded`]. A
 //! crate that needs the sanitizer without the web stack depends on this one.
 //!

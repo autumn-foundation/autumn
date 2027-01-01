@@ -3318,7 +3318,7 @@ async fn show_thread(
     // connection. See `AuthorizedComment`.
     AuthorizedComment { author_id }: AuthorizedComment,
     mut db: crate::db::Db,
-) -> AutumnResult<maud::Markup> {
+) -> AutumnResult<maud::Html> {
     let spec = resolve_spec(&commentable_type)?;
     let tenant = request_tenant(spec)?;
     let page = comment_thread_page(
@@ -3644,7 +3644,7 @@ fn render(
     error: Option<String>,
     // The rejected body and the reply target it came from, for a 422 re-render.
     draft: Option<(Option<i64>, String)>,
-) -> maud::Markup {
+) -> maud::Html {
     use crate::widgets::{CommentThreadFromSpec as _, CommentViewFromThread as _};
     let mut widget = crate::widgets::CommentThread::from_spec(
         thread_dom_id(commentable_type, parent_id),

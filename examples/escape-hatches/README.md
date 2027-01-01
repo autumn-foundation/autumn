@@ -31,7 +31,7 @@ brainstorming, and six thinking hats.
 | H10 | Default error pages | They use the framework look. An unknown SKU needs a link to order it. | `.error_pages(..)` | `src/hatches/error_pages.rs` |
 | H11 | Default problem responses | The query-timeout 503 has no `Retry-After`. | `.exception_filter(..)` | `src/hatches/retry_after.rs` |
 | H12 | Default pool factory | A sidecar rotates the password in a file. | `.with_pool_provider(..)` | `src/hatches/password_file.rs` |
-| H13 | `Markup` / `Json` returns | There is no helper for `201 Created` with `Location`. | `impl IntoResponse` tuple | `src/api.rs` `checkout` |
+| H13 | `Html` / `Json` returns | There is no helper for `201 Created` with `Location`. | `impl IntoResponse` tuple | `src/api.rs` `checkout` |
 
 [PLAN.md](PLAN.md) section 7 lists the hatches that this app does not use,
 and why. Do not add a hatch that the app does not need.

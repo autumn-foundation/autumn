@@ -54,7 +54,7 @@ use autumn_web::form::method_input;
 use autumn_web::security::CsrfToken;
 
 #[get("/todos/{id}/edit")]
-async fn edit_form(csrf: CsrfToken) -> Markup {
+async fn edit_form(csrf: CsrfToken) -> Html {
     html! {
         form method="post" action="/todos/42" {
             (method_input("DELETE"))

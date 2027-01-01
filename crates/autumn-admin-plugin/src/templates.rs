@@ -18,7 +18,7 @@ use autumn_web::widgets::{
     confirm_action, modal, modal_close_button, nav_bar, stat_card,
 };
 use http::Method;
-use maud::{DOCTYPE, Markup, PreEscaped, html};
+use maud::{DOCTYPE, Html, html};
 use serde_json::Value;
 
 use crate::registry::{AdminRegistry, JOBS_NAV_SLUG, RUNTIME_CONFIG_NAV_SLUG};
@@ -531,7 +531,7 @@ impl ImpersonationBanner {
 /// }
 /// ```
 #[must_use]
-pub fn impersonation_banner(banner: &ImpersonationBanner) -> Markup {
+pub fn impersonation_banner(banner: &ImpersonationBanner) -> Html {
     let stop_action = format!(
         "{}/impersonate/stop",
         banner.admin_prefix.trim_end_matches('/')
@@ -645,8 +645,8 @@ pub fn admin_layout(
     chrome: &AdminChrome<'_>,
     active_slug: Option<&str>,
     title: &str,
-    content: &Markup,
-) -> Markup {
+    content: &Html,
+) -> Html {
     let AdminChrome {
         registry,
         prefix,
@@ -721,10 +721,10 @@ pub fn admin_layout(
                 // External so it runs under the default CSP `script-src 'self'`.
                 (crate::routes::ASSETS.script_tag("admin.js"))
                 style {
-                    (PreEscaped(TOKENS_CSS))
-                    (PreEscaped(FLASH_CSS))
-                    (PreEscaped(ADMIN_CSS))
-                    (PreEscaped(IMPERSONATION_BANNER_CSS))
+                    (Html::from_already_escaped_const(TOKENS_CSS))
+                    (Html::from_already_escaped_const(FLASH_CSS))
+                    (Html::from_already_escaped_const(ADMIN_CSS))
+                    (Html::from_already_escaped_const(IMPERSONATION_BANNER_CSS))
                 }
             }
             body {
@@ -753,14 +753,14 @@ pub fn admin_layout(
 
 // ── Jobs dashboard ──────────────────────────────────────────────────
 
-fn csrf_hidden_input(csrf_token: &str, csrf_form_field: &str) -> Markup {
+fn csrf_hidden_input(csrf_token: &str, csrf_form_field: &str) -> Html {
     html! {
         input type="hidden" name=(csrf_form_field) value=(csrf_token);
     }
 }
 
 /// Render the built-in jobs admin dashboard.
-pub fn jobs_page(chrome: &AdminChrome<'_>, snapshot: &JobAdminSnapshot) -> Markup {
+pub fn jobs_page(chrome: &AdminChrome<'_>, snapshot: &JobAdminSnapshot) -> Html {
     let AdminChrome {
         prefix,
         csrf_token,
@@ -837,7 +837,7 @@ pub fn jobs_page(chrome: &AdminChrome<'_>, snapshot: &JobAdminSnapshot) -> Marku
 }
 
 /// Render the HTMX-refreshable job counter fragment.
-pub fn jobs_counters(counts: impl Into<JobAdminCounts>, prefix: &str) -> Markup {
+pub fn jobs_counters(counts: impl Into<JobAdminCounts>, prefix: &str) -> Html {
     let counts = counts.into();
     html! {
         div id="jobs-counters"
@@ -854,7 +854,7 @@ pub fn jobs_counters(counts: impl Into<JobAdminCounts>, prefix: &str) -> Markup 
     }
 }
 
-fn job_counter(label: &str, value: u64) -> Markup {
+fn job_counter(label: &str, value: u64) -> Html {
     html! {
         div class="jobs-counter" {
             span class="autumn-stat-card__label" { (label) }
@@ -871,7 +871,7 @@ fn job_list_card(
     csrf_token: &str,
     csrf_form_field: &str,
     prefix: &str,
-) -> Markup {
+) -> Html {
     let header_action = html! {
         span style="font-size: 0.875rem; color: var(--text-muted);" {
             (page.total) " total"
@@ -923,12 +923,7 @@ fn job_list_card(
     )
 }
 
-fn job_row(
-    record: &JobAdminRecord,
-    csrf_token: &str,
-    csrf_form_field: &str,
-    prefix: &str,
-) -> Markup {
+fn job_row(record: &JobAdminRecord, csrf_token: &str, csrf_form_field: &str, prefix: &str) -> Html {
     html! {
         tr {
             td {
@@ -956,7 +951,7 @@ fn job_row(
     }
 }
 
-fn job_error(record: &JobAdminRecord) -> Markup {
+fn job_error(record: &JobAdminRecord) -> Html {
     let Some(error) = record.last_error.as_deref() else {
         return html! { span style="color: var(--text-muted);" { "—" } };
     };
@@ -977,7 +972,7 @@ fn job_actions(
     csrf_token: &str,
     csrf_form_field: &str,
     prefix: &str,
-) -> Markup {
+) -> Html {
     html! {
         div class="job-actions" {
             @if record.status == JobAdminStatus::Failed {
@@ -1000,7 +995,7 @@ fn job_action_form(
     class_name: &str,
     csrf_token: &str,
     csrf_form_field: &str,
-) -> Markup {
+) -> Html {
     html! {
         form method="post" action={ (prefix) "/jobs/" (id) "/" (action) } {
             (csrf_hidden_input(csrf_token, csrf_form_field))
@@ -1011,7 +1006,7 @@ fn job_action_form(
     }
 }
 
-fn jobs_pagination(page: &JobAdminPage, page_param: &str, prefix: &str) -> Markup {
+fn jobs_pagination(page: &JobAdminPage, page_param: &str, prefix: &str) -> Html {
     if page.total_pages() <= 1 {
         return html! {};
     }
@@ -1028,7 +1023,7 @@ fn jobs_pagination(page: &JobAdminPage, page_param: &str, prefix: &str) -> Marku
     }
 }
 
-fn job_schedules_card(schedules: &[JobScheduleSummary]) -> Markup {
+fn job_schedules_card(schedules: &[JobScheduleSummary]) -> Html {
     let body = html! {
         div class="table-wrap" {
             table {
@@ -1063,7 +1058,7 @@ fn job_schedules_card(schedules: &[JobScheduleSummary]) -> Markup {
     card(&body, &CardConfig::new().title("Recurring Schedules"))
 }
 
-fn optional_text(value: Option<&str>) -> Markup {
+fn optional_text(value: Option<&str>) -> Html {
     value.filter(|value| !value.is_empty()).map_or_else(
         || html! { span style="color: var(--text-muted);" { "—" } },
         |value| html! { (value) },
@@ -1076,7 +1071,7 @@ fn optional_text(value: Option<&str>) -> Markup {
 pub fn dashboard_page(
     chrome: &AdminChrome<'_>,
     model_counts: &[(&str, &str, u64)], // (slug, display_name_plural, count)
-) -> Markup {
+) -> Html {
     let AdminChrome {
         prefix,
         actuator_prefix,
@@ -1113,7 +1108,7 @@ pub fn dashboard_page(
 
 /// Render the list view for a model (table + search + pagination).
 #[allow(clippy::too_many_lines)]
-pub fn model_list_page(chrome: &AdminChrome<'_>, view: &ModelListView<'_>) -> Markup {
+pub fn model_list_page(chrome: &AdminChrome<'_>, view: &ModelListView<'_>) -> Html {
     let AdminChrome {
         prefix,
         csrf_token,
@@ -1369,7 +1364,7 @@ pub fn model_import_form_page(
     chrome: &AdminChrome<'_>,
     model_slug: &str,
     model_name_plural: &str,
-) -> Markup {
+) -> Html {
     let AdminChrome {
         prefix,
         csrf_token,
@@ -1455,7 +1450,7 @@ pub fn model_import_result_page(
     model_name_plural: &str,
     report: &AdminImportReport,
     mode: CsvImportMode,
-) -> Markup {
+) -> Html {
     let AdminChrome { prefix, .. } = *chrome;
     let mode_label = match mode {
         CsvImportMode::DryRun => "Dry Run",
@@ -1548,7 +1543,7 @@ pub fn model_import_result_page(
 // ── Detail view ─────────────────────────────────────────────────────
 
 /// Render the detail view for a single record.
-pub fn model_detail_page(chrome: &AdminChrome<'_>, view: &ModelDetailView<'_>) -> Markup {
+pub fn model_detail_page(chrome: &AdminChrome<'_>, view: &ModelDetailView<'_>) -> Html {
     let AdminChrome {
         prefix,
         csrf_token,
@@ -1623,7 +1618,7 @@ pub fn model_detail_page(chrome: &AdminChrome<'_>, view: &ModelDetailView<'_>) -
 // ── Create / Edit form ──────────────────────────────────────────────
 
 /// Render the create or edit form for a model.
-pub fn model_form_page(chrome: &AdminChrome<'_>, view: &ModelFormView<'_>) -> Markup {
+pub fn model_form_page(chrome: &AdminChrome<'_>, view: &ModelFormView<'_>) -> Html {
     let AdminChrome {
         prefix,
         csrf_token,
@@ -1708,7 +1703,7 @@ pub fn model_form_page(chrome: &AdminChrome<'_>, view: &ModelFormView<'_>) -> Ma
 
 /// Render the runtime config management page.
 #[allow(clippy::too_many_lines)]
-pub fn config_page(chrome: &AdminChrome<'_>, entries: &[ConfigEntry]) -> Markup {
+pub fn config_page(chrome: &AdminChrome<'_>, entries: &[ConfigEntry]) -> Html {
     let AdminChrome {
         prefix,
         csrf_token,
@@ -1830,7 +1825,7 @@ pub fn config_history_page(
     chrome: &AdminChrome<'_>,
     key: &str,
     history: &[ConfigChangeRecord],
-) -> Markup {
+) -> Html {
     let AdminChrome { prefix, .. } = *chrome;
     let title = format!("History: {key}");
     let content = html! {
@@ -1922,7 +1917,7 @@ fn format_timestamp(ts: u64) -> String {
 // ── Rendering helpers ───────────────────────────────────────────────
 
 /// Render a cell value in the list table.
-fn render_cell_value(record: &Value, field: &AdminField) -> Markup {
+fn render_cell_value(record: &Value, field: &AdminField) -> Html {
     // Defense in depth: the list-view field filter already excludes
     // `AdminFieldKind::Password`, but mask here too so we can never leak
     // a hash if a caller slips one through.
@@ -2077,7 +2072,7 @@ fn normalize_datetime_local_input(s: &str) -> String {
 }
 
 /// Render a field value in the detail view.
-fn render_detail_value(record: &Value, field: &AdminField) -> Markup {
+fn render_detail_value(record: &Value, field: &AdminField) -> Html {
     // Encrypted columns (#805) are redacted by default in admin detail views; the
     // `encrypted_visible` opt-in shows plaintext. Per-field, not a name lookup.
     if field.encrypted && !field.encrypted_visible {
@@ -2112,7 +2107,7 @@ fn render_detail_value(record: &Value, field: &AdminField) -> Markup {
             }
         }
         // Objects and arrays pretty-printed inside <pre>; plain text so
-        // Maud HTML-escapes attacker-controlled content. PreEscaped here
+        // Maud HTML-escapes attacker-controlled content. `from_already_escaped` here
         // would be a stored-XSS sink.
         Some(v) => html! {
             pre style="white-space: pre-wrap; font-size: 0.8125rem; background: var(--bg); padding: 0.75rem; border-radius: 0.375rem;" {
@@ -2126,7 +2121,7 @@ fn render_detail_value(record: &Value, field: &AdminField) -> Markup {
 ///
 /// Shows the current value as static text with no form control so the admin
 /// can see it but cannot alter it (and it is never submitted to the server).
-fn render_readonly_display(field: &AdminField, record: Option<&Value>) -> Markup {
+fn render_readonly_display(field: &AdminField, record: Option<&Value>) -> Html {
     // #1771: a `create_only` column reaches this instead of `render_form_widget`
     // on EDIT, so the mask has to be here too. Redacting in the renderer rather
     // than at the one call site keeps a future caller from reopening the hole.
@@ -2177,7 +2172,7 @@ fn render_form_widget(
     record: Option<&Value>,
     is_edit: bool,
     raw_fields: &[&str],
-) -> Markup {
+) -> Html {
     // Encrypted columns (#805). On EDIT we must never reveal or overwrite the
     // stored ciphertext, so render a disabled, redacted control with no
     // `name`: the plaintext never reaches the HTML and a save never submits
@@ -2359,7 +2354,7 @@ fn render_pagination(
     sort_dir: SortDirection,
     filters_enc: &str,
     prefix: &str,
-) -> Markup {
+) -> Html {
     let current = result.page.max(1);
 
     // The fixed portion of the query string — filters, sort, and search to
@@ -2440,7 +2435,7 @@ pub fn model_history_page(
     model_name_plural: &str,
     record_id_val: i64,
     history: &AdminHistoryPage,
-) -> Markup {
+) -> Html {
     let AdminChrome { prefix, .. } = *chrome;
     let record_display = format!("{model_name} #{record_id_val}");
     let history_page_href = |page: u64| {

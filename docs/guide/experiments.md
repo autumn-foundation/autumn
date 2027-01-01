@@ -51,7 +51,7 @@ use autumn_web::prelude::*;
 use autumn_web::experiments::Experiments;
 
 #[get("/checkout")]
-async fn checkout(exps: Experiments) -> AutumnResult<Markup> {
+async fn checkout(exps: Experiments) -> AutumnResult<Html> {
     let variant = exps.assign_async("checkout_v2").await?;
     Ok(html! {
         @match variant.as_str() {

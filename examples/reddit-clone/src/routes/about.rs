@@ -5,7 +5,7 @@
 //! features used in this Reddit clone example.
 
 use autumn_web::seo::SeoMeta;
-use autumn_web::{Markup, html, public, static_get};
+use autumn_web::{Html, html, public, static_get};
 
 use super::layout::layout_with_seo;
 
@@ -33,7 +33,7 @@ use super::layout::layout_with_seo;
         twitter_card = "summary"
     )
 )]
-pub async fn about(seo: SeoMeta) -> Markup {
+pub async fn about(seo: SeoMeta) -> Html {
     layout_with_seo(
         // The canonical URL is the one value the attribute cannot hold: it
         // needs `[seo] base_url` from `autumn.toml`, which is a run-time

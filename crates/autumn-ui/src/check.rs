@@ -164,7 +164,7 @@ pub fn catalogue_with(
                 } else if followed.insert((*method, target.to_owned())) {
                     let fragment = catalogue
                         .respond(&MockRequest::new(*method, path).query(query))
-                        .map(maud::Markup::into_string)
+                        .map(maud::Html::into_string)
                         .unwrap_or_default();
                     queue.push((Source::Mock(*method, target.to_owned()), scan(&fragment)));
                 }
@@ -576,7 +576,7 @@ mod tests {
     use crate::AssetUrls;
     use crate::document::Document;
     use crate::fixture::Fixture;
-    use maud::{Markup, html};
+    use maud::{Html, html};
 
     fn set(items: &[&str]) -> BTreeSet<String> {
         items.iter().map(|s| (*s).to_owned()).collect()
@@ -723,10 +723,10 @@ mod tests {
         }
     }
 
-    fn structured_data(_: &dyn AssetUrls) -> Markup {
+    fn structured_data(_: &dyn AssetUrls) -> Html {
         html! {
             script type="application/ld+json" {
-                (maud::PreEscaped(r#"{"@context":"https://schema.org","@type":"Article"}"#))
+                (maud::Html::from_already_escaped_const(r#"{"@context":"https://schema.org","@type":"Article"}"#))
             }
         }
     }
@@ -757,15 +757,15 @@ mod tests {
         }
     }
 
-    fn shell(title: &str, body: Markup) -> Document {
+    fn shell(title: &str, body: Html) -> Document {
         Document::new(title, body).stylesheet("/static/css/app.css")
     }
 
-    fn good(_: &dyn AssetUrls) -> Markup {
+    fn good(_: &dyn AssetUrls) -> Html {
         html! { div class="card" { button hx-get="/rows" hx-target="#rows" { "Load" } ul id="rows" {} } }
     }
 
-    fn rows(_: &MockRequest<'_>) -> Markup {
+    fn rows(_: &MockRequest<'_>) -> Html {
         html! { li class="row" { "one" } }
     }
 
@@ -781,7 +781,7 @@ mod tests {
         assert_eq!(catalogue_with(&good_catalogue(), &fetch), Ok(()));
     }
 
-    fn bad(_: &dyn AssetUrls) -> Markup {
+    fn bad(_: &dyn AssetUrls) -> Html {
         html! {
             div class="card ghost" style="color: red" onclick="go()" {
                 img src="/static/img/none.png" alt="";
@@ -791,7 +791,7 @@ mod tests {
         }
     }
 
-    fn more(_: &MockRequest<'_>) -> Markup {
+    fn more(_: &MockRequest<'_>) -> Html {
         html! { p class="lost" { "more" } script { "x()" } }
     }
 
@@ -825,11 +825,11 @@ mod tests {
         assert!(text.contains("mock Get /more: inline script"), "{text}");
     }
 
-    fn tailwind_shell(title: &str, body: Markup) -> Document {
+    fn tailwind_shell(title: &str, body: Html) -> Document {
         shell(title, body).stylesheet("/static/css/autumn.css")
     }
 
-    fn utility(_: &dyn AssetUrls) -> Markup {
+    fn utility(_: &dyn AssetUrls) -> Html {
         html! { p class="text-sm" { "x" } }
     }
 
@@ -864,7 +864,7 @@ mod tests {
         );
     }
 
-    fn arbitrary_content(_: &dyn AssetUrls) -> Markup {
+    fn arbitrary_content(_: &dyn AssetUrls) -> Html {
         html! { p class="content-[';'] content-['{']" { "x" } }
     }
 
@@ -886,11 +886,11 @@ mod tests {
         assert_eq!(catalogue_with(&catalogue, &built), Ok(()));
     }
 
-    fn bare_page(_: &dyn AssetUrls) -> Markup {
+    fn bare_page(_: &dyn AssetUrls) -> Html {
         Document::new("Bare", good(&Unhashed)).render(&Unhashed)
     }
 
-    fn styled_page(_: &dyn AssetUrls) -> Markup {
+    fn styled_page(_: &dyn AssetUrls) -> Html {
         Document::new("Styled", good(&Unhashed))
             .stylesheet("/static/css/app.css")
             .render(&Unhashed)
@@ -914,11 +914,11 @@ mod tests {
         );
     }
 
-    fn by_state(_: &dyn AssetUrls) -> Markup {
+    fn by_state(_: &dyn AssetUrls) -> Html {
         html! { button class="card" hx-get="/rows?state=empty" { "Load" } }
     }
 
-    fn rows_by_state(request: &MockRequest<'_>) -> Markup {
+    fn rows_by_state(request: &MockRequest<'_>) -> Html {
         if request.param("state").as_deref() == Some("empty") {
             html! { p class="nothing" { "No rows" } }
         } else {

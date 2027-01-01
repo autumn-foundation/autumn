@@ -1450,11 +1450,11 @@ mod tests {
     #[tokio::test]
     async fn custom_renderer_works() {
         use crate::error_pages::{ErrorContext, ErrorPageRenderer};
-        use maud::{Markup, html};
+        use maud::{Html, html};
 
         struct CustomPages;
         impl ErrorPageRenderer for CustomPages {
-            fn render_error(&self, ctx: &ErrorContext) -> Markup {
+            fn render_error(&self, ctx: &ErrorContext) -> Html {
                 html! {
                     h1 { "CUSTOM " (ctx.status.as_u16()) }
                 }
@@ -1503,11 +1503,11 @@ mod tests {
     #[tokio::test]
     async fn custom_renderer_is_ignored_for_json_requests() {
         use crate::error_pages::{ErrorContext, ErrorPageRenderer};
-        use maud::{Markup, html};
+        use maud::{Html, html};
 
         struct LoudCustomPages;
         impl ErrorPageRenderer for LoudCustomPages {
-            fn render_error(&self, ctx: &ErrorContext) -> Markup {
+            fn render_error(&self, ctx: &ErrorContext) -> Html {
                 html! {
                     h1 { "LOUD CUSTOM " (ctx.status.as_u16()) }
                 }

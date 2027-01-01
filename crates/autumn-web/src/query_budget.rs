@@ -17,7 +17,7 @@
 //!
 //! #[get("/posts")]
 //! #[query_budget(2)]
-//! async fn index(repo: PgPostRepository) -> AutumnResult<Markup> { /* … */ }
+//! async fn index(repo: PgPostRepository) -> AutumnResult<Html> { /* … */ }
 //!
 //! // The expansion emits `__AUTUMN_QUERY_BUDGET_index`:
 //! assert_eq!(__AUTUMN_QUERY_BUDGET_index.declared, Some(2));

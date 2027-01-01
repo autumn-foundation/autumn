@@ -4,7 +4,7 @@
 //! Covers the `Content-Type`/`Content-Disposition` header contract (built on
 //! `Download`, including its RFC 6266 filename encoding), the supported HTML
 //! subset (headings, tables, transparent wrapper tags), rendering through a
-//! real `maud::Markup` view, and the determinism contract that backs
+//! real `maud::Html` view, and the determinism contract that backs
 //! `TestResponse::assert_pdf_contains`.
 
 use autumn_web::pdf::{Pdf, extract_text};
