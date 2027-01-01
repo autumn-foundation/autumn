@@ -29,6 +29,7 @@
 
 use std::fmt;
 
+use autumn_ui::links::{LinkToOptions, link_to_with};
 use autumn_ui::widgets::{
     ButtonConfig, ButtonVariant, CardConfig, CollapsibleConfig, Column, DataTableConfig, button,
     card, collapsible_with, data_table, empty_state, stat_card,
@@ -94,6 +95,7 @@ pub const VIEW_CSS: &str = "\
 .autumn-view-form .autumn-field{margin-bottom:0}
 .autumn-view-form .autumn-field__input{box-sizing:border-box}
 .autumn-view-form textarea.autumn-field__input{resize:vertical;font-family:inherit}
+.autumn-view-form textarea.autumn-view-code{font-family:var(--font-mono)}
 .autumn-view-form .autumn-view-row{align-items:flex-end}
 .autumn-view-row>.autumn-field{flex:1 1 12rem}
 ";
@@ -171,7 +173,8 @@ pub fn outcome_fragments(
 /// The htmx response headers for an outcome's effects.
 ///
 /// [`Effect::Navigate`] becomes `HX-Location`. [`Effect::Focus`] has no
-/// header: [`outcome_fragments`] writes it. Only the first effect is
+/// header: [`outcome_fragments`] writes it. A navigate's message has none
+/// either: the app keeps [`ActionOutcome::message`] for the next page. Only the first effect is
 /// mapped: the client stops at the first effect, and a page can go to only
 /// one place. Every value is printable ASCII, so it is a valid header value.
 ///
@@ -185,7 +188,7 @@ pub fn htmx_headers(outcome: &ActionOutcome) -> Result<Vec<(&'static str, String
         .effects
         .first()
         .and_then(|effect| match effect {
-            Effect::Navigate { path } => Some(("HX-Location", path.clone())),
+            Effect::Navigate { path, .. } => Some(("HX-Location", path.clone())),
             Effect::Focus { .. } => None,
         })
         .into_iter()
@@ -336,7 +339,20 @@ fn node<'a>(view: &'a View, context: Context<'a>) -> Result<Html, ViewError> {
             variant,
             disabled,
         } => submit_button(label, *variant, *disabled),
-        View::Link { label, href } => html! { a class="autumn-view-link" href=(href) { (label) } },
+        View::Link {
+            label,
+            href,
+            variant: None,
+        } => html! { a class="autumn-view-link" href=(href) { (label) } },
+        View::Link {
+            label,
+            href,
+            variant: Some(variant),
+        } => link_to_with(
+            label,
+            href,
+            &LinkToOptions::new().class(link_class(*variant)),
+        ),
         View::List { key, items } => {
             let mut rendered = Vec::with_capacity(items.len());
             for item in items {
@@ -501,9 +517,11 @@ fn control<'a>(view: &'a View, context: Context<'a>) -> Result<Html, ViewError> 
             format,
             value,
             hint,
+            required,
             error,
         } => {
-            let parts = Field::new(name, label, hint.as_deref(), error.as_deref(), context)?;
+            let mut parts = Field::new(name, label, hint.as_deref(), error.as_deref(), context)?;
+            parts.required = *required;
             field(&parts, &text_input(&parts, *format, value))
         }
         View::Select {
@@ -511,9 +529,11 @@ fn control<'a>(view: &'a View, context: Context<'a>) -> Result<Html, ViewError> 
             label,
             options,
             value,
+            required,
             error,
         } => {
-            let parts = Field::new(name, label, None, error.as_deref(), context)?;
+            let mut parts = Field::new(name, label, None, error.as_deref(), context)?;
+            parts.required = *required;
             field(&parts, &select(&parts, options, value))
         }
         View::Checkbox {
@@ -534,6 +554,8 @@ struct Field<'a> {
     label: &'a str,
     hint: Option<&'a str>,
     error: Option<&'a str>,
+    /// Whether the browser stops a submit while it is empty.
+    required: bool,
     /// Whether it takes the focus when it is swapped in.
     focus: bool,
 }
@@ -557,6 +579,7 @@ impl<'a> Field<'a> {
             label,
             hint,
             error,
+            required: false,
             focus: context.focus == Some((form, name)),
         })
     }
@@ -575,6 +598,10 @@ impl<'a> Field<'a> {
         } else {
             "autumn-field__input"
         }
+    }
+
+    fn aria_required(&self) -> Option<&'static str> {
+        self.required.then_some("true")
     }
 
     fn invalid(&self) -> Option<&'static str> {
@@ -602,7 +629,12 @@ impl<'a> Field<'a> {
 fn field(parts: &Field<'_>, control: &Html) -> Html {
     html! {
         div class="autumn-field" {
-            label for=(parts.id) class="autumn-field__label" { (parts.label) }
+            label for=(parts.id) class="autumn-field__label" {
+                (parts.label)
+                @if parts.required {
+                    span class="autumn-field__required" aria-hidden="true" { "*" }
+                }
+            }
             @if let Some(error) = parts.error {
                 div id=(parts.error_id()) role="alert" class="autumn-field__errors" {
                     p class="autumn-field__error" { (error) }
@@ -619,12 +651,20 @@ fn field(parts: &Field<'_>, control: &Html) -> Html {
 /// The control of an input. A password's value stays out of the page.
 fn text_input(parts: &Field<'_>, format: Format, value: &str) -> Html {
     let (kind, step) = match format {
-        Format::Area => {
+        Format::Area | Format::Code => {
+            let code = format == Format::Code;
+            let class = if code {
+                format!("{} autumn-view-code", parts.class())
+            } else {
+                parts.class().to_owned()
+            };
             // A parser drops the first line break of a text area, so one more
             // keeps a value that starts with one.
             return html! {
                 textarea id=(parts.id) name=(parts.name) rows="5" maxlength=(format.max_len())
-                    class=(parts.class()) autofocus[parts.focus] aria-invalid=[parts.invalid()]
+                    class=(class) spellcheck=[code.then_some("false")]
+                    required[parts.required] aria-required=[parts.aria_required()]
+                    autofocus[parts.focus] aria-invalid=[parts.invalid()]
                     aria-describedby=[parts.described_by()] { "\n" (value) }
             };
         }
@@ -642,14 +682,16 @@ fn text_input(parts: &Field<'_>, format: Format, value: &str) -> Html {
     html! {
         input type=(kind) id=(parts.id) name=(parts.name) value=(value) step=[step]
             maxlength=[max] autocomplete=[secret.then_some("new-password")]
-            class=(parts.class()) autofocus[parts.focus] aria-invalid=[parts.invalid()]
-            aria-describedby=[parts.described_by()];
+            class=(parts.class()) required[parts.required]
+            aria-required=[parts.aria_required()] autofocus[parts.focus]
+            aria-invalid=[parts.invalid()] aria-describedby=[parts.described_by()];
     }
 }
 
 fn select(parts: &Field<'_>, options: &[Choice], value: &str) -> Html {
     html! {
-        select id=(parts.id) name=(parts.name) class=(parts.class()) autofocus[parts.focus]
+        select id=(parts.id) name=(parts.name) class=(parts.class())
+            required[parts.required] aria-required=[parts.aria_required()] autofocus[parts.focus]
             aria-invalid=[parts.invalid()] aria-describedby=[parts.described_by()] {
             @for option in options {
                 option value=(option.value) selected[option.value == value] { (option.label) }
@@ -767,6 +809,17 @@ const fn button_variant(variant: Variant) -> ButtonVariant {
         Variant::Secondary => ButtonVariant::Secondary,
         Variant::Ghost => ButtonVariant::Ghost,
         Variant::Destructive => ButtonVariant::Destructive,
+    }
+}
+
+/// The classes of a link that looks like a button: autumn-ui's `button` lets
+/// an `<a>` use them.
+const fn link_class(variant: Variant) -> &'static str {
+    match variant {
+        Variant::Primary => "autumn-button autumn-button--primary autumn-button--md",
+        Variant::Secondary => "autumn-button autumn-button--secondary autumn-button--md",
+        Variant::Ghost => "autumn-button autumn-button--ghost autumn-button--md",
+        Variant::Destructive => "autumn-button autumn-button--destructive autumn-button--md",
     }
 }
 
@@ -1320,12 +1373,8 @@ mod tests {
     fn htmx_headers_map_the_first_navigate() {
         assert_eq!(htmx_headers(&ActionOutcome::new()), Ok(vec![]));
         let outcome = ActionOutcome::new()
-            .effect(Effect::Navigate {
-                path: "/done".into(),
-            })
-            .effect(Effect::Navigate {
-                path: "/later".into(),
-            });
+            .effect(Effect::navigate("/done"))
+            .effect(Effect::navigate("/later"));
         assert_eq!(
             htmx_headers(&outcome),
             Ok(vec![("HX-Location", "/done".to_owned())])
@@ -1335,7 +1384,7 @@ mod tests {
     #[test]
     fn a_foreign_or_unprintable_navigate_never_reaches_a_header() {
         for path in ["https://evil.test/", "/t\u{e2}ches"] {
-            let outcome = ActionOutcome::new().effect(Effect::Navigate { path: path.into() });
+            let outcome = ActionOutcome::new().effect(Effect::navigate(path));
             assert_eq!(
                 htmx_headers(&outcome),
                 Err(ViewError::BadNavigate(path.to_owned()))

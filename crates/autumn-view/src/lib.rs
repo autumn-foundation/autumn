@@ -72,6 +72,6 @@ pub use token::{Level, Space, Tone, Variant};
 pub use view::{
     Button, Card, Choice, Format, Input, Item, MAX_AREA_LEN, MAX_INPUT_LEN, MAX_REFRESH_SECONDS,
     Select, Submit, TableRow, View, ViewError, accessible_name, button, card, checkbox, choice,
-    details, empty, form, heading, input, is_blank, item, link, list, muted, refresh, region, row,
-    select, stack, stat, strong, submit, table, table_row, text, warning,
+    details, empty, form, heading, input, is_blank, item, link, link_button, list, muted, refresh,
+    region, row, select, stack, stat, strong, submit, table, table_row, text, warning,
 };

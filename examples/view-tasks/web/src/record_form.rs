@@ -7,8 +7,9 @@
 
 use autumn_admin_plugin::{AdminField, AdminFieldKind};
 use autumn_view::{
-    ActionError, ActionOutcome, ActionRef, Effect, Format, Key, KeyError, Space, View, card,
-    checkbox, choice, form, input, link, muted, region, row, select, stack, strong, submit, text,
+    ActionError, ActionOutcome, ActionRef, Effect, Format, Key, KeyError, Space, Variant, View,
+    card, checkbox, choice, form, input, link, link_button, muted, region, row, select, stack,
+    strong, submit, text,
 };
 use serde_json::{Map, Value};
 
@@ -161,9 +162,22 @@ impl RecordForm<'_> {
 
     /// Whether a blank `field` keeps what the record has.
     fn keeps(&self, field: &AdminField, sent: &ActionRef) -> bool {
-        self.id.is_some()
-            && matches!(field.kind, AdminFieldKind::Password)
-            && typed(field, sent).is_empty()
+        self.may_stay_blank(field) && typed(field, sent).is_empty()
+    }
+
+    /// Whether `field` is a stored password. Its control starts empty, so an
+    /// edit form must take an empty one.
+    const fn may_stay_blank(&self, field: &AdminField) -> bool {
+        self.id.is_some() && matches!(field.kind, AdminFieldKind::Password)
+    }
+
+    /// What to tell the user once the form is saved.
+    #[must_use]
+    pub fn saved(&self) -> String {
+        self.id.map_or_else(
+            || format!("{} created.", self.name),
+            |id| format!("{} #{id} updated.", self.name),
+        )
     }
 
     fn card(&self, sent: Option<&ActionRef>, problems: &[Problem]) -> Result<View, KeyError> {
@@ -190,7 +204,10 @@ impl RecordForm<'_> {
         };
         parts.push(row(
             Space::Md,
-            [submit(save).into(), link("Cancel", self.list)],
+            [
+                submit(save).into(),
+                link_button("Cancel", self.list, Variant::Secondary),
+            ],
         ));
         let action = match self.id {
             Some(id) => ActionRef::new(UPDATE)?.with(ID, id.to_string())?,
@@ -227,11 +244,8 @@ impl RecordForm<'_> {
         error: Option<&str>,
     ) -> Result<View, KeyError> {
         let name = control_name(field.name)?;
-        let label = if field.required {
-            format!("{} *", field.label)
-        } else {
-            field.label.clone()
-        };
+        let label = field.label.clone();
+        let required = field.required && !self.may_stay_blank(field);
         if matches!(field.kind, AdminFieldKind::Boolean) {
             let checked = sent.map_or_else(
                 || self.stored(field) == "true",
@@ -251,7 +265,8 @@ impl RecordForm<'_> {
                 label,
                 std::iter::once(choice("", "— Select —"))
                     .chain(options.iter().map(|o| choice(&o.value, &o.label))),
-            );
+            )
+            .required(required);
             if options.iter().any(|option| option.value == shown) {
                 select = select.value(shown);
             }
@@ -262,8 +277,9 @@ impl RecordForm<'_> {
         }
         let mut input = input(name, label)
             .format(format_of(&field.kind))
+            .required(required)
             .value(shown);
-        if self.id.is_some() && matches!(field.kind, AdminFieldKind::Password) {
+        if self.may_stay_blank(field) {
             input = input.hint("Leave blank to keep current");
         }
         if let Some(error) = error {
@@ -313,7 +329,8 @@ fn confidential(field: &AdminField) -> bool {
 
 const fn format_of(kind: &AdminFieldKind) -> Format {
     match kind {
-        AdminFieldKind::TextArea | AdminFieldKind::Json => Format::Area,
+        AdminFieldKind::TextArea => Format::Area,
+        AdminFieldKind::Json => Format::Code,
         AdminFieldKind::Integer => Format::Integer,
         AdminFieldKind::Float => Format::Decimal,
         AdminFieldKind::Date => Format::Date,

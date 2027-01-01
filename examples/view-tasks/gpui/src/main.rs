@@ -74,11 +74,10 @@ fn main() -> ExitCode {
         let mut theme = theme;
         // `--font-family` names CSS families; draw with the first one this
         // machine has, as a browser would.
-        theme.font = theme::pick_font(
-            theme.font_families,
-            &cx.text_system().all_font_names(),
-            theme::fontconfig_family,
-        );
+        let installed = cx.text_system().all_font_names();
+        let pick = |families| theme::pick_font(families, &installed, theme::fontconfig_family);
+        theme.font = pick(theme.font_families);
+        theme.mono = pick(theme.mono_families);
         cx.bind_keys([
             KeyBinding::new("tab", FocusNext, None),
             KeyBinding::new("shift-tab", FocusPrev, None),

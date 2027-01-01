@@ -279,6 +279,7 @@ fn a_password_never_reaches_the_page_or_the_wire() {
         format: Format::Password,
         value: "hunter2".into(),
         hint: None,
+        required: false,
         error: None,
     };
     let json = encode(&form_of([raw.clone()])).expect("encodes");

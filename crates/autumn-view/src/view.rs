@@ -41,6 +41,9 @@ pub enum Format {
     Line,
     /// Several lines of text.
     Area,
+    /// Several lines of code or data, such as JSON. It is an [`Self::Area`]
+    /// in a fixed-width font.
+    Code,
     /// A secret. No renderer shows it, and none sends back a value the tree
     /// starts with.
     Password,
@@ -55,11 +58,17 @@ pub enum Format {
 }
 
 impl Format {
+    /// Whether the text can have line breaks.
+    #[must_use]
+    pub const fn is_multiline(self) -> bool {
+        matches!(self, Self::Area | Self::Code)
+    }
+
     /// The most text a user can type, in UTF-16 code units.
     #[must_use]
     pub const fn max_len(self) -> usize {
         match self {
-            Self::Area => MAX_AREA_LEN,
+            Self::Area | Self::Code => MAX_AREA_LEN,
             _ => MAX_INPUT_LEN,
         }
     }
@@ -67,7 +76,7 @@ impl Format {
     /// The most bytes the input sends.
     const fn max_bytes(self) -> usize {
         match self {
-            Self::Area => MAX_VALUE_LEN,
+            Self::Area | Self::Code => MAX_VALUE_LEN,
             _ => MAX_LINE_BYTES,
         }
     }
@@ -215,6 +224,10 @@ pub enum View {
         /// A remark that helps the user fill it in, shown with the input.
         #[cfg_attr(feature = "wire", serde(default))]
         hint: Option<String>,
+        /// Whether a client stops a submit while it is empty: see
+        /// [`View::missing`].
+        #[cfg_attr(feature = "wire", serde(default))]
+        required: bool,
         /// Why the last text was refused, shown with the input.
         error: Option<String>,
     },
@@ -232,6 +245,13 @@ pub enum View {
         options: Vec<Choice>,
         /// The value of the chosen option.
         value: String,
+        /// Whether a client stops a submit while nothing is chosen: see
+        /// [`View::missing`].
+        #[cfg_attr(
+            feature = "wire",
+            serde(default, skip_serializing_if = "std::ops::Not::not")
+        )]
+        required: bool,
         /// Why the last choice was refused, shown with the select.
         error: Option<String>,
     },
@@ -262,6 +282,13 @@ pub enum View {
         label: String,
         /// A path on the same app, starting with `/`.
         href: String,
+        /// The button it looks like. `None` is plain link text. It is a link
+        /// in both cases, for a screen reader too.
+        #[cfg_attr(
+            feature = "wire",
+            serde(default, skip_serializing_if = "Option::is_none")
+        )]
+        variant: Option<Variant>,
     },
     /// A list of keyed items. Keys are unique within the list.
     List {
@@ -452,6 +479,8 @@ pub enum ViewError {
     /// byte an HTTP header cannot carry. Percent-encode anything outside
     /// printable ASCII.
     BadNavigate(String),
+    /// A navigate effect has a message with no text.
+    BlankMessage,
 }
 
 impl fmt::Display for ViewError {
@@ -531,6 +560,7 @@ impl fmt::Display for ViewError {
                     "navigate path {path:?} is not a printable path on this app"
                 )
             }
+            Self::BlankMessage => f.write_str("a navigate has a blank message"),
         }
     }
 }
@@ -715,13 +745,56 @@ impl View {
             .any(|child| child.set_input(input, text))
     }
 
+    /// The first required control of this form that holds nothing, in document
+    /// order. `None` when there is none, or this node is not a [`View::Form`].
+    ///
+    /// A client asks this before it submits the form. While there is one, it
+    /// sends nothing, says so at that control and moves the focus there. The
+    /// rule is a browser's: a space is text, and a select holds nothing when
+    /// its first option is chosen and has an empty value.
+    ///
+    /// It helps the user and protects nothing. A client can post any action,
+    /// so the app still checks what it gets.
+    #[must_use]
+    pub fn missing(&self) -> Option<&Self> {
+        let Self::Form { child, .. } = self else {
+            return None;
+        };
+        let mut found = None;
+        child.walk(&mut |node| {
+            if found.is_none() && node.lacks_value() {
+                found = Some(node);
+            }
+        });
+        found
+    }
+
+    fn lacks_value(&self) -> bool {
+        match self {
+            Self::Input {
+                required: true,
+                format,
+                value,
+                ..
+            } => sent_text(*format, value).is_empty(),
+            Self::Select {
+                required: true,
+                options,
+                value,
+                ..
+            } => value.is_empty() && options.first().is_some_and(|first| first.value.is_empty()),
+            _ => false,
+        }
+    }
+
     /// What a submit of this form runs: its action, with each input's text,
     /// each select's value and each checked checkbox added as a field, in
     /// document order. `None` when this node is not a [`View::Form`].
     ///
     /// Line breaks are dropped from one line of text, as a browser drops
-    /// them. In a [`Format::Area`] each one is a `\n`. Every client that does not post an HTML form builds
-    /// its action here, so all of them send what the browser sends.
+    /// them. In a [`Format::Area`] and a [`Format::Code`] each one is a
+    /// `\n`. Every client that does not post an HTML form builds its action
+    /// here, so all of them send what the browser sends.
     ///
     /// # Errors
     ///
@@ -737,11 +810,10 @@ impl View {
             let (name, text) = match node {
                 Self::Input {
                     name,
-                    format: Format::Area,
+                    format,
                     value,
                     ..
-                } => (name, one_break(value)),
-                Self::Input { name, value, .. } => (name, value.replace(['\r', '\n'], "")),
+                } => (name, sent_text(*format, value)),
                 Self::Select { name, value, .. } => (name, value.clone()),
                 Self::Checkbox {
                     name,
@@ -978,13 +1050,18 @@ impl<'a> Checker<'a> {
 /// Write a [`View::Input`] with no value when it is a password, so a secret
 /// does not reach a client however the node was built.
 #[cfg(feature = "wire")]
-#[allow(clippy::ref_option, clippy::trivially_copy_pass_by_ref)] // serde passes references.
+#[allow(
+    clippy::ref_option,
+    clippy::trivially_copy_pass_by_ref,
+    clippy::too_many_arguments
+)] // serde passes a reference to each field.
 fn input_on_wire<S: serde::Serializer>(
     name: &Key,
     label: &str,
     format: &Format,
     value: &str,
     hint: &Option<String>,
+    required: &bool,
     error: &Option<String>,
     serializer: S,
 ) -> Result<S::Ok, S::Error> {
@@ -997,6 +1074,8 @@ fn input_on_wire<S: serde::Serializer>(
         value: &'a str,
         #[serde(skip_serializing_if = "Option::is_none")]
         hint: Option<&'a str>,
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        required: bool,
         error: Option<&'a str>,
     }
     let fields = Fields {
@@ -1009,6 +1088,7 @@ fn input_on_wire<S: serde::Serializer>(
             value
         },
         hint: hint.as_deref(),
+        required: *required,
         error: error.as_deref(),
     };
     serde::Serialize::serialize(&fields, serializer)
@@ -1024,6 +1104,7 @@ fn control<'a>(node: &'a View, form: Option<&mut Form<'a>>) -> Result<(), ViewEr
             value,
             hint,
             error,
+            ..
         } => {
             form.ok_or_else(|| ViewError::OutsideForm(label.clone()))?
                 .add(name, format.max_bytes())?;
@@ -1044,6 +1125,7 @@ fn control<'a>(node: &'a View, form: Option<&mut Form<'a>>) -> Result<(), ViewEr
             options,
             value,
             error,
+            ..
         } => {
             let longest = options.iter().map(|option| option.value.len()).max();
             form.ok_or_else(|| ViewError::OutsideForm(label.clone()))?
@@ -1084,9 +1166,13 @@ fn check_options(name: &Key, options: &[Choice], value: &str) -> Result<(), View
     }
 }
 
-/// `text` with each line break written as one `\n`.
-fn one_break(text: &str) -> String {
-    text.replace("\r\n", "\n").replace('\r', "\n")
+/// What an input of `format` that holds `text` sends.
+fn sent_text(format: Format, text: &str) -> String {
+    if format.is_multiline() {
+        text.replace("\r\n", "\n").replace('\r', "\n")
+    } else {
+        text.replace(['\r', '\n'], "")
+    }
 }
 
 /// Whether `text` would give a control no accessible name.
@@ -1225,6 +1311,19 @@ pub fn link(label: impl Into<String>, href: impl Into<String>) -> View {
     View::Link {
         label: label.into(),
         href: href.into(),
+        variant: None,
+    }
+}
+
+/// A link that looks like a button, such as "Cancel" beside "Save".
+///
+/// Use it to leave a screen. To change something, use [`button`].
+#[must_use]
+pub fn link_button(label: impl Into<String>, href: impl Into<String>, variant: Variant) -> View {
+    View::Link {
+        label: label.into(),
+        href: href.into(),
+        variant: Some(variant),
     }
 }
 
@@ -1387,6 +1486,7 @@ pub struct Input {
     format: Format,
     value: String,
     hint: Option<String>,
+    required: bool,
     error: Option<String>,
 }
 
@@ -1398,6 +1498,7 @@ pub fn input(name: Key, label: impl Into<String>) -> Input {
         format: Format::Line,
         value: String::new(),
         hint: None,
+        required: false,
         error: None,
     }
 }
@@ -1412,6 +1513,12 @@ impl Input {
     /// Add a remark that helps the user fill it in.
     pub fn hint(mut self, hint: impl Into<String>) -> Self {
         self.hint = Some(hint.into());
+        self
+    }
+
+    /// Stop a submit while it is empty: see [`View::missing`].
+    pub const fn required(mut self, required: bool) -> Self {
+        self.required = required;
         self
     }
 
@@ -1442,6 +1549,7 @@ impl From<Input> for View {
                 i.value
             },
             hint: i.hint,
+            required: i.required,
             error: i.error,
         }
     }
@@ -1464,6 +1572,7 @@ pub struct Select {
     label: String,
     options: Vec<Choice>,
     value: String,
+    required: bool,
     error: Option<String>,
 }
 
@@ -1482,6 +1591,7 @@ pub fn select(
             .first()
             .map_or_else(String::new, |o| o.value.clone()),
         options,
+        required: false,
         error: None,
     }
 }
@@ -1490,6 +1600,13 @@ impl Select {
     /// Choose the option with this value.
     pub fn value(mut self, value: impl Into<String>) -> Self {
         self.value = value.into();
+        self
+    }
+
+    /// Stop a submit while its first option is chosen and has an empty value:
+    /// see [`View::missing`].
+    pub const fn required(mut self, required: bool) -> Self {
+        self.required = required;
         self
     }
 
@@ -1507,6 +1624,7 @@ impl From<Select> for View {
             label: s.label,
             options: s.options,
             value: s.value,
+            required: s.required,
             error: s.error,
         }
     }
