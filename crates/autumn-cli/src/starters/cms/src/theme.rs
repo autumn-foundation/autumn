@@ -36,7 +36,10 @@ use crate::shortcodes;
 #[must_use]
 pub fn render_content(markdown: &str) -> Html {
     let sanitized = autumn_web::markdown::render_user_content_html(markdown);
-    let expanded = shortcodes::expand(&sanitized);
+    // Expand only in text nodes. `expand` over the whole sanitized string would
+    // also rewrite inside a tag, so a shortcode in a link title or image `alt`
+    // expands inside that attribute and the handler's quotes break out of it.
+    let expanded = shortcodes::expand_in_text(&sanitized);
     Html::from_already_escaped(apply_filters(Filter::TheContent, expanded))
 }
 
@@ -623,6 +626,37 @@ mod tests {
         assert!(
             rendered.contains("<hr class=\"themed\">"),
             "rendered: {rendered}"
+        );
+    }
+
+    #[test]
+    fn shortcodes_do_not_expand_inside_a_sanitized_attribute() {
+        // A Contributor writes a post whose markdown link title carries a
+        // shortcode. The sanitizer keeps the `title="[note ...]"` attribute
+        // verbatim, so expansion must not reach inside it: the handler emits
+        // its own `"` around its markup, and expanded inside an attribute value
+        // those quotes break out of it. The handler's tokens then become
+        // attributes on the surrounding element; an app handler that
+        // interpolates attacker data into an attribute turns the attacker's
+        // tokens into attributes the same way.
+        shortcodes::add_shortcode("note", |attrs| {
+            let text = attrs.get("text").map_or("", String::as_str);
+            format!(
+                "<aside class=\"border-l-4\">{}</aside>",
+                shortcodes::escape_html(text)
+            )
+        });
+        let rendered =
+            render_content(r#"[l](https://e.example "[note text=SENTINEL]")"#).into_string();
+        assert!(
+            !rendered.contains("<aside"),
+            "shortcode expanded inside a sanitized attribute: {rendered}"
+        );
+        // Confinement, not removal: the same shortcode in prose still expands.
+        let prose = render_content("[note text=SENTINEL]").into_string();
+        assert!(
+            prose.contains("<aside"),
+            "a text-context shortcode must still expand: {prose}"
         );
     }
 

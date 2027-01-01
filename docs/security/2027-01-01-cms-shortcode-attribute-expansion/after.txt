@@ -1,0 +1,3 @@
+running 1 test
+test theme::tests::shortcodes_do_not_expand_inside_a_sanitized_attribute ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 119 filtered out; finished in 0.00s

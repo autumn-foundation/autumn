@@ -155,6 +155,50 @@ pub fn expand(input: &str) -> String {
     out
 }
 
+/// Expand shortcodes in `html`, but only in text content — never inside a
+/// tag or an attribute value.
+///
+/// [`expand`] scans raw text. Applied to the sanitizer's HTML it would also
+/// rewrite inside `<…>`, so a shortcode an author put in a markdown link title
+/// or an image `alt`/`title` expands *inside* that attribute — and a handler's
+/// own quotes then break out of it, turning its output into attributes on the
+/// surrounding element. Confining expansion to text nodes, as WordPress does,
+/// keeps every handler's output in the one context its escaping assumes:
+/// element text.
+///
+/// The input is the sanitizer's output, which is well-formed: every `<` opens
+/// a tag a later `>` closes, and no attribute value holds a literal `>` (the
+/// serializer escapes it). So a tag is `<` through the next `>`, and anything
+/// else is text.
+#[must_use]
+pub fn expand_in_text(html: &str) -> String {
+    let mut out = String::with_capacity(html.len());
+    let mut rest = html;
+    while let Some(lt) = rest.find('<') {
+        let (text, tail) = rest.split_at(lt);
+        if !text.is_empty() {
+            out.push_str(&expand(text));
+        }
+        match tail.find('>') {
+            // Copy the tag verbatim, through its closing `>`.
+            Some(gt) => {
+                out.push_str(&tail[..=gt]);
+                rest = &tail[gt + 1..];
+            }
+            // A `<` the sanitizer never closes is not a tag; treat the
+            // remainder as text so a literal `<` in prose still expands around.
+            None => {
+                out.push_str(&expand(tail));
+                return out;
+            }
+        }
+    }
+    if !rest.is_empty() {
+        out.push_str(&expand(rest));
+    }
+    out
+}
+
 /// Find the `]` closing the tag opened at `open`, ignoring brackets inside a
 /// quoted attribute value.
 fn find_close(chars: &[char], open: usize) -> Option<usize> {
