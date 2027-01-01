@@ -108,8 +108,8 @@ struct MetricsInner {
     shards: Vec<RwLock<Shard>>,
     /// Status code buckets: 2xx, 3xx, 4xx, 5xx.
     by_status: StatusBuckets,
-    /// Global latency samples (bounded ring buffer).
-    latencies_ms: RwLock<VecDeque<u64>>,
+    /// Global latency samples: the last [`MAX_LATENCY_SAMPLES`] requests.
+    latencies_ms: LatencyRing,
     /// Idempotency-key cache hits (replayed responses).
     idempotency_hits: AtomicU64,
     /// Idempotency-key cache misses (new requests).
@@ -149,6 +149,53 @@ struct MetricsInner {
     /// Checkouts over `tenancy.max_db_connections` (#3072).
     /// Exposed as `autumn_tenant_bulkhead_rejections_total{kind="db"}`.
     tenant_db_rejections: AtomicU64,
+}
+
+/// The latencies of the last [`MAX_LATENCY_SAMPLES`] requests, without a lock.
+///
+/// Every request of the process writes here, so a lock would put all worker
+/// threads in one queue. The number of the request picks the slot.
+struct LatencyRing {
+    /// The latency plus one. `0` is a slot that no request has written.
+    slots: Box<[AtomicU64]>,
+}
+
+impl Default for LatencyRing {
+    fn default() -> Self {
+        Self {
+            slots: std::iter::repeat_with(AtomicU64::default)
+                .take(MAX_LATENCY_SAMPLES)
+                .collect(),
+        }
+    }
+}
+
+impl std::fmt::Debug for LatencyRing {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("LatencyRing").finish_non_exhaustive()
+    }
+}
+
+impl LatencyRing {
+    /// Keep the latency of request number `nth`, in place of the one from
+    /// [`MAX_LATENCY_SAMPLES`] requests before.
+    fn store(&self, nth: u64, latency_ms: u64) {
+        let slot = nth
+            .checked_rem(MAX_LATENCY_SAMPLES as u64)
+            .and_then(|slot| usize::try_from(slot).ok())
+            .and_then(|slot| self.slots.get(slot));
+        if let Some(slot) = slot {
+            slot.store(latency_ms.saturating_add(1), Ordering::Relaxed);
+        }
+    }
+
+    /// The samples kept now, in no particular order.
+    fn samples(&self) -> VecDeque<u64> {
+        self.slots
+            .iter()
+            .filter_map(|slot| slot.load(Ordering::Relaxed).checked_sub(1))
+            .collect()
+    }
 }
 
 #[derive(Debug, Default)]
@@ -380,7 +427,7 @@ impl MetricsCollector {
                 requests_active: AtomicU64::new(0),
                 shards,
                 by_status: StatusBuckets::default(),
-                latencies_ms: RwLock::new(VecDeque::with_capacity(MAX_LATENCY_SAMPLES)),
+                latencies_ms: LatencyRing::default(),
                 idempotency_hits: AtomicU64::new(0),
                 idempotency_misses: AtomicU64::new(0),
                 idempotency_conflicts: AtomicU64::new(0),
@@ -510,9 +557,9 @@ impl MetricsCollector {
         elapsed: Duration,
     ) {
         let latency_ms = u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX);
-        self.inner.requests_total.fetch_add(1, Ordering::Relaxed);
+        let nth = self.inner.requests_total.fetch_add(1, Ordering::Relaxed);
         self.record_status(status);
-        self.record_global_latency(latency_ms);
+        self.inner.latencies_ms.store(nth, latency_ms);
         self.record_route(method_label(method), route, status, elapsed);
     }
 
@@ -582,15 +629,6 @@ impl MetricsCollector {
                 .fetch_add(1, Ordering::Relaxed),
             _ => 0,
         };
-    }
-
-    fn record_global_latency(&self, latency_ms: u64) {
-        if let Ok(mut latencies) = self.inner.latencies_ms.write() {
-            if latencies.len() >= MAX_LATENCY_SAMPLES {
-                latencies.pop_front();
-            }
-            latencies.push_back(latency_ms);
-        }
     }
 
     fn record_route(&self, method: &str, route: &str, status: u16, elapsed: Duration) {
@@ -696,6 +734,34 @@ impl MetricsCollector {
         self.record_db_series_fmt(DbSeries::Hold, route, held_ms);
     }
 
+    /// Record the release of one `Db`: a hold under `"{method} {route}"`, and
+    /// the same sample under the deprecated query key `"{method} {route} SELECT"`.
+    #[cfg(feature = "db")]
+    pub(crate) fn record_db_release(&self, method: &str, route: &str, held_ms: u64) {
+        const VERB: &[u8] = b" SELECT";
+
+        let mut buf = [0u8; STACK_KEY_LEN];
+        let hold_len = compose_route_key(&mut buf, method, route);
+        let query_len = hold_len.saturating_add(VERB.len());
+        let verb_fits = hold_len > 0
+            && buf
+                .get_mut(hold_len..query_len)
+                .map(|tail| tail.copy_from_slice(VERB))
+                .is_some();
+        if verb_fits
+            && let Some(query_key) = buf
+                .get(..query_len)
+                .and_then(|filled| std::str::from_utf8(filled).ok())
+            && let Some(hold_key) = query_key.get(..hold_len)
+        {
+            self.record_db_series(DbSeries::Hold, hold_key, held_ms);
+            self.record_db_series(DbSeries::Query, query_key, held_ms);
+        } else {
+            self.record_db_connection_hold_fmt(format_args!("{method} {route}"), held_ms);
+            self.record_db_query_fmt(format_args!("{method} {route} SELECT"), held_ms);
+        }
+    }
+
     #[cfg(feature = "db")]
     fn record_db_series_fmt(
         &self,
@@ -736,12 +802,7 @@ impl MetricsCollector {
     /// Produce a snapshot of current metrics for the `/actuator/metrics` endpoint.
     #[must_use]
     pub fn snapshot(&self) -> MetricsSnapshot {
-        let global_latency = self
-            .inner
-            .latencies_ms
-            .read()
-            .map(|v| compute_percentiles(&v))
-            .unwrap_or_default();
+        let global_latency = compute_percentiles(&self.inner.latencies_ms.samples());
 
         let mut by_route = HashMap::new();
         let mut db_queries = HashMap::new();
@@ -1368,6 +1429,44 @@ mod tests {
         );
     }
 
+    /// The global percentiles cover the last `MAX_LATENCY_SAMPLES` requests.
+    #[test]
+    fn the_global_latency_window_drops_the_oldest_request() {
+        let collector = MetricsCollector::new();
+        assert!(collector.inner.latencies_ms.samples().is_empty());
+        collector.record("GET", "/", 200, 0);
+        assert_eq!(collector.inner.latencies_ms.samples(), [0]);
+
+        let total = u64::try_from(MAX_LATENCY_SAMPLES).expect("fits in u64") + 5;
+        for latency_ms in 1..total {
+            collector.record("GET", "/", 200, latency_ms);
+        }
+        let mut kept = Vec::from(collector.inner.latencies_ms.samples());
+        kept.sort_unstable();
+        assert_eq!(kept, (5..total).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn requests_on_many_threads_keep_every_latency_sample() {
+        const THREADS: u64 = 4;
+        const EACH: u64 = 1_000;
+        let collector = MetricsCollector::new();
+        std::thread::scope(|scope| {
+            for thread in 0..THREADS {
+                let collector = &collector;
+                scope.spawn(move || {
+                    for i in 0..EACH {
+                        collector.record("GET", "/", 200, thread * EACH + i);
+                    }
+                });
+            }
+        });
+        let mut kept = Vec::from(collector.inner.latencies_ms.samples());
+        kept.sort_unstable();
+        assert_eq!(kept, (0..THREADS * EACH).collect::<Vec<_>>());
+        assert_eq!(collector.snapshot().http.requests_total, THREADS * EACH);
+    }
+
     /// `record_db_query_fmt` records under exactly the text its arguments
     /// format to, whether the key fits the stack buffer or not, and lands in
     /// the same entry as a plain `record_db_query` of that text.
@@ -1388,6 +1487,24 @@ mod tests {
             snap.db_queries[format!("{long_route} INSERT").as_str()].count,
             1
         );
+    }
+
+    /// A release writes the two keys that `core::fmt` writes, also where one or
+    /// both of them are longer than the stack buffer.
+    #[cfg(feature = "db")]
+    #[test]
+    fn db_release_records_a_hold_and_the_deprecated_query_key() {
+        for len in [0, 1, 20, 243, 244, 245, 250, 251, 252, 253, 300] {
+            let collector = MetricsCollector::new();
+            let route = format!("/{}{}", "é".repeat(len / 2), "b".repeat(len % 2));
+            collector.record_db_release("GET", &route, 3);
+            collector.record_db_release("GET", &route, 5);
+            let snap = collector.snapshot();
+            assert_eq!(snap.db_connection_holds.len(), 1, "{len}");
+            assert_eq!(snap.db_queries.len(), 1, "{len}");
+            assert_eq!(snap.db_connection_holds[&format!("GET {route}")].count, 2);
+            assert_eq!(snap.db_queries[&format!("GET {route} SELECT")].count, 2);
+        }
     }
 
     /// The buffer boundary: a key of exactly 256 bytes fits, and a key whose

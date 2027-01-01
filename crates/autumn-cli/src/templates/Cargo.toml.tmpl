@@ -38,4 +38,11 @@ debug = "line-tables-only"
 [profile.dev.package."*"]
 debug = false
 
+[profile.release]
+# Optimize across crates. The app serves more requests per second, and a
+# release build is slower, most of all after a small change. Delete the two
+# lines to build faster.
+lto = "thin"
+codegen-units = 1
+
 [workspace]

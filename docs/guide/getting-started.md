@@ -1502,6 +1502,39 @@ Keep the static in `src/main.rs`, not in `src/lib.rs`: a program can have one
 global allocator, so a library that sets one takes the choice from every binary
 that links it.
 
+### The release profile
+
+`autumn new` writes this into `Cargo.toml`:
+
+```toml
+[profile.release]
+lto = "thin"
+codegen-units = 1
+```
+
+A request goes through code from many crates. Without link-time optimization the
+compiler does not inline small functions across them. With it, the benchmark app
+served 12% to 20% more requests per second.
+
+It makes a release build slower. These times are for the benchmark app on four
+cores:
+
+| Release build | Cargo's default | This profile |
+|---------------|-----------------|--------------|
+| From nothing | 4.3 min | 7.2 min |
+| After a change in the app | 14 s | 1.9 min |
+
+`autumn dev`, `cargo build` and `cargo test` use other profiles, so they do not
+change.
+
+- To build faster, delete the two lines. To keep about two thirds of the gain,
+  delete only `codegen-units`: a rebuild then takes about a third less time.
+- `lto = "fat"` served 1% to 5% more in the same test, and its last build step
+  alone took more than 5 minutes.
+- An app from an older `autumn new` has no `[profile.release]`. Add the lines
+  above. In a Cargo workspace, put them in the root `Cargo.toml`: Cargo ignores a
+  profile in a member.
+
 ### Escape hatch: mounting raw Axum routers
 
 Prefer the route macros — you keep Autumn's discovery conventions and the
