@@ -1,0 +1,38 @@
+# Bolt profile: autumn-web/file_upload
+# unit: per iteration (N-iteration run minus zero-iteration run, divided by N)
+# tool: valgrind --tool=callgrind, self cost by function
+
+              Ir   share  function
+
+     147,661,604   94.8%  sha2::sha256::soft::unroll::compress
+       4,809,145    3.1%  __memcpy_avx_unaligned_erms
+         948,658    0.6%  <memchr::arch::x86_64::avx2::packedpair::Finder>::find_prefilter_impl
+         898,817    0.6%  autumn_web::security::multipart_scan::scan_multipart_field
+          70,273    0.0%  <tokio::task::task_local::TaskLocalFuture as core::future::future::Future>::poll
+          37,616    0.0%  _int_free
+          33,303    0.0%  _int_malloc
+          28,802    0.0%  <memchr::arch::all::twoway::Finder>::new
+          26,257    0.0%  file_upload::main::{closure#3}
+          26,168    0.0%  <memchr::memmem::FinderBuilder>::build_forward_with_ranker
+          24,297    0.0%  malloc
+          22,392    0.0%  <std::sys::pal::unix::time::Timespec>::sub_timespec
+          21,363    0.0%  <tokio::runtime::io::registration::Registration>::poll_ready
+          18,709    0.0%  <tokio::runtime::scheduler::current_thread::Context>::park_internal
+          18,619    0.0%  <tokio::runtime::time::wheel::Wheel>::next_expiration
+          16,900    0.0%  free
+          16,396    0.0%  <hyper::proto::h1::dispatch::Dispatcher>::poll_catch
+          16,085    0.0%  <tower::util::oneshot::Oneshot as core::future::future::Future>::poll
+          15,401    0.0%  <tower::util::oneshot::Oneshot as core::future::future::Future>::poll'2
+          15,292    0.0%  <tower::util::either::EitherResponseFuture as core::future::future::Future>::poll
+          14,607    0.0%  core::ptr::drop_glue
+          14,313    0.0%  <futures_util::future::future::map::Map as core::future::future::Future>::poll
+          14,195    0.0%  <tokio::runtime::context::scoped::Scoped>::set
+          14,118    0.0%  <tokio::runtime::io::scheduled_io::ScheduledIo>::poll_readiness
+          13,213    0.0%  <tokio::runtime::time::handle::Handle>::process_at_time
+          12,437    0.0%  <std::sys::pal::unix::time::Timespec>::now
+          12,412    0.0%  <tokio::process::imp::orphan::OrphanQueueImpl>::reap_orphans
+          12,114    0.0%  <tokio::runtime::time::Driver>::park_internal
+          12,006    0.0%  <tokio::sync::notify::NotifiedProject>::poll_notified
+          11,512    0.0%  <tokio::runtime::io::driver::Driver>::turn
+
+     155,722,093  100.0%  TOTAL

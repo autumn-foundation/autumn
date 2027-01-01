@@ -41,38 +41,79 @@ impl CollectedBody {
     }
 }
 
+/// The bytes read so far.
+///
+/// The first chunk is kept as it is, and copied only when a second one must
+/// join it. So a body that comes in one chunk is not copied. A body that a
+/// previous layer read is such a body.
+#[derive(Default)]
+struct Prefix {
+    first: Bytes,
+    /// Empty until a second chunk arrives. Then it holds all the bytes, and
+    /// `first` is empty.
+    joined: Vec<u8>,
+}
+
+impl Prefix {
+    const fn len(&self) -> usize {
+        self.first.len() + self.joined.len()
+    }
+
+    fn push(&mut self, chunk: Bytes) {
+        if chunk.is_empty() {
+            return;
+        }
+        if self.len() == 0 {
+            self.first = chunk;
+            return;
+        }
+        if !self.first.is_empty() {
+            self.joined
+                .extend_from_slice(&std::mem::take(&mut self.first));
+        }
+        self.joined.extend_from_slice(&chunk);
+    }
+
+    fn into_bytes(self) -> Bytes {
+        if self.joined.is_empty() {
+            self.first
+        } else {
+            Bytes::from(self.joined)
+        }
+    }
+}
+
 /// Read `body` up to `limit` bytes. A larger body is not an error: see
 /// [`CollectedBody::Oversized`].
 pub async fn collect_body_prefix(body: Body, limit: usize) -> CollectedBody {
-    let mut buf = Vec::<u8>::new();
+    let mut read = Prefix::default();
     let mut stream = body.into_data_stream();
     loop {
         match stream.next().await {
             None => break,
             Some(Err(err)) => return CollectedBody::Errored(err),
-            Some(Ok(chunk)) => {
-                let remaining = limit.saturating_sub(buf.len());
+            Some(Ok(mut chunk)) => {
+                let remaining = limit.saturating_sub(read.len());
                 if chunk.len() > remaining {
                     // Also take prefix bytes from this chunk. Then the scan finds a token at the
                     // start when the first chunk alone is larger than the limit. The reader gets
                     // the prefix, then the tail of this chunk, then the rest of the stream. No
                     // byte is copied twice.
-                    buf.extend_from_slice(&chunk[..remaining]);
-                    let prefix = Bytes::from(buf);
-                    let tail = chunk.slice(remaining..);
+                    read.push(chunk.split_to(remaining));
+                    let prefix = read.into_bytes();
                     let mut leading = Vec::with_capacity(2);
                     if !prefix.is_empty() {
                         leading.push(Ok::<Bytes, axum::Error>(prefix.clone()));
                     }
-                    leading.push(Ok(tail));
+                    leading.push(Ok(chunk));
                     let body = Body::from_stream(futures::stream::iter(leading).chain(stream));
                     return CollectedBody::Oversized { prefix, body };
                 }
-                buf.extend_from_slice(&chunk);
+                read.push(chunk);
             }
         }
     }
-    CollectedBody::Full(Bytes::from(buf))
+    CollectedBody::Full(read.into_bytes())
 }
 
 #[cfg(test)]
@@ -101,6 +142,24 @@ mod tests {
                 "{name}"
             );
         }
+    }
+
+    /// The submit-token guard reads the body that the CSRF guard rebuilt: the
+    /// prefix as one chunk, then the rest. It must not copy the prefix again.
+    #[tokio::test]
+    async fn a_body_in_one_chunk_is_not_copied() {
+        let chunk = Bytes::from(vec![7_u8; 64]);
+
+        let collected = collect_body_prefix(Body::from(chunk.clone()), 64).await;
+        assert!(matches!(&collected, CollectedBody::Full(b) if b.as_ptr() == chunk.as_ptr()));
+
+        let parts = vec![Ok::<_, std::io::Error>(chunk.clone()), Ok(chunk.clone())];
+        let body = Body::from_stream(futures::stream::iter(parts));
+        let collected = collect_body_prefix(body, 64).await;
+        assert!(matches!(
+            &collected,
+            CollectedBody::Oversized { prefix, .. } if prefix.as_ptr() == chunk.as_ptr()
+        ));
     }
 
     #[tokio::test]
