@@ -2016,6 +2016,19 @@ fn env_override_access_log_off() {
 }
 
 #[test]
+fn log_buffered_is_on_and_can_be_turned_off() {
+    assert!(AutumnConfig::default().log.buffered);
+    let from_toml: AutumnConfig = toml::from_str("[log]\nbuffered = false\n").unwrap();
+    assert!(!from_toml.log.buffered);
+    let empty_section: AutumnConfig = toml::from_str("[log]\n").unwrap();
+    assert!(empty_section.log.buffered);
+
+    let mut config = AutumnConfig::default();
+    config.apply_env_overrides_with_env(&MockEnv::new().with("AUTUMN_LOG__BUFFERED", "false"));
+    assert!(!config.log.buffered);
+}
+
+#[test]
 fn env_override_access_log_exclude_csv() {
     let env = MockEnv::new().with("AUTUMN_LOG__ACCESS_LOG_EXCLUDE", "/internal, /probes");
     let mut config = AutumnConfig::default();

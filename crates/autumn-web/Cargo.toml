@@ -1072,6 +1072,12 @@ harness = false
 name = "throttle_check"
 harness = false
 
+# The spans and the access-log line of one request, through the production JSON
+# subscriber. See the file header.
+[[bench]]
+name = "log_lines"
+harness = false
+
 # Drives `money::ledger::post` (issue #1837) against an in-memory SQLite
 # database — no Docker needed, unlike `repository_crud`/`money_ledger_postgres`.
 # See the file header for the exact commands.
@@ -1143,6 +1149,12 @@ path = "tests/password_policy_alloc_gate.rs"
 [[test]]
 name = "zero_routes_boot"
 path = "tests/zero_routes_boot.rs"
+
+# Starts itself as a serving process and reads its log. Its own binary: `run()`
+# installs process-wide state.
+[[test]]
+name = "json_log_batches"
+path = "tests/json_log_batches.rs"
 
 [[test]]
 name = "admission_alloc_gate"

@@ -195,6 +195,7 @@ GATED_MODULES=(
   crates/autumn-web/src/job_tracking.rs:default
   crates/autumn-web/src/lock.rs:default
   crates/autumn-web/src/log/capture.rs:default
+  crates/autumn-web/src/log/json.rs:default
   crates/autumn-web/src/metrics.rs:default
   crates/autumn-web/src/middleware/access_log.rs:default
   crates/autumn-web/src/middleware/metrics.rs:default
@@ -237,7 +238,7 @@ GATED_MODULES=(
 )
 
 # The manifest is a ratchet: it may grow, never shrink.
-MODULE_COUNT_FLOOR=77
+MODULE_COUNT_FLOOR=78
 
 # Every lint the gate header must deny.
 REQUIRED_GATE_LINTS=(

@@ -993,6 +993,48 @@ fn article(rendered: &str) -> Html {
 `Markup` is a type. The replacement for `PreEscaped` depends on its argument: a
 constant or a `String`. The compiler names each site.
 
+### Config: `LogConfig` has a `buffered` field
+
+**Why:** The JSON log now collects lines while the server accepts requests, and
+writes them together at most 5 ms later. `log.buffered` turns that off.
+
+**You are affected if your code builds a `LogConfig` with a struct literal that
+names every field.** Add the new field, or end the literal with
+`..LogConfig::default()`. An app that sets `[log]` in `autumn.toml` changes
+nothing.
+
+**Before (`{X.Y}`):**
+
+```rust,ignore
+let log = LogConfig {
+    level: "info".to_owned(),
+    format: LogFormat::Json,
+    filter_parameters: Vec::new(),
+    unfilter_parameters: Vec::new(),
+    access_log: true,
+    access_log_exclude: Vec::new(),
+    capture: LogCaptureConfig::default(),
+};
+```
+
+**After (`{(X+1).0}`):**
+
+```rust,ignore
+let log = LogConfig {
+    level: "info".to_owned(),
+    format: LogFormat::Json,
+    access_log_exclude: Vec::new(),
+    ..LogConfig::default()
+};
+```
+
+**A log shipper sees no difference:** the lines, their order and their bytes are
+the same. A process that is killed or calls `std::process::exit` can lose the
+`INFO` lines of its last 5 ms.
+Set `log.buffered = false` if that matters more to you than throughput.
+
+**Automation:** `manual`. The compiler names each site.
+
 ### {Area}: {Short description}
 
 **Why:** One or two sentences on the motivation.

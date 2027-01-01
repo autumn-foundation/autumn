@@ -363,6 +363,31 @@ paired ratios in each round.
 The HTML row varies most between rounds: a second run gave the release profile
 20% on that page, not 30%. Peak memory stayed between 34 and 38 MiB.
 
+### After this run: the access log
+
+Every table above ran at `log.level = "warn"`. An app's production default is
+`info`, which writes one JSON access log line per request, so those tables leave
+out a cost that a real app pays. This change (2027-01-01) makes that line cheaper
+([ADR 0065](../../docs/adr/0065-json-log-lines-in-batches.md)).
+
+Autumn alone, at `AUTUMN_LOG__LEVEL=info` with `AUTUMN_LOG__FORMAT=Json`, and
+stdout a pipe to a process that reads it. Otherwise the method of the section
+before this one, with twelve rounds. Both columns have the release profile. The
+last column is the range of the same number over three runs (of 4, 6 and 12
+rounds), which shows how much it varies.
+
+| Request | Before | After | Change | App CPU per request | Change, three runs |
+|---------|--------|-------|--------|---------------------|--------------------|
+| JSON read, one post | 9,461 req/s | 12,219 | +22% | −18% | +19% to +25% |
+| HTML page | 7,321 req/s | 9,287 | +23% | −17% | +10% to +23% |
+| JSON list | 6,293 req/s | 7,633 | +24% | −16% | +10% to +24% |
+| JSON create | 7,792 req/s | 10,144 | +27% | −21% | +23% to +30% |
+| `GET /health` (not logged) | 33,919 req/s | 34,948 | +4% | −5% | +3% to +5% |
+
+Peak memory went from 37 to 42 MiB. With two cores for the app, the read gained
+21% and the create 11%. The HTML page gained 2%, because Postgres was the limit
+there; the app used 9% less CPU for it.
+
 ### Memory Under Load (60 s `json-crud`, 50 VUs)
 
 `load/sample-mem.sh` sampled `docker stats` about every 2 s during the run.

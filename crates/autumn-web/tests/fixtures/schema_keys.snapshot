@@ -372,6 +372,7 @@ jobs.workers
 log
 log.access_log
 log.access_log_exclude
+log.buffered
 log.capture
 log.capture.capacity
 log.capture.enabled

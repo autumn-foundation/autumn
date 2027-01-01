@@ -1,0 +1,12 @@
+# Bolt profile: autumn-web/log_lines
+# unit: per iteration (N-iteration run minus zero-iteration run, divided by N)
+# tool: valgrind --tool=dhat, by first workspace frame
+
+bytes allocated: 184
+blocks allocated: 4
+peak live bytes (whole run): 44,190
+
+         bytes      blocks  site
+
+           120           2  <autumn_web::log::json::JsonSpanFields as tracing_subscriber::fmt::format::FormatFields>::format_fields
+            64           2  <tracing_subscriber::registry::extensions::ExtensionsMut>::insert

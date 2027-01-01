@@ -4515,10 +4515,11 @@ impl Db {
         // not just `pool.get()`.
         let span = tracing::info_span!(
             "db.connection",
-            otel.kind = "client",
-            db.system = DB_SYSTEM,
+            // In order of name: the JSON log then writes them without sorting.
             db.pool = params.pool_name,
             db.shard = tracing::field::Empty,
+            db.system = DB_SYSTEM,
+            otel.kind = "client",
         );
         if let Some(shard) = params.shard {
             span.record("db.shard", shard);

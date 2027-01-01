@@ -488,6 +488,26 @@ fn build_capture_layer(
     Some((layer, buffer))
 }
 
+/// The stdout layer for JSON output: the bytes of `fmt::layer().json()`, built
+/// and written at a lower cost per line.
+fn json_layer<S>(
+    log: &LogConfig,
+) -> fmt::Layer<
+    S,
+    crate::log::json::JsonSpanFields,
+    crate::log::json::JsonLine,
+    crate::log::output::StdoutLines,
+>
+where
+    S: tracing::Subscriber + for<'a> tracing_subscriber::registry::LookupSpan<'a>,
+{
+    fmt::layer()
+        .fmt_fields(crate::log::json::JsonSpanFields::new())
+        .event_format(crate::log::json::JsonLine::new())
+        .with_ansi(false)
+        .with_writer(crate::log::output::stdout(log.buffered))
+}
+
 fn init_logging_only(
     log: &LogConfig,
     log_format: ResolvedLogFormat,
@@ -502,7 +522,7 @@ fn init_logging_only(
             let (filter_layer, handle) = reload::Layer::new(filter);
             tracing_subscriber::registry()
                 .with(filter_layer)
-                .with(fmt::layer().json())
+                .with(json_layer(log))
                 .with(capture_layer)
                 .try_init()
                 .map_err(|error| TelemetryInitError::SubscriberInit(error.to_string()))?;
@@ -557,7 +577,7 @@ fn init_otlp_runtime(
             let (filter_layer, handle) = reload::Layer::new(filter);
             tracing_subscriber::registry()
                 .with(filter_layer)
-                .with(fmt::layer().json())
+                .with(json_layer(log))
                 .with(tracing_opentelemetry::layer().with_tracer(tracer))
                 .with(capture_layer)
                 .try_init()
