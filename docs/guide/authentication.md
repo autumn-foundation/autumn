@@ -518,6 +518,32 @@ remember-me) and
 [`examples/reddit-clone/src/routes/auth.rs`](../../examples/reddit-clone/src/routes/auth.rs)
 (signup + login inside a transaction, with events and flash).
 
+### Indexes for the emailed links
+
+The links in the confirmation mail, the email-change mail and the password-reset
+mail find the account by the digest of their token. `autumn generate auth`
+creates one partial index for each digest column:
+
+```sql
+CREATE INDEX idx_users_reset_token_digest
+    ON users (reset_token_digest) WHERE reset_token_digest IS NOT NULL;
+CREATE INDEX idx_users_confirm_token_digest
+    ON users (confirm_token_digest) WHERE confirm_token_digest IS NOT NULL;
+```
+
+Only an account with an open link has an entry, so the indexes stay small.
+
+An app with an older generated migration does not have these indexes, so each
+click on a link reads the whole users table. The pages are public, so a click
+with a made-up token costs the same. Add one migration for each index. On
+Postgres, use `CREATE INDEX CONCURRENTLY`, which does not block sign-ins and
+sign-ups during the build. It cannot run in a transaction, so give each
+migration a `metadata.toml` with `run_in_transaction = false`, and put one
+statement in each `up.sql`. If a build fails, drop the invalid index and run the
+migration again. SQLite has no `CONCURRENTLY`: use the two statements above.
+
+The measurements are in `docs/perf/auth-token-links/README.md`.
+
 ---
 
 ## Passwordless sign-in: magic link and passkey login
@@ -1268,6 +1294,9 @@ indistinguishable, and that logout makes the old cookie unusable. See the
 - [ ] Every authenticated route reaches `require_tracked_session` (directly or
       via middleware) if you rely on session revocation — `#[secured]` alone
       does not enforce it.
+- [ ] The users table has the
+      [two digest indexes](#indexes-for-the-emailed-links), if its migration is
+      older than they are.
 - [ ] `/login` and `/forgot-password` carry [`#[throttle]`](./rate-limiting.md).
 - [ ] Sensitive routes carry [`#[step_up]`](./step-up-authentication.md).
 - [ ] `autumn routes audit` shows no unintentionally public route — see the

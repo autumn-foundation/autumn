@@ -836,6 +836,71 @@ fn plan_auth_emits_sqlite_ddl_including_sessions() {
     }
 }
 
+/// The emailed links find the account by a token digest. Each digest column has
+/// a partial index, so a link does not read the whole table, and an account with
+/// no open link adds no entry.
+#[test]
+fn the_emailed_links_find_the_account_by_index() {
+    use autumn_web::config::DatabaseBackend;
+    use diesel::connection::SimpleConnection as _;
+    use diesel::prelude::*;
+
+    #[derive(QueryableByName)]
+    struct Step {
+        #[diesel(sql_type = diesel::sql_types::Text)]
+        detail: String,
+    }
+
+    for backend in [DatabaseBackend::Postgres, DatabaseBackend::Sqlite] {
+        let up = render_migration_up(backend, "account", "accounts", AuthFeatures::default());
+        for column in ["reset_token_digest", "confirm_token_digest"] {
+            let index = format!(
+                "CREATE INDEX idx_accounts_{column} ON accounts ({column}) \
+                 WHERE {column} IS NOT NULL;"
+            );
+            assert!(up.contains(&index), "{backend:?}: missing `{index}`:\n{up}");
+        }
+    }
+
+    // SQLite runs the migration and plans the three lookups of the routes.
+    let mut conn = SqliteConnection::establish(":memory:").expect("in-memory sqlite");
+    conn.batch_execute(&render_migration_up(
+        DatabaseBackend::Sqlite,
+        "user",
+        "users",
+        AuthFeatures::default(),
+    ))
+    .expect("the up.sql must be valid SQLite DDL");
+    for (sql, index) in [
+        (
+            "SELECT id FROM users WHERE reset_token_digest = ? AND reset_token_expires_at > ?",
+            "idx_users_reset_token_digest",
+        ),
+        (
+            "SELECT id FROM users WHERE confirm_token_digest = ? \
+             AND confirm_token_expires_at > ? AND pending_email IS NOT NULL",
+            "idx_users_confirm_token_digest",
+        ),
+        (
+            "UPDATE users SET confirm_token_digest = NULL WHERE confirm_token_digest = ? \
+             AND confirm_token_expires_at > ? AND pending_email IS NULL",
+            "idx_users_confirm_token_digest",
+        ),
+    ] {
+        let plan: Vec<Step> = diesel::sql_query(format!("EXPLAIN QUERY PLAN {sql}"))
+            .bind::<diesel::sql_types::Text, _>("digest")
+            .bind::<diesel::sql_types::Text, _>("2027-01-01 00:00:00")
+            .load(&mut conn)
+            .expect("explain");
+        let plan: Vec<String> = plan.into_iter().map(|step| step.detail).collect();
+        assert!(
+            plan.iter()
+                .any(|step| step.contains("SEARCH") && step.contains(index)),
+            "`{sql}` must use {index}: {plan:?}"
+        );
+    }
+}
+
 /// Collect every generated `.rs` file under `root`, recursively.
 fn generated_rust_files(root: &Path) -> Vec<(std::path::PathBuf, String)> {
     let mut out = Vec::new();

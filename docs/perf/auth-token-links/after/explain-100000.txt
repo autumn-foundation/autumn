@@ -1,0 +1,50 @@
+Limit  (cost=0.28..8.30 rows=1 width=33) (actual rows=1 loops=1)
+  Output: id, email
+  Buffers: shared hit=4
+  ->  Index Scan using idx_users_reset_token_digest on public.users  (cost=0.28..8.30 rows=1 width=33) (actual rows=1 loops=1)
+        Output: id, email
+        Index Cond: (users.reset_token_digest = '18f7823ea638ffa9cc843249863d95b6a7b6c20eba4030e6e478df3e3de417bc'::text)
+        Filter: (users.reset_token_expires_at > '2020-01-01 00:00:00'::timestamp without time zone)
+        Buffers: shared hit=4
+Query Identifier: 7494709081494176650
+Planning:
+  Buffers: shared hit=13
+Planning Time: 0.070 ms
+Execution Time: 0.030 ms
+Limit  (cost=0.41..8.43 rows=1 width=28) (actual rows=1 loops=1)
+  Output: id, pending_email
+  Buffers: shared hit=4
+  ->  Index Scan using idx_users_confirm_token_digest on public.users  (cost=0.41..8.43 rows=1 width=28) (actual rows=1 loops=1)
+        Output: id, pending_email
+        Index Cond: (users.confirm_token_digest = '2e2d43a317547290c9e74aa487c2f185125eee4e84653c3b85feda69c0e65271'::text)
+        Filter: ((users.pending_email IS NOT NULL) AND (users.confirm_token_expires_at > '2020-01-01 00:00:00'::timestamp without time zone))
+        Buffers: shared hit=4
+Query Identifier: -1904570095489594673
+Planning:
+  Buffers: shared hit=3
+Planning Time: 0.034 ms
+Execution Time: 0.021 ms
+Update on public.users  (cost=0.41..8.43 rows=1 width=54) (actual rows=1 loops=1)
+  Output: id, email
+  Buffers: shared hit=19
+  ->  Index Scan using idx_users_confirm_token_digest on public.users  (cost=0.41..8.43 rows=1 width=54) (actual rows=1 loops=1)
+        Output: NULL::text, NULL::timestamp without time zone, '2020-01-01 00:00:00'::timestamp without time zone, ctid
+        Index Cond: (users.confirm_token_digest = '96e0da042e7eeedc7d23c42625c68156f3bbe274cc49e0a6556d0d468e8f2116'::text)
+        Filter: ((users.pending_email IS NULL) AND (users.confirm_token_expires_at > '2020-01-01 00:00:00'::timestamp without time zone))
+        Buffers: shared hit=4
+Query Identifier: -129980803631256906
+Planning:
+  Buffers: shared hit=3
+Planning Time: 0.034 ms
+Execution Time: 0.177 ms
+Update on public.users  (cost=0.41..8.43 rows=1 width=54) (actual rows=0 loops=1)
+  Output: id, email
+  Buffers: shared hit=3
+  ->  Index Scan using idx_users_confirm_token_digest on public.users  (cost=0.41..8.43 rows=1 width=54) (actual rows=0 loops=1)
+        Output: NULL::text, NULL::timestamp without time zone, '2020-01-01 00:00:00'::timestamp without time zone, ctid
+        Index Cond: (users.confirm_token_digest = 'none'::text)
+        Filter: ((users.pending_email IS NULL) AND (users.confirm_token_expires_at > '2020-01-01 00:00:00'::timestamp without time zone))
+        Buffers: shared hit=3
+Query Identifier: -129980803631256906
+Planning Time: 0.033 ms
+Execution Time: 0.014 ms
