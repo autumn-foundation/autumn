@@ -86,21 +86,22 @@ fn toggled_class_shorthand_empty_link_still_flagged() {
 #[test]
 fn dynamic_id_shorthand_is_treated_as_dynamic() {
     // A dynamic id `#(expr)` cannot be matched to a label, like `id=(expr)`.
-    let src = wrap(r#"input#(field_id) type="text";"#);
+    // The space before `#` is required: Rust 2021 reserves `input#`.
+    let src = wrap(r#"input #(field_id) type="text";"#);
     assert!(findings_for(&src).is_empty(), "{:?}", findings_for(&src));
 }
 
 #[test]
 fn static_id_shorthand_matches_label_for() {
     // A static `#id` shorthand records an id that a `<label for>` can match.
-    let src = wrap(r#"label for="name" { "Name" } input#name type="text";"#);
+    let src = wrap(r#"label for="name" { "Name" } input #name type="text";"#);
     assert!(findings_for(&src).is_empty(), "{:?}", findings_for(&src));
 }
 
 #[test]
 fn unlabeled_id_shorthand_input_is_flagged() {
     // A static `#id` shorthand with no matching label is still flagged.
-    let src = wrap(r#"input#name type="text";"#);
+    let src = wrap(r#"input #name type="text";"#);
     assert_eq!(rule_ids(&src), vec!["label"], "{:?}", findings_for(&src));
 }
 

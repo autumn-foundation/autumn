@@ -26,7 +26,14 @@ use super::scanner::{Scan, scan_project, scan_project_with};
 use super::source::{module_dir, scan_source, scan_source_with};
 
 /// Scan a single `html!`-bearing source snippet and return its findings.
+///
+/// The scan skips a source that does not tokenize. Such a snippet has no
+/// findings, so a test for a clean snippet would pass without a check.
 fn findings_for(src: &str) -> Vec<Finding> {
+    assert!(
+        TokenStream::from_str(src).is_ok(),
+        "the snippet does not tokenize: {src}"
+    );
     let mut scan = Scan::default();
     scan_source(src, "view.rs", &mut scan);
     scan.findings
