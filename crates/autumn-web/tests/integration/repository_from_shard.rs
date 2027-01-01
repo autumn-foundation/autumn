@@ -130,3 +130,50 @@ async fn extractor_leaves_the_timeout_unset_when_none_is_configured() {
     let repo = extract_repo(&state).await;
     assert_eq!(repo.__autumn_statement_timeout_ms(), None);
 }
+
+#[derive(Clone, Default)]
+pub struct NoteHooks;
+
+impl autumn_web::hooks::MutationHooks for NoteHooks {
+    type Model = ShardNote;
+    type NewModel = NewShardNote;
+    type UpdateModel = UpdateShardNote;
+}
+
+#[autumn_web::repository(ShardNote, table = "shard_notes", hooks = NoteHooks)]
+pub trait HookedNoteRepository {}
+
+#[tokio::test]
+async fn both_extractors_preserve_positive_statement_timeouts() {
+    use std::time::Duration;
+
+    let state = AppState::for_test().with_pool(make_pool("primary"));
+    for (limit, expected) in [
+        (None, None),
+        (Some(Duration::ZERO), Some(0)),
+        (Some(Duration::from_micros(500)), Some(1)),
+        (Some(Duration::from_millis(42)), Some(42)),
+        (Some(Duration::MAX), Some(i32::MAX as u64)),
+    ] {
+        let (mut parts, ()) = Request::new(()).into_parts();
+        if let Some(limit) = limit {
+            parts.extensions.insert(db::StatementTimeout(limit));
+        }
+        let plain = PgShardNoteRepository::from_request_parts(&mut parts, &state)
+            .await
+            .unwrap();
+        let hooked = PgHookedNoteRepository::from_request_parts(&mut parts, &state)
+            .await
+            .unwrap();
+        assert_eq!(
+            plain.__autumn_statement_timeout_ms(),
+            expected,
+            "plain: {limit:?}"
+        );
+        assert_eq!(
+            hooked.__autumn_statement_timeout_ms(),
+            expected,
+            "hooked: {limit:?}"
+        );
+    }
+}
