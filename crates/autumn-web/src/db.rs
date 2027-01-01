@@ -406,11 +406,19 @@ pub(crate) fn note_statement_timeout(timeout: StatementTimeout) {
 /// The largest timeout setting that Postgres accepts, in milliseconds.
 const PG_TIMEOUT_MAX_MS: u64 = i32::MAX as u64;
 
+/// Zero disables the timeout, so keep positive sub-millisecond limits enabled.
+pub(crate) fn timeout_millis(timeout: std::time::Duration) -> u64 {
+    if timeout.is_zero() {
+        return 0;
+    }
+    u64::try_from(timeout.as_millis())
+        .unwrap_or(u64::MAX)
+        .max(1)
+}
+
 /// A Postgres timeout setting in milliseconds, capped at [`PG_TIMEOUT_MAX_MS`].
 pub(crate) fn pg_timeout_ms(timeout: std::time::Duration) -> u64 {
-    u64::try_from(timeout.as_millis())
-        .unwrap_or(PG_TIMEOUT_MAX_MS)
-        .min(PG_TIMEOUT_MAX_MS)
+    timeout_millis(timeout).min(PG_TIMEOUT_MAX_MS)
 }
 
 /// The value of a Postgres timeout setting, as written in a `SET`.
@@ -5198,6 +5206,17 @@ impl DatabasePoolProvider for DieselDeadpoolPoolProvider {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn positive_timeouts_never_disable_the_limit() {
+        use std::time::Duration;
+        assert_eq!(super::pg_timeout_ms(Duration::ZERO), 0);
+        assert_eq!(super::pg_timeout_ms(Duration::from_nanos(1)), 1);
+        assert_eq!(
+            super::pg_timeout_ms(Duration::MAX),
+            super::PG_TIMEOUT_MAX_MS
+        );
+    }
+
     /// Each case of the release rule (#3844).
     #[test]
     fn discard_on_release_closes_only_an_app_transaction() {
