@@ -1,0 +1,94 @@
+== 10000 accounts: requests
+change email                 303     20
+confirm email                303    190
+confirm email, used link     422     40
+confirm new email            200     20
+forgot password              200     60
+open account page            200   4000
+reset password               303     45
+sign in                      303    331
+sign in                      422     69
+sign up                      303    200
+requests 4975 statuses md5 958bfd752e663d38ab7a6725ef045f0b
+
+== workload
+ statements | buffers | temp | wal_records | wal_bytes 
+------------+---------+------+-------------+-----------
+      11177 |   99503 |    0 |        5162 |   4190526
+
+== top 10 by buffers
+                                                                            statement                                                                             | calls | buffers | pct_buffers | per_call | temp 
+------------------------------------------------------------------------------------------------------------------------------------------------------------------+-------+---------+-------------+----------+------
+ UPDATE "users" SET "email_confirmed_at" = $1, "confirm_token ... quested_at", "users"."delete_requested_at", "users"."delete_scheduled_at", "users"."created_at" |   230 |   48442 |       48.68 |      210 |    0
+ SELECT "user_sessions"."id", "user_sessions"."user_id", "use ... ns" WHERE (("user_sessions"."token_digest" = $1) AND ("user_sessions"."user_id" = $2)) LIMIT $3 |  4020 |   16080 |       16.16 |        4 |    0
+ SELECT "users"."id", "users"."email", "users"."time_zone", " ... rs"."delete_scheduled_at", "users"."created_at" FROM "users" WHERE ("users"."id" = $1) LIMIT $2 |  4020 |   12060 |       12.12 |        3 |    0
+ INSERT INTO "user_sessions" ("user_id", "token_digest", "ip" ... st", "ip", "user_agent", "ua_family", "ua_os", "ua_device") VALUES ($1, $2, $3, $4, $5, $6, $7) |   563 |    8002 |        8.04 |       14 |    0
+ SELECT "users"."id", "users"."email", "users"."time_zone", " ... HERE (("users"."reset_token_digest" = $1) AND ("users"."reset_token_expires_at" > $2)) LIMIT $3 |    45 |    3626 |        3.64 |       80 |    0
+ UPDATE "users" SET "failed_attempts" = $1, "locked_at" = $2  ...  WHERE (("users"."id" = $3) AND (("users"."locked_at" IS NULL) OR ("users"."locked_at" <= $4))) |   360 |    2264 |        2.28 |        6 |    0
+ DELETE FROM "user_sessions" WHERE ("user_sessions"."token_di ... DELETE FROM "user_sessions" WHERE ("user_sessions"."token_digest" = $1)                         |   563 |    1689 |        1.70 |        3 |    0
+ SELECT "users"."id", "users"."email", "users"."time_zone", " ...  ("users"."confirm_token_expires_at" > $2)) AND ("users"."pending_email" IS NOT NULL)) LIMIT $3 |    20 |    1675 |        1.68 |       83 |    0
+ SELECT "users"."id", "users"."email", "users"."time_zone", " ... ."delete_scheduled_at", "users"."created_at" FROM "users" WHERE ("users"."email" = $1) LIMIT $2 |   480 |    1444 |        1.45 |        3 |    0
+ INSERT INTO "users" ("email", "time_zone", "password_digest" ... quested_at", "users"."delete_requested_at", "users"."delete_scheduled_at", "users"."created_at" |   200 |    1269 |        1.28 |        6 |    0
+
+== top 10 by calls
+                                                                            statement                                                                             | calls | pct_calls 
+------------------------------------------------------------------------------------------------------------------------------------------------------------------+-------+-----------
+ SELECT "user_sessions"."id", "user_sessions"."user_id", "use ... ns" WHERE (("user_sessions"."token_digest" = $1) AND ("user_sessions"."user_id" = $2)) LIMIT $3 |  4020 |     35.97
+ SELECT "users"."id", "users"."email", "users"."time_zone", " ... rs"."delete_scheduled_at", "users"."created_at" FROM "users" WHERE ("users"."id" = $1) LIMIT $2 |  4020 |     35.97
+ DELETE FROM "user_sessions" WHERE ("user_sessions"."token_di ... DELETE FROM "user_sessions" WHERE ("user_sessions"."token_digest" = $1)                         |   563 |      5.04
+ INSERT INTO "user_sessions" ("user_id", "token_digest", "ip" ... st", "ip", "user_agent", "ua_family", "ua_os", "ua_device") VALUES ($1, $2, $3, $4, $5, $6, $7) |   563 |      5.04
+ SELECT "users"."id", "users"."email", "users"."time_zone", " ... ."delete_scheduled_at", "users"."created_at" FROM "users" WHERE ("users"."email" = $1) LIMIT $2 |   480 |      4.29
+ UPDATE "users" SET "failed_attempts" = $1, "locked_at" = $2  ...  WHERE (("users"."id" = $3) AND (("users"."locked_at" IS NULL) OR ("users"."locked_at" <= $4))) |   360 |      3.22
+ UPDATE "users" SET "email_confirmed_at" = $1, "confirm_token ... quested_at", "users"."delete_requested_at", "users"."delete_scheduled_at", "users"."created_at" |   230 |      2.06
+ INSERT INTO "users" ("email", "time_zone", "password_digest" ... quested_at", "users"."delete_requested_at", "users"."delete_scheduled_at", "users"."created_at" |   200 |      1.79
+ UPDATE "user_sessions" SET "token_digest" = $1 WHERE ("user_ ... UPDATE "user_sessions" SET "token_digest" = $1 WHERE ("user_sessions"."token_digest" = $2)      |   200 |      1.79
+ UPDATE "user_sessions" SET "token_digest" = $1 WHERE ("user_ ... UPDATE "user_sessions" SET "token_digest" = $1 WHERE ("user_sessions"."token_digest" = ANY($2)) |   190 |      1.70
+
+== top 10 by WAL
+                                                                            statement                                                                             | calls | wal_records | wal_bytes 
+------------------------------------------------------------------------------------------------------------------------------------------------------------------+-------+-------------+-----------
+ INSERT INTO "user_sessions" ("user_id", "token_digest", "ip" ... st", "ip", "user_agent", "ua_family", "ua_os", "ua_device") VALUES ($1, $2, $3, $4, $5, $6, $7) |   563 |        3205 |   1676272
+ UPDATE "users" SET "email_confirmed_at" = $1, "confirm_token ... quested_at", "users"."delete_requested_at", "users"."delete_scheduled_at", "users"."created_at" |   230 |         415 |   1554064
+ DELETE FROM "user_sessions" WHERE (("user_sessions"."user_id ... _id" = $1) AND ("user_sessions"."token_digest" != $2)) RETURNING "user_sessions"."token_digest" |    42 |          61 |    463233
+ UPDATE "users" SET "failed_attempts" = $1, "locked_at" = $2  ...  WHERE (("users"."id" = $3) AND (("users"."locked_at" IS NULL) OR ("users"."locked_at" <= $4))) |   360 |         384 |    183550
+ INSERT INTO "users" ("email", "time_zone", "password_digest" ... quested_at", "users"."delete_requested_at", "users"."delete_scheduled_at", "users"."created_at" |   200 |         608 |     92395
+ DELETE FROM "user_remember_tokens" WHERE ("user_remember_tok ... DELETE FROM "user_remember_tokens" WHERE ("user_remember_tokens"."user_id" = $1)                |    42 |          10 |     82230
+ UPDATE "users" SET "email" = $1, "pending_email" = $2, "conf ... et_token_expires_at" = $7 WHERE (("users"."id" = $8) AND ("users"."confirm_token_digest" = $9)) |    20 |          61 |     80053
+ UPDATE "users" SET "failed_attempts" = ("users"."failed_atte ...  ("users"."failed_attempts" + $1) WHERE ("users"."id" = $2) RETURNING "users"."failed_attempts" |    40 |          43 |     23688
+ UPDATE "users" SET "reset_token_digest" = $1, "reset_token_e ...  "users" SET "reset_token_digest" = $1, "reset_token_expires_at" = $2 WHERE ("users"."id" = $3) |    60 |          60 |      9272
+ SELECT "users"."id", "users"."email", "users"."time_zone", " ... HERE (("users"."reset_token_digest" = $1) AND ("users"."reset_token_expires_at" > $2)) LIMIT $3 |    45 |         104 |      6214
+
+== tables
+          relname           | seq_scan | seq_tup_read | idx_scan | n_tup_ins | n_tup_upd | n_tup_hot_upd 
+----------------------------+----------+--------------+----------+-----------+-----------+---------------
+ __diesel_schema_migrations |        0 |            0 |        0 |         0 |         0 |             0
+ s                          |        0 |            0 |          |         0 |         0 |             0
+ user_remember_tokens       |        0 |            0 |       42 |         0 |         0 |             0
+ user_sessions              |        0 |            0 |     5035 |       563 |        20 |            18
+ users                      |      295 |      2580704 |     5605 |       200 |       732 |           701
+
+== indexes of users
+      indexrelname      | idx_scan | bytes  
+------------------------+----------+--------
+ idx_users_email_unique |      480 | 843776
+ users_pkey             |     5125 | 245760
+
+== state after the requests
+ users |            users_md5             |           sessions_md5           
+-------+----------------------------------+----------------------------------
+ 10200 | 989aecc36a609987aab748096189363e | 04ffc5de74fc7765acb1685673161a13
+
+== answers of the lookups
+        lookup        |         at          | rows |               md5                
+----------------------+---------------------+------+----------------------------------
+ confirm_email        | 2020-01-01 00:00:00 |    3 | cf02c5203b34dbb533b09d99f07a3d7c
+ confirm_email        | 2024-01-06 00:00:00 |   57 | cd133b3881c155f2d23050a21911d16c
+ confirm_email_change | 2020-01-01 00:00:00 |   20 | 65593cdc52e15506ba07d1c8ae8a1264
+ confirm_email_change | 2024-01-06 00:00:00 |   20 | 65593cdc52e15506ba07d1c8ae8a1264
+ reset_password       | 2020-01-01 00:00:00 |   60 | 87400cf81b1491dceefe02cda7c052df
+ reset_password       | 2024-01-06 00:00:00 |   60 | 87400cf81b1491dceefe02cda7c052df
+
+     users_md5_after_lookups      
+----------------------------------
+ 5a11d73ade3b2deef350d0045c0650f8
+

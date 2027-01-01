@@ -1,0 +1,50 @@
+Limit  (cost=0.00..3565.91 rows=1 width=33) (actual rows=1 loops=1)
+  Output: id, email
+  Buffers: shared hit=2059
+  ->  Seq Scan on public.users  (cost=0.00..3565.91 rows=1 width=33) (actual rows=1 loops=1)
+        Output: id, email
+        Filter: ((users.reset_token_expires_at > '2020-01-01 00:00:00'::timestamp without time zone) AND (users.reset_token_digest = '18f7823ea638ffa9cc843249863d95b6a7b6c20eba4030e6e478df3e3de417bc'::text))
+        Rows Removed by Filter: 99979
+        Buffers: shared hit=2059
+Query Identifier: 6474873413599957156
+Planning:
+  Buffers: shared hit=13
+Planning Time: 0.065 ms
+Execution Time: 10.117 ms
+Limit  (cost=0.00..3565.91 rows=1 width=28) (actual rows=1 loops=1)
+  Output: id, pending_email
+  Buffers: shared hit=1948
+  ->  Seq Scan on public.users  (cost=0.00..3565.91 rows=1 width=28) (actual rows=1 loops=1)
+        Output: id, pending_email
+        Filter: ((users.pending_email IS NOT NULL) AND (users.confirm_token_expires_at > '2020-01-01 00:00:00'::timestamp without time zone) AND (users.confirm_token_digest = '2e2d43a317547290c9e74aa487c2f185125eee4e84653c3b85feda69c0e65271'::text))
+        Rows Removed by Filter: 94371
+        Buffers: shared hit=1948
+Query Identifier: 5996511443979725274
+Planning:
+  Buffers: shared hit=3
+Planning Time: 0.083 ms
+Execution Time: 8.410 ms
+Update on public.users  (cost=0.00..3565.91 rows=1 width=54) (actual rows=1 loops=1)
+  Output: id, email
+  Buffers: shared hit=2071
+  ->  Seq Scan on public.users  (cost=0.00..3565.91 rows=1 width=54) (actual rows=1 loops=1)
+        Output: NULL::text, NULL::timestamp without time zone, '2020-01-01 00:00:00'::timestamp without time zone, ctid
+        Filter: ((users.pending_email IS NULL) AND (users.confirm_token_expires_at > '2020-01-01 00:00:00'::timestamp without time zone) AND (users.confirm_token_digest = '09cea6058e1f84ce107a8d66068be3335788950c0e0d3af6a351f0cf532df5e4'::text))
+        Rows Removed by Filter: 100199
+        Buffers: shared hit=2063
+Query Identifier: 5683168075788322395
+Planning:
+  Buffers: shared hit=3
+Planning Time: 0.079 ms
+Execution Time: 8.276 ms
+Update on public.users  (cost=0.00..3565.91 rows=1 width=54) (actual rows=0 loops=1)
+  Output: id, email
+  Buffers: shared hit=2063
+  ->  Seq Scan on public.users  (cost=0.00..3565.91 rows=1 width=54) (actual rows=0 loops=1)
+        Output: NULL::text, NULL::timestamp without time zone, '2020-01-01 00:00:00'::timestamp without time zone, ctid
+        Filter: ((users.pending_email IS NULL) AND (users.confirm_token_expires_at > '2020-01-01 00:00:00'::timestamp without time zone) AND (users.confirm_token_digest = 'none'::text))
+        Rows Removed by Filter: 100200
+        Buffers: shared hit=2063
+Query Identifier: 5683168075788322395
+Planning Time: 0.058 ms
+Execution Time: 7.226 ms
