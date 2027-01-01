@@ -71,6 +71,14 @@ defaults to whatever `key_strategy` the global limiter uses.
 | `"token"` | `Authorization: Bearer <token>` value | client IP |
 | `"principal"` | `RateLimitPrincipal` extension inserted by auth middleware | client IP |
 
+A public IPv6 client is counted by its /64 network, not by its single address.
+A provider gives each client at least one /64, so a client could otherwise use
+a new address, and get a full bucket, for each request. This holds for the
+global limiter too. Hosts that share a /64 share a bucket, as IPv4 hosts behind
+one NAT address do. Some providers give a client a /56 or a /48, which is 256
+or 65,536 networks, so do not use an IP limit as the only guard on a login:
+keep [account lockout](./authentication.md#account-lockout) on.
+
 ### Named form (config-driven)
 
 Move the policy out of code so ops can tune it without a recompile:

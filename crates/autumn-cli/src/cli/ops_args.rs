@@ -1,6 +1,6 @@
 //! Arguments of `maintenance`, `canary`, `load-shed`, `logs`, `alert` and `slo`.
 
-use std::num::NonZeroUsize;
+use std::num::{NonZeroU64, NonZeroUsize};
 use std::path::PathBuf;
 
 use clap::Subcommand;
@@ -260,6 +260,43 @@ pub enum LoadShedCommands {
         /// Try this ceiling, and not the one of the app.
         #[arg(long, value_name = "N")]
         limit: Option<NonZeroUsize>,
+    },
+}
+
+/// Subcommands for `autumn drain`.
+#[derive(Subcommand)]
+pub enum DrainCommands {
+    /// Find the requests of an access log a restart would have cut off.
+    ///
+    /// On the stop signal the app waits `server.prestop_grace_secs`, then
+    /// gives running requests `server.shutdown_timeout_secs` to finish. The
+    /// platform can kill the process before that. The access log says how
+    /// long each request ran, so the command can tell which ones do not fit.
+    /// It prints how often a restart would cut one, the routes, the worst
+    /// moment, and the limits that cut none. Set `AUTUMN_ENV=prod` to use the
+    /// limits of the prod profile. Changes nothing. Exits 0 when nothing is
+    /// cut, 2 when something is, 1 when the config or a log cannot be read.
+    ///
+    /// # Examples
+    ///
+    ///   autumn drain replay --log shop-1.log --kill-after 30
+    ///   autumn drain replay --log shop-1.log --log shop-2.log --timeout 60
+    #[command(verbatim_doc_comment)]
+    Replay {
+        /// The access log of one replica; repeat it for more replicas. Each
+        /// log is judged alone. `-` reads standard input.
+        #[arg(long, value_name = "FILE", required = true)]
+        log: Vec<PathBuf>,
+        /// Seconds from the stop signal until the platform kills the process:
+        /// `terminationGracePeriodSeconds` on Kubernetes (30 when not set,
+        /// less the time of a `preStop` hook), `docker stop --timeout` (10
+        /// when not set), `TimeoutStopSec` of systemd.
+        #[arg(long, value_name = "SECS")]
+        kill_after: Option<NonZeroU64>,
+        /// Try this `server.shutdown_timeout_secs`, and not the one of the
+        /// app.
+        #[arg(long, value_name = "SECS")]
+        timeout: Option<u64>,
     },
 }
 

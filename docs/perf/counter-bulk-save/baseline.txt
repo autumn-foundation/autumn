@@ -1,0 +1,144 @@
+
+running 1 test
+
+=== 2000 actions, POSTS=4000 COMMENTS=146804 ===
+TOTAL calls=46428 buffers=774096 temp=0 wal_records=199784 wal_bytes=65229430
+buffers=382106 (49.4%) calls=22 (0.0%) disk=4 rows=22000 wal_records=128055 wal_bytes=13990618 (21.4%) | INSERT INTO "cb_comments" ("tenant_id", "post_id", "author_id", "body") VALUES ($1, $2, $3, $4), ($5, $6, $7, $8), ($9, $10, $11, $12), ($13, $14, $15, $16), ($17, $18, $19, $20), ($21, $22, $23, $24), ($25, $26, $27, $28), ($29, $30, $31, $32), ($33, $34, $35, $36), ($37, $38, $39, $40), ($41, $42, $43, $44), ($45, $46, $47, $48), ($49, $50, $51, $52), ($53, $54, $55, $56), ($57, $58, $59, $60), 
+buffers=144133 (18.6%) calls=21251 (45.8%) disk=0 rows=21251 wal_records=28853 wal_bytes=6564515 (10.1%) | UPDATE "cb_posts" SET "comment_count" = "comment_count" + $1 WHERE "cb_posts"."id" = $2
+buffers=112433 (14.5%) calls=17584 (37.9%) disk=0 rows=17584 wal_records=20562 wal_bytes=1567957 (2.4%) | UPDATE "cb_users" SET "comment_count" = "comment_count" + $1 WHERE "cb_users"."id" = $2
+buffers=67268 (8.7%) calls=1485 (3.2%) disk=6 rows=18794 wal_records=5589 wal_bytes=35613791 (54.6%) | SELECT "cb_comments"."id", "cb_comments"."tenant_id", "cb_comments"."post_id", "cb_comments"."author_id", "cb_comments"."body", "cb_comments"."created_at" FROM "cb_comments" WHERE ("cb_comments"."post_id" = $1) ORDER BY "cb_comments"."created_at" DESC, "cb_comments"."id" DESC LIMIT $2
+buffers=24310 (3.1%) calls=23 (0.0%) disk=1 rows=1149 wal_records=5015 wal_bytes=4295210 (6.6%) | UPDATE "cb_comments" SET "post_id" = $1 WHERE ("cb_comments"."id" = ANY($2)) RETURNING "cb_comments"."id", "cb_comments"."tenant_id", "cb_comments"."post_id", "cb_comments"."author_id", "cb_comments"."body", "cb_comments"."created_at"
+buffers=15744 (2.0%) calls=9 (0.0%) disk=0 rows=900 wal_records=5806 wal_bytes=549127 (0.8%) | INSERT INTO "cb_comments" ("tenant_id", "post_id", "author_id", "body") VALUES ($1, $2, $3, $4), ($5, $6, $7, $8), ($9, $10, $11, $12), ($13, $14, $15, $16), ($17, $18, $19, $20), ($21, $22, $23, $24), ($25, $26, $27, $28), ($29, $30, $31, $32), ($33, $34, $35, $36), ($37, $38, $39, $40), ($41, $42, $43, $44), ($45, $46, $47, $48), ($49, $50, $51, $52), ($53, $54, $55, $56), ($57, $58, $59, $60), 
+buffers=7775 (1.0%) calls=443 (1.0%) disk=0 rows=443 wal_records=2842 wal_bytes=666299 (1.0%) | INSERT INTO "cb_comments" ("tenant_id", "post_id", "author_id", "body") VALUES ($1, $2, $3, $4) RETURNING "cb_comments"."id", "cb_comments"."tenant_id", "cb_comments"."post_id", "cb_comments"."author_id", "cb_comments"."body", "cb_comments"."created_at"
+buffers=6094 (0.8%) calls=2000 (4.3%) disk=0 rows=2000 wal_records=519 wal_bytes=35771 (0.1%) | SELECT "cb_posts"."id", "cb_posts"."tenant_id", "cb_posts"."title", "cb_posts"."body", "cb_posts"."comment_count" FROM "cb_posts" WHERE ("cb_posts"."id" = $1) LIMIT $2
+buffers=5592 (0.7%) calls=23 (0.0%) disk=0 rows=1149 wal_records=1361 wal_bytes=1839958 (2.8%) | SELECT __autumn_cc_child."id" AS child_id, __autumn_cc_child."post_id" AS fk_value FROM "cb_comments" AS __autumn_cc_child WHERE __autumn_cc_child."id" IN ((ids)) ORDER BY __autumn_cc_child."id" FOR UPDATE
+buffers=5517 (0.7%) calls=23 (0.0%) disk=0 rows=1149 wal_records=0 wal_bytes=0 (0.0%) | SELECT __autumn_cc_child."id" AS child_id, __autumn_cc_child."author_id" AS fk_value FROM "cb_comments" AS __autumn_cc_child WHERE __autumn_cc_child."id" IN ((ids)) ORDER BY __autumn_cc_child."id" FOR UPDATE
+buffers=3124 (0.4%) calls=18 (0.0%) disk=0 rows=180 wal_records=1182 wal_bytes=106184 (0.2%) | INSERT INTO "cb_comments" ("tenant_id", "post_id", "author_id", "body") VALUES ($1, $2, $3, $4), ($5, $6, $7, $8), ($9, $10, $11, $12), ($13, $14, $15, $16), ($17, $18, $19, $20), ($21, $22, $23, $24), ($25, $26, $27, $28), ($29, $30, $31, $32), ($33, $34, $35, $36), ($37, $38, $39, $40) RETURNING "cb_comments"."id", "cb_comments"."tenant_id", "cb_comments"."post_id", "cb_comments"."author_id", "c
+buffers=0 (0.0%) calls=1 (0.0%) disk=0 rows=0 wal_records=0 wal_bytes=0 (0.0%) | SET CLIENT_ENCODING TO 'UTF8'
+buffers=0 (0.0%) calls=1 (0.0%) disk=0 rows=0 wal_records=0 wal_bytes=0 (0.0%) | SET TIME ZONE 'UTC'
+buffers=0 (0.0%) calls=2515 (5.4%) disk=0 rows=0 wal_records=0 wal_bytes=0 (0.0%) | SET statement_timeout = DEFAULT
+buffers=0 (0.0%) calls=515 (1.1%) disk=0 rows=0 wal_records=0 wal_bytes=0 (0.0%) | BEGIN
+buffers=0 (0.0%) calls=515 (1.1%) disk=0 rows=0 wal_records=0 wal_bytes=0 (0.0%) | COMMIT
+cb_comments seq_scan=5 seq_tup_read=701002 idx_scan=4933 idx_tup_fetch=68438 n_tup_ins=23523 n_tup_upd=8489 n_tup_del=0
+cb_posts seq_scan=1 seq_tup_read=4000 idx_scan=47923 idx_tup_fetch=47923 n_tup_ins=0 n_tup_upd=24852 n_tup_del=0
+cb_users seq_scan=1 seq_tup_read=2000 idx_scan=41107 idx_tup_fetch=41107 n_tup_ins=0 n_tup_upd=19584 n_tup_del=0
+posts=4000 md5=10e869c2b76de18942ccdb084b31e87d users=2000 md5=f92c5aef074d4b84250b76672a0360d6 comments=170327 md5=cfcbfd0330a0871ecb953f34b9217520 wrong counters=0
+pages bytes=180265 md5=6edcc41b4c5d89c405d2945b35b355c9
+--- one save_many ---
+rows=1 plain: TOTAL calls=7 buffers=29 temp=0 wal_records=8 wal_bytes=561
+rows=1 tenant: TOTAL calls=6 buffers=26 temp=0 wal_records=7 wal_bytes=490
+rows=10 plain: TOTAL calls=24 buffers=290 temp=0 wal_records=81 wal_bytes=5709
+rows=10 tenant: TOTAL calls=24 buffers=295 temp=0 wal_records=82 wal_bytes=7387
+rows=100 plain: TOTAL calls=195 buffers=2948 temp=0 wal_records=805 wal_bytes=81138
+rows=100 tenant: TOTAL calls=198 buffers=2911 temp=0 wal_records=798 wal_bytes=64298
+rows=1000 plain: TOTAL calls=1571 buffers=27805 temp=0 wal_records=7388 wal_bytes=914863
+    buffers=18197 (65.4%) calls=1 (0.1%) disk=0 rows=1000 wal_records=5641 wal_bytes=721565 (78.9%) | INSERT INTO "cb_comments" ("tenant_id", "post_id", "author_id", "body") VALUES ($1, $2, $3, $4), ($5, $6, $7, $8), ($9, $10, $11, $12), ($13, $14, $15, $16), ($17, $18, $19, $20), ($21, $22, $23, $24), ($25, $26, $27, $28), ($29, $30, $31, $32), ($33, $34, $35, $36), ($37, $38, $39, $40), ($41, $42, $43, $44), ($45, $46, $47, $48), ($49, $50, $51, $52), ($53, $54, $55, $56), ($57, $58, $59, $60), 
+    buffers=5288 (19.0%) calls=847 (53.9%) disk=0 rows=847 wal_records=1002 wal_bytes=138147 (15.1%) | UPDATE "cb_posts" SET "comment_count" = "comment_count" + $1 WHERE "cb_posts"."id" = $2
+    buffers=4320 (15.5%) calls=720 (45.8%) disk=0 rows=720 wal_records=745 wal_bytes=55151 (6.0%) | UPDATE "cb_users" SET "comment_count" = "comment_count" + $1 WHERE "cb_users"."id" = $2
+    buffers=0 (0.0%) calls=1 (0.1%) disk=0 rows=0 wal_records=0 wal_bytes=0 (0.0%) | BEGIN
+    buffers=0 (0.0%) calls=1 (0.1%) disk=0 rows=0 wal_records=0 wal_bytes=0 (0.0%) | COMMIT
+    buffers=0 (0.0%) calls=1 (0.1%) disk=0 rows=0 wal_records=0 wal_bytes=0 (0.0%) | SET statement_timeout = DEFAULT
+rows=1000 tenant: TOTAL calls=1600 buffers=27147 temp=0 wal_records=7389 wal_bytes=632827
+    buffers=17444 (64.3%) calls=1 (0.1%) disk=0 rows=1000 wal_records=5656 wal_bytes=424886 (67.1%) | INSERT INTO "cb_comments" ("tenant_id", "post_id", "author_id", "body") VALUES ($1, $2, $3, $4), ($5, $6, $7, $8), ($9, $10, $11, $12), ($13, $14, $15, $16), ($17, $18, $19, $20), ($21, $22, $23, $24), ($25, $26, $27, $28), ($29, $30, $31, $32), ($33, $34, $35, $36), ($37, $38, $39, $40), ($41, $42, $43, $44), ($45, $46, $47, $48), ($49, $50, $51, $52), ($53, $54, $55, $56), ($57, $58, $59, $60), 
+    buffers=5328 (19.6%) calls=856 (53.5%) disk=0 rows=836 wal_records=1003 wal_bytes=154372 (24.4%) | UPDATE "cb_posts" SET "comment_count" = "comment_count" + $1 WHERE "cb_posts"."id" = $2 AND CAST("cb_posts"."tenant_id" AS TEXT) IS NOT DISTINCT FROM $3
+    buffers=4375 (16.1%) calls=740 (46.3%) disk=0 rows=717 wal_records=730 wal_bytes=53569 (8.5%) | UPDATE "cb_users" SET "comment_count" = "comment_count" + $1 WHERE "cb_users"."id" = $2 AND CAST("cb_users"."tenant_id" AS TEXT) IS NOT DISTINCT FROM $3
+    buffers=0 (0.0%) calls=1 (0.1%) disk=0 rows=0 wal_records=0 wal_bytes=0 (0.0%) | BEGIN
+    buffers=0 (0.0%) calls=1 (0.1%) disk=0 rows=0 wal_records=0 wal_bytes=0 (0.0%) | COMMIT
+    buffers=0 (0.0%) calls=1 (0.1%) disk=0 rows=0 wal_records=0 wal_bytes=0 (0.0%) | SET statement_timeout = DEFAULT
+posts=4000 md5=444b6f1732ffb5b935da9b3cd7597c16 users=2000 md5=3048168c8c6ab70a36468fc7127810a6 comments=172549 md5=44aa0a6afa42378f3472f32d4de33fda wrong counters=48
+
+=== 2000 actions, POSTS=16000 COMMENTS=522566 ===
+TOTAL calls=53043 buffers=867393 temp=0 wal_records=237011 wal_bytes=174715134
+buffers=424364 (48.9%) calls=22 (0.0%) disk=1488 rows=22000 wal_records=141571 wal_bytes=26929702 (15.4%) | INSERT INTO "cb_comments" ("tenant_id", "post_id", "author_id", "body") VALUES ($1, $2, $3, $4), ($5, $6, $7, $8), ($9, $10, $11, $12), ($13, $14, $15, $16), ($17, $18, $19, $20), ($21, $22, $23, $24), ($25, $26, $27, $28), ($29, $30, $31, $32), ($33, $34, $35, $36), ($37, $38, $39, $40), ($41, $42, $43, $44), ($45, $46, $47, $48), ($49, $50, $51, $52), ($53, $54, $55, $56), ($57, $58, $59, $60), 
+buffers=171200 (19.7%) calls=23719 (44.7%) disk=785 rows=23719 wal_records=35184 wal_bytes=9665766 (5.5%) | UPDATE "cb_posts" SET "comment_count" = "comment_count" + $1 WHERE "cb_posts"."id" = $2
+buffers=140500 (16.2%) calls=21731 (41.0%) disk=17 rows=21731 wal_records=25799 wal_bytes=2031511 (1.2%) | UPDATE "cb_users" SET "comment_count" = "comment_count" + $1 WHERE "cb_users"."id" = $2
+buffers=57211 (6.6%) calls=1485 (2.8%) disk=18413 rows=16548 wal_records=16366 wal_bytes=121208731 (69.4%) | SELECT "cb_comments"."id", "cb_comments"."tenant_id", "cb_comments"."post_id", "cb_comments"."author_id", "cb_comments"."body", "cb_comments"."created_at" FROM "cb_comments" WHERE ("cb_comments"."post_id" = $1) ORDER BY "cb_comments"."created_at" DESC, "cb_comments"."id" DESC LIMIT $2
+buffers=27034 (3.1%) calls=23 (0.0%) disk=32 rows=1149 wal_records=5097 wal_bytes=8229476 (4.7%) | UPDATE "cb_comments" SET "post_id" = $1 WHERE ("cb_comments"."id" = ANY($2)) RETURNING "cb_comments"."id", "cb_comments"."tenant_id", "cb_comments"."post_id", "cb_comments"."author_id", "cb_comments"."body", "cb_comments"."created_at"
+buffers=17333 (2.0%) calls=9 (0.0%) disk=77 rows=900 wal_records=6192 wal_bytes=1181768 (0.7%) | INSERT INTO "cb_comments" ("tenant_id", "post_id", "author_id", "body") VALUES ($1, $2, $3, $4), ($5, $6, $7, $8), ($9, $10, $11, $12), ($13, $14, $15, $16), ($17, $18, $19, $20), ($21, $22, $23, $24), ($25, $26, $27, $28), ($29, $30, $31, $32), ($33, $34, $35, $36), ($37, $38, $39, $40), ($41, $42, $43, $44), ($45, $46, $47, $48), ($49, $50, $51, $52), ($53, $54, $55, $56), ($57, $58, $59, $60), 
+buffers=8649 (1.0%) calls=443 (0.8%) disk=39 rows=443 wal_records=3085 wal_bytes=978972 (0.6%) | INSERT INTO "cb_comments" ("tenant_id", "post_id", "author_id", "body") VALUES ($1, $2, $3, $4) RETURNING "cb_comments"."id", "cb_comments"."tenant_id", "cb_comments"."post_id", "cb_comments"."author_id", "cb_comments"."body", "cb_comments"."created_at"
+buffers=6053 (0.7%) calls=2000 (3.8%) disk=194 rows=2000 wal_records=760 wal_bytes=47504 (0.0%) | SELECT "cb_posts"."id", "cb_posts"."tenant_id", "cb_posts"."title", "cb_posts"."body", "cb_posts"."comment_count" FROM "cb_posts" WHERE ("cb_posts"."id" = $1) LIMIT $2
+buffers=5847 (0.7%) calls=23 (0.0%) disk=571 rows=1149 wal_records=1647 wal_bytes=4253104 (2.4%) | SELECT __autumn_cc_child."id" AS child_id, __autumn_cc_child."post_id" AS fk_value FROM "cb_comments" AS __autumn_cc_child WHERE __autumn_cc_child."id" IN ((ids)) ORDER BY __autumn_cc_child."id" FOR UPDATE
+buffers=5742 (0.7%) calls=23 (0.0%) disk=0 rows=1149 wal_records=0 wal_bytes=0 (0.0%) | SELECT __autumn_cc_child."id" AS child_id, __autumn_cc_child."author_id" AS fk_value FROM "cb_comments" AS __autumn_cc_child WHERE __autumn_cc_child."id" IN ((ids)) ORDER BY __autumn_cc_child."id" FOR UPDATE
+buffers=3460 (0.4%) calls=18 (0.0%) disk=12 rows=180 wal_records=1310 wal_bytes=188600 (0.1%) | INSERT INTO "cb_comments" ("tenant_id", "post_id", "author_id", "body") VALUES ($1, $2, $3, $4), ($5, $6, $7, $8), ($9, $10, $11, $12), ($13, $14, $15, $16), ($17, $18, $19, $20), ($21, $22, $23, $24), ($25, $26, $27, $28), ($29, $30, $31, $32), ($33, $34, $35, $36), ($37, $38, $39, $40) RETURNING "cb_comments"."id", "cb_comments"."tenant_id", "cb_comments"."post_id", "cb_comments"."author_id", "c
+buffers=0 (0.0%) calls=1 (0.0%) disk=0 rows=0 wal_records=0 wal_bytes=0 (0.0%) | SET CLIENT_ENCODING TO 'UTF8'
+buffers=0 (0.0%) calls=1 (0.0%) disk=0 rows=0 wal_records=0 wal_bytes=0 (0.0%) | SET TIME ZONE 'UTC'
+buffers=0 (0.0%) calls=2515 (4.7%) disk=0 rows=0 wal_records=0 wal_bytes=0 (0.0%) | SET statement_timeout = DEFAULT
+buffers=0 (0.0%) calls=515 (1.0%) disk=0 rows=0 wal_records=0 wal_bytes=0 (0.0%) | BEGIN
+buffers=0 (0.0%) calls=515 (1.0%) disk=0 rows=0 wal_records=0 wal_bytes=0 (0.0%) | COMMIT
+cb_comments seq_scan=1 seq_tup_read=522566 idx_scan=4933 idx_tup_fetch=54348 n_tup_ins=23523 n_tup_upd=27277 n_tup_del=0
+cb_posts seq_scan=0 seq_tup_read=0 idx_scan=50390 idx_tup_fetch=50390 n_tup_ins=0 n_tup_upd=23719 n_tup_del=0
+cb_users seq_scan=0 seq_tup_read=0 idx_scan=45254 idx_tup_fetch=45254 n_tup_ins=0 n_tup_upd=21731 n_tup_del=0
+posts=16000 md5=3868c2fdcb5604c11673f7b070ab80cd users=8000 md5=9d5ef647889dc1f5a129baa9e1f2a053 comments=546089 md5=bdf7194c0d1e47f7b37a9e5b3ad957a1 wrong counters=0
+pages bytes=168740 md5=41331cff717e3bbcad9b12963ae9676c
+--- one save_many ---
+rows=1 plain: TOTAL calls=7 buffers=31 temp=0 wal_records=8 wal_bytes=561
+rows=1 tenant: TOTAL calls=6 buffers=31 temp=0 wal_records=8 wal_bytes=561
+rows=10 plain: TOTAL calls=24 buffers=320 temp=0 wal_records=88 wal_bytes=13838
+rows=10 tenant: TOTAL calls=24 buffers=316 temp=0 wal_records=84 wal_bytes=7751
+rows=100 plain: TOTAL calls=203 buffers=3199 temp=0 wal_records=831 wal_bytes=71967
+rows=100 tenant: TOTAL calls=200 buffers=3161 temp=0 wal_records=832 wal_bytes=85865
+rows=1000 plain: TOTAL calls=1904 buffers=32194 temp=0 wal_records=8263 wal_bytes=1765775
+    buffers=20364 (63.3%) calls=1 (0.1%) disk=619 rows=1000 wal_records=6086 wal_bytes=1491254 (84.5%) | INSERT INTO "cb_comments" ("tenant_id", "post_id", "author_id", "body") VALUES ($1, $2, $3, $4), ($5, $6, $7, $8), ($9, $10, $11, $12), ($13, $14, $15, $16), ($17, $18, $19, $20), ($21, $22, $23, $24), ($25, $26, $27, $28), ($29, $30, $31, $32), ($33, $34, $35, $36), ($37, $38, $39, $40), ($41, $42, $43, $44), ($45, $46, $47, $48), ($49, $50, $51, $52), ($53, $54, $55, $56), ($57, $58, $59, $60), 
+    buffers=6214 (19.3%) calls=972 (51.1%) disk=0 rows=972 wal_records=1179 wal_bytes=203141 (11.5%) | UPDATE "cb_posts" SET "comment_count" = "comment_count" + $1 WHERE "cb_posts"."id" = $2
+    buffers=5616 (17.4%) calls=928 (48.7%) disk=0 rows=928 wal_records=998 wal_bytes=71380 (4.0%) | UPDATE "cb_users" SET "comment_count" = "comment_count" + $1 WHERE "cb_users"."id" = $2
+    buffers=0 (0.0%) calls=1 (0.1%) disk=0 rows=0 wal_records=0 wal_bytes=0 (0.0%) | BEGIN
+    buffers=0 (0.0%) calls=1 (0.1%) disk=0 rows=0 wal_records=0 wal_bytes=0 (0.0%) | COMMIT
+    buffers=0 (0.0%) calls=1 (0.1%) disk=0 rows=0 wal_records=0 wal_bytes=0 (0.0%) | SET statement_timeout = DEFAULT
+rows=1000 tenant: TOTAL calls=1890 buffers=30997 temp=0 wal_records=8139 wal_bytes=733604
+    buffers=19463 (62.8%) calls=1 (0.1%) disk=153 rows=1000 wal_records=6095 wal_bytes=485447 (66.2%) | INSERT INTO "cb_comments" ("tenant_id", "post_id", "author_id", "body") VALUES ($1, $2, $3, $4), ($5, $6, $7, $8), ($9, $10, $11, $12), ($13, $14, $15, $16), ($17, $18, $19, $20), ($21, $22, $23, $24), ($25, $26, $27, $28), ($29, $30, $31, $32), ($33, $34, $35, $36), ($37, $38, $39, $40), ($41, $42, $43, $44), ($45, $46, $47, $48), ($49, $50, $51, $52), ($53, $54, $55, $56), ($57, $58, $59, $60), 
+    buffers=6032 (19.5%) calls=961 (50.8%) disk=0 rows=941 wal_records=1128 wal_bytes=182602 (24.9%) | UPDATE "cb_posts" SET "comment_count" = "comment_count" + $1 WHERE "cb_posts"."id" = $2 AND CAST("cb_posts"."tenant_id" AS TEXT) IS NOT DISTINCT FROM $3
+    buffers=5502 (17.8%) calls=925 (48.9%) disk=0 rows=905 wal_records=916 wal_bytes=65555 (8.9%) | UPDATE "cb_users" SET "comment_count" = "comment_count" + $1 WHERE "cb_users"."id" = $2 AND CAST("cb_users"."tenant_id" AS TEXT) IS NOT DISTINCT FROM $3
+    buffers=0 (0.0%) calls=1 (0.1%) disk=0 rows=0 wal_records=0 wal_bytes=0 (0.0%) | BEGIN
+    buffers=0 (0.0%) calls=1 (0.1%) disk=0 rows=0 wal_records=0 wal_bytes=0 (0.0%) | COMMIT
+    buffers=0 (0.0%) calls=1 (0.1%) disk=0 rows=0 wal_records=0 wal_bytes=0 (0.0%) | SET statement_timeout = DEFAULT
+posts=16000 md5=29e2a0b221713ee55d407c1f629213e7 users=8000 md5=eb17330b9fafe004d6388cf2fbc50303 comments=548311 md5=1658991c50dd03f62e89c3efc56dfcb2 wrong counters=44
+
+=== 2000 actions, POSTS=64000 COMMENTS=2105880 ===
+TOTAL calls=55095 buffers=909492 temp=0 wal_records=278165 wal_bytes=381127192
+buffers=427069 (47.0%) calls=22 (0.0%) disk=10985 rows=22000 wal_records=149967 wal_bytes=74092949 (19.4%) | INSERT INTO "cb_comments" ("tenant_id", "post_id", "author_id", "body") VALUES ($1, $2, $3, $4), ($5, $6, $7, $8), ($9, $10, $11, $12), ($13, $14, $15, $16), ($17, $18, $19, $20), ($21, $22, $23, $24), ($25, $26, $27, $28), ($29, $30, $31, $32), ($33, $34, $35, $36), ($37, $38, $39, $40), ($41, $42, $43, $44), ($45, $46, $47, $48), ($49, $50, $51, $52), ($53, $54, $55, $56), ($57, $58, $59, $60), 
+buffers=201369 (22.1%) calls=24440 (44.4%) disk=2327 rows=24440 wal_records=46092 wal_bytes=16524230 (4.3%) | UPDATE "cb_posts" SET "comment_count" = "comment_count" + $1 WHERE "cb_posts"."id" = $2
+buffers=152454 (16.8%) calls=23062 (41.9%) disk=27 rows=23062 wal_records=28774 wal_bytes=2748403 (0.7%) | UPDATE "cb_users" SET "comment_count" = "comment_count" + $1 WHERE "cb_users"."id" = $2
+buffers=54174 (6.0%) calls=1485 (2.7%) disk=44694 rows=16222 wal_records=34117 wal_bytes=263586632 (69.2%) | SELECT "cb_comments"."id", "cb_comments"."tenant_id", "cb_comments"."post_id", "cb_comments"."author_id", "cb_comments"."body", "cb_comments"."created_at" FROM "cb_comments" WHERE ("cb_comments"."post_id" = $1) ORDER BY "cb_comments"."created_at" DESC, "cb_comments"."id" DESC LIMIT $2
+buffers=27189 (3.0%) calls=23 (0.0%) disk=270 rows=1149 wal_records=5100 wal_bytes=10950560 (2.9%) | UPDATE "cb_comments" SET "post_id" = $1 WHERE ("cb_comments"."id" = ANY($2)) RETURNING "cb_comments"."id", "cb_comments"."tenant_id", "cb_comments"."post_id", "cb_comments"."author_id", "cb_comments"."body", "cb_comments"."created_at"
+buffers=17441 (1.9%) calls=9 (0.0%) disk=434 rows=900 wal_records=6673 wal_bytes=3484860 (0.9%) | INSERT INTO "cb_comments" ("tenant_id", "post_id", "author_id", "body") VALUES ($1, $2, $3, $4), ($5, $6, $7, $8), ($9, $10, $11, $12), ($13, $14, $15, $16), ($17, $18, $19, $20), ($21, $22, $23, $24), ($25, $26, $27, $28), ($29, $30, $31, $32), ($33, $34, $35, $36), ($37, $38, $39, $40), ($41, $42, $43, $44), ($45, $46, $47, $48), ($49, $50, $51, $52), ($53, $54, $55, $56), ($57, $58, $59, $60), 
+buffers=8722 (1.0%) calls=443 (0.8%) disk=172 rows=443 wal_records=3155 wal_bytes=2256116 (0.6%) | INSERT INTO "cb_comments" ("tenant_id", "post_id", "author_id", "body") VALUES ($1, $2, $3, $4) RETURNING "cb_comments"."id", "cb_comments"."tenant_id", "cb_comments"."post_id", "cb_comments"."author_id", "cb_comments"."body", "cb_comments"."created_at"
+buffers=6008 (0.7%) calls=2000 (3.6%) disk=895 rows=2000 wal_records=928 wal_bytes=54424 (0.0%) | SELECT "cb_posts"."id", "cb_posts"."tenant_id", "cb_posts"."title", "cb_posts"."body", "cb_posts"."comment_count" FROM "cb_posts" WHERE ("cb_posts"."id" = $1) LIMIT $2
+buffers=5842 (0.6%) calls=23 (0.0%) disk=2086 rows=1149 wal_records=1982 wal_bytes=6881441 (1.8%) | SELECT __autumn_cc_child."id" AS child_id, __autumn_cc_child."post_id" AS fk_value FROM "cb_comments" AS __autumn_cc_child WHERE __autumn_cc_child."id" IN ((ids)) ORDER BY __autumn_cc_child."id" FOR UPDATE
+buffers=5744 (0.6%) calls=23 (0.0%) disk=0 rows=1149 wal_records=0 wal_bytes=0 (0.0%) | SELECT __autumn_cc_child."id" AS child_id, __autumn_cc_child."author_id" AS fk_value FROM "cb_comments" AS __autumn_cc_child WHERE __autumn_cc_child."id" IN ((ids)) ORDER BY __autumn_cc_child."id" FOR UPDATE
+buffers=3480 (0.4%) calls=18 (0.0%) disk=85 rows=180 wal_records=1377 wal_bytes=547577 (0.1%) | INSERT INTO "cb_comments" ("tenant_id", "post_id", "author_id", "body") VALUES ($1, $2, $3, $4), ($5, $6, $7, $8), ($9, $10, $11, $12), ($13, $14, $15, $16), ($17, $18, $19, $20), ($21, $22, $23, $24), ($25, $26, $27, $28), ($29, $30, $31, $32), ($33, $34, $35, $36), ($37, $38, $39, $40) RETURNING "cb_comments"."id", "cb_comments"."tenant_id", "cb_comments"."post_id", "cb_comments"."author_id", "c
+buffers=0 (0.0%) calls=1 (0.0%) disk=0 rows=0 wal_records=0 wal_bytes=0 (0.0%) | SET CLIENT_ENCODING TO 'UTF8'
+buffers=0 (0.0%) calls=1 (0.0%) disk=0 rows=0 wal_records=0 wal_bytes=0 (0.0%) | SET TIME ZONE 'UTC'
+buffers=0 (0.0%) calls=2515 (4.6%) disk=0 rows=0 wal_records=0 wal_bytes=0 (0.0%) | SET statement_timeout = DEFAULT
+buffers=0 (0.0%) calls=515 (0.9%) disk=0 rows=0 wal_records=0 wal_bytes=0 (0.0%) | BEGIN
+buffers=0 (0.0%) calls=515 (0.9%) disk=0 rows=0 wal_records=0 wal_bytes=0 (0.0%) | COMMIT
+cb_comments seq_scan=0 seq_tup_read=0 idx_scan=4933 idx_tup_fetch=50984 n_tup_ins=23523 n_tup_upd=1149 n_tup_del=0
+cb_posts seq_scan=0 seq_tup_read=0 idx_scan=51112 idx_tup_fetch=51112 n_tup_ins=0 n_tup_upd=24440 n_tup_del=0
+cb_users seq_scan=0 seq_tup_read=0 idx_scan=46585 idx_tup_fetch=46585 n_tup_ins=0 n_tup_upd=23062 n_tup_del=0
+posts=64000 md5=d8acdfd5d43407d2d7a4892ee60f83c7 users=32000 md5=8c6a7b329529002d3b1e16370dd42d3e comments=2129403 md5=5e9a52c9cf8a131be09cc16321b09620 wrong counters=0
+pages bytes=180233 md5=3cc71fa90716accf4cae60e19af77e5c
+--- one save_many ---
+rows=1 plain: TOTAL calls=7 buffers=31 temp=0 wal_records=8 wal_bytes=561
+rows=1 tenant: TOTAL calls=6 buffers=31 temp=0 wal_records=9 wal_bytes=649
+rows=10 plain: TOTAL calls=24 buffers=322 temp=0 wal_records=85 wal_bytes=8443
+rows=10 tenant: TOTAL calls=24 buffers=342 temp=0 wal_records=89 wal_bytes=16138
+rows=100 plain: TOTAL calls=204 buffers=3360 temp=0 wal_records=866 wal_bytes=705729
+rows=100 tenant: TOTAL calls=204 buffers=3375 temp=0 wal_records=875 wal_bytes=932668
+rows=1000 plain: TOTAL calls=1970 buffers=33271 temp=0 wal_records=8752 wal_bytes=2879139
+    buffers=20556 (61.8%) calls=1 (0.1%) disk=1382 rows=1000 wal_records=6374 wal_bytes=2490738 (86.5%) | INSERT INTO "cb_comments" ("tenant_id", "post_id", "author_id", "body") VALUES ($1, $2, $3, $4), ($5, $6, $7, $8), ($9, $10, $11, $12), ($13, $14, $15, $16), ($17, $18, $19, $20), ($21, $22, $23, $24), ($25, $26, $27, $28), ($29, $30, $31, $32), ($33, $34, $35, $36), ($37, $38, $39, $40), ($41, $42, $43, $44), ($45, $46, $47, $48), ($49, $50, $51, $52), ($53, $54, $55, $56), ($57, $58, $59, $60), 
+    buffers=6741 (20.3%) calls=991 (50.3%) disk=34 rows=991 wal_records=1340 wal_bytes=314126 (10.9%) | UPDATE "cb_posts" SET "comment_count" = "comment_count" + $1 WHERE "cb_posts"."id" = $2
+    buffers=5974 (18.0%) calls=975 (49.5%) disk=0 rows=975 wal_records=1038 wal_bytes=74275 (2.6%) | UPDATE "cb_users" SET "comment_count" = "comment_count" + $1 WHERE "cb_users"."id" = $2
+    buffers=0 (0.0%) calls=1 (0.1%) disk=0 rows=0 wal_records=0 wal_bytes=0 (0.0%) | BEGIN
+    buffers=0 (0.0%) calls=1 (0.1%) disk=0 rows=0 wal_records=0 wal_bytes=0 (0.0%) | COMMIT
+    buffers=0 (0.0%) calls=1 (0.1%) disk=0 rows=0 wal_records=0 wal_bytes=0 (0.0%) | SET statement_timeout = DEFAULT
+rows=1000 tenant: TOTAL calls=1972 buffers=32271 temp=0 wal_records=8857 wal_bytes=1125569
+    buffers=19484 (60.4%) calls=1 (0.1%) disk=800 rows=1000 wal_records=6436 wal_bytes=722109 (64.2%) | INSERT INTO "cb_comments" ("tenant_id", "post_id", "author_id", "body") VALUES ($1, $2, $3, $4), ($5, $6, $7, $8), ($9, $10, $11, $12), ($13, $14, $15, $16), ($17, $18, $19, $20), ($21, $22, $23, $24), ($25, $26, $27, $28), ($29, $30, $31, $32), ($33, $34, $35, $36), ($37, $38, $39, $40), ($41, $42, $43, $44), ($45, $46, $47, $48), ($49, $50, $51, $52), ($53, $54, $55, $56), ($57, $58, $59, $60), 
+    buffers=6742 (20.9%) calls=989 (50.2%) disk=34 rows=969 wal_records=1347 wal_bytes=325929 (29.0%) | UPDATE "cb_posts" SET "comment_count" = "comment_count" + $1 WHERE "cb_posts"."id" = $2 AND CAST("cb_posts"."tenant_id" AS TEXT) IS NOT DISTINCT FROM $3
+    buffers=6045 (18.7%) calls=979 (49.6%) disk=2 rows=959 wal_records=1074 wal_bytes=77531 (6.9%) | UPDATE "cb_users" SET "comment_count" = "comment_count" + $1 WHERE "cb_users"."id" = $2 AND CAST("cb_users"."tenant_id" AS TEXT) IS NOT DISTINCT FROM $3
+    buffers=0 (0.0%) calls=1 (0.1%) disk=0 rows=0 wal_records=0 wal_bytes=0 (0.0%) | BEGIN
+    buffers=0 (0.0%) calls=1 (0.1%) disk=0 rows=0 wal_records=0 wal_bytes=0 (0.0%) | COMMIT
+    buffers=0 (0.0%) calls=1 (0.1%) disk=0 rows=0 wal_records=0 wal_bytes=0 (0.0%) | SET statement_timeout = DEFAULT
+posts=64000 md5=d6db395866deb18ad2d68b81fc6c672c users=32000 md5=98ffa726da286a7d55bdc7a93d568578 comments=2131625 md5=b8f05c85fbca056e6d260224772dfc4f wrong counters=44
+test counter_bulk_save_profile::counter_bulk_save_profile ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 33 filtered out; finished in 142.61s
+

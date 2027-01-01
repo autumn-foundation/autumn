@@ -982,6 +982,26 @@ fn coverage_lanes_add_swap_before_they_build() {
     assert!(swap < build, "`coverage` must add swap before it builds");
 }
 
+/// The Docker sweep compiles `integration_tests` with its own feature set, so
+/// it needs the same swap as `test-build`. Without it, the runner can stop in
+/// the middle of the sweep, with no cargo error and no log.
+#[test]
+fn docker_sweep_adds_swap_before_it_builds() {
+    let root = workspace_root();
+    // A Windows checkout can turn LF into CRLF.
+    let ci = std::fs::read_to_string(root.join(".github/workflows/ci.yml"))
+        .expect("read ci.yml")
+        .replace("\r\n", "\n");
+    let job = ci_job(&ci, "test-docker");
+    let swap = job
+        .find("run: cargo xtask runner swap")
+        .expect("`test-docker` must add swap with `cargo xtask runner swap`");
+    let sweep = job
+        .find("run: cargo xtask docker-sweep")
+        .expect("`test-docker` runs `cargo xtask docker-sweep`");
+    assert!(swap < sweep, "`test-docker` must add swap before the sweep");
+}
+
 /// The compile of `integration_tests` can pass a hosted runner's 16 GiB, also
 /// when it runs alone. `test-build` adds swap before that compile. A warm build
 /// ends with less free disk than the swap file, so the archive step removes

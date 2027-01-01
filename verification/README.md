@@ -843,6 +843,19 @@ The proptests in `autumn-devtools-core` (`i1_…` to `i7_…`) check the same
 rules on the runtime code. The header parsing the guard depends on is covered
 by its table tests.
 
+## Multipart boundary search
+
+`multipart_boundary_search.rs` models `find_bytes` in
+`crates/autumn-web/src/security/multipart_scan.rs`. The CSRF and submit-token
+guards find their form field with it. Verify it with:
+
+```sh
+verus verification/multipart_boundary_search.rs
+```
+
+It proves that the search gives the first match, and `None` only when there is
+no match: the positions it jumps over are not matches.
+
 ## Bounded body read
 
 `body_prefix.rs` models `collect_body_prefix` in

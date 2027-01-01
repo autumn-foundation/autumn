@@ -1699,6 +1699,11 @@ jobs:
       # toolchains a Rust build never uses, before the cache is restored.
       - name: Free disk space
         run: cargo xtask runner free-disk
+      # The sweep compiles `integration_tests` with its own feature set. As in
+      # `test-build`, that compile can pass the runner's 16 GB. The runner then
+      # stops, and the job ends with no error from cargo.
+      - name: Add swap
+        run: cargo xtask runner swap
       - uses: ./.github/actions/kache
         continue-on-error: true
       - name: Install Postgres client tools (Linux)
