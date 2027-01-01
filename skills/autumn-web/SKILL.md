@@ -2966,6 +2966,8 @@ Published 0.5.0 behavior:
 - Structured per-request access log is **on by default**; disable with
   `log.access_log = false`, tune exclusions with `log.access_log_exclude`
   (probes/static excluded out of the box).
+- JSON log lines are written in batches while serving, at most 5 ms late; `WARN`
+  and above go out at once. `log.buffered = false` writes every line at once.
 - Request-scoped log context auto-tags every log line in a request; add
   custom fields with `autumn_web::log::context::with_log_field("order_id", id)`
   (prelude re-export).

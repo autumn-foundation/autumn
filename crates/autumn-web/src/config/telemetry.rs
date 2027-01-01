@@ -4,8 +4,8 @@ use serde::Deserialize;
 
 use super::defaults::{
     default_access_log, default_access_log_exclude, default_health_enabled, default_health_path,
-    default_live_path, default_log_level, default_ready_path, default_startup_path,
-    default_telemetry_environment, default_telemetry_service_name,
+    default_live_path, default_log_buffered, default_log_level, default_ready_path,
+    default_startup_path, default_telemetry_environment, default_telemetry_service_name,
     default_telemetry_service_version,
 };
 use super::error::ConfigError;
@@ -24,6 +24,7 @@ use super::error::ConfigError;
 /// assert_eq!(log.level, "info");
 /// assert_eq!(log.format, LogFormat::Auto);
 /// assert!(log.access_log);
+/// assert!(log.buffered);
 /// ```
 #[derive(Debug, Clone, Deserialize)]
 pub struct LogConfig {
@@ -68,6 +69,17 @@ pub struct LogConfig {
     /// (`health.path` etc.), mirror the new paths here.
     #[serde(default = "default_access_log_exclude")]
     pub access_log_exclude: Vec<String>,
+
+    /// Collect JSON log lines while the server accepts requests, and write
+    /// them together at most 5 ms later. Default: `true`.
+    ///
+    /// A `WARN` or `ERROR` line is written at once, together with every line
+    /// before it. No line is dropped, but a process that is killed or calls
+    /// `std::process::exit` can lose the `INFO` lines of its last 5 ms. Set
+    /// `false` to write every line at once. Pretty output is always written at
+    /// once.
+    #[serde(default = "default_log_buffered")]
+    pub buffered: bool,
 
     /// In-memory log capture buffer for `/actuator/logfile`.
     ///

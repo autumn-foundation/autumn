@@ -399,6 +399,29 @@ Both knobs also honor environment overrides for TOML-less deployments:
 `AUTUMN_LOG__ACCESS_LOG=false` and
 `AUTUMN_LOG__ACCESS_LOG_EXCLUDE=/health,/internal` (comma-separated).
 
+### How the lines reach stdout
+
+With JSON output, the server collects log lines while it accepts requests and
+writes them together, at most 5 ms later. A system call for each line would cost
+a small request about a tenth of its CPU time.
+
+- Lines keep their order and none is dropped. When 1 MiB is waiting, a log call
+  writes it itself, so a slow log reader slows the app down.
+- A `WARN` or `ERROR` line is written at once, with every line before it.
+- During startup and shutdown every line is written at once.
+
+A process that is killed with `SIGKILL`, aborts, or calls
+`std::process::exit` from a handler can lose the `INFO` and lower lines of its
+last 5 ms. To write every line at once, also while serving:
+
+```toml
+[log]
+buffered = false
+```
+
+The environment variable is `AUTUMN_LOG__BUFFERED`. Pretty output, the default
+in dev, is always written at once.
+
 ## Scrub PII from logs
 
 Autumn includes a parameter scrubber for structured payloads. Today, it is wired

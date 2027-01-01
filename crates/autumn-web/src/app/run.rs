@@ -2056,6 +2056,8 @@ impl AppBuilder {
         }
 
         tracing::info!(bound = %bound_desc, "Listening");
+        // From here to the shutdown signal, JSON log lines go out in batches.
+        let _log_batches = crate::log::output::batch_while_serving();
 
         let server_shutdown_wait = server_shutdown.clone();
         // Method override wraps the whole router so it runs before route matching:
@@ -2294,6 +2296,8 @@ impl AppBuilder {
             // this socket (#1674).
             let cause = shutdown_signal(upgrade_cutover_wait, canary_state).await;
             let upgrade_cutover = matches!(cause, DrainCause::UpgradeCutover);
+            // The process ends soon, so no line may wait for a later batch.
+            crate::log::output::stop_batches();
 
             if upgrade_cutover {
                 // Skip phases 2 and 3: the successor already accepts on the same

@@ -75,6 +75,10 @@ pub(super) fn default_log_level() -> String {
     "info".to_owned()
 }
 
+pub(super) const fn default_log_buffered() -> bool {
+    true
+}
+
 pub(super) const fn default_access_log() -> bool {
     true
 }
@@ -374,6 +378,7 @@ impl Default for LogConfig {
             unfilter_parameters: Vec::new(),
             access_log: default_access_log(),
             access_log_exclude: default_access_log_exclude(),
+            buffered: default_log_buffered(),
             capture: crate::log::capture::LogCaptureConfig::default(),
         }
     }

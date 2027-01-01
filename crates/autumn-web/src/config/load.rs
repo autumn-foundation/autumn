@@ -1278,6 +1278,7 @@ impl AutumnConfig {
     /// # Log
     /// - `AUTUMN_LOG__LEVEL` → `log.level` (String, tracing filter directive)
     /// - `AUTUMN_LOG__FORMAT` → `log.format` (Auto | Pretty | Json)
+    /// - `AUTUMN_LOG__BUFFERED` → `log.buffered` (bool)
     ///
     /// # Telemetry
     /// - `AUTUMN_TELEMETRY__ENABLED` -> `telemetry.enabled` (bool)
@@ -2466,6 +2467,7 @@ impl AutumnConfig {
             "AUTUMN_LOG__ACCESS_LOG_EXCLUDE",
             &mut self.log.access_log_exclude,
         );
+        parse_env_bool(env, "AUTUMN_LOG__BUFFERED", &mut self.log.buffered);
         if let Ok(val) = env.var("AUTUMN_LOG__FORMAT") {
             match val.as_str() {
                 "Auto" => self.log.format = LogFormat::Auto,
