@@ -1,0 +1,15 @@
+$ cargo test -p autumn-web --test integration_tests rate_limit_ipv6_prefix
+# after the fix
+test rate_limit_ipv6_prefix::one_ipv6_network_gets_one_global_budget_on_a_direct_listener ... ok
+test rate_limit_ipv6_prefix::addresses_outside_public_ipv6_space_keep_a_bucket_each ... ok
+test rate_limit_ipv6_prefix::one_ipv6_network_gets_one_configured_budget ... ok
+test rate_limit_ipv6_prefix::one_ipv6_network_gets_one_throttle_budget ... ok
+
+$ cargo test -p autumn-web --lib security::rate_limit
+test security::rate_limit::tests::group_ipv6_network_groups_public_ipv6_only ... ok
+test security::rate_limit::tests::the_tier_hook_sees_the_whole_ipv6_address ... ok
+test result: ok. 98 passed; 0 failed; 0 ignored; 0 measured; 8669 filtered out; finished in 0.14s
+
+$ cargo test -p autumn-web --test integration_tests one_ipv6_network_cannot_take_every_task_slot
+test mcp_tasks::one_client_cannot_take_every_task_slot ... ok
+test mcp_tasks::one_ipv6_network_cannot_take_every_task_slot ... ok

@@ -2977,13 +2977,16 @@ fn reserve_task(
 ) -> Option<(String, Value)> {
     let task_id = server.new_task_id();
     let owner = server.task_owner(ctx);
-    // The quota key is the client IP. The caller cannot change it, so a new
-    // credential does not give a new quota.
+    // The quota key is the client IP, or its /64 network for public IPv6. The
+    // caller cannot change it, so a new credential does not give a new quota.
     let quota = ctx
         .identity
         .and_then(|id| id.addr)
         .or_else(|| ctx.peer.map(|peer| peer.ip()))
-        .map_or_else(|| "unknown".to_owned(), |ip| ip.to_string());
+        .map_or_else(
+            || "unknown".to_owned(),
+            |ip| crate::security::rate_limit::group_ipv6_network(ip.to_string()),
+        );
     let now = server.state.clock().now();
     let Some(created) = server.tasks.create(&task_id, owner, &quota, now) else {
         tracing::warn!(

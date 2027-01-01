@@ -740,7 +740,7 @@ the TTL ends, the server stops a running task and deletes the task.
 - **Quota.** One client can hold at most `max_tasks_per_caller` tasks. The
   key is the client IP that the trusted-proxy policy resolves. A caller
   cannot get a new quota with a new credential. Clients behind one NAT share
-  a quota.
+  a quota, and so do clients in one public IPv6 /64 network.
 - **Memory.** All stored results together use at most `max_stored_bytes`. If
   a result does not fit, the task completes with a tool error. The same
   budget limits how many task results buffer at one time (one per 10 MiB, at

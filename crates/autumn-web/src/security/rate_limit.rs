@@ -15,6 +15,9 @@
 //! | `api_token` | `Authorization: Bearer <token>` | client IP |
 //! | `authenticated_principal` | [`RateLimitPrincipal`] extension | client IP |
 //!
+//! A public IPv6 client is counted by its /64 network, because one client can
+//! use every address in it.
+//!
 //! # Tiered quotas
 //!
 //! Register named tiers in `autumn.toml` and map principals to tiers via
@@ -67,7 +70,7 @@
 
 use lru::LruCache;
 use std::future::Future;
-use std::net::IpAddr;
+use std::net::{IpAddr, Ipv6Addr};
 use std::num::NonZeroUsize;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex};
@@ -698,9 +701,11 @@ impl Limiter {
             }
         }
 
-        // The tenant goes into the bucket key only; the tier hook above saw the
-        // unqualified `raw_key`. See `tenant_qualify_bucket_key`.
-        let tenant_qualified_key = tenant_qualify_owned_bucket_key(self.key_strategy, raw_key);
+        // The IPv6 network and the tenant go into the bucket key only; the tier hook
+        // above saw the unqualified `raw_key`. See `group_ipv6_network` and
+        // `tenant_qualify_bucket_key`.
+        let tenant_qualified_key =
+            tenant_qualify_owned_bucket_key(self.key_strategy, group_ipv6_network(raw_key));
 
         // Each path override gets its own bucket per client, apart from the global one.
         let key = if key_ns.is_empty() {
@@ -788,6 +793,32 @@ fn strip_key_prefix(key: &str) -> &str {
     key.strip_prefix("token:")
         .or_else(|| key.strip_prefix("principal:"))
         .unwrap_or(key)
+}
+
+/// Replace a public IPv6 address in a bucket or quota key with its /64 network,
+/// so one client has one bucket.
+///
+/// A provider gives an IPv6 client a /64 or more, and the client can send each
+/// request from another of those 2^64 addresses. With a bucket per address, a
+/// per-IP limit would never bind.
+///
+/// Only global unicast space (`2000::/3`) is handed out this way. Elsewhere one
+/// /64 holds many clients, so the address stays whole: IPv4-mapped (every IPv4
+/// client of a dual-stack listener), NAT64, unique local and link-local. The
+/// `fd00::/8` address that stands for an iroh peer is one of these.
+///
+/// A `token:` or `principal:` key never parses as an address, so it passes
+/// through unchanged.
+pub(crate) fn group_ipv6_network(raw_key: String) -> String {
+    let Ok(address) = raw_key.parse::<Ipv6Addr>() else {
+        return raw_key;
+    };
+    let [a, b, c, d, ..] = address.segments();
+    if a & 0xe000 == 0x2000 {
+        format!("{a:x}:{b:x}:{c:x}:{d:x}::/64")
+    } else {
+        raw_key
+    }
 }
 
 /// Fold the ambient tenant into a `principal:`-keyed bucket key before it is
@@ -1772,8 +1803,9 @@ pub async fn __check_throttle(
         // as the tower layer does.
         return Ok(());
     };
-    // Same tenant fold-in as the global layer; see `tenant_qualify_bucket_key`.
-    let bucket_key = tenant_qualify_owned_bucket_key(key_strategy, bucket_key);
+    // Same IPv6 grouping and tenant fold-in as the global layer; see
+    // `group_ipv6_network` and `tenant_qualify_bucket_key`.
+    let bucket_key = tenant_qualify_owned_bucket_key(key_strategy, group_ipv6_network(bucket_key));
 
     let burst = f64::from(limit.max(1));
     let rps = throttle_rps(limit.max(1), per_secs);
@@ -2619,6 +2651,53 @@ mod tests {
             key_class_label("principal:user-42"),
             "authenticated principal"
         );
+    }
+
+    #[test]
+    fn group_ipv6_network_groups_public_ipv6_only() {
+        for (raw, bucket) in [
+            ("2001:db8:1:2::1", "2001:db8:1:2::/64"),
+            ("2001:db8:1:2:ffff:ffff:ffff:ffff", "2001:db8:1:2::/64"),
+            ("2001:db8:1:3::1", "2001:db8:1:3::/64"),
+            ("2000::1", "2000:0:0:0::/64"),
+            ("3fff:ffff::1", "3fff:ffff:0:0::/64"),
+            // The ranges next to 2000::/3.
+            ("1fff::1", "1fff::1"),
+            ("4000::1", "4000::1"),
+            ("::1", "::1"),
+            ("::ffff:198.51.100.7", "::ffff:198.51.100.7"),
+            ("64:ff9b::c633:6407", "64:ff9b::c633:6407"),
+            ("fd00:1:2:3::1", "fd00:1:2:3::1"),
+            ("fe80::1", "fe80::1"),
+            ("198.51.100.7", "198.51.100.7"),
+            ("token:2001:db8:1:2::1", "token:2001:db8:1:2::1"),
+            ("principal:2001:db8:1:2::1", "principal:2001:db8:1:2::1"),
+        ] {
+            assert_eq!(group_ipv6_network(raw.to_owned()), bucket, "{raw}");
+        }
+    }
+
+    #[test]
+    fn the_tier_hook_sees_the_whole_ipv6_address() {
+        let config = RateLimitConfig {
+            enabled: true,
+            ..Default::default()
+        };
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let hook_seen = Arc::clone(&seen);
+        let layer = RateLimitLayer::from_config(&config).with_tier_hook(move |value: &str| {
+            hook_seen.lock().unwrap().push(value.to_owned());
+            None
+        });
+        let mut req = Request::new(());
+        req.extensions_mut()
+            .insert(ConnectInfo(std::net::SocketAddr::from((
+                "2001:db8:1:2::1".parse::<Ipv6Addr>().unwrap(),
+                4000,
+            ))));
+        let (key, ..) = layer.limiter.resolve_key_and_params(&req).unwrap();
+        assert_eq!(key, "2001:db8:1:2::/64");
+        assert_eq!(*seen.lock().unwrap(), ["2001:db8:1:2::1"]);
     }
 
     #[test]

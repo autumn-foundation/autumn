@@ -19,6 +19,7 @@ pub mod fallback_middleware_bypass;
 pub mod hidden_column_sort_oracle;
 pub mod maintenance;
 pub mod priced_websocket;
+pub mod rate_limit_ipv6_prefix;
 pub mod rate_limit_xff_bypass;
 pub mod session_exhaustion;
 pub mod session_fixation;
