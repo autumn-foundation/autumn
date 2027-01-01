@@ -45,9 +45,10 @@ pub open spec fn shift(needle: Seq<u8>, byte: u8) -> int {
     }
 }
 
-/// The search loop from position `at`.
+/// The search loop from position `at`. It ends: each move is 1 to 255, so the
+/// measure goes down and does not go below zero.
 pub open spec fn search(hay: Seq<u8>, needle: Seq<u8>, at: int) -> Option<int>
-    decreases hay.len() - at,
+    decreases hay.len() + 255 - at,
 {
     if at < 0 || at + needle.len() > hay.len() || needle.len() == 0 {
         None
@@ -117,7 +118,7 @@ pub proof fn search_is_sound(hay: Seq<u8>, needle: Seq<u8>, at: int)
                 p < found ==> !#[trigger] matches_at(hay, needle, p),
             None => forall|p: int| !#[trigger] matches_at(hay, needle, p),
         }),
-    decreases hay.len() - at,
+    decreases hay.len() + 255 - at,
 {
     if at + needle.len() <= hay.len() && !matches_at(hay, needle, at) {
         lemma_shift_skips_no_match(hay, needle, at);
