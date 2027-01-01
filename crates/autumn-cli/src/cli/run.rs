@@ -3,7 +3,7 @@
 use crate::{
     a11y, aeo, agents, alert, assets, build, cache_audit, canary, canary_verdict, capacity,
     capacity_driver, capsule, check, cold_start_driver, config, console, contracts, credentials,
-    data, data_flow, db, db_pull, dev, dev_loop_bench, doctor, edge, edge_bundle, exit,
+    data, data_flow, db, db_pull, dev, dev_loop_bench, doctor, drain, edge, edge_bundle, exit,
     experiments, export, flags, fleet, generate, graph, i18n, iroh, jobs, latency_driver,
     lifecycle, load_shed, logs_triage, maintenance, migrate, monitor, new, openapi,
     overload_driver, patch_check, plugin, plugin_sandbox, posture, retention, routes, routes_audit,
@@ -20,8 +20,8 @@ use super::edge_args::{CapsuleCommands, EdgeCommands, JobsSubcommands};
 use super::fleet_args::ShardSubcommand;
 use super::migrate_args::MigrateCommands;
 use super::ops_args::{
-    AlertCommands, CanaryCommands, LoadShedCommands, LogsCommands, MaintenanceCommands,
-    ScheduleCommands, SloCommands,
+    AlertCommands, CanaryCommands, DrainCommands, LoadShedCommands, LogsCommands,
+    MaintenanceCommands, ScheduleCommands, SloCommands,
 };
 use super::plugin_args::{PluginSubcommands, run_plugin_index};
 use super::project_args::{AssetsCommands, ConfigCommands, CredentialsCommands};
@@ -368,6 +368,13 @@ pub fn run_command(command: Commands) -> Result<(), exit::Exit> {
         },
         Commands::LoadShed(LoadShedCommands::Replay { log, limit }) => {
             load_shed::run(&log, limit.map(std::num::NonZeroUsize::get))?;
+        }
+        Commands::Drain(DrainCommands::Replay {
+            log,
+            kill_after,
+            timeout,
+        }) => {
+            drain::run(&log, timeout, kill_after.map(std::num::NonZeroU64::get))?;
         }
         Commands::Schedule(ScheduleCommands::Forecast(args)) => {
             schedule::run(&schedule::ForecastOptions {

@@ -1103,6 +1103,50 @@ spec:
 > emitted just before `exit(1)` is the durable signal — ship those logs to
 > your log aggregator and alert on `exit_code=1` log events as a backup SLI.
 
+### Which requests would a restart cut off?
+
+That counter tells you after a deploy has cut a request. The access log can
+tell you before: it says how long each request ran. `autumn drain replay`
+compares that with the time a restart leaves:
+
+```bash
+AUTUMN_ENV=prod autumn drain replay --log shop-1.log --kill-after 30
+```
+
+```text
+🍂 Drain replay: shop-1.log (41069 request(s), 2026-12-28 09:00:00 to 2026-12-28 20:56:43 UTC)
+
+   A restart gives running requests 25 s to finish (killed 30 s after the signal, and server.prestop_grace_secs takes 5 s of that).
+   ❌ 10 of 41069 request(s) ran longer than that. A restart at a random moment of this log cuts at least one in 0.04% of cases:
+             7  GET /reports/{year}  (longest 29.6 s)
+             3  POST /import  (longest 26.5 s)
+   Worst moment for the signal: 2026-12-28 10:09:34 UTC, which cuts 1.
+   To cut none of them, let the platform wait 40 s after the signal. The on_shutdown hooks share that time, so leave some room.
+   ⚠️  The app can take 40 s to stop, but the platform kills it after 30 s. A drain that lasts that long skips the on_shutdown hooks.
+```
+
+`--kill-after` is the time the platform waits after the stop signal before it
+kills the process. Without a setting that is 30 s on Kubernetes
+(`terminationGracePeriodSeconds`, which includes a `preStop` hook) and 10 s for
+`docker stop`. Both are less than the 40 s that the prod profile can take, so
+the platform, and not Autumn, decides what is cut.
+
+It exits `0` when nothing is cut, `2` when something is, and `1` when the
+configuration or a log cannot be read. `--timeout <SECS>` tries another
+`shutdown_timeout_secs`.
+
+- **One log per replica.** Repeat `--log` for more replicas, and each log is
+  judged alone.
+- **The percentage is for one restart at a random moment** of the time the log
+  covers. Each replica of a rolling deploy is one restart.
+- **What the log does not show.** It leaves out a request that a restart or the
+  client already cut off, and the paths in `log.access_log_exclude`. Its
+  duration ends when the response starts, so a long download, an SSE stream or
+  a WebSocket looks short.
+- A longer limit is not the only fix. A handler can stop early with
+  [`ShutdownToken`](timeouts-and-budgets.md#the-drain-window-and-shutdowntoken),
+  or the work can move to a [job](jobs.md).
+
 ### Job and scheduler drain contract
 
 `#[job]` workers stop dequeuing new jobs when the listener closes (phase 5).

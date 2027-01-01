@@ -42,7 +42,7 @@ use crate::log_line::LogLine;
 use crate::maintenance::plan::Gate;
 use crate::slo::check;
 
-/// The exit code for a ceiling that refuses a request of the log.
+/// The exit code for a limit that refuses or cuts a request of the log.
 pub const EXIT_REFUSED: i32 = 2;
 
 /// How many of the refused routes the report names.
@@ -66,18 +66,18 @@ const SERVICE_UNAVAILABLE: u16 = 503;
 
 /// One request on the time line, in microseconds since the epoch.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-struct Served {
-    start: i64,
-    end: i64,
+pub struct Served {
+    pub start: i64,
+    pub end: i64,
     /// An index into [`Traffic::routes`].
-    route: usize,
+    pub route: usize,
 }
 
 /// The requests of one log that take a place under the ceiling.
 #[derive(Debug, Default)]
 pub struct Traffic {
     /// Sorted by start.
-    served: Vec<Served>,
+    pub served: Vec<Served>,
     /// `METHOD route` names.
     routes: Vec<String>,
     /// Requests answered `503`.
@@ -90,6 +90,15 @@ pub struct Traffic {
     skipped: u64,
     /// How often the log steps back in time.
     rewinds: u64,
+}
+
+impl Traffic {
+    /// When the first request starts and the last one ends.
+    pub fn span(&self) -> (i64, i64) {
+        let first = self.served.first().map_or(0, |r| r.start);
+        let last = self.served.iter().map(|r| r.end).max().unwrap_or(0);
+        (first, last)
+    }
 }
 
 /// Why a log cannot be replayed.
@@ -214,13 +223,14 @@ fn join_tool_calls(outer: &mut [Served], inner: &mut Vec<Served>) -> usize {
 pub struct InFlight {
     pub peak: usize,
     /// When the peak was first reached.
-    peak_at: i64,
+    pub peak_at: i64,
     /// This many or fewer for 99% of the time the log covers.
     pub usual: usize,
 }
 
-/// Measures the requests in flight, with no ceiling.
-fn in_flight(served: &[Served]) -> InFlight {
+/// Measures the requests in flight, with no ceiling. `served` is sorted by
+/// start.
+pub fn in_flight(served: &[Served]) -> InFlight {
     let mut now = served.first().map_or(0, |request| request.start);
     let (mut peak, mut peak_at) = (0, now);
     // The microseconds spent at each count.
@@ -361,23 +371,21 @@ impl Ceiling {
 }
 
 /// `2026-12-28 12:03:07`, in UTC.
-fn clock(micros: i64) -> String {
+pub fn clock(micros: i64) -> String {
     jiff::Timestamp::from_microsecond(micros).map_or_else(
         |_| "-".to_owned(),
         |at| at.strftime("%Y-%m-%d %H:%M:%S").to_string(),
     )
 }
 
-/// The human report for one log, and whether the ceiling refuses anything.
-#[must_use]
-pub fn render(traffic: &Traffic, ceiling: &Ceiling, source: &str) -> (String, bool) {
-    let mut out = String::new();
+/// The first lines of a report on one log: what it covers and what was left
+/// out.
+pub fn render_head(out: &mut String, title: &str, traffic: &Traffic, source: &str) {
     let served = &traffic.served;
-    let first = served.first().map_or(0, |r| r.start);
-    let last = served.iter().map(|r| r.end).max().unwrap_or(0);
+    let (first, last) = traffic.span();
     let _ = writeln!(
         out,
-        "\u{1F342} Load-shed replay: {source} ({} request(s), {} to {} UTC)",
+        "\u{1F342} {title}: {source} ({} request(s), {} to {} UTC)",
         served.len(),
         clock(first),
         clock(last),
@@ -395,6 +403,27 @@ pub fn render(traffic: &Traffic, ceiling: &Ceiling, source: &str) -> (String, bo
             let _ = writeln!(out, "   ({count} {what})");
         }
     }
+}
+
+/// Says so when the log looks like the log of several replicas. `per` is what
+/// each replica has for itself.
+pub fn render_rewinds(out: &mut String, traffic: &Traffic, per: &str) {
+    if traffic.rewinds > 0 {
+        let _ = writeln!(
+            out,
+            "   \u{26A0}\u{FE0F}  The log goes back in time {} time(s), so it is likely the log of \
+             several replicas. {per} is per replica: give each its own `--log`.",
+            traffic.rewinds
+        );
+    }
+}
+
+/// The human report for one log, and whether the ceiling refuses anything.
+#[must_use]
+pub fn render(traffic: &Traffic, ceiling: &Ceiling, source: &str) -> (String, bool) {
+    let mut out = String::new();
+    let served = &traffic.served;
+    render_head(&mut out, "Load-shed replay", traffic, source);
     let in_flight = in_flight(served);
     let _ = writeln!(
         out,
@@ -439,14 +468,7 @@ pub fn render(traffic: &Traffic, ceiling: &Ceiling, source: &str) -> (String, bo
             traffic.unavailable
         );
     }
-    if traffic.rewinds > 0 {
-        let _ = writeln!(
-            out,
-            "   \u{26A0}\u{FE0F}  The log goes back in time {} time(s), so it is likely the log of \
-             several replicas. The ceiling is per replica: give each its own `--log`.",
-            traffic.rewinds
-        );
-    }
+    render_rewinds(&mut out, traffic, "The ceiling");
     (out, exceeded)
 }
 
@@ -472,18 +494,33 @@ fn render_limit(
         clock(first.start),
         clock(last.start),
     );
-    let mut counts = vec![0u64; traffic.routes.len()];
-    for request in refused {
-        counts[request.route] += 1;
+    render_routes(out, traffic, refused, |_| String::new());
+}
+
+/// Counts `requests` by route and names the routes with the most. `note` adds
+/// to a route's line what it makes of the longest request there, in
+/// microseconds.
+pub fn render_routes(
+    out: &mut String,
+    traffic: &Traffic,
+    requests: &[Served],
+    note: impl Fn(i64) -> String,
+) {
+    let mut tally = vec![(0u64, 0i64); traffic.routes.len()];
+    for request in requests {
+        let (count, longest) = &mut tally[request.route];
+        *count += 1;
+        *longest = (*longest).max(request.end.saturating_sub(request.start));
     }
-    let mut routes: Vec<(u64, &str)> = counts
+    let mut routes: Vec<(u64, &str, i64)> = tally
         .into_iter()
-        .zip(traffic.routes.iter().map(String::as_str))
-        .filter(|(count, _)| *count > 0)
+        .zip(&traffic.routes)
+        .filter(|((count, _), _)| *count > 0)
+        .map(|((count, longest), name)| (count, name.as_str(), longest))
         .collect();
-    routes.sort_by_key(|&(count, name)| (Reverse(count), name));
-    for (count, name) in routes.iter().take(TOP_ROUTES) {
-        let _ = writeln!(out, "      {count:>8}  {name}");
+    routes.sort_by_key(|&(count, name, _)| (Reverse(count), name));
+    for &(count, name, longest) in routes.iter().take(TOP_ROUTES) {
+        let _ = writeln!(out, "      {count:>8}  {name}{}", note(longest));
     }
     if let Some(more) = routes.len().checked_sub(TOP_ROUTES).filter(|&n| n > 0) {
         let _ = writeln!(out, "      and {more} more route(s)");
@@ -501,24 +538,36 @@ pub fn run(logs: &[PathBuf], limit: Option<usize>) -> Result<(), Exit> {
 /// [`run`] with the configuration already read.
 pub fn run_with(config: &AutumnConfig, logs: &[PathBuf], limit: Option<usize>) -> Result<(), Exit> {
     let ceiling = Ceiling::new(config, limit)?;
+    replay_logs(config, logs, |traffic, source| {
+        render(traffic, &ceiling, source)
+    })
+}
+
+/// Reads each log of `logs`, prints the report `judge` makes of it, and exits
+/// with [`EXIT_REFUSED`] when it finds one of them wanting.
+pub fn replay_logs(
+    config: &AutumnConfig,
+    logs: &[PathBuf],
+    judge: impl Fn(&Traffic, &str) -> (String, bool),
+) -> Result<(), Exit> {
     let gate = Gate::new(config, false);
     let mut report = String::new();
-    let mut exceeded = false;
+    let mut failed = false;
     for log in logs {
         let (source, traffic) = check::read_log(log, |reader| read(&gate, reader));
         let traffic = traffic
             .map_err(|e| Exit::failure(format!("Error: cannot replay the log {source}: {e}")))?;
-        let (text, over) = render(&traffic, &ceiling, &source);
+        let (text, found) = judge(&traffic, &source);
         if !report.is_empty() {
             report.push('\n');
         }
         report.push_str(&text);
-        exceeded |= over;
+        failed |= found;
     }
     std::io::stdout()
         .write_all(report.as_bytes())
         .map_err(|e| Exit::failure(format!("Error: cannot write the report: {e}")))?;
-    Exit::check(if exceeded { EXIT_REFUSED } else { 0 })
+    Exit::check(if failed { EXIT_REFUSED } else { 0 })
 }
 
 #[cfg(test)]
