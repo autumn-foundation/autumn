@@ -107,6 +107,8 @@ mod cost_deferral_durable;
 mod cost_metering;
 #[cfg(all(feature = "db", feature = "test-support"))]
 mod counter_bulk_delete_profile;
+#[cfg(all(feature = "db", feature = "test-support"))]
+mod counter_bulk_save_profile;
 #[cfg(feature = "db")]
 mod cursor_page_profile;
 #[cfg(feature = "acme")]
