@@ -2,29 +2,29 @@
 # unit: per iteration (N-iteration run minus zero-iteration run, divided by N)
 # tool: valgrind --tool=dhat, by first workspace frame
 
-bytes allocated: 18,746,054
-blocks allocated: 636
-peak live bytes (whole run): 11,022,298
+bytes allocated: 15,557,353
+blocks allocated: 625
+peak live bytes (whole run): 10,742,544
 
          bytes      blocks  site
 
-     8,832,381          22  autumn_web::security::body_prefix::collect_body_prefix::{closure#0}
      6,488,937           4  <multer::buffer::StreamBuffer>::poll_stream
-     2,298,324          55  <autumn_web::storage::local::LocalBlobStore as autumn_web::storage::BlobStore>::put_stream::{closure#0}
-     1,052,672           4  <hyper::proto::h1::io::Buffered>::poll_read_from_io
+     5,451,257          11  <autumn_web::security::body_prefix::Prefix>::push
+     2,297,992          52  <autumn_web::storage::local::LocalBlobStore as autumn_web::storage::BlobStore>::put_stream::{closure#0}
+     1,245,184           5  <hyper::proto::h1::io::Buffered>::poll_read_from_io
         12,288           3  file_upload::main::{closure#3}
          6,744           9  <autumn_web::security::headers::SecurityHeadersFuture as core::future::future::Future>::poll
          5,712           9  <http::header::map::HeaderMap>::try_reserve_one
-         4,647          12  <autumn_web::security::submit_token::SubmitTokenService as tower_service::Service>::call
-         4,140          18  <http::extensions::Extensions>::insert
+         5,004          24  <http::extensions::Extensions>::insert
+         4,743          12  <autumn_web::security::submit_token::SubmitTokenService as tower_service::Service>::call
          3,936           3  autumn_web::one_handler::one_handler::{closure#0}
          3,423          21  <autumn_web::security::csrf::CsrfService as tower_service::Service>::call
-         3,192          60  <autumn_web::assets::AssetCacheControlFuture as core::future::future::Future>::poll
+         2,896          27  <autumn_web::assets::AssetCacheControlFuture as core::future::future::Future>::poll
          2,509          18  autumn_web::storage::local::write_meta_sidecar::{closure#0}
          2,307           9  <autumn_web::security::trusted_proxies::TrustedProxiesService as tower_service::Service>::call
+         2,232           6  <tower::util::map_future::MapFuture as tower_service::Service>::call
          2,208           3  <autumn_web::storage::local::LocalBlobStore as autumn_web::storage::BlobStore>::put_stream
          2,096          18  autumn_web::storage::local::atomic_replace::{closure#0}
-         1,824           9  <autumn_web::reporting::ReportingFuture as core::future::future::Future>::poll
+         2,016          12  <autumn_web::reporting::ReportingFuture as core::future::future::Future>::poll
          1,296          18  <http::header::map::HeaderMap>::try_with_capacity
          1,287          36  autumn_web::storage::local::temp_sibling_path
-         1,272           3  <tower::util::map_future::MapFuture as tower_service::Service>::call
