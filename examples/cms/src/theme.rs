@@ -627,6 +627,37 @@ mod tests {
     }
 
     #[test]
+    fn shortcodes_do_not_expand_inside_a_sanitized_attribute() {
+        // A Contributor writes a post whose markdown link title carries a
+        // shortcode. The sanitizer keeps the `title="[note ...]"` attribute
+        // verbatim, so expansion must not reach inside it: the handler emits
+        // its own `"` around its markup, and expanded inside an attribute value
+        // those quotes break out of it. The handler's tokens then become
+        // attributes on the surrounding element; an app handler that
+        // interpolates attacker data into an attribute turns the attacker's
+        // tokens into attributes the same way.
+        shortcodes::add_shortcode("note", |attrs| {
+            let text = attrs.get("text").map_or("", String::as_str);
+            format!(
+                "<aside class=\"border-l-4\">{}</aside>",
+                shortcodes::escape_html(text)
+            )
+        });
+        let rendered =
+            render_content(r#"[l](https://e.example "[note text=SENTINEL]")"#).into_string();
+        assert!(
+            !rendered.contains("<aside"),
+            "shortcode expanded inside a sanitized attribute: {rendered}"
+        );
+        // Confinement, not removal: the same shortcode in prose still expands.
+        let prose = render_content("[note text=SENTINEL]").into_string();
+        assert!(
+            prose.contains("<aside"),
+            "a text-context shortcode must still expand: {prose}"
+        );
+    }
+
+    #[test]
     fn document_title_falls_back_to_the_site_title() {
         let settings = Settings::default();
         assert_eq!(document_title("", &settings), settings.site_title);

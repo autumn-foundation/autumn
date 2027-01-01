@@ -1,0 +1,10 @@
+$ cargo test -p cms --lib shortcodes_do_not_expand_inside_a_sanitized_attribute -- --nocapture
+
+running 1 test
+
+thread 'theme::tests::shortcodes_do_not_expand_inside_a_sanitized_attribute' panicked at examples/cms/src/theme.rs:648:9:
+shortcode expanded inside a sanitized attribute: <p><a href="https://e.example" title="<aside class="border-l-4">SENTINEL</aside>" rel="noopener noreferrer nofollow">l</a></p>
+
+test theme::tests::shortcodes_do_not_expand_inside_a_sanitized_attribute ... FAILED
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 119 filtered out; finished in 0.00s
