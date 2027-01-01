@@ -119,13 +119,16 @@ fn the_report_names_the_routes_the_worst_moment_and_the_fix() {
     );
     // 16.2 s and 1 s of harmful moments; the second report's fall inside.
     assert_has(&report, "3 of 5 request(s) ran longer than that.");
-    assert_has(&report, "at least one in 1.72% of cases:");
+    assert_has(
+        &report,
+        "A drain that starts at a random moment of this log cuts at least one in 1.72% of cases:",
+    );
     assert_has(&report, "       2  GET /reports  (longest 41.2 s)\n");
     assert_has(&report, "       1  GET /export  (longest 26.0 s)\n");
     // Both reports run at 12:01:10, and the signal comes 5 s before that.
     assert_has(
         &report,
-        "the signal: 2026-12-28 12:01:05 UTC, which cuts 2.",
+        "the signal: 2026-12-28 12:01:05.000000 UTC, which cuts 2.",
     );
     assert_has(
         &report,
@@ -165,15 +168,15 @@ fn the_report_names_the_routes_the_worst_moment_and_the_fix() {
 #[test]
 fn a_kill_within_the_grace_cuts_what_runs_at_the_kill() {
     // Killed 3 s after the signal, 2 s before the listener would stop.
-    let traffic = traffic(&[("/reports", 100_000, 110_000)]);
+    let traffic = traffic(&[("/reports", 100_250, 110_000)]);
     let (report, found) = render(&traffic, window(5, 35, Some(3)), "a");
     assert!(found);
     assert_has(&report, "0 s to finish (killed 3 s after the signal");
     assert_has(&report, "takes 3 s of that");
-    // The report starts at 12:01:40.
+    // The report starts at 12:01:40.25.
     assert_has(
         &report,
-        "the signal: 2026-12-28 12:01:37 UTC, which cuts 1.",
+        "the signal: 2026-12-28 12:01:37.250000 UTC, which cuts 1.",
     );
 }
 

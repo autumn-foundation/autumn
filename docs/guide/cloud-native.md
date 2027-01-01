@@ -1117,10 +1117,10 @@ AUTUMN_ENV=prod autumn drain replay --log shop-1.log --kill-after 30
 🍂 Drain replay: shop-1.log (41069 request(s), 2026-12-28 09:00:00 to 2026-12-28 20:56:43 UTC)
 
    A restart gives running requests 25 s to finish (killed 30 s after the signal, and server.prestop_grace_secs takes 5 s of that).
-   ❌ 10 of 41069 request(s) ran longer than that. A restart at a random moment of this log cuts at least one in 0.04% of cases:
+   ❌ 10 of 41069 request(s) ran longer than that. A drain that starts at a random moment of this log cuts at least one in 0.04% of cases:
              7  GET /reports/{year}  (longest 29.6 s)
              3  POST /import  (longest 26.5 s)
-   Worst moment for the signal: 2026-12-28 10:09:34 UTC, which cuts 1.
+   Worst moment for the signal: 2026-12-28 10:09:34.523969 UTC, which cuts 1.
    To cut none of them, let the platform wait 40 s after the signal. The on_shutdown hooks share that time, so leave some room.
    ⚠️  The app can take 40 s to stop, but the platform kills it after 30 s. A drain that lasts that long skips the on_shutdown hooks.
 ```
@@ -1137,8 +1137,8 @@ configuration or a log cannot be read. `--timeout <SECS>` tries another
 
 - **One log per replica.** Repeat `--log` for more replicas, and each log is
   judged alone.
-- **The percentage is for one restart at a random moment** of the time the log
-  covers. Each replica of a rolling deploy is one restart.
+- **The percentage is for one drain that starts at a random moment** of the time
+  the log covers. The drain starts after the prestop grace. Each replica of a rolling deploy is one restart.
 - **What the log does not show.** It leaves out a request that a restart or the
   client already cut off, and the paths in `log.access_log_exclude`. Its
   duration ends when the response starts, so a long download, an SSE stream or

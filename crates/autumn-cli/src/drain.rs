@@ -89,7 +89,8 @@ fn micros(secs: u64) -> i64 {
 pub struct Cuts {
     /// The requests that run longer than the window, sorted by start.
     requests: Vec<Served>,
-    /// The share of moments at which a restart cuts at least one, 0 to 1.
+    /// The share of the log's moments at which a window that opens cuts at
+    /// least one, 0 to 1.
     share: f64,
     /// The most requests one restart cuts.
     worst: usize,
@@ -153,6 +154,11 @@ fn percent(share: f64) -> String {
     }
 }
 
+/// `2026-12-28 12:03:07.250000`, in UTC.
+fn exact(micros: i64) -> String {
+    format!("{}.{:06}", clock(micros), micros.rem_euclid(MICROS_PER_SEC))
+}
+
 /// The human report for one log, and whether a restart cuts anything.
 #[must_use]
 pub fn render(traffic: &Traffic, window: Window, source: &str) -> (String, bool) {
@@ -209,8 +215,8 @@ pub fn render(traffic: &Traffic, window: Window, source: &str) -> (String, bool)
 fn render_cuts(out: &mut String, traffic: &Traffic, window: Window, cuts: &Cuts) {
     let _ = writeln!(
         out,
-        "   \u{274C} {} of {} request(s) ran longer than that. A restart at a random moment of \
-         this log cuts at least one in {} of cases:",
+        "   \u{274C} {} of {} request(s) ran longer than that. A drain that starts at a random \
+         moment of this log cuts at least one in {} of cases:",
         cuts.requests.len(),
         traffic.served.len(),
         percent(cuts.share),
@@ -223,7 +229,8 @@ fn render_cuts(out: &mut String, traffic: &Traffic, window: Window, cuts: &Cuts)
     let _ = writeln!(
         out,
         "   Worst moment for the signal: {} UTC, which cuts {}.",
-        clock(cuts.worst_at.saturating_sub(micros(window.grace()))),
+        // To the microsecond: a moment earlier can miss the last request.
+        exact(cuts.worst_at.saturating_sub(micros(window.grace()))),
         cuts.worst,
     );
 
