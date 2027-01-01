@@ -17,6 +17,29 @@ use crate::theme::{REM_PX, space};
 /// The side of a checkbox, 1 rem.
 const BOX_PX: f32 = REM_PX;
 
+/// What an input that holds nothing asks for.
+pub const FILL_IN: &str = "Fill in this field.";
+
+/// What a control that holds nothing asks for.
+const fn fill_in(control: &View) -> &'static str {
+    match control {
+        View::Select { .. } => "Choose an option.",
+        _ => FILL_IN,
+    }
+}
+
+/// What a screen reader says of a control after its name: `note`, its error
+/// or its hint, and first whether it is required. GPUI has no attribute for
+/// that.
+#[must_use]
+pub fn description(required: bool, note: Option<&str>) -> Option<String> {
+    match (required, note) {
+        (true, Some(note)) => Some(format!("Required. {note}")),
+        (true, None) => Some("Required.".to_owned()),
+        (false, note) => note.map(str::to_owned),
+    }
+}
+
 impl<'a> Painter<'a, '_> {
     /// The control `node`, one of [`View::Input`], [`View::Select`] and
     /// [`View::Checkbox`].
@@ -31,13 +54,18 @@ impl<'a> Painter<'a, '_> {
         let control = match (node, slot) {
             (
                 View::Input {
-                    label, hint, error, ..
+                    label,
+                    hint,
+                    required,
+                    error,
+                    ..
                 },
-                Some((_, _, Slot::Text { field, .. })),
+                Some((form, name, Slot::Text { field, .. })),
             ) => self.field(
                 label,
+                *required,
                 hint.as_deref(),
-                error.as_deref(),
+                self.warning(form, name, node).or(error.as_deref()),
                 field.clone().into_any_element(),
                 path,
             ),
@@ -46,13 +74,15 @@ impl<'a> Painter<'a, '_> {
                     label,
                     options,
                     value,
+                    required,
                     error,
                     ..
                 },
                 Some((form, name, slot)),
             ) => {
-                let select = self.select(form, name, slot, label, options, value, error.as_deref());
-                self.field(label, None, error.as_deref(), select, path)
+                let error = self.warning(form, name, node).or(error.as_deref());
+                let select = self.select(form, name, slot, label, options, value, *required, error);
+                self.field(label, *required, None, error, select, path)
             }
             (View::Checkbox { label, checked, .. }, Some((form, name, slot))) => {
                 self.checkbox(form, name, slot, label, *checked)
@@ -65,10 +95,18 @@ impl<'a> Painter<'a, '_> {
         }
     }
 
+    /// What to say at the control `name` when it stopped a submit.
+    fn warning(&self, form: &Key, name: &Key, node: &View) -> Option<&'static str> {
+        self.missing
+            .is_some_and(|(f, n)| f == form && n == name)
+            .then(|| fill_in(node))
+    }
+
     /// `control` under its label, its error and its hint.
     fn field(
         &self,
         label: &str,
+        required: bool,
         hint: Option<&str>,
         error: Option<&str>,
         control: AnyElement,
@@ -98,7 +136,13 @@ impl<'a> Painter<'a, '_> {
                     .text_size(px(t.font_sm))
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(rgb(t.text))
-                    .child(label.to_owned()),
+                    .flex()
+                    .flex_row()
+                    .gap(px(space(Space::Xs)))
+                    .child(label.to_owned())
+                    .when(required, |d| {
+                        d.child(div().text_color(rgb(t.danger)).child("*"))
+                    }),
             )
             .children(error)
             .children(hint)
@@ -117,6 +161,7 @@ impl<'a> Painter<'a, '_> {
         label: &str,
         options: &[Choice],
         value: &str,
+        required: bool,
         error: Option<&str>,
     ) -> AnyElement {
         let t = self.theme;
@@ -145,7 +190,7 @@ impl<'a> Painter<'a, '_> {
             .aria_value(chosen.to_owned())
             .aria_expanded(open)
             .when_some(
-                error.map(str::to_owned),
+                description(required, error),
                 gpui::StatefulInteractiveElement::aria_description,
             )
             .track_focus(&slot.focus_handle(self.cx))
@@ -316,5 +361,21 @@ impl<'a> Painter<'a, '_> {
                     .child(label.to_owned()),
             )
             .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_required_control_says_so_before_its_note() {
+        assert_eq!(description(false, None), None);
+        assert_eq!(description(false, Some("Bad.")).as_deref(), Some("Bad."));
+        assert_eq!(description(true, None).as_deref(), Some("Required."));
+        assert_eq!(
+            description(true, Some(FILL_IN)).as_deref(),
+            Some("Required. Fill in this field.")
+        );
     }
 }

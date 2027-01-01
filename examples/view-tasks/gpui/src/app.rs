@@ -12,11 +12,12 @@ use std::time::Duration;
 use autumn_view::wire::{self, Limits};
 use autumn_view::{ActionOutcome, ActionRef, Key, Space, View};
 use gpui::{
-    App, ClickEvent, Context, Entity, FocusHandle, FontWeight, IntoElement, Render, Role,
+    App, ClickEvent, Context, Entity, FocusHandle, FontWeight, IntoElement, Point, Render, Role,
     ScrollHandle, Styled, Subscription, Task, Window, div, prelude::*, px, rgb,
 };
 
 use crate::apply::{self, Next, apply};
+use crate::controls::FILL_IN;
 use crate::field::{Field, FieldEvent};
 use crate::net::{self, NetError, Origin, Request, Session};
 use crate::render::{Painter, error_panel};
@@ -160,6 +161,8 @@ pub struct Client {
     open: HashSet<Key>,
     /// The select whose options show.
     choosing: Option<(Key, Key)>,
+    /// The required control that stopped the last submit.
+    missing: Option<(Key, Key)>,
     /// The input that takes the focus in the next frame.
     focus_next: Option<(Key, Key)>,
     /// How far the screen is scrolled.
@@ -168,6 +171,8 @@ pub struct Client {
     reveal: bool,
     /// Keep an error above the screen while the screen is loaded again.
     keep_error: bool,
+    /// What an action left to say on the screen it opened, until that shows.
+    arriving: Option<String>,
 }
 
 impl Client {
@@ -207,10 +212,12 @@ impl Client {
             fields: Fields::new(),
             open: HashSet::new(),
             choosing: None,
+            missing: None,
             focus_next: None,
             scroll: ScrollHandle::new(),
             reveal: false,
             keep_error: false,
+            arriving: None,
         };
         client.load(path, cx);
         client
@@ -265,13 +272,44 @@ impl Client {
         }
     }
 
-    /// Submit the form keyed `form` with what its inputs hold.
+    /// Submit the form keyed `form` with what its inputs hold. As in a
+    /// browser, a required control with nothing in it stops this and takes the
+    /// focus.
     pub fn submit(&mut self, form: &Key, cx: &mut Context<Self>) {
         let Screen::Ready(Loaded { view, .. }) = &self.screen else {
             return;
         };
+        if let Some(name) = apply::missing(view, form) {
+            let key = (form.clone(), name);
+            self.warn(Some(&key), cx);
+            self.focus_next = Some(key);
+            return;
+        }
         if let Some(action) = apply::submission(view, form) {
             self.run_action(&action, cx);
+        }
+    }
+
+    /// Say at the control `missing` that it stopped a submit, and nowhere
+    /// else.
+    fn warn(&mut self, missing: Option<&(Key, Key)>, cx: &mut Context<Self>) {
+        let old = std::mem::replace(&mut self.missing, missing.cloned());
+        for (key, warning) in [(old.as_ref(), None), (missing, Some(FILL_IN))] {
+            if let Some(Slot::Text { field, .. }) = key.and_then(|key| self.fields.get(key)) {
+                field.update(cx, |field, cx| field.warn(warning, cx));
+            }
+        }
+        cx.notify();
+    }
+
+    /// Take the warning at the control `name` back once it changes.
+    fn changed(&mut self, form: &Key, name: &Key, cx: &mut Context<Self>) {
+        if self
+            .missing
+            .as_ref()
+            .is_some_and(|(f, n)| f == form && n == name)
+        {
+            self.warn(None, cx);
         }
     }
 
@@ -280,6 +318,7 @@ impl Client {
     /// there keeps its slot, and so the focus.
     fn sync_fields(&mut self, cx: &mut Context<Self>) {
         self.choosing = None;
+        self.missing = None;
         let Screen::Ready(Loaded { view, .. }) = &self.screen else {
             self.fields.clear();
             return;
@@ -330,6 +369,7 @@ impl Client {
         if let Screen::Ready(Loaded { view, .. }) = &mut self.screen {
             view.fill(form, name, value);
         }
+        self.changed(form, name, cx);
         // The option that had the focus is gone.
         if let Some(slot) = self.fields.get(&(form.clone(), name.clone())) {
             window.focus(&slot.focus_handle(cx), cx);
@@ -353,6 +393,7 @@ impl Client {
                 if let Screen::Ready(Loaded { view, .. }) = &mut self.screen {
                     view.fill(form, name, text);
                 }
+                self.changed(form, name, cx);
             }
             FieldEvent::Submit => self.enter(form, cx),
         }
@@ -473,7 +514,10 @@ impl Client {
                 self.refreshes.stale = false;
                 self.patched(&outcome, cx);
                 match next {
-                    Next::Navigate(path) => self.load(path, cx),
+                    Next::Navigate(path) => {
+                        self.arriving = outcome.message().map(str::to_owned);
+                        self.load(path, cx);
+                    }
                     Next::Resume(rest) => self.start(&rest, true, cx),
                     Next::Stay | Next::Refetch(_) | Next::Refuse(_) => {}
                 }
@@ -591,7 +635,10 @@ impl Client {
         match next {
             Next::Stay => {}
             Next::Resume(rest) => self.start(&rest, true, cx),
-            Next::Navigate(path) => self.load(path, cx),
+            Next::Navigate(path) => {
+                self.arriving = outcome.message().map(str::to_owned);
+                self.load(path, cx);
+            }
             Next::Refetch(reason) => {
                 eprintln!("refetching {}: {reason}", self.path);
                 self.load(self.path.clone(), cx);
@@ -659,10 +706,11 @@ impl Client {
         let keep_error = std::mem::take(&mut self.keep_error);
         match (result, &self.screen) {
             (Ok(loaded), _) => {
-                self.path = path;
-                if !keep_error && matches!(self.notice, Some(Notice { error: true, .. })) {
-                    self.notice = None;
+                if self.path != path {
+                    self.scroll.set_offset(Point::default());
                 }
+                self.path = path;
+                self.arrived(keep_error);
                 if !loaded.view.is_portable() {
                     eprintln!("{}: the screen holds web-only content", self.path);
                 }
@@ -677,7 +725,11 @@ impl Client {
                 eprintln!("{path}: {err}");
                 self.notice = Some(Notice {
                     error: true,
-                    text: format!("Could not open {path}: {err}"),
+                    // The action did run, so say that too.
+                    text: self.arriving.take().map_or_else(
+                        || format!("Could not open {path}: {err}"),
+                        |said| format!("{said} Could not open {path}: {err}"),
+                    ),
                 });
             }
             (Err(err), _) => {
@@ -687,6 +739,24 @@ impl Client {
             }
         }
         cx.notify();
+    }
+
+    /// Bring the line above the screen in line with a new one: what the last
+    /// action left to say, or nothing. A client that reads a file keeps the
+    /// line that says so.
+    fn arrived(&mut self, keep_error: bool) {
+        if let Some(text) = self.arriving.take() {
+            self.notice = Some(Notice { error: false, text });
+        } else if let Some(notice) = &self.notice {
+            let stays = if notice.error {
+                keep_error
+            } else {
+                matches!(self.source, Source::File(_))
+            };
+            if !stays {
+                self.notice = None;
+            }
+        }
     }
 
     fn location(&self) -> String {
@@ -825,7 +895,8 @@ impl Client {
                 .into_any_element(),
             Screen::Ready(shown) => {
                 let mut painter =
-                    Painter::new(t, &self.fields, &self.open, self.choosing.as_ref(), cx);
+                    Painter::new(t, &self.fields, &self.open, self.choosing.as_ref(), cx)
+                        .missing(self.missing.as_ref());
                 if self.reveal {
                     painter = painter.revealing(&self.scroll);
                 }

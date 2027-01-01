@@ -25,6 +25,7 @@ use std::fmt::{self, Write as _};
 use crate::action::ActionRef;
 use crate::key::Key;
 use crate::outcome::{ActionOutcome, Effect, Pending};
+use crate::token::Variant;
 use crate::view::{Format, View, ViewError, accessible_name};
 
 /// A rendered view a test reads and drives.
@@ -45,6 +46,10 @@ pub struct Control<'a> {
     /// What a press runs. For a submit button, the form's action with the
     /// text its inputs hold now.
     pub action: ActionRef,
+    /// The label of what a user must fill in first: see [`View::missing`].
+    /// While there is one, a press runs nothing. `None` for a button that is
+    /// not a submit button.
+    pub missing: Option<&'a str>,
 }
 
 /// Why [`Screen::apply`] failed.
@@ -289,7 +294,9 @@ impl Screen {
     ///
     /// # Panics
     ///
-    /// When no enabled button, or more than one, has that label.
+    /// When no enabled button, or more than one, has that label, or a client
+    /// would stop the submit at an empty required control. To test what the
+    /// app does with such an action, build it with [`View::submission`].
     #[track_caller]
     #[must_use]
     pub fn click(&self, label: &str) -> ActionRef {
@@ -299,7 +306,12 @@ impl Screen {
             .filter(|c| c.label == label || accessible_name(c.label, c.about) == label)
             .collect();
         match matches.as_slice() {
-            [one] => one.action.clone(),
+            [one] => {
+                if let Some(missing) = one.missing {
+                    panic!("{missing:?} is required and empty:\n{}", self.outline());
+                }
+                one.action.clone()
+            }
             [] => panic!("no enabled button labelled {label:?}:\n{}", self.outline()),
             _ => panic!(
                 "{} buttons labelled {label:?}:\n{}",
@@ -406,6 +418,7 @@ fn controls<'a>(node: &'a View, form: Option<&'a View>, out: &mut Vec<Control<'a
             label,
             about: about.as_deref(),
             action: action.clone(),
+            missing: None,
         }),
         View::Submit {
             label,
@@ -419,6 +432,10 @@ fn controls<'a>(node: &'a View, form: Option<&'a View>, out: &mut Vec<Control<'a
                     label,
                     about: None,
                     action,
+                    missing: form
+                        .and_then(View::missing)
+                        .and_then(View::control)
+                        .map(|(_, label)| label),
                 });
             }
         }
@@ -441,6 +458,16 @@ fn inputs<'a>(node: &'a View, form: Option<&'a Key>, visit: &mut impl FnMut(&Key
     for child in node.children() {
         inputs(child, form, visit);
     }
+}
+
+/// Whether a control is required, for the outline.
+const fn need(required: bool) -> &'static str {
+    if required { " (required)" } else { "" }
+}
+
+/// The button a link looks like, for the outline.
+fn look(variant: Option<Variant>) -> String {
+    variant.map_or_else(String::new, |variant| format!(" {variant:?}"))
 }
 
 /// A control's error, for the outline.
@@ -481,6 +508,7 @@ fn outline(node: &View, depth: usize, out: &mut String) {
             label,
             format,
             value,
+            required,
             error,
             ..
         } => {
@@ -493,7 +521,8 @@ fn outline(node: &View, depth: usize, out: &mut String) {
                 _ => format!("{value:?}"),
             };
             format!(
-                "input{kind} {name} {label:?} = {value}{}",
+                "input{kind} {name} {label:?}{} = {value}{}",
+                need(*required),
                 fault(error.as_deref())
             )
         }
@@ -502,9 +531,11 @@ fn outline(node: &View, depth: usize, out: &mut String) {
             label,
             options,
             value,
+            required,
             error,
         } => format!(
-            "select {name} {label:?} = {value:?} of {} options{}",
+            "select {name} {label:?}{} = {value:?} of {} options{}",
+            need(*required),
             options.len(),
             fault(error.as_deref())
         ),
@@ -524,7 +555,11 @@ fn outline(node: &View, depth: usize, out: &mut String) {
             "[{label}] {variant:?} submit{}",
             if *disabled { " (disabled)" } else { "" }
         ),
-        View::Link { label, href } => format!("link {label:?} -> {href}"),
+        View::Link {
+            label,
+            href,
+            variant,
+        } => format!("link {label:?}{} -> {href}", look(*variant)),
         View::List { key, items } => format!("list {key} ({} items)", items.len()),
         View::Table {
             key, columns, rows, ..
@@ -679,18 +714,11 @@ mod tests {
         let mut s = screen();
         let outcome = ActionOutcome::new()
             .replace(k("count"), empty("Nothing open", "Add a task."))
-            .effect(Effect::Navigate {
-                path: "/done".into(),
-            });
+            .effect(Effect::navigate("/done"));
         assert_eq!(s.apply(&outcome), Ok(()));
         s.assert_visible("Nothing open");
         s.assert_absent("2 open");
-        assert_eq!(
-            s.effects(),
-            [Effect::Navigate {
-                path: "/done".into()
-            }]
-        );
+        assert_eq!(s.effects(), [Effect::navigate("/done")]);
     }
 
     #[test]

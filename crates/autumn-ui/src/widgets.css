@@ -2700,6 +2700,9 @@
 /* ── Button (autumn-button, #3406) ────────────────────────────────────────── */
 
 .autumn-button {
+    /* An <a> is content-box by default, so its border would make it taller
+       than a button beside it. */
+    box-sizing: border-box;
     position: relative;
     display: inline-flex;
     align-items: center;

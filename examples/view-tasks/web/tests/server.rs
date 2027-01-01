@@ -817,7 +817,11 @@ async fn the_record_form_draws_every_admin_field_but_no_secret() {
     let page = client.get("/members/1/edit").send().await;
     page.assert_status(200)
         .assert_body_contains("Edit Member")
-        .assert_body_contains("Name *")
+        .assert_body_contains(
+            r#"Name<span class="autumn-field__required" aria-hidden="true">*</span>"#,
+        )
+        .assert_body_contains("autumn-view-code")
+        .assert_body_contains(r#"<a href="/members" class="autumn-button autumn-button--secondary"#)
         .assert_body_contains(r#"type="number""#)
         .assert_body_contains(r#"type="date""#)
         .assert_body_contains(r#"type="datetime-local""#)
@@ -870,6 +874,7 @@ async fn the_record_form_saves_what_a_user_may_write() {
     saved.assert_status(200);
     let outcome: Value = saved.json();
     assert_eq!(outcome["effects"][0]["path"], "/members");
+    assert_eq!(outcome["effects"][0]["message"], "Member #1 updated.");
     let page = client.get("/members/1/edit").send().await.text();
     assert!(page.contains(r#"value="Ada P.""#), "{page}");
     assert!(page.contains("One.\nTwo."), "{page}");
@@ -916,4 +921,67 @@ async fn the_record_form_comes_back_with_each_reason() {
             .contains("username"),
         "{html}"
     );
+}
+
+#[tokio::test]
+async fn only_what_must_be_filled_in_is_required() {
+    let client = client();
+    let required = |html: &str, name: &str| {
+        let (_, after) = html
+            .split_once(&format!(r#"name="f.{name}""#))
+            .unwrap_or_else(|| panic!("no {name} in {html}"));
+        let tag = after.split('>').next().unwrap_or_default();
+        tag.contains(" required ")
+    };
+    let new = client.get("/members/new").send().await.text();
+    let edit = client.get("/members/1/edit").send().await.text();
+    for name in ["name", "role", "seats", "joined-on"] {
+        assert!(required(&new, name) && required(&edit, name), "{name}");
+    }
+    for name in ["bio", "active", "settings"] {
+        assert!(!required(&new, name) && !required(&edit, name), "{name}");
+    }
+    // A stored password never comes back, so a blank one keeps it.
+    assert!(required(&new, "password"));
+    assert!(!required(&edit, "password"));
+}
+
+#[tokio::test]
+async fn a_save_leaves_one_message_for_the_next_page() {
+    let client = client();
+    let page = client.get("/members").send().await;
+    let cookies = |response: &TestResponse| -> Vec<String> {
+        response
+            .headers
+            .iter()
+            .filter(|(name, _)| name.eq_ignore_ascii_case("set-cookie"))
+            .filter_map(|(_, value)| value.split(';').next().map(str::to_owned))
+            .collect()
+    };
+    let token = csrf_cookie(&page);
+    let saved = client
+        .post("/members/action")
+        .header("hx-request", "true")
+        .header("x-csrf-token", &token)
+        .form(
+            "_action=record.create&f.name=Cy&f.username=cy&f.role=reader&f.seats=2\
+             &f.joined-on=2026-12-31&f.password=hunter2",
+        )
+        .send()
+        .await;
+    saved.assert_status(200);
+    let session = cookies(&saved).join("; ");
+    let list = |accept: &'static str| {
+        client
+            .get("/members")
+            .header("cookie", &session)
+            .header("accept", accept)
+            .send()
+    };
+    // A screen for a native client leaves the message where it is.
+    list("application/json").await.assert_status(200);
+    let next = list("text/html").await.text();
+    assert_eq!(next.matches("Member created.").count(), 1, "{next}");
+    assert!(next.contains(r#"role="status""#), "{next}");
+    assert!(!list("text/html").await.text().contains("Member created."));
 }

@@ -62,6 +62,10 @@ pub struct Theme {
     /// The font family the window draws with, once [`pick_font`] found one
     /// of [`Self::font_families`] installed. `None` keeps GPUI's default.
     pub font: Option<String>,
+    /// The families of `--font-mono`, in order.
+    pub mono_families: &'static [&'static str],
+    /// The same for code. `None` keeps [`Self::font`].
+    pub mono: Option<String>,
 }
 
 impl Theme {
@@ -93,6 +97,8 @@ impl Theme {
             font_lg: FontSize::Lg.value().px(),
             font_families: FontFamily::Sans.value().0,
             font: None,
+            mono_families: FontFamily::Mono.value().0,
+            mono: None,
         }
     }
 
@@ -116,6 +122,7 @@ const GENERIC_FAMILIES: &[&str] = &[
     "BlinkMacSystemFont",
     "ui-sans-serif",
     "sans-serif",
+    "monospace",
 ];
 
 /// The first of `families` that is installed, as `installed` spells it. A
@@ -178,6 +185,28 @@ mod tests {
         assert_eq!(
             light.font_families,
             ["system-ui", "-apple-system", "sans-serif"]
+        );
+    }
+
+    #[test]
+    fn code_takes_a_fixed_width_family() {
+        let families = Theme::load(Scheme::Light).mono_families;
+        let installed = ["DejaVu Sans", "DejaVu Sans Mono"].map(str::to_owned);
+        // `fc-match` answers a name it does not know with a sans family, so
+        // only `monospace` may be asked.
+        let resolve = |generic: &str| {
+            Some(
+                if generic == "monospace" {
+                    "DejaVu Sans Mono"
+                } else {
+                    "DejaVu Sans"
+                }
+                .to_owned(),
+            )
+        };
+        assert_eq!(
+            pick_font(families, &installed, resolve).as_deref(),
+            Some("DejaVu Sans Mono")
         );
     }
 

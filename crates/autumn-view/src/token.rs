@@ -74,7 +74,8 @@ impl Space {
 }
 
 /// The look of a button. The same choices as autumn-ui's `ButtonVariant`,
-/// less the link look, which is [`crate::View::Link`] here.
+/// less the link look, which is [`crate::View::Link`] here. A link can take
+/// one of these looks too: see [`crate::link_button`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 #[cfg_attr(
     feature = "wire",

@@ -62,11 +62,25 @@ assert_eq!(screen.click("Add task").field("title"), Some("Water the plants"));
 `Input::format` asks for a text area, a password, a number or a date.
 `select` and `checkbox` are the other controls. A checked box sends `true`, and
 an unchecked one sends no field, so read it with `ActionRef::checked`. A format
-is not a check: a client can post any text.
+is not a check: a client can post any text. `Format::Code` is a text area in a
+fixed-width font.
+
+`required(true)` marks an input or a select. Every client stops a submit while
+one is empty and moves the focus to it. It is not a check either.
 
 The server validates. It answers with the form again and an error on the
 input, and `Effect::Focus` puts the caret back in it. Typed text stays until
 an outcome replaces the region around the form.
+
+## After a save
+
+`Effect::navigate_with("/members", "Saved.")` opens another screen and tells
+the user something there. A native client shows the message above that screen.
+On the web the next page is a new request, so the handler keeps
+`ActionOutcome::message` until then, for example in autumn-web's `Flash`.
+
+`link_button("Cancel", "/members", Variant::Secondary)` is a link that looks
+like a button. It opens a screen and runs no action.
 
 ## An action that takes time
 
