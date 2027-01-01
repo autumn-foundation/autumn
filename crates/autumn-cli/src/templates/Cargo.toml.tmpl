@@ -7,7 +7,7 @@ edition = "2024"
 # Enable optional subsystems later by switching to:
 # autumn-web = { version = "{{autumn_version}}", features = ["redis", "mail"] }
 autumn-web = "{{autumn_version}}"
-maud = { version = "0.27", features = ["axum"] }
+maud = { version = "0.28", features = ["axum"] }
 diesel_migrations = "2"
 # The global allocator in src/main.rs.
 mimalloc = "0.1"
@@ -37,5 +37,12 @@ debug = "line-tables-only"
 # tables.
 [profile.dev.package."*"]
 debug = false
+
+[profile.release]
+# Optimize across crates. The app serves more requests per second, and a
+# release build is slower, most of all after a small change. Delete the two
+# lines to build faster.
+lto = "thin"
+codegen-units = 1
 
 [workspace]

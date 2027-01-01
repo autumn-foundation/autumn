@@ -1035,7 +1035,7 @@ pub(super) fn render_routes_file(
              {attachment_locale_param}blob: Option<&autumn_web::storage::Blob>,\n    \
              url: Option<&str>,\n    \
              label: &str,\n\
-             ) -> Markup {{\n    \
+             ) -> Html {{\n    \
              let Some(blob) = blob else {{\n        \
              return html! {{ \"—\" }};\n    \
              }};\n    \
@@ -2597,7 +2597,7 @@ pub async fn trash(
     flash: Flash,
     csrf: Option<CsrfToken>,
     csrf_field: Option<CsrfFormField>,
-) -> AutumnResult<Markup> {{
+) -> AutumnResult<Html> {{
     let page_data: Page<{pascal_name}> = repo.page_only_deleted(&page_req).await?;
     // Purge is irreversible, so it goes through the framework's server-rendered
     // confirm dialog rather than an inline `window.confirm` handler: the default
@@ -3036,7 +3036,7 @@ pub async fn index(
     session: autumn_web::session::Session,
     repo: Pg{pascal_name}Repository,
     {index_db_param}flash: Flash,{bulk_csrf_params}
-) -> AutumnResult<Markup> {{
+) -> AutumnResult<Html> {{
     let ctx = autumn_web::authorization::PolicyContext::from_request(&state, &session).await;
     let owner_id = ctx.user_id_i64().unwrap_or(-1);
     let page_data: Page<{pascal_name}> = repo.list_scoped(owner_id, &list_query, &page_req).await?;
@@ -3070,7 +3070,7 @@ pub async fn index(
     session: autumn_web::session::Session,
     {owner_index_db_param},
     flash: Flash,
-) -> AutumnResult<Markup> {{
+) -> AutumnResult<Html> {{
     let ctx = autumn_web::authorization::PolicyContext::from_request(&state, &session).await;
     let owner_id = ctx.user_id_i64().unwrap_or(-1);
     let total: i64 = {plural}::table
@@ -3108,7 +3108,7 @@ pub async fn index(
     {locale_param}page_req: PageRequest,
     db: ShardedDb,
     flash: Flash,
-) -> AutumnResult<Markup> {{
+) -> AutumnResult<Html> {{
     let repo = Pg{pascal_name}Repository::from_shard(&db);
     let page_data: Page<{pascal_name}> = repo.page(&page_req).await?;
 {resource_bind}    Ok({layout_fn}({index_title}, {cp_index}{flash_arg}, html! {{
@@ -3135,7 +3135,7 @@ pub async fn index(
     page_req: PageRequest,
     {sharded_index_db},
     flash: Flash,
-) -> AutumnResult<Markup> {{
+) -> AutumnResult<Html> {{
     let repo = Pg{pascal_name}Repository::from_shard(&db);
     let page_data: Page<{pascal_name}> = repo.list(&list_query, &page_req).await?;
     let pager_query = raw_query.as_deref().unwrap_or("");
@@ -3160,7 +3160,7 @@ pub async fn index(
     {locale_param}page_req: PageRequest,
     repo: Pg{pascal_name}Repository,
     flash: Flash,
-) -> AutumnResult<Markup> {{
+) -> AutumnResult<Html> {{
     let page_data: Page<{pascal_name}> = repo.page(&page_req).await?;
 {resource_bind}    Ok({layout_fn}({index_title}, {cp_index}{flash_arg}, html! {{
         h1 {{ {index_heading} }}
@@ -3185,7 +3185,7 @@ pub async fn index(
     page_req: PageRequest,
     repo: Pg{pascal_name}Repository,
     {index_db_param}flash: Flash,{bulk_csrf_params}
-) -> AutumnResult<Markup> {{
+) -> AutumnResult<Html> {{
 {default_sort_let}    let page_data: Page<{pascal_name}> = repo.list(&list_query, &page_req).await?;
     let pager_query = raw_query.as_deref().unwrap_or("");
 {export_href_let}{index_label_loads}{index_columns_labeled}{resource_bind}    Ok({layout_fn}({index_title}, {cp_index}{flash_arg}, html! {{
@@ -3212,12 +3212,12 @@ pub async fn index(
         "use autumn_web::flash::{Flash, flash_messages};\n\
          use autumn_web::form::{Changeset, IntoChangeset};\n\
          use autumn_web::sharding::ShardedDb;\n\
-         use autumn_web::{AutumnError, AutumnResult, Markup, get, html, post, secured};"
+         use autumn_web::{AutumnError, AutumnResult, Html, get, html, post, secured};"
             .to_owned()
     } else {
         "use autumn_web::flash::{Flash, flash_messages};\n\
          use autumn_web::form::{Changeset, IntoChangeset};\n\
-         use autumn_web::{AutumnError, AutumnResult, Db, Markup, get, html, post, secured};"
+         use autumn_web::{AutumnError, AutumnResult, Db, Html, get, html, post, secured};"
             .to_owned()
     };
 
@@ -3286,7 +3286,7 @@ pub async fn index(
             let _ = writeln!(vh, "#[post(\"/{plural}/validate/{field_name}\")]");
             let _ = writeln!(
                 vh,
-                "pub async fn validate_{field_name}(body: autumn_web::reexports::axum::body::Bytes) -> autumn_web::Markup {{"
+                "pub async fn validate_{field_name}(body: autumn_web::reexports::axum::body::Bytes) -> autumn_web::Html {{"
             );
             vh.push_str("    let Ok(form) = decode_form(body) else {\n");
             vh.push_str("        return autumn_web::html! {};\n");
@@ -3338,7 +3338,7 @@ pub async fn index(
             let _ = writeln!(ph, "#[post(\"/{plural}/preview/{field_name}\")]");
             let _ = writeln!(
                 ph,
-                "pub async fn preview_{field_name}(body: autumn_web::reexports::axum::body::Bytes) -> autumn_web::Markup {{"
+                "pub async fn preview_{field_name}(body: autumn_web::reexports::axum::body::Bytes) -> autumn_web::Html {{"
             );
             // Read only the previewed field, never `decode_form`: on a fresh `new` page the
             // other columns arrive blank, and decoding the form struct would fail on the first
@@ -3497,7 +3497,7 @@ pub async fn search(
     session: autumn_web::session::Session,
     repo: Pg{pascal_name}Repository,
     {index_db_param}flash: Flash,{bulk_csrf_params}
-) -> AutumnResult<Markup> {{
+) -> AutumnResult<Html> {{
     let ctx = autumn_web::authorization::PolicyContext::from_request(&state, &session).await;
     let owner_id = ctx.user_id_i64().unwrap_or(-1);
     let q = query.q.trim();
@@ -3559,7 +3559,7 @@ pub async fn search(
     page_req: PageRequest,
     hx: autumn_web::htmx::HxRequest,
 {repo_extractor}    flash: Flash,{bulk_csrf_params}
-) -> AutumnResult<Markup> {{
+) -> AutumnResult<Html> {{
 {repo_bind}    let q = query.q.trim();
     // Preserve the request's raw query string (already percent-encoded) on pager
     // links so `q` survives pagination; `PagerOptions::query` strips the stale
@@ -3668,9 +3668,9 @@ use crate::schema::{schema_import};",
 /// Pass `flash_messages(&flash.consume().await)` for the `flash` argument so
 /// one-shot notices (set with `flash.success(...)` before a redirect) appear
 /// on the next page.
-fn layout(title: &str, flash: Markup, content: Markup) -> Markup {{
+fn layout(title: &str, flash: Html, content: Html) -> Html {{
     html! {{
-        (autumn_web::PreEscaped("<!DOCTYPE html>"))
+        (maud::DOCTYPE)
         html lang="en" {{
             head {{
                 meta charset="utf-8";
@@ -3743,11 +3743,11 @@ fn layout(title: &str, flash: Markup, content: Markup) -> Markup {{
 async fn show_view(
     {show_view_locale_param}{show_view_db_param},
     row: &{pascal_name},
-    flash: Markup,
+    flash: Html,
     csrf: Option<&CsrfToken>,
     csrf_field: Option<&CsrfFormField>,{show_view_state_param}
-) -> AutumnResult<Markup> {{
-{show_label_loads}{show_view_attachment_url_binds}{show_prop_binds}{show_transition_label_binds}    let props: Vec<(&str, maud::Markup)> = vec![
+) -> AutumnResult<Html> {{
+{show_label_loads}{show_view_attachment_url_binds}{show_prop_binds}{show_transition_label_binds}    let props: Vec<(&str, maud::Html)> = vec![
 {show_rows}    ];
     Ok({layout_fn}({show_view_title}, {cp_show}flash, html! {{
         h1 {{ {show_view_heading} }}
@@ -3767,7 +3767,7 @@ pub async fn show(
     flash: Flash,
     csrf: Option<CsrfToken>,
     csrf_field: Option<CsrfFormField>,{show_state_param_line}
-) -> AutumnResult<Markup> {{
+) -> AutumnResult<Html> {{
     let row: {pascal_name} = {plural}::table
         .find(*id)
         .select({pascal_name}::as_select())
@@ -3957,14 +3957,14 @@ pub async fn transition_{field}(
 
 /// `GET /{plural}/{{{id_url_segment}}}` — show one {snake_name}.
 #[get("/{plural}/{{{id_url_segment}}}")]
-pub async fn show({locale_param_inline}{id_param_decl}, mut db: {db_ty}, flash: Flash{show_state_param}) -> AutumnResult<Markup> {{
+pub async fn show({locale_param_inline}{id_param_decl}, mut db: {db_ty}, flash: Flash{show_state_param}) -> AutumnResult<Html> {{
     let row: {pascal_name} = {plural}::table
         .{find_expr}
         .select({pascal_name}::as_select())
         .first(&mut *db)
         .await
         .map_err(AutumnError::not_found)?;
-{show_authz_call}{show_label_loads}{show_attachment_url_binds}{show_prop_binds}    let props: Vec<(&str, maud::Markup)> = vec![
+{show_authz_call}{show_label_loads}{show_attachment_url_binds}{show_prop_binds}    let props: Vec<(&str, maud::Html)> = vec![
 {show_rows}    ];
     Ok({layout_fn}({show_title}, {cp_show}{flash_arg}, html! {{
         h1 {{ {show_heading} }}
@@ -3980,7 +3980,7 @@ pub async fn show({locale_param_inline}{id_param_decl}, mut db: {db_ty}, flash: 
         format!(
             r#"
 
-fn csrf_input(csrf: Option<&CsrfToken>, field: Option<&CsrfFormField>) -> Markup {{
+fn csrf_input(csrf: Option<&CsrfToken>, field: Option<&CsrfFormField>) -> Html {{
     let csrf_field_name = field.map(|field| field.0.as_str()).unwrap_or("_csrf");
     html! {{
         @if let Some(csrf) = csrf {{
@@ -3994,7 +3994,7 @@ fn csrf_input(csrf: Option<&CsrfToken>, field: Option<&CsrfFormField>) -> Markup
 /// replays the first response instead of creating a duplicate row. The field
 /// name follows `security.submit_token.field_name` (default `_submit_token`) so
 /// a customised name still matches what the layer scans for.
-fn submit_token_input(submit_token: Option<&SubmitToken>, field: Option<&SubmitFormField>) -> Markup {{
+fn submit_token_input(submit_token: Option<&SubmitToken>, field: Option<&SubmitFormField>) -> Html {{
     let submit_field_name = field.map(|field| field.0.as_str()).unwrap_or("_submit_token");
     html! {{
         @if let Some(submit_token) = submit_token {{
@@ -4013,7 +4013,7 @@ pub async fn new_form(
     csrf_field: Option<CsrfFormField>,
     submit_token: Option<SubmitToken>,
     submit_field: Option<SubmitFormField>,
-) -> AutumnResult<Markup> {{
+) -> AutumnResult<Html> {{
     let changeset = Changeset::new({pascal_name}Form::default());
     Ok({new_form_body})
 }}
@@ -4033,7 +4033,7 @@ pub async fn edit_form(
     csrf_field: Option<CsrfFormField>,
     submit_token: Option<SubmitToken>,
     submit_field: Option<SubmitFormField>,{edit_destroy_authz_params}{edit_form_state_param}
-) -> AutumnResult<Markup> {{
+) -> AutumnResult<Html> {{
     let row: {pascal_name} = {plural}::table
         .{find_expr}
         .select({pascal_name}::as_select())
@@ -4119,7 +4119,7 @@ pub async fn events(
 
 /// The generated `csrf_input` helper, exactly as `render_routes_file` emits it.
 const CSRF_INPUT_FN: &str = r#"
-fn csrf_input(csrf: Option<&CsrfToken>, field: Option<&CsrfFormField>) -> Markup {
+fn csrf_input(csrf: Option<&CsrfToken>, field: Option<&CsrfFormField>) -> Html {
     let csrf_field_name = field.map(|field| field.0.as_str()).unwrap_or("_csrf");
     html! {
         @if let Some(csrf) = csrf {

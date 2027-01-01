@@ -169,7 +169,7 @@ fn redirect_to(url: &str) -> Response {{
 
 /// A password field from `autumn_web::form`. The page shows the error
 /// itself, so the changeset is empty.
-fn password_field(field: &str, label: &str, options: FieldOptions<'_>) -> Markup {{
+fn password_field(field: &str, label: &str, options: FieldOptions<'_>) -> Html {{
     password_input_with(&Changeset::new(()), field, label, &options)
 }}
 
@@ -806,7 +806,7 @@ fn sessions_list_fragment(
     current_digest: &str,
     csrf: Option<&CsrfToken>,
     csrf_field: Option<&CsrfFormField>,
-) -> Markup {{
+) -> Html {{
     let csrf_name = csrf_field.map_or("_csrf", |f| f.0.as_str());
     // Compare as `TokenDigest`: the compare is constant time.
     let current_digest = autumn_web::auth::TokenDigest::new(current_digest);
@@ -1075,7 +1075,7 @@ fn render_signup_form(
     error: Option<&str>,
     csrf: Option<&CsrfToken>,
     csrf_field: Option<&CsrfFormField>,
-) -> Markup {{
+) -> Html {{
     crate::layout("Sign Up", "/signup", html! {{}}, html! {{
         h1 {{ "Create an Account" }}
         @if let Some(error) = error {{
@@ -1101,7 +1101,7 @@ pub async fn signup_form(
     State(state): State<AppState>,
     csrf: Option<CsrfToken>,
     csrf_field: Option<CsrfFormField>,
-) -> AutumnResult<Markup> {{
+) -> AutumnResult<Html> {{
     let min_len = state.config_arc().auth.password.min_length;
     Ok(render_signup_form(min_len, None, csrf.as_ref(), csrf_field.as_ref()))
 }}
@@ -1244,7 +1244,7 @@ pub async fn signup(
 
 /// `GET /login` — render the login form.
 #[get("/login")]
-pub async fn login_form(flash: Flash, csrf: Option<CsrfToken>, csrf_field: Option<CsrfFormField>) -> AutumnResult<Markup> {{
+pub async fn login_form(flash: Flash, csrf: Option<CsrfToken>, csrf_field: Option<CsrfFormField>) -> AutumnResult<Html> {{
     Ok(crate::layout("Log In", "/login", flash_messages(&flash.consume().await), html! {{
         h1 {{ "Log In" }}
         form action="/login" method="post" {{
@@ -1654,7 +1654,7 @@ pub async fn unlock_account(
     mut db: Db,
     headers: axum::http::HeaderMap,
     Form(form): Form<UnlockAccountForm>,
-) -> AutumnResult<Markup> {{
+) -> AutumnResult<Html> {{
     let admin_secret = std::env::var("AUTUMN_ADMIN_SECRET").unwrap_or_default();
     let provided = headers
         .get("x-admin-secret")
@@ -1779,7 +1779,7 @@ pub async fn account_destroy(
 /// (wrong current password, weak/ mismatched new password, invalid address) with
 /// a `422` status so the failure is machine-detectable and never mistaken for a
 /// success — while still returning the human-readable form body.
-fn form_unprocessable(body: Markup) -> Response {{
+fn form_unprocessable(body: Html) -> Response {{
     let mut response = body.into_response();
     *response.status_mut() = axum::http::StatusCode::UNPROCESSABLE_ENTITY;
     response
@@ -1790,7 +1790,7 @@ fn render_change_password_form(
     error: Option<&str>,
     csrf: Option<&CsrfToken>,
     csrf_field: Option<&CsrfFormField>,
-) -> Markup {{
+) -> Html {{
     crate::layout("Change Password", "/account/password", html! {{}}, html! {{
         h1 {{ "Change Password" }}
         @if let Some(error) = error {{
@@ -1986,7 +1986,7 @@ fn render_change_email_form(
     error: Option<&str>,
     csrf: Option<&CsrfToken>,
     csrf_field: Option<&CsrfFormField>,
-) -> Markup {{
+) -> Html {{
     crate::layout("Change Email Address", "/account/email", html! {{}}, html! {{
         h1 {{ "Change Email Address" }}
         p {{ "We'll send a confirmation link to the new address. Your current \
@@ -2556,7 +2556,7 @@ pub async fn reauth(
 
 /// `GET /forgot-password` — render the forgot-password form.
 #[get("/forgot-password")]
-pub async fn forgot_password_form(csrf: Option<CsrfToken>, csrf_field: Option<CsrfFormField>) -> AutumnResult<Markup> {{
+pub async fn forgot_password_form(csrf: Option<CsrfToken>, csrf_field: Option<CsrfFormField>) -> AutumnResult<Html> {{
     Ok(crate::layout("Forgot Password", "/forgot-password", html! {{}}, html! {{
         h1 {{ "Forgot Your Password?" }}
         form action="/forgot-password" method="post" {{
@@ -2587,7 +2587,7 @@ pub async fn forgot_password(
     mut db: Db,
     mailer: Mailer,
     Form(form): Form<ForgotPasswordForm>,
-) -> AutumnResult<Markup> {{
+) -> AutumnResult<Html> {{
     // Fail fast when mail is not configured — safe because this check is
     // independent of the email address lookup and does not leak whether an
     // address is registered.
@@ -2666,7 +2666,7 @@ fn render_reset_password_form(
     error: Option<&str>,
     csrf: Option<&CsrfToken>,
     csrf_field: Option<&CsrfFormField>,
-) -> Markup {{
+) -> Html {{
     crate::layout("Reset Password", "/reset-password", html! {{}}, html! {{
         h1 {{ "Set a New Password" }}
         @if let Some(error) = error {{
@@ -2689,7 +2689,7 @@ pub async fn reset_password_form(
     Query(query): Query<ResetPasswordQuery>,
     csrf: Option<CsrfToken>,
     csrf_field: Option<CsrfFormField>,
-) -> AutumnResult<Markup> {{
+) -> AutumnResult<Html> {{
     let min_len = state.config_arc().auth.password.min_length;
     Ok(render_reset_password_form(
         &query.token,
@@ -2910,7 +2910,7 @@ async fn send_reset_email(mailer: &Mailer, to: &str, token: &str) -> AutumnResul
 
 /// `GET /check-your-email` — shown after signup while awaiting email confirmation.
 #[get("/check-your-email")]
-pub async fn check_your_email(flash: Flash) -> AutumnResult<Markup> {{
+pub async fn check_your_email(flash: Flash) -> AutumnResult<Html> {{
     Ok(crate::layout("Check Your Email", "/check-your-email", flash_messages(&flash.consume().await), html! {{
         h1 {{ "Check Your Email" }}
         p {{ "We've sent a confirmation link to your email address." }}
@@ -3006,7 +3006,7 @@ pub async fn confirm_email(
 pub async fn resend_confirmation_form(
     csrf: Option<CsrfToken>,
     csrf_field: Option<CsrfFormField>,
-) -> AutumnResult<Markup> {{
+) -> AutumnResult<Html> {{
     Ok(crate::layout("Resend Confirmation Email", "/auth/confirm/resend", html! {{}}, html! {{
         h1 {{ "Resend Confirmation Email" }}
         form action="/auth/confirm/resend" method="post" {{
@@ -3039,7 +3039,7 @@ pub async fn resend_confirmation(
     mut db: Db,
     mailer: Mailer,
     Form(form): Form<ResendConfirmationForm>,
-) -> AutumnResult<Markup> {{
+) -> AutumnResult<Html> {{
     if mailer.is_disabled() {{
         return Err(AutumnError::internal_server_error_msg(
             "Email confirmation requires mail to be configured. \

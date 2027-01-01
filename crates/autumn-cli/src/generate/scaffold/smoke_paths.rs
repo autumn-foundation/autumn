@@ -58,7 +58,7 @@ async fn __PLURAL___nested_under_parent() {
     }
 
     #[get("/__PARENT_PLURAL__/{__FK__}/__PLURAL__")]
-    async fn nested_index(__FK__: Path<i64>) -> Markup {
+    async fn nested_index(__FK__: Path<i64>) -> Html {
         let store = NESTED_STORE.lock().unwrap();
         html! {
             h1 { "__PLURAL__ for __PARENT_PLURAL__ " (*__FK__) }
@@ -628,7 +628,7 @@ async fn __PLURAL___optimistic_lock_conflict() {
         std::sync::Mutex::new((1, String::new(), 0));
 
     #[get("/__PLURAL__/{id}")]
-    async fn show(id: Path<i64>) -> Markup {
+    async fn show(id: Path<i64>) -> Html {
         let _ = id;
         let row = ROW.lock().unwrap();
         html! { p { "name=" (row.1.as_str()) " lock_version=" (row.2) } }
@@ -757,7 +757,7 @@ async fn __PLURAL___write_path_crud() {
     }
 
     #[get("/__PLURAL__")]
-    async fn index() -> Markup {
+    async fn index() -> Html {
         let store = STORE.lock().unwrap();
         let count = store.len() as i64;
         html! {
@@ -1000,7 +1000,7 @@ async fn __PLURAL___trash_restore_purge_lifecycle() {
     // The index hides trashed rows, exactly as the soft-delete repository's
     // `deleted_at IS NULL` filter does for the generated `index`.
     #[get("/__PLURAL__")]
-    async fn index() -> Markup {
+    async fn index() -> Html {
         let store = TRASH_STORE.lock().unwrap();
         let live: Vec<&(i64, String, bool)> = store.iter().filter(|row| !row.2).collect();
         html! {
@@ -1013,7 +1013,7 @@ async fn __PLURAL___trash_restore_purge_lifecycle() {
     // The trash page is the mirror image: only the rows the delete button
     // marked deleted, which is what `only_deleted` returns.
     #[get("/__PLURAL__/trash")]
-    async fn trash() -> Markup {
+    async fn trash() -> Html {
         let store = TRASH_STORE.lock().unwrap();
         let deleted: Vec<&(i64, String, bool)> = store.iter().filter(|row| row.2).collect();
         html! {
@@ -1562,7 +1562,7 @@ async fn __PLURAL___cross_user_mutations_are_forbidden() {
     async fn index(
         autumn_web::extract::State(state): autumn_web::extract::State<autumn_web::AppState>,
         session: autumn_web::session::Session,
-    ) -> autumn_web::AutumnResult<autumn_web::Markup> {
+    ) -> autumn_web::AutumnResult<autumn_web::Html> {
         let ctx = PolicyContext::from_request(&state, &session).await;
         let me = ctx.user_id_i64().unwrap_or(-1);
         let ids: Vec<i64> = STORE

@@ -38,7 +38,7 @@ fn assert_update_signature_unchanged() {
     }
 }
 
-fn edit_form(_article: &Article, _conflict: bool) -> autumn_web::prelude::Markup {
+fn edit_form(_article: &Article, _conflict: bool) -> autumn_web::prelude::Html {
     autumn_web::prelude::html! {}
 }
 

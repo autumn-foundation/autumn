@@ -338,6 +338,31 @@ the two columns, not against the k6 tables.
 
 Peak memory went from 36 to 48 MiB. A sample varies by up to 15% between rounds.
 
+### After this run: a cheaper request path and link-time optimization
+
+Two later changes, on top of mimalloc (2026-12-31). The framework does less work
+for each request. `autumn new` also writes a release profile with thin link-time
+optimization and one codegen unit
+([ADR 0064](../../docs/adr/0064-scaffolded-release-profile.md)), and the
+benchmark app uses it.
+
+Autumn alone. `wrk` with 64 connections for 1 s per sample, the median of six
+rounds in rotated order, the app on CPU 0, `wrk` and Postgres on CPUs 1–3, CSRF
+off. The app has one core, so it is the limit. Read it as a comparison of the
+columns, not against the tables above. The percentages are the median of the
+paired ratios in each round.
+
+| Request | Before | Framework changes | And the release profile |
+|---------|--------|-------------------|-------------------------|
+| `GET /health` | 36,632 req/s | 38,328 (+4%) | 44,514 (+23%) |
+| JSON read, one post | 14,544 req/s | 15,604 (+6%) | 17,643 (+21%) |
+| HTML page | 12,657 req/s | 13,535 (+6%) | 17,625 (+40%) |
+| JSON list | 8,698 req/s | 11,255 (+31%) | 13,042 (+50%) |
+| JSON create | 13,789 req/s | 14,898 (+8%) | 17,063 (+23%) |
+
+The HTML row varies most between rounds: a second run gave the release profile
+20% on that page, not 30%. Peak memory stayed between 34 and 38 MiB.
+
 ### Memory Under Load (60 s `json-crud`, 50 VUs)
 
 `load/sample-mem.sh` sampled `docker stats` about every 2 s during the run.

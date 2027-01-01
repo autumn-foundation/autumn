@@ -186,7 +186,7 @@ use autumn_web::prelude::*;
 
 #[get("/posts/{id}/edit")]
 #[authorize("update", resource = Post)]
-async fn edit_post(post: Post) -> AutumnResult<Markup> {
+async fn edit_post(post: Post) -> AutumnResult<Html> {
     Ok(html! { h1 { (post.title) } })
 }
 ```

@@ -387,7 +387,7 @@ impl IntoMailBody for &str {
     }
 }
 
-impl IntoMailBody for maud::Markup {
+impl IntoMailBody for maud::Html {
     fn into_mail_body(self) -> String {
         self.into_string()
     }

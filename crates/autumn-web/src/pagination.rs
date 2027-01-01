@@ -659,7 +659,7 @@ where
     fn into_response(self) -> Response {
         let (page, size, total_pages, has_next) =
             (self.page, self.size, self.total_pages, self.has_next);
-        let mut response = axum::Json(self).into_response();
+        let mut response = crate::extract::Json(self).into_response();
         // The header takes the buffer: no second copy of the text.
         if let Ok(value) =
             HeaderValue::try_from(page_link_header_value(page, size, total_pages, has_next))
@@ -685,7 +685,7 @@ where
                     url::form_urlencoded::byte_serialize(token.as_bytes()).collect();
                 format!("<?cursor={encoded}&size={}>; rel=\"next\"", self.size)
             });
-        let mut response = axum::Json(self).into_response();
+        let mut response = crate::extract::Json(self).into_response();
         if let Some(link) = next_link
             && let Ok(value) = HeaderValue::from_str(&link)
         {

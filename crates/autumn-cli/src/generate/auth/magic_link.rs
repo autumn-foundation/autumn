@@ -115,7 +115,7 @@ pub struct MagicLinkRequestForm {
 pub async fn magic_link_request_form(
     csrf: Option<CsrfToken>,
     csrf_field: Option<CsrfFormField>,
-) -> AutumnResult<Markup> {
+) -> AutumnResult<Html> {
     Ok(crate::layout("Sign in with a magic link", "/login/magic", html! {}, html! {
         h1 { "Sign in with a magic link" }
         p { "Enter your email and we'll send you a one-time sign-in link — no password required." }
@@ -145,7 +145,7 @@ pub async fn magic_link_request(
     mailer: Mailer,
     State(state): State<AppState>,
     Form(form): Form<MagicLinkRequestForm>,
-) -> AutumnResult<Markup> {
+) -> AutumnResult<Html> {
     // Fail fast when mail is not configured. This is independent of the address
     // lookup, so it leaks nothing about which addresses exist.
     if mailer.is_disabled() {
@@ -248,7 +248,7 @@ pub struct MagicLinkVerifyForm {
 
 /// Generic magic-link failure page. Expired, consumed, unknown, and malformed
 /// tokens ALL render this identical page so nothing acts as an oracle (AC5).
-fn magic_link_invalid_page() -> Markup {
+fn magic_link_invalid_page() -> Html {
     crate::layout("Sign-in link invalid", "/login/magic/verify", html! {}, html! {
         h1 { "This sign-in link is invalid or has expired" }
         p { "Magic sign-in links can be used once and expire quickly. Please request a new one." }
@@ -273,7 +273,7 @@ pub async fn magic_link_verify_form(
     csrf: Option<CsrfToken>,
     csrf_field: Option<CsrfFormField>,
     Query(query): Query<MagicLinkVerifyQuery>,
-) -> AutumnResult<Markup> {
+) -> AutumnResult<Html> {
     Ok(crate::layout("Confirm sign-in", "/login/magic/verify", flash_messages(&flash.consume().await), html! {
         h1 { "Confirm sign-in" }
         p { "Click the button below to finish signing in to your account." }

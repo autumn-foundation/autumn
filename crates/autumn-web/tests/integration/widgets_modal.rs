@@ -501,7 +501,7 @@ mod test_client_integration {
     use http::Method;
 
     #[get("/posts/{id}")]
-    async fn show_post(Path(id): Path<i64>) -> Markup {
+    async fn show_post(Path(id): Path<i64>) -> Html {
         let action = format!("/posts/{id}");
         let config = ConfirmActionConfig::new()
             .title("Delete this post?")

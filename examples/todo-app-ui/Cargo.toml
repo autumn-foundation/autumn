@@ -7,7 +7,7 @@ description = "The todo list markup as a UI crate: autumn-ui and maud only. `aut
 
 [dependencies]
 autumn-ui = { path = "../../crates/autumn-ui", features = ["preview"] }
-maud = "0.27"
+maud = "0.28"
 
 [lints.rust]
 unsafe_code = "forbid"

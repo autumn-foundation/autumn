@@ -84,7 +84,7 @@ impl NestedChild for EditLineItemForm {
 /// [`NestedChangesetForm::form_tag`] so the CSRF hidden field is emitted under
 /// the app-configured field name (surviving a custom `security.csrf.form_field`
 /// across the re-render), not the standalone helper's hardcoded `_csrf`.
-fn render_order_form(form: &NestedChangesetForm<OrderForm, LineItemForm>) -> maud::Markup {
+fn render_order_form(form: &NestedChangesetForm<OrderForm, LineItemForm>) -> maud::Html {
     let opts = InputsForOptions {
         // Optional htmx "Add row" endpoint; the no-JS path still works via the
         // pre-rendered blank row `inputs_for` always emits.
@@ -117,7 +117,7 @@ fn render_order_form(form: &NestedChangesetForm<OrderForm, LineItemForm>) -> mau
 /// checkbox for no-JS removal. Built from [`NestedChangesetForm::seeded`], which
 /// pre-fills each row from the loaded records; `inputs_for` still appends a
 /// trailing blank template row so a user can add another line item without JS.
-fn render_edit_order_form(form: &NestedChangesetForm<OrderForm, EditLineItemForm>) -> maud::Markup {
+fn render_edit_order_form(form: &NestedChangesetForm<OrderForm, EditLineItemForm>) -> maud::Html {
     let opts = InputsForOptions::default();
     form.form_tag(
         "/orders/1",

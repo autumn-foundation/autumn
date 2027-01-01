@@ -1284,7 +1284,7 @@ mod tests {
     #[test]
     fn signature_symbols_name_the_declared_extractors() {
         let input: syn::ItemFn = syn::parse_quote! {
-            async fn show(mut db: Db, repo: PgPostRepository) -> Markup { todo!() }
+            async fn show(mut db: Db, repo: PgPostRepository) -> Html { todo!() }
         };
         let symbols = signature_symbols(&input.sig);
         assert!(
@@ -1297,7 +1297,7 @@ mod tests {
     #[test]
     fn signature_symbols_reach_inside_generic_arguments() {
         let input: syn::ItemFn = syn::parse_quote! {
-            async fn create(form: ChangesetForm<NewPost>) -> Markup { todo!() }
+            async fn create(form: ChangesetForm<NewPost>) -> Html { todo!() }
         };
         let symbols = signature_symbols(&input.sig);
         assert!(symbols.contains(&"NewPost".to_owned()), "{symbols:?}");
@@ -1306,7 +1306,7 @@ mod tests {
     #[test]
     fn a_binding_name_is_never_mistaken_for_an_extractor() {
         let input: syn::ItemFn = syn::parse_quote! {
-            async fn show(posts: i64) -> Markup { todo!() }
+            async fn show(posts: i64) -> Html { todo!() }
         };
         assert!(
             !signature_symbols(&input.sig).contains(&"posts".to_owned()),
@@ -1765,7 +1765,7 @@ mod tests {
     #[test]
     fn the_route_descriptor_names_the_handler_and_its_symbols() {
         let input: syn::ItemFn = syn::parse_quote! {
-            async fn show(repo: PgPostRepository) -> Markup {
+            async fn show(repo: PgPostRepository) -> Html {
                 let _ = posts::table;
                 todo!()
             }

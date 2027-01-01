@@ -2388,7 +2388,7 @@ edition = "2024"
 
 [dependencies]
 autumn-web = "0.7.0"
-maud = { version = "0.27", features = ["axum"] }
+maud = { version = "0.28", features = ["axum"] }
 "#;
 
     fn fake_project(main_rs: &str, cargo: &str) -> tempfile::TempDir {

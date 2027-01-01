@@ -179,6 +179,60 @@ async fn warm_local_cache(_state: AppState) -> AutumnResult<()> {
 }
 ```
 
+## Check The Schedule Before You Deploy
+
+The scheduler reads a cron expression and its `tz` when the app starts, not when
+it compiles. If the expression is wrong, the app logs one error and the task
+never runs. If the `tz` name is wrong, the app logs one warning and the task
+runs in UTC. `autumn schedule forecast` finds both:
+
+```bash
+autumn schedule forecast
+```
+
+```text
+4 scheduled tasks, 2027-03-10 12:00 UTC to 2027-03-17 12:00 UTC
+
+  Task      Schedule                           Next run                   Runs
+  billing   0 0,30 2 * * * (America/New_York)  2027-03-11 02:00 EST       12
+  digest    0 0 9 * * * (US/Easten)            2027-03-11 09:00 UTC       7
+  invoices  0 30 2 * * * (America/New_York)    2027-03-11 02:30 EST       7
+  sweep     every 5m                           timer starts with the app  -
+
+✗ digest runs in UTC: the time zone `US/Easten` is unknown
+
+When the clocks change:
+  2027-03-14 America/New_York: 02:00 to 03:00 does not happen
+    billing skips its 02:00, 02:30 runs
+    invoices moves its 02:30 run to 03:00
+
+Tasks that start in the same second:
+  2 tasks, 6 times (first 2027-03-11 07:30 UTC): billing, invoices
+```
+
+The command builds the app and reads the tasks it declares. It runs no task. It
+exits `2` when a task never runs or has an unknown time zone, so you can use it
+in CI. If CI already writes the architecture graph with
+`autumn graph show --manifest graph.json`, pass `--graph graph.json` and nothing
+is built again.
+
+- **Clock changes.** A task with one time a day runs once on the day the clock
+  changes. A task with a list, a range or a step (`0,30`, `1-2`, `*/10`) is
+  different: it skips the times that do not happen, and runs twice at the times
+  that happen twice. To run it exactly once, use one task for each time, or
+  leave out `tz`: UTC has no clock changes.
+- **Seconds.** The first of six fields is the second. `* 0 3 * * *` runs 60
+  times, from 03:00:00 to 03:00:59. The command warns about it. Write
+  `0 0 3 * * *` for one run.
+- **Tasks that start together.** The command lists the largest groups of tasks
+  that start in the same second. Move some of them if they load the same
+  database.
+
+`--days` sets the days to count runs for (7, at most 31). `--from` sets the
+start. The command also lists a task that the app does not pass to
+`.tasks(...)`. It does not list a retention sweep
+(`#[repository(..., retention(...))]`): that runs on a timer.
+
 ## Verify With Three Replicas
 
 With a Docker Compose file that has a `db` service and a `web` service using

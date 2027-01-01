@@ -374,7 +374,7 @@ fn build_tags_trigger(debounce_ms: u32) -> String {
 /// | `hx-target` | `config.target` |
 /// | `hx-indicator` | `config.indicator` (only when set) |
 #[must_use]
-pub fn active_search_input(id: &str, label: &str, config: &ActiveSearchConfig<'_>) -> maud::Markup {
+pub fn active_search_input(id: &str, label: &str, config: &ActiveSearchConfig<'_>) -> maud::Html {
     let trigger = build_trigger(config.debounce_ms, config.initial_load);
     let aria_controls = selector_to_id(config.target);
     let (hx_get, hx_post) = match config.method {
@@ -408,7 +408,7 @@ pub fn active_search_input(id: &str, label: &str, config: &ActiveSearchConfig<'_
 /// Uses `role="status"` and `aria-live="polite"` so screen readers announce
 /// result updates without moving keyboard focus.
 #[must_use]
-pub fn active_search_results(id: &str) -> maud::Markup {
+pub fn active_search_results(id: &str) -> maud::Html {
     maud::html! {
         div
             id=(id)
@@ -444,7 +444,7 @@ pub fn active_search_results(id: &str) -> maud::Markup {
 /// }
 /// ```
 #[must_use]
-pub fn active_search(id: &str, label: &str, config: &ActiveSearchConfig<'_>) -> maud::Markup {
+pub fn active_search(id: &str, label: &str, config: &ActiveSearchConfig<'_>) -> maud::Html {
     debug_assert!(
         config.target.starts_with('#'),
         "active_search: config.target must be a #id selector (e.g. \"#my-results\"), got {:?}. \
@@ -483,7 +483,7 @@ pub fn active_search(id: &str, label: &str, config: &ActiveSearchConfig<'_>) -> 
 /// The `role="status"` and `aria-live="polite"` attributes ensure screen
 /// readers announce the empty state.
 #[must_use]
-pub fn active_search_empty_state(message: &str) -> maud::Markup {
+pub fn active_search_empty_state(message: &str) -> maud::Html {
     maud::html! {
         div
             role="status"
@@ -557,7 +557,7 @@ pub fn active_search_empty_state(message: &str) -> maud::Markup {
 /// }
 /// ```
 #[must_use]
-pub fn autocomplete_input(id: &str, label: &str, config: &AutocompleteConfig<'_>) -> maud::Markup {
+pub fn autocomplete_input(id: &str, label: &str, config: &AutocompleteConfig<'_>) -> maud::Html {
     let value = config.initial_value;
     let seed = Seed {
         query: if config.multiple {
@@ -612,7 +612,7 @@ pub fn autocomplete_input_with_values(
     config: &AutocompleteConfig<'_>,
     values: &[&str],
     errors: &[String],
-) -> maud::Markup {
+) -> maud::Html {
     if config.multiple {
         let chips: Vec<(&str, &str)> = values
             .iter()
@@ -679,7 +679,7 @@ fn render_autocomplete(
     label: &str,
     config: &AutocompleteConfig<'_>,
     seed: &Seed<'_>,
-) -> maud::Markup {
+) -> maud::Html {
     let query_id = format!("{id}-query");
     let options_id = format!("{id}-options");
     let error_id = format!("{id}-error");
@@ -819,7 +819,7 @@ const LABEL_MARK: &str = concat!("{", "label", "}");
 /// A server chip's input is `disabled` until the runtime runs. A template
 /// chip is a clone source, so its input is live. The runtime sets its
 /// label and `aria-label`.
-fn chip(config: &AutocompleteConfig<'_>, value: &str, label: &str, server: bool) -> maud::Markup {
+fn chip(config: &AutocompleteConfig<'_>, value: &str, label: &str, server: bool) -> maud::Html {
     let remove = config.remove_label.replace(LABEL_MARK, label);
     maud::html! {
         li class="autumn-chip" data-ac-chip {
@@ -857,7 +857,7 @@ fn chip(config: &AutocompleteConfig<'_>, value: &str, label: &str, server: bool)
 /// }
 /// ```
 #[must_use]
-pub fn autocomplete_option(value: &str, label: &str) -> maud::Markup {
+pub fn autocomplete_option(value: &str, label: &str) -> maud::Html {
     maud::html! {
         div
             role="option"
@@ -889,7 +889,7 @@ pub fn autocomplete_option(value: &str, label: &str) -> maud::Markup {
 /// }
 /// ```
 #[must_use]
-pub fn autocomplete_create_option(value: &str, label: &str) -> maud::Markup {
+pub fn autocomplete_create_option(value: &str, label: &str) -> maud::Html {
     maud::html! {
         div
             role="option"
@@ -907,7 +907,7 @@ pub fn autocomplete_create_option(value: &str, label: &str) -> maud::Markup {
 ///
 /// Return this from your autocomplete handler when no records match the query.
 #[must_use]
-pub fn autocomplete_empty_state(message: &str) -> maud::Markup {
+pub fn autocomplete_empty_state(message: &str) -> maud::Html {
     maud::html! {
         div
             role="status"

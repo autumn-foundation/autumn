@@ -159,7 +159,7 @@ guard:
 ```rust
 #[get("/posts/{id}/edit")]
 #[authorize("update", resource = Post)]
-async fn edit_post(post: Post) -> AutumnResult<Markup> { /* … */ }
+async fn edit_post(post: Post) -> AutumnResult<Html> { /* … */ }
 ```
 
 contributes one entry per binding, keyed by the route it sits on:

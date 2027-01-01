@@ -174,8 +174,10 @@ where
 
     fn call(&mut self, req: Request<ReqBody>) -> Self::Future {
         use crate::middleware::short_circuit::ShortCircuitFuture;
-        if crate::app::is_static_build_mode()
-            || self.state.app_state.probes().is_startup_complete()
+        // The startup flag comes first: it answers every request after startup,
+        // and the build mode is read from the process environment.
+        if self.state.app_state.probes().is_startup_complete()
+            || crate::app::is_static_build_mode()
             || self.state.allows_path(req.uri().path())
         {
             ShortCircuitFuture::forward(self.inner.call(req))

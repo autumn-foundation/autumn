@@ -92,6 +92,18 @@ where
 /// does. The future has a name, so the call adds no box.
 pub(super) struct SharedService<S>(Arc<S>);
 
+/// Puts a [`SharedService`] on top of the service below it.
+#[derive(Clone, Copy)]
+pub(super) struct SharedServiceLayer;
+
+impl<S> tower::Layer<S> for SharedServiceLayer {
+    type Service = SharedService<S>;
+
+    fn layer(&self, inner: S) -> Self::Service {
+        SharedService::new(inner)
+    }
+}
+
 impl<S> SharedService<S> {
     fn new(inner: S) -> Self {
         Self(Arc::new(inner))

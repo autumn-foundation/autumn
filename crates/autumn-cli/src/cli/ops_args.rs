@@ -1,6 +1,6 @@
 //! Arguments of `maintenance`, `canary`, `load-shed`, `logs`, `alert` and `slo`.
 
-use std::num::NonZeroUsize;
+use std::num::{NonZeroU64, NonZeroUsize};
 use std::path::PathBuf;
 
 use clap::Subcommand;
@@ -261,6 +261,103 @@ pub enum LoadShedCommands {
         #[arg(long, value_name = "N")]
         limit: Option<NonZeroUsize>,
     },
+}
+
+/// Subcommands for `autumn drain`.
+#[derive(Subcommand)]
+pub enum DrainCommands {
+    /// Find the requests of an access log a restart would have cut off.
+    ///
+    /// On the stop signal the app waits `server.prestop_grace_secs`, then
+    /// gives running requests `server.shutdown_timeout_secs` to finish. The
+    /// platform can kill the process before that. The access log says how
+    /// long each request ran, so the command can tell which ones do not fit.
+    /// It prints how often a restart would cut one, the routes, the worst
+    /// moment, and the limits that cut none. Set `AUTUMN_ENV=prod` to use the
+    /// limits of the prod profile. Changes nothing. Exits 0 when nothing is
+    /// cut, 2 when something is, 1 when the config or a log cannot be read.
+    ///
+    /// # Examples
+    ///
+    ///   autumn drain replay --log shop-1.log --kill-after 30
+    ///   autumn drain replay --log shop-1.log --log shop-2.log --timeout 60
+    #[command(verbatim_doc_comment)]
+    Replay {
+        /// The access log of one replica; repeat it for more replicas. Each
+        /// log is judged alone. `-` reads standard input.
+        #[arg(long, value_name = "FILE", required = true)]
+        log: Vec<PathBuf>,
+        /// Seconds from the stop signal until the platform kills the process:
+        /// `terminationGracePeriodSeconds` on Kubernetes (30 when not set,
+        /// less the time of a `preStop` hook), `docker stop --timeout` (10
+        /// when not set), `TimeoutStopSec` of systemd.
+        #[arg(long, value_name = "SECS")]
+        kill_after: Option<NonZeroU64>,
+        /// Try this `server.shutdown_timeout_secs`, and not the one of the
+        /// app.
+        #[arg(long, value_name = "SECS")]
+        timeout: Option<u64>,
+    },
+}
+
+/// Subcommands for `autumn schedule`.
+#[derive(Subcommand)]
+pub enum ScheduleCommands {
+    /// Print when each scheduled task runs next, and name the ones that never
+    /// will.
+    ///
+    /// The scheduler reads a cron expression and its time zone when the app
+    /// starts. A bad expression is one line in the log, and the task never
+    /// runs. A bad time zone name is one line, and the task runs in UTC. This
+    /// command finds both before you deploy. It also prints the runs that a
+    /// clock change in the next year skips, moves or repeats, and the tasks
+    /// that start in the same second.
+    ///
+    /// It reads the `#[scheduled]` tasks the app declares, also one that the
+    /// app does not pass to `.tasks(...)`. Runs no task. Exits 0 when each
+    /// task runs, 2 when one never runs or its time zone is unknown, 1 when
+    /// the app cannot be built or read.
+    ///
+    /// # Examples
+    ///
+    ///   autumn schedule forecast
+    ///   autumn schedule forecast --days 31 --from 2027-03-01T00:00:00Z
+    #[command(verbatim_doc_comment)]
+    Forecast(ScheduleForecastArgs),
+}
+
+/// Arguments for `autumn schedule forecast`.
+#[derive(clap::Args, Clone, Debug)]
+pub struct ScheduleForecastArgs {
+    /// Days to count runs for.
+    #[arg(long, value_name = "N", default_value_t = 7,
+          value_parser = clap::value_parser!(u16).range(1..=i64::from(crate::schedule::MAX_DAYS)))]
+    pub days: u16,
+    /// Start at this time (RFC 3339), and not now.
+    #[arg(long, value_name = "TIME")]
+    pub from: Option<autumn_web::time::Timestamp>,
+    /// Read the graph that `autumn graph show --manifest` wrote, and do not
+    /// build the app.
+    #[arg(long, value_name = "PATH", conflicts_with_all = ["package", "bin", "features", "all_features", "no_default_features", "release"])]
+    pub graph: Option<String>,
+    /// Package to inspect (for workspaces).
+    #[arg(short, long)]
+    pub package: Option<String>,
+    /// Binary target to inspect (for packages with multiple bin targets).
+    #[arg(long, value_name = "BIN")]
+    pub bin: Option<String>,
+    /// Cargo features to build the inspected binary with (repeatable).
+    #[arg(long, value_name = "FEATURES")]
+    pub features: Vec<String>,
+    /// Build the inspected binary with all Cargo features enabled.
+    #[arg(long)]
+    pub all_features: bool,
+    /// Build the inspected binary without default Cargo features.
+    #[arg(long)]
+    pub no_default_features: bool,
+    /// Inspect the release binary rather than the debug one.
+    #[arg(long)]
+    pub release: bool,
 }
 
 /// Subcommands for `autumn logs`.

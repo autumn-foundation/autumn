@@ -2239,13 +2239,9 @@ mod tests {
         }
     }
 
-    /// Windows PDB files cap public symbols (LNK4319, issue #2448). Every
-    /// starter shape must set a reduced dev profile. The app keeps file and
-    /// line. Dependencies have no debug info, which also makes the first
-    /// build faster (#2795).
-    #[test]
-    fn every_generated_shape_scaffolds_reduced_dev_debug_info() {
-        let shapes = [
+    /// One app of each kind that `autumn new` generates.
+    fn generated_shapes() -> [(&'static str, GenerateOptions); 6] {
+        [
             ("shape-default", GenerateOptions::default()),
             ("shape-bundled", bundled_pg_opts()),
             ("shape-daemon", daemon_opts()),
@@ -2271,25 +2267,53 @@ mod tests {
                     ..GenerateOptions::default()
                 },
             ),
-        ];
-        for (name, opts) in shapes {
-            let tmp = TempDir::new().unwrap();
-            generate_with(name, tmp.path(), opts).unwrap();
-            let raw = fs::read_to_string(tmp.path().join(name).join("Cargo.toml")).unwrap();
-            let doc: toml::Table = raw.parse().unwrap();
-            let dev = doc
-                .get("profile")
-                .and_then(|p| p.get("dev"))
-                .unwrap_or_else(|| panic!("{name}: no [profile.dev]: {raw}"));
+        ]
+    }
+
+    /// The `[profile.<profile>]` table of a freshly generated app.
+    fn generated_profile(name: &str, opts: GenerateOptions, profile: &str) -> toml::Value {
+        let tmp = TempDir::new().unwrap();
+        generate_with(name, tmp.path(), opts).unwrap();
+        let raw = fs::read_to_string(tmp.path().join(name).join("Cargo.toml")).unwrap();
+        let doc: toml::Table = raw.parse().unwrap();
+        doc.get("profile")
+            .and_then(|profiles| profiles.get(profile))
+            .cloned()
+            .unwrap_or_else(|| panic!("{name}: no [profile.{profile}]: {raw}"))
+    }
+
+    /// A release build optimizes across crates. The profile is in the app, so
+    /// the app can change it.
+    #[test]
+    fn every_generated_shape_scaffolds_a_link_time_optimized_release_profile() {
+        for (name, opts) in generated_shapes() {
+            let release = generated_profile(name, opts, "release");
+            assert_eq!(release["lto"].as_str(), Some("thin"), "{name}: {release}");
+            assert_eq!(
+                release["codegen-units"].as_integer(),
+                Some(1),
+                "{name}: {release}"
+            );
+        }
+    }
+
+    /// Windows PDB files cap public symbols (LNK4319, issue #2448). Every
+    /// starter shape must set a reduced dev profile. The app keeps file and
+    /// line. Dependencies have no debug info, which also makes the first
+    /// build faster (#2795).
+    #[test]
+    fn every_generated_shape_scaffolds_reduced_dev_debug_info() {
+        for (name, opts) in generated_shapes() {
+            let dev = generated_profile(name, opts, "dev");
             assert_eq!(
                 dev["debug"].as_str(),
                 Some("line-tables-only"),
-                "{name}: {raw}"
+                "{name}: {dev}"
             );
             assert_eq!(
                 dev["package"]["*"]["debug"].as_bool(),
                 Some(false),
-                "{name}: dependencies build with no debug info: {raw}"
+                "{name}: dependencies build with no debug info: {dev}"
             );
         }
     }

@@ -61,7 +61,7 @@ pub struct TodoForm {
 }
 
 #[get("/todos/new")]
-async fn new_todo(csrf: CsrfToken) -> Markup {
+async fn new_todo(csrf: CsrfToken) -> Html {
     // Correct as written under the default CSRF field name. If your app sets
     // `security.csrf.form_field`, this needs one more parameter — see
     // "CSRF is not optional, and not your job" below.
@@ -97,7 +97,7 @@ the list page it re-renders on failure.
 ARIA wiring that ties the two together:
 
 ```rust,ignore
-fn render_form(form: &ChangesetForm<TodoForm>) -> Markup {
+fn render_form(form: &ChangesetForm<TodoForm>) -> Html {
     form.form_tag("/todos", "post", html! {
         (form.text_input("title", "Title"))
         (form.submit_button("Add"))
@@ -1067,7 +1067,7 @@ body to have captured them from. The token is the obvious half:
 
 ```rust,ignore
 #[get("/todos/new")]
-async fn new_todo(csrf: CsrfToken) -> Markup {
+async fn new_todo(csrf: CsrfToken) -> Html {
     let blank = ChangesetForm::blank(TodoForm::default(), csrf.token());
     render_form(&blank)
 }
@@ -1088,7 +1088,7 @@ one parameter and is inert under the default:
 use autumn_web::security::CsrfFormField;
 
 #[get("/todos/new")]
-async fn new_todo(csrf: CsrfToken, csrf_field: CsrfFormField) -> Markup {
+async fn new_todo(csrf: CsrfToken, csrf_field: CsrfFormField) -> Html {
     let blank = ChangesetForm::blank(TodoForm::default(), csrf.token())
         .with_csrf_field(csrf_field.0);
     render_form(&blank)
@@ -1112,12 +1112,12 @@ it. The field POSTs to a validation endpoint and htmx swaps the returned wrapper
 in place with `outerHTML`:
 
 ```rust,ignore
-fn title_field(form: &ChangesetForm<TodoForm>) -> Markup {
+fn title_field(form: &ChangesetForm<TodoForm>) -> Html {
     form.text_input_htmx("title", "Title", "/todos/validate/title")
 }
 
 #[post("/todos/validate/title")]
-async fn validate_title(form: ChangesetForm<TodoForm>) -> Markup {
+async fn validate_title(form: ChangesetForm<TodoForm>) -> Html {
     title_field(&form)     // the same partial, now carrying errors
 }
 ```
@@ -1158,7 +1158,7 @@ the CSRF layer.
 The form helpers emit labels and error wiring for you. When you build a field by
 hand, use the typed primitives in `autumn_web::a11y` rather than raw markup:
 `TextField`, `TextArea`, `Select`, `Checkbox`, `FileField` and `RadioGroup`
-**do not implement `Render` until a label is attached**, so an unlabeled field
+**do not implement `ToHtml` until a label is attached**, so an unlabeled field
 is not merely discouraged — it does not compile.
 
 ```rust,ignore

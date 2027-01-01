@@ -46,7 +46,7 @@ impl<'a> Crumb<'a> {
 /// Separators are wrapped in `<span aria-hidden="true">` so screen readers
 /// announce only the crumb labels.
 ///
-/// An empty slice renders empty [`maud::Markup`] (no output, no panic).
+/// An empty slice renders empty [`maud::Html`] (no output, no panic).
 /// A single crumb renders without a leading separator.
 ///
 /// # Example
@@ -65,7 +65,7 @@ impl<'a> Crumb<'a> {
 /// ```
 #[cfg(feature = "maud")]
 #[must_use]
-pub fn breadcrumb(crumbs: &[Crumb<'_>]) -> maud::Markup {
+pub fn breadcrumb(crumbs: &[Crumb<'_>]) -> maud::Html {
     if crumbs.is_empty() {
         return maud::html! {};
     }
@@ -132,7 +132,7 @@ pub enum NavLinkMatch {
 /// ```
 #[cfg(feature = "maud")]
 #[must_use]
-pub fn nav_link(current_path: &str, href: &str, label: &str) -> maud::Markup {
+pub fn nav_link(current_path: &str, href: &str, label: &str) -> maud::Html {
     nav_link_matched(current_path, href, label, NavLinkMatch::Exact)
 }
 
@@ -162,7 +162,7 @@ pub fn nav_link_matched(
     href: &str,
     label: &str,
     mode: NavLinkMatch,
-) -> maud::Markup {
+) -> maud::Html {
     let active = nav_link_is_active(current_path, href, mode);
     maud::html! {
         a href=(href) class=[active.then_some("autumn-active")] aria-current=[active.then_some("page")] {
@@ -262,7 +262,7 @@ pub fn locale_switcher(
     path: &str,
     current_locale: &str,
     supported_locales: &[String],
-) -> maud::Markup {
+) -> maud::Html {
     maud::html! {
         nav class="autumn-locale-switcher" aria-label="Language" {
             @for locale in supported_locales {
@@ -407,7 +407,7 @@ impl<'a> ThemeToggleConfig<'a> {
 /// ```
 #[cfg(feature = "maud")]
 #[must_use]
-pub fn theme_toggle(config: &ThemeToggleConfig<'_>) -> maud::Markup {
+pub fn theme_toggle(config: &ThemeToggleConfig<'_>) -> maud::Html {
     use crate::theme::Theme;
 
     let root = merge_class("autumn-theme-toggle", config.class);
@@ -578,7 +578,7 @@ impl NavItem {
 pub struct NavBarConfig {
     id: String,
     aria_label: String,
-    brand: Option<(maud::Markup, Option<String>)>,
+    brand: Option<(maud::Html, Option<String>)>,
     items: Vec<NavItem>,
     trailing: Vec<NavItem>,
     layout: NavBarLayout,
@@ -618,13 +618,13 @@ impl NavBarConfig {
         self.brand_html(maud::html! { (label) }, Some(href))
     }
 
-    /// Set the brand/logo slot from pre-built [`maud::Markup`]. When `href`
+    /// Set the brand/logo slot from pre-built [`maud::Html`]. When `href`
     /// is `Some`, the brand renders as an anchor; when `None`, it renders as
     /// a `<span>` (e.g. for a plain wordmark with no link).
     ///
     /// Callers are responsible for escaping any user-supplied content inside `brand`.
     #[must_use]
-    pub fn brand_html(mut self, brand: maud::Markup, href: Option<&str>) -> Self {
+    pub fn brand_html(mut self, brand: maud::Html, href: Option<&str>) -> Self {
         self.brand = Some((brand, href.map(str::to_string)));
         self
     }
@@ -765,7 +765,7 @@ impl NavBarConfig {
 /// ```
 #[cfg(feature = "maud")]
 #[must_use]
-pub fn nav_bar(current_path: &str, config: &NavBarConfig) -> maud::Markup {
+pub fn nav_bar(current_path: &str, config: &NavBarConfig) -> maud::Html {
     let root_class = merge_class(
         match config.layout {
             NavBarLayout::Horizontal => "autumn-nav",
@@ -812,7 +812,7 @@ fn render_nav_items(
     items: &[NavItem],
     id: &str,
     menu_counter: &mut usize,
-) -> maud::Markup {
+) -> maud::Html {
     maud::html! {
         @for item in items {
             @match item {
@@ -833,7 +833,7 @@ fn render_nav_items(
 /// Render a single nav link: through [`nav_link_matched`] when it has a
 /// [`NavLinkMatch`] mode, or as a plain never-active anchor otherwise.
 #[cfg(feature = "maud")]
-fn render_nav_link_item(current_path: &str, link: &NavLinkItem) -> maud::Markup {
+fn render_nav_link_item(current_path: &str, link: &NavLinkItem) -> maud::Html {
     if let Some(mode) = link.match_mode {
         return nav_link_matched(current_path, &link.href, &link.label, mode);
     }
@@ -850,7 +850,7 @@ fn render_nav_menu(
     menu: &NavMenu,
     id: &str,
     menu_counter: &mut usize,
-) -> maud::Markup {
+) -> maud::Html {
     *menu_counter += 1;
     let menu_id = format!("{id}-menu-{menu_counter}");
     let toggle_id = format!("{menu_id}-toggle");
@@ -877,7 +877,7 @@ fn render_nav_menu(
 
 /// Render a nav link as a `menuitem`. It marks the active page like [`nav_link_matched`].
 #[cfg(feature = "maud")]
-fn render_nav_menu_item(current_path: &str, link: &NavLinkItem) -> maud::Markup {
+fn render_nav_menu_item(current_path: &str, link: &NavLinkItem) -> maud::Html {
     let active = link
         .match_mode
         .is_some_and(|mode| nav_link_is_active(current_path, &link.href, mode));
@@ -1009,7 +1009,7 @@ impl<'a> PopoverConfig<'a> {
 /// The server sends no `aria-expanded`: it cannot know the state. The
 /// runtime adds it.
 #[cfg(feature = "maud")]
-fn popover_trigger(label: &str, config: &PopoverConfig<'_>, menu: bool) -> maud::Markup {
+fn popover_trigger(label: &str, config: &PopoverConfig<'_>, menu: bool) -> maud::Html {
     maud::html! {
         button type="button" id=(format!("{}-trigger", config.id))
             class=(merge_class("autumn-popover__trigger", config.trigger_class))
@@ -1046,7 +1046,7 @@ fn popover_trigger(label: &str, config: &PopoverConfig<'_>, menu: bool) -> maud:
 /// ```
 #[cfg(feature = "maud")]
 #[must_use]
-pub fn popover(trigger: &str, content: &maud::Markup, config: &PopoverConfig<'_>) -> maud::Markup {
+pub fn popover(trigger: &str, content: &maud::Html, config: &PopoverConfig<'_>) -> maud::Html {
     maud::html! {
         div class=(merge_class("autumn-popover", config.class)) {
             (popover_trigger(trigger, config, false))
@@ -1212,7 +1212,7 @@ impl MenuEntry {
 }
 
 #[cfg(feature = "maud")]
-fn render_menu_entry(entry: &MenuEntry) -> maud::Markup {
+fn render_menu_entry(entry: &MenuEntry) -> maud::Html {
     let item_class = if entry.destructive {
         "autumn-menu__item autumn-menu__item--destructive"
     } else {
@@ -1285,11 +1285,7 @@ fn render_menu_entry(entry: &MenuEntry) -> maud::Markup {
 /// ```
 #[cfg(feature = "maud")]
 #[must_use]
-pub fn dropdown_menu(
-    trigger: &str,
-    items: &[MenuEntry],
-    config: &PopoverConfig<'_>,
-) -> maud::Markup {
+pub fn dropdown_menu(trigger: &str, items: &[MenuEntry], config: &PopoverConfig<'_>) -> maud::Html {
     maud::html! {
         div class=(merge_class("autumn-popover", config.class)) {
             (popover_trigger(trigger, config, true))

@@ -112,7 +112,7 @@ pub struct PresignPutResult {
 /// async fn complete_upload(
 ///     State(state): State<AppState>,
 ///     Form(form): Form<CompleteForm>,
-/// ) -> AutumnResult<Markup> {
+/// ) -> AutumnResult<Html> {
 ///     let blobs = state.extension::<BlobStoreState>().unwrap();
 ///     let blob = complete_direct_upload(blobs.store().as_ref(), &form.key).await?;
 ///     // Now save `blob` to your model in the database …

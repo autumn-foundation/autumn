@@ -13,7 +13,7 @@ async fn index(
     Query(q): Query<PostFilter>,   // from the query string
     session: Session,              // from the session cookie
     mut db: Db,                    // from the connection pool
-) -> AutumnResult<Markup> { /* … */ }
+) -> AutumnResult<Html> { /* … */ }
 ```
 
 If an extractor cannot be built, the handler never runs and the framework
@@ -124,7 +124,7 @@ particular checks a connection out of the pool **eagerly**, at extraction, and
 holds it until it is dropped:
 
 ```rust,ignore
-async fn show(mut db: Db, repo: PgPostRepository) -> AutumnResult<Markup> {
+async fn show(mut db: Db, repo: PgPostRepository) -> AutumnResult<Html> {
     let post = load(&mut db).await?;
     drop(db);                       // release before the repository checks out its own
     let related = repo.recent().await?;
@@ -222,7 +222,7 @@ struct PostSearch {
 }
 
 #[get("/search")]
-async fn search(Query(params): Query<PostSearch>) -> AutumnResult<Markup> {
+async fn search(Query(params): Query<PostSearch>) -> AutumnResult<Html> {
     // GET /search?q=rust&tags=web&tags=async&filter[status]=open&filter[min_score]=10
     //   params.q                 == "rust"
     //   params.tags              == ["web", "async"]

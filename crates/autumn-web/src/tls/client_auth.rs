@@ -1208,6 +1208,9 @@ where
 /// Prefixes match the **normalized** request path (the same `clean_path` CSRF
 /// exemptions use), so `/internal/../public` cannot slip past — nor into — a
 /// requirement.
+///
+/// With locale-prefixed routing on, the framework also matches the path
+/// without its locale: `/internal/` covers `/en/internal/keys`.
 #[derive(Clone, Debug)]
 pub struct RequireClientCertLayer {
     scope: RequirementScope,
@@ -1221,7 +1224,38 @@ enum RequirementScope {
     /// Only requests whose normalized path matches one of these prefixes. An
     /// empty list matches nothing, so a config with no `required_paths` leaves
     /// every route open rather than locking the whole app.
-    Paths(Arc<Vec<String>>),
+    Paths(Arc<RequiredPaths>),
+}
+
+#[derive(Debug, Default)]
+struct RequiredPaths {
+    prefixes: Vec<String>,
+    /// The locales the router serves the routes under: `/en/internal` is the
+    /// route `/internal`.
+    locales: Vec<String>,
+}
+
+impl RequiredPaths {
+    /// Matches `path` as it is and without its locale. A route that is not
+    /// localized can start with a locale segment too, and it is covered either
+    /// way: a requirement that covers too much refuses, it does not let in.
+    fn cover(&self, path: &str) -> bool {
+        path_matches_any(path, &self.prefixes)
+            || self
+                .without_locale(path)
+                .is_some_and(|path| path_matches_any(path, &self.prefixes))
+    }
+
+    fn without_locale<'a>(&self, path: &'a str) -> Option<&'a str> {
+        let segments = path.strip_prefix('/')?;
+        self.locales.iter().find_map(|locale| {
+            let rest = segments.strip_prefix(locale.as_str())?;
+            match rest {
+                "" => Some("/"),
+                _ => rest.starts_with('/').then_some(rest),
+            }
+        })
+    }
 }
 
 impl RequireClientCertLayer {
@@ -1237,8 +1271,14 @@ impl RequireClientCertLayer {
     /// path matches one of `paths`. An empty list requires it nowhere.
     #[must_use]
     pub fn for_paths(paths: Vec<String>) -> Self {
+        Self::for_localized_paths(paths, Vec::new())
+    }
+
+    /// [`for_paths`](Self::for_paths) for a router that also serves its routes
+    /// under `/{locale}` for each of `locales`.
+    pub(crate) fn for_localized_paths(prefixes: Vec<String>, locales: Vec<String>) -> Self {
         Self {
-            scope: RequirementScope::Paths(Arc::new(paths)),
+            scope: RequirementScope::Paths(Arc::new(RequiredPaths { prefixes, locales })),
         }
     }
 
@@ -1247,7 +1287,7 @@ impl RequireClientCertLayer {
     pub fn requires(&self, path: &str) -> bool {
         match &self.scope {
             RequirementScope::AllRoutes => true,
-            RequirementScope::Paths(paths) => path_matches_any(path, paths),
+            RequirementScope::Paths(paths) => paths.cover(path),
         }
     }
 }
@@ -1326,13 +1366,12 @@ where
         let required = match &self.scope {
             RequirementScope::AllRoutes => true,
             // Skip normalization when no `required_paths` are configured.
-            RequirementScope::Paths(paths) if paths.is_empty() => false,
+            RequirementScope::Paths(paths) if paths.prefixes.is_empty() => false,
             // Match the raw path as well as the normalized one, to fail closed: `/internal/%2e%2e`
             // cleans to `/`, but axum routes the raw path to `/internal/{id}`.
             RequirementScope::Paths(paths) => {
                 let raw = req.uri().path();
-                path_matches_any(raw, paths)
-                    || path_matches_any(crate::security::path::clean_path(raw).as_str(), paths)
+                paths.cover(raw) || paths.cover(crate::security::path::clean_path(raw).as_str())
             }
         };
         let verified = req.extensions().get::<Arc<ClientIdentity>>().is_some();
@@ -2005,6 +2044,36 @@ mod tests {
         assert!(path_matches_any("/internal", &bare));
         assert!(path_matches_any("/internal/keys", &bare));
         assert!(!path_matches_any("/internal-tools", &bare));
+    }
+
+    #[test]
+    fn a_requirement_covers_the_path_under_each_locale() {
+        let layer = RequireClientCertLayer::for_localized_paths(
+            vec!["/internal/".to_owned()],
+            vec!["en".to_owned(), "pt-BR".to_owned()],
+        );
+        for path in ["/internal", "/en/internal", "/pt-BR/internal/keys"] {
+            assert!(layer.requires(path), "{path}");
+        }
+        for path in [
+            "/",
+            "/en",
+            "/en/internal-tools",
+            "/english/internal/keys",
+            "/fr/internal/keys",
+            "/en/en/internal/keys",
+        ] {
+            assert!(!layer.requires(path), "{path}");
+        }
+
+        let root = RequireClientCertLayer::for_localized_paths(
+            vec!["/".to_owned()],
+            vec!["en".to_owned()],
+        );
+        assert!(root.requires("/en"));
+
+        let unlocalized = RequireClientCertLayer::for_paths(vec!["/internal/".to_owned()]);
+        assert!(!unlocalized.requires("/en/internal/keys"));
     }
 
     #[test]

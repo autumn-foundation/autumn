@@ -12,7 +12,7 @@ error[E0308]: mismatched types
    | |_____expected fn pointer, found closure
    |       arguments to this function are incorrect
    |
-   = note: expected fn pointer `fn() -> PreEscaped<std::string::String>`
+   = note: expected fn pointer `fn() -> autumn_web::Html`
                  found closure `{closure@$DIR/tests/compile-fail/story_captures_environment.rs:11:18: 17:6}`
 note: closures can only be coerced to `fn` types if they do not capture any variables
   --> tests/compile-fail/story_captures_environment.rs:15:32

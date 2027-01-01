@@ -25,11 +25,7 @@ use super::form_for::OtpFormat;
 /// Use [`text_input_htmx`] to add htmx inline-validation attributes.
 #[cfg(feature = "maud")]
 #[must_use]
-pub fn text_input<T: Serialize>(
-    changeset: &Changeset<T>,
-    field: &str,
-    label: &str,
-) -> maud::Markup {
+pub fn text_input<T: Serialize>(changeset: &Changeset<T>, field: &str, label: &str) -> maud::Html {
     text_input_with(changeset, field, label, &FieldOptions::new())
 }
 
@@ -41,7 +37,7 @@ pub fn text_input_with<T: Serialize>(
     field: &str,
     label: &str,
     options: &FieldOptions<'_>,
-) -> maud::Markup {
+) -> maud::Html {
     let value = changeset.field_value(field).unwrap_or_default();
     let spec = FieldSpec {
         value: Some(&value),
@@ -94,7 +90,7 @@ pub fn text_input_with<T: Serialize>(
 ///
 /// // Inline-validation handler:
 /// #[post("/users/validate/email")]
-/// async fn validate_email(form: ChangesetForm<UserForm>) -> Markup {
+/// async fn validate_email(form: ChangesetForm<UserForm>) -> Html {
 ///     text_input_htmx(&form.changeset, "email", "Email", "/users/validate/email")
 /// }
 /// ```
@@ -107,7 +103,7 @@ pub fn text_input_htmx<T: Serialize>(
     field: &str,
     label: &str,
     validate_url: &str,
-) -> maud::Markup {
+) -> maud::Html {
     text_input_htmx_with_token_field(
         changeset,
         field,
@@ -146,7 +142,7 @@ pub(super) const DEFAULT_SUBMIT_TOKEN_FIELD: &str = "_submit_token";
 /// async fn validate_email(
 ///     form: ChangesetForm<UserForm>,
 ///     SubmitFormField(token_field): SubmitFormField,
-/// ) -> Markup {
+/// ) -> Html {
 ///     text_input_htmx_with_token_field(
 ///         &form.changeset, "email", "Email", "/users/validate/email", &token_field,
 ///     )
@@ -160,7 +156,7 @@ pub fn text_input_htmx_with_token_field<T: Serialize>(
     label: &str,
     validate_url: &str,
     token_field: &str,
-) -> maud::Markup {
+) -> maud::Html {
     text_input_htmx_with(
         changeset,
         field,
@@ -185,7 +181,7 @@ pub fn text_input_htmx_with<T: Serialize>(
     validate_url: &str,
     token_field: &str,
     options: &FieldOptions<'_>,
-) -> maud::Markup {
+) -> maud::Html {
     let value = changeset.field_value(field).unwrap_or_default();
     let spec = FieldSpec {
         value: Some(&value),
@@ -221,7 +217,7 @@ pub fn required_text_input_htmx<T: Serialize>(
     field: &str,
     label: &str,
     validate_url: &str,
-) -> maud::Markup {
+) -> maud::Html {
     required_text_input_htmx_with_token_field(
         changeset,
         field,
@@ -248,7 +244,7 @@ pub fn required_text_input_htmx_with_token_field<T: Serialize>(
     label: &str,
     validate_url: &str,
     token_field: &str,
-) -> maud::Markup {
+) -> maud::Html {
     text_input_htmx_with(
         changeset,
         field,
@@ -262,7 +258,7 @@ pub fn required_text_input_htmx_with_token_field<T: Serialize>(
 /// Render a `<button type="submit">` with `label`.
 #[cfg(feature = "maud")]
 #[must_use]
-pub fn submit_button(label: &str) -> maud::Markup {
+pub fn submit_button(label: &str) -> maud::Html {
     maud::html! {
         button type="submit" class="autumn-submit" { (label) }
     }
@@ -287,7 +283,7 @@ pub fn password_input<T: Serialize>(
     changeset: &Changeset<T>,
     field: &str,
     label: &str,
-) -> maud::Markup {
+) -> maud::Html {
     password_input_with(changeset, field, label, &FieldOptions::new())
 }
 
@@ -300,7 +296,7 @@ pub fn required_password_input<T: Serialize>(
     changeset: &Changeset<T>,
     field: &str,
     label: &str,
-) -> maud::Markup {
+) -> maud::Html {
     password_input_with(changeset, field, label, &FieldOptions::new().required())
 }
 
@@ -313,7 +309,7 @@ pub fn password_input_with<T: Serialize>(
     field: &str,
     label: &str,
     options: &FieldOptions<'_>,
-) -> maud::Markup {
+) -> maud::Html {
     let spec = FieldSpec::new(FieldKind::Password, field, label);
     render_field(&spec, changeset.errors_for(field), options)
 }
@@ -343,7 +339,7 @@ pub fn password_input_with<T: Serialize>(
 /// ```
 #[cfg(feature = "maud")]
 #[must_use]
-pub fn otp_input<T: Serialize>(changeset: &Changeset<T>, field: &str, label: &str) -> maud::Markup {
+pub fn otp_input<T: Serialize>(changeset: &Changeset<T>, field: &str, label: &str) -> maud::Html {
     otp_input_with(
         changeset,
         field,
@@ -362,7 +358,7 @@ pub fn required_otp_input<T: Serialize>(
     changeset: &Changeset<T>,
     field: &str,
     label: &str,
-) -> maud::Markup {
+) -> maud::Html {
     otp_input_with(
         changeset,
         field,
@@ -382,7 +378,7 @@ pub fn otp_input_with<T: Serialize>(
     label: &str,
     format: OtpFormat,
     options: &FieldOptions<'_>,
-) -> maud::Markup {
+) -> maud::Html {
     let spec = FieldSpec {
         otp: format,
         ..FieldSpec::new(FieldKind::Otp, field, label)
@@ -401,7 +397,7 @@ pub fn textarea_input<T: Serialize>(
     changeset: &Changeset<T>,
     field: &str,
     label: &str,
-) -> maud::Markup {
+) -> maud::Html {
     textarea_input_with(changeset, field, label, &FieldOptions::new())
 }
 
@@ -414,7 +410,7 @@ pub fn required_textarea_input<T: Serialize>(
     changeset: &Changeset<T>,
     field: &str,
     label: &str,
-) -> maud::Markup {
+) -> maud::Html {
     textarea_input_with(changeset, field, label, &FieldOptions::new().required())
 }
 
@@ -426,7 +422,7 @@ pub fn textarea_input_with<T: Serialize>(
     field: &str,
     label: &str,
     options: &FieldOptions<'_>,
-) -> maud::Markup {
+) -> maud::Html {
     let value = changeset.field_value(field).unwrap_or_default();
     let spec = FieldSpec {
         value: Some(&value),

@@ -51,7 +51,7 @@ const DUMMY_HASH: &str = "$2b$12$Ro0CUfOqk6cXEKf3dyaM7OhSCvnwM9s1Aw6lfLP2.GvpAfN
 /// cannot create a duplicate account — no client-side JavaScript involved. A
 /// new token is minted on every render (including this error re-render), so the
 /// corrected resubmit carries a fresh token rather than a spent one.
-fn signup_page(min_len: usize, submit_token: &str, email: &str, error: Option<&str>) -> Markup {
+fn signup_page(min_len: usize, submit_token: &str, email: &str, error: Option<&str>) -> Html {
     layout(
         "Sign up",
         false,
@@ -85,7 +85,7 @@ fn signup_page(min_len: usize, submit_token: &str, email: &str, error: Option<&s
 }
 
 #[get("/signup")]
-pub async fn signup_form(State(state): State<AppState>, submit_token: SubmitToken) -> Markup {
+pub async fn signup_form(State(state): State<AppState>, submit_token: SubmitToken) -> Html {
     signup_page(
         state.config_arc().auth.password.min_length,
         submit_token.token(),
@@ -227,7 +227,7 @@ pub async fn signup(
 // ── Login ────────────────────────────────────────────────────────────────────
 
 #[get("/login")]
-pub async fn login_form() -> Markup {
+pub async fn login_form() -> Html {
     login_page("", false, None)
 }
 
@@ -237,7 +237,7 @@ pub async fn login_form() -> Markup {
 /// present, is shown above the form (Wayfinder: error-path inventory — the
 /// message must sit adjacent to the form that caused it, and what the user
 /// already entered/chose must not be thrown away).
-fn login_page(email: &str, remember: bool, error: Option<&str>) -> Markup {
+fn login_page(email: &str, remember: bool, error: Option<&str>) -> Html {
     layout(
         "Log in",
         false,

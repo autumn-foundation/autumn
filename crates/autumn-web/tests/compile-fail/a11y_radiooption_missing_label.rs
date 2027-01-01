@@ -3,10 +3,10 @@
 //! no label does not build.
 
 use autumn_web::a11y::{RadioGroup, RadioOption};
-use maud::Render;
+use maud::ToHtml;
 
 fn main() {
     let _markup = RadioGroup::new("speed", RadioOption::new("standard"))
         .label("Shipping speed")
-        .render();
+        .to_html();
 }

@@ -13,24 +13,26 @@ use autumn_web::a11y::{
     SelectOption, TextArea, TextField,
 };
 use autumn_web::html;
-use maud::Render;
+use maud::ToHtml;
 
 #[test]
 fn img_renders_required_alt() {
-    let markup = Img::new("/logo.png", "Company logo").render().into_string();
+    let markup = Img::new("/logo.png", "Company logo")
+        .to_html()
+        .into_string();
     assert!(markup.contains("src=\"/logo.png\""), "{markup}");
     assert!(markup.contains("alt=\"Company logo\""), "{markup}");
 }
 
 #[test]
 fn img_decorative_has_empty_alt() {
-    let markup = Img::decorative("/divider.png").render().into_string();
+    let markup = Img::decorative("/divider.png").to_html().into_string();
     assert!(markup.contains("alt=\"\""), "{markup}");
 }
 
 #[test]
 fn button_text_label_has_no_aria_label() {
-    let markup = Button::new("Save").submit().render().into_string();
+    let markup = Button::new("Save").submit().to_html().into_string();
     assert!(markup.contains("type=\"submit\""), "{markup}");
     assert!(markup.contains(">Save<"), "{markup}");
     assert!(!markup.contains("aria-label"), "{markup}");
@@ -39,7 +41,7 @@ fn button_text_label_has_no_aria_label() {
 #[test]
 fn icon_button_uses_aria_label() {
     let icon = html! { span aria-hidden="true" { "x" } };
-    let markup = Button::icon(icon, "Close dialog").render().into_string();
+    let markup = Button::icon(icon, "Close dialog").to_html().into_string();
     assert!(markup.contains("aria-label=\"Close dialog\""), "{markup}");
 }
 
@@ -49,7 +51,7 @@ fn labeled_text_field_associates_label_and_input() {
         .input_type("email")
         .required()
         .label("Email address")
-        .render()
+        .to_html()
         .into_string();
     assert!(
         markup.contains("<label for=\"email\">Email address</label>"),
@@ -77,7 +79,7 @@ fn labeled_text_field_carries_scaffold_attributes() {
         .minlength(3)
         .maxlength(120)
         .label("Title")
-        .render()
+        .to_html()
         .into_string();
     assert!(
         markup.contains("<label for=\"title\">Title</label>"),
@@ -106,7 +108,7 @@ fn labeled_text_field_carries_numeric_constraints() {
         .max("1")
         .step("any")
         .aria_label("Ratio")
-        .render()
+        .to_html()
         .into_string();
     assert!(markup.contains("type=\"number\""), "{markup}");
     assert!(markup.contains("min=\"0\""), "{markup}");
@@ -119,20 +121,20 @@ fn labeled_text_field_carries_numeric_constraints() {
 fn text_field_aria_label_and_labelled_by_variants() {
     let aria = TextField::new("q")
         .aria_label("Search")
-        .render()
+        .to_html()
         .into_string();
     assert!(aria.contains("aria-label=\"Search\""), "{aria}");
 
     let by = TextField::new("q")
         .labelled_by("search-heading")
-        .render()
+        .to_html()
         .into_string();
     assert!(by.contains("aria-labelledby=\"search-heading\""), "{by}");
 }
 
 #[test]
 fn link_renders_href_and_visible_text() {
-    let markup = Link::new("/about", "About us").render().into_string();
+    let markup = Link::new("/about", "About us").to_html().into_string();
     assert!(markup.contains("href=\"/about\""), "{markup}");
     assert!(markup.contains(">About us<"), "{markup}");
     assert!(!markup.contains("aria-label"), "{markup}");
@@ -142,7 +144,7 @@ fn link_renders_href_and_visible_text() {
 fn link_new_tab_sets_rel_noopener() {
     let markup = Link::new("https://example.com", "Docs")
         .new_tab()
-        .render()
+        .to_html()
         .into_string();
     assert!(markup.contains("target=\"_blank\""), "{markup}");
     assert!(markup.contains("rel=\"noopener noreferrer\""), "{markup}");
@@ -152,7 +154,7 @@ fn link_new_tab_sets_rel_noopener() {
 fn icon_link_uses_aria_label() {
     let glyph = html! { span aria-hidden="true" { "gh" } };
     let markup = Link::icon("https://example.com", glyph, "GitHub")
-        .render()
+        .to_html()
         .into_string();
     assert!(markup.contains("href=\"https://example.com\""), "{markup}");
     assert!(markup.contains("aria-label=\"GitHub\""), "{markup}");
@@ -160,7 +162,7 @@ fn icon_link_uses_aria_label() {
 
 #[test]
 fn menu_item_defaults_to_button_with_role() {
-    let markup = MenuItem::new("Settings").render().into_string();
+    let markup = MenuItem::new("Settings").to_html().into_string();
     assert!(markup.contains("role=\"menuitem\""), "{markup}");
     assert!(markup.contains("type=\"button\""), "{markup}");
     assert!(markup.contains(">Settings<"), "{markup}");
@@ -169,7 +171,7 @@ fn menu_item_defaults_to_button_with_role() {
 
 #[test]
 fn menu_item_with_href_renders_link() {
-    let markup = MenuItem::new("Home").href("/").render().into_string();
+    let markup = MenuItem::new("Home").href("/").to_html().into_string();
     assert!(markup.contains("role=\"menuitem\""), "{markup}");
     assert!(markup.contains("href=\"/\""), "{markup}");
     assert!(markup.contains(">Home<"), "{markup}");
@@ -178,7 +180,7 @@ fn menu_item_with_href_renders_link() {
 #[test]
 fn icon_menu_item_uses_aria_label() {
     let cog = html! { span aria-hidden="true" { "*" } };
-    let markup = MenuItem::new("Settings").icon(cog).render().into_string();
+    let markup = MenuItem::new("Settings").icon(cog).to_html().into_string();
     assert!(markup.contains("role=\"menuitem\""), "{markup}");
     assert!(markup.contains("aria-label=\"Settings\""), "{markup}");
 }
@@ -191,7 +193,7 @@ fn text_area_carries_value_as_text_content_not_attribute() {
         .cols(40)
         .maxlength(500)
         .label("Bio")
-        .render()
+        .to_html()
         .into_string();
     assert!(
         markup.contains("<label for=\"bio\">Bio</label>"),
@@ -215,7 +217,7 @@ fn text_area_carries_value_as_text_content_not_attribute() {
 fn text_area_aria_label_variant() {
     let markup = TextArea::new("note")
         .aria_label("Note")
-        .render()
+        .to_html()
         .into_string();
     assert!(markup.contains("aria-label=\"Note\""), "{markup}");
     assert!(!markup.contains("<label"), "{markup}");
@@ -225,7 +227,7 @@ fn text_area_aria_label_variant() {
 fn text_area_labelled_by_variant() {
     let markup = TextArea::new("note")
         .labelled_by("note-heading")
-        .render()
+        .to_html()
         .into_string();
     assert!(
         markup.contains("aria-labelledby=\"note-heading\""),
@@ -239,24 +241,24 @@ fn text_area_aria_invalid_and_required_variants() {
     let invalid = TextArea::new("bio")
         .aria_invalid(true)
         .label("Bio")
-        .render()
+        .to_html()
         .into_string();
     assert!(invalid.contains("aria-invalid=\"true\""), "{invalid}");
 
     let valid = TextArea::new("bio")
         .aria_invalid(false)
         .label("Bio")
-        .render()
+        .to_html()
         .into_string();
     assert!(valid.contains("aria-invalid=\"false\""), "{valid}");
 
-    let unset = TextArea::new("bio").label("Bio").render().into_string();
+    let unset = TextArea::new("bio").label("Bio").to_html().into_string();
     assert!(!unset.contains("aria-invalid"), "{unset}");
 
     let required = TextArea::new("bio")
         .aria_required()
         .label("Bio")
-        .render()
+        .to_html()
         .into_string();
     assert!(required.contains("aria-required=\"true\""), "{required}");
 }
@@ -273,7 +275,7 @@ fn select_renders_each_option_with_value_label_and_selected() {
         .required()
         .aria_required()
         .label("Role")
-        .render()
+        .to_html()
         .into_string();
     assert!(
         markup.contains("<label for=\"role\">Role</label>"),
@@ -304,7 +306,7 @@ fn select_placeholder_option_can_be_disabled() {
     let markup = Select::new("role")
         .options([SelectOption::new("", "— Select —").disabled()])
         .labelled_by("role-heading")
-        .render()
+        .to_html()
         .into_string();
     assert!(
         markup.contains("aria-labelledby=\"role-heading\""),
@@ -318,7 +320,7 @@ fn select_aria_label_variant() {
     let markup = Select::new("role")
         .option("admin", "Admin")
         .aria_label("Role")
-        .render()
+        .to_html()
         .into_string();
     assert!(markup.contains("aria-label=\"Role\""), "{markup}");
     assert!(!markup.contains("<label"), "{markup}");
@@ -330,7 +332,7 @@ fn select_aria_invalid_variant() {
         .option("admin", "Admin")
         .aria_invalid(true)
         .label("Role")
-        .render()
+        .to_html()
         .into_string();
     assert!(invalid.contains("aria-invalid=\"true\""), "{invalid}");
 
@@ -338,14 +340,14 @@ fn select_aria_invalid_variant() {
         .option("admin", "Admin")
         .aria_invalid(false)
         .label("Role")
-        .render()
+        .to_html()
         .into_string();
     assert!(valid.contains("aria-invalid=\"false\""), "{valid}");
 
     let unset = Select::new("role")
         .option("admin", "Admin")
         .label("Role")
-        .render()
+        .to_html()
         .into_string();
     assert!(!unset.contains("aria-invalid"), "{unset}");
 }
@@ -357,7 +359,7 @@ fn checkbox_renders_type_checked_and_label_association() {
         .checked(true)
         .required()
         .label("I accept the terms")
-        .render()
+        .to_html()
         .into_string();
     assert!(markup.contains("type=\"checkbox\""), "{markup}");
     assert!(markup.contains("id=\"accept_terms\""), "{markup}");
@@ -379,7 +381,7 @@ fn checkbox_renders_type_checked_and_label_association() {
 fn checkbox_unchecked_by_default() {
     let markup = Checkbox::new("subscribe")
         .aria_label("Subscribe")
-        .render()
+        .to_html()
         .into_string();
     assert!(markup.contains("type=\"checkbox\""), "{markup}");
     assert!(!markup.contains("checked"), "{markup}");
@@ -390,7 +392,7 @@ fn checkbox_unchecked_by_default() {
 fn checkbox_labelled_by_variant() {
     let markup = Checkbox::new("subscribe")
         .labelled_by("subscribe-heading")
-        .render()
+        .to_html()
         .into_string();
     assert!(
         markup.contains("aria-labelledby=\"subscribe-heading\""),
@@ -404,27 +406,27 @@ fn checkbox_aria_invalid_and_required_variants() {
     let invalid = Checkbox::new("terms")
         .aria_invalid(true)
         .label("Accept")
-        .render()
+        .to_html()
         .into_string();
     assert!(invalid.contains("aria-invalid=\"true\""), "{invalid}");
 
     let valid = Checkbox::new("terms")
         .aria_invalid(false)
         .label("Accept")
-        .render()
+        .to_html()
         .into_string();
     assert!(valid.contains("aria-invalid=\"false\""), "{valid}");
 
     let unset = Checkbox::new("terms")
         .label("Accept")
-        .render()
+        .to_html()
         .into_string();
     assert!(!unset.contains("aria-invalid"), "{unset}");
 
     let required = Checkbox::new("terms")
         .aria_required()
         .label("Accept")
-        .render()
+        .to_html()
         .into_string();
     assert!(required.contains("aria-required=\"true\""), "{required}");
 }
@@ -435,7 +437,7 @@ fn file_field_renders_type_accept_and_multiple() {
         .accept("application/pdf")
         .multiple()
         .aria_label("Documents")
-        .render()
+        .to_html()
         .into_string();
     assert!(markup.contains("type=\"file\""), "{markup}");
     assert!(markup.contains("accept=\"application/pdf\""), "{markup}");
@@ -451,7 +453,7 @@ fn visible_labeled_file_field_emits_no_competing_aria_label() {
     let markup = FileField::new("avatar")
         .accept("image/*")
         .label("Avatar")
-        .render()
+        .to_html()
         .into_string();
     assert!(
         markup.contains("<label for=\"avatar\">Avatar</label>"),
@@ -468,7 +470,7 @@ fn visible_labeled_file_field_emits_no_competing_aria_label() {
 fn file_field_labelled_by_variant() {
     let markup = FileField::new("avatar")
         .labelled_by("avatar-heading")
-        .render()
+        .to_html()
         .into_string();
     assert!(
         markup.contains("aria-labelledby=\"avatar-heading\""),
@@ -482,27 +484,27 @@ fn file_field_aria_invalid_and_required_variants() {
     let invalid = FileField::new("avatar")
         .aria_invalid(true)
         .label("Avatar")
-        .render()
+        .to_html()
         .into_string();
     assert!(invalid.contains("aria-invalid=\"true\""), "{invalid}");
 
     let valid = FileField::new("avatar")
         .aria_invalid(false)
         .label("Avatar")
-        .render()
+        .to_html()
         .into_string();
     assert!(valid.contains("aria-invalid=\"false\""), "{valid}");
 
     let unset = FileField::new("avatar")
         .label("Avatar")
-        .render()
+        .to_html()
         .into_string();
     assert!(!unset.contains("aria-invalid"), "{unset}");
 
     let required = FileField::new("avatar")
         .aria_required()
         .label("Avatar")
-        .render()
+        .to_html()
         .into_string();
     assert!(required.contains("aria-required=\"true\""), "{required}");
 }
@@ -513,7 +515,7 @@ fn hx_escape_hatch_renders_attributes_in_order() {
         .hx("post", "/x")
         .hx("params", "not _submit_token")
         .label("Username")
-        .render()
+        .to_html()
         .into_string();
     assert!(markup.contains("hx-post=\"/x\""), "{markup}");
     assert!(
@@ -534,11 +536,11 @@ fn hx_escape_hatch_is_a_noop_when_empty() {
     // An empty hx set must render byte-identically to no escape hatch at all.
     let with_hx = TextField::new("email")
         .label("Email")
-        .render()
+        .to_html()
         .into_string();
     let plain = TextField::new("email")
         .label("Email")
-        .render()
+        .to_html()
         .into_string();
     assert_eq!(with_hx, plain, "empty hx must not change output");
     assert!(!with_hx.contains("hx-"), "{with_hx}");
@@ -550,7 +552,7 @@ fn hx_escape_hatch_escapes_attribute_values() {
         .option("a", "A")
         .hx("vals", "{\"x\": \"<b>&\"}")
         .aria_label("Query")
-        .render()
+        .to_html()
         .into_string();
     // The value is HTML-attribute-escaped, never injected raw.
     assert!(markup.contains("hx-vals="), "{markup}");
@@ -589,7 +591,7 @@ fn hx_lands_on_visible_labeled_control_not_the_label() {
             TextArea::new("bio")
                 .label("Bio")
                 .hx("post", "/v")
-                .render()
+                .to_html()
                 .into_string(),
         ),
         (
@@ -598,7 +600,7 @@ fn hx_lands_on_visible_labeled_control_not_the_label() {
                 .option("admin", "Admin")
                 .label("Role")
                 .hx("post", "/v")
-                .render()
+                .to_html()
                 .into_string(),
         ),
         (
@@ -606,7 +608,7 @@ fn hx_lands_on_visible_labeled_control_not_the_label() {
             FileField::new("avatar")
                 .label("Avatar")
                 .hx("post", "/v")
-                .render()
+                .to_html()
                 .into_string(),
         ),
         (
@@ -614,7 +616,7 @@ fn hx_lands_on_visible_labeled_control_not_the_label() {
             TextField::new("email")
                 .label("Email")
                 .hx("post", "/v")
-                .render()
+                .to_html()
                 .into_string(),
         ),
         (
@@ -622,7 +624,7 @@ fn hx_lands_on_visible_labeled_control_not_the_label() {
             Checkbox::new("terms")
                 .label("I accept")
                 .hx("post", "/v")
-                .render()
+                .to_html()
                 .into_string(),
         ),
     ];
@@ -653,7 +655,7 @@ fn selected_value_is_exclusive_and_clears_prior_selection() {
         ])
         .selected_value("other")
         .aria_label("Role")
-        .render()
+        .to_html()
         .into_string();
     // Exactly one `selected` occurrence, on the "other" option.
     assert_eq!(
@@ -681,7 +683,7 @@ fn hx_valid_multi_attr_chain_renders_all_in_order() {
         .hx("target", "#result")
         .hx("swap", "outerHTML")
         .aria_label("Query")
-        .render()
+        .to_html()
         .into_string();
     assert!(markup.contains("hx-post=\"/submit\""), "{markup}");
     assert!(markup.contains("hx-target=\"#result\""), "{markup}");
@@ -704,7 +706,7 @@ fn hx_rejects_attribute_name_injection() {
             .option("a", "A")
             .hx("post autofocus", "/v")
             .aria_label("Query")
-            .render()
+            .to_html()
             .into_string()
     };
 
@@ -760,7 +762,7 @@ fn radio_group_renders_a_named_group_of_named_choices() {
         .option(RadioOption::new("express", "Express"))
         .checked_value("express")
         .label("Shipping speed")
-        .render()
+        .to_html()
         .into_string();
     // The group names itself…
     assert!(markup.contains("role=\"radiogroup\""), "{markup}");
@@ -785,7 +787,7 @@ fn radio_group_renders_a_named_group_of_named_choices() {
 fn radio_group_aria_named_variant_renders_no_legend() {
     let markup = RadioGroup::new("billing", RadioOption::new("monthly", "Monthly"))
         .aria_label("Billing period")
-        .render()
+        .to_html()
         .into_string();
     assert!(markup.contains("role=\"radiogroup\""), "{markup}");
     assert!(markup.contains("aria-label=\"Billing period\""), "{markup}");

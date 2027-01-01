@@ -30,7 +30,7 @@ pub struct ConfirmActionConfig<'a> {
     /// Dialog title (default `"Are you sure?"`).
     title: &'a str,
     /// Optional body content rendered above the confirm/cancel actions.
-    message: Option<maud::Markup>,
+    message: Option<maud::Html>,
     /// Confirm button label; defaults to the trigger's label when unset.
     confirm_label: Option<&'a str>,
     /// Cancel button label (default `"Cancel"`).
@@ -91,7 +91,7 @@ impl<'a> ConfirmActionConfig<'a> {
 
     /// Set optional body content rendered above the confirm/cancel actions.
     #[must_use]
-    pub fn message(mut self, message: maud::Markup) -> Self {
+    pub fn message(mut self, message: maud::Html) -> Self {
         self.message = Some(message);
         self
     }
@@ -219,7 +219,7 @@ impl Default for ConfirmActionConfig<'_> {
 /// use http::Method;
 ///
 /// #[get("/posts/{id}")]
-/// async fn show(Path(id): Path<i64>, csrf: CsrfToken, repo: PgPostRepository) -> AutumnResult<Markup> {
+/// async fn show(Path(id): Path<i64>, csrf: CsrfToken, repo: PgPostRepository) -> AutumnResult<Html> {
 ///     let post = repo.find(id).await?;
 ///     let action = format!("/posts/{id}");
 ///     let config = ConfirmActionConfig::new()
@@ -268,7 +268,7 @@ pub fn confirm_action(
     method: impl AsRef<str>,
     csrf_token: &str,
     config: &ConfirmActionConfig<'_>,
-) -> maud::Markup {
+) -> maud::Html {
     let method = method.as_ref();
     let confirm_label = config.confirm_label.unwrap_or(trigger_label);
 
@@ -439,7 +439,7 @@ impl<'a> TooltipConfig<'a> {
 /// assert!(out.contains(r#"role="tooltip""#));
 /// ```
 #[must_use]
-pub fn tooltip(id: &str, text: &str, trigger: impl FnOnce(&str) -> maud::Markup) -> maud::Markup {
+pub fn tooltip(id: &str, text: &str, trigger: impl FnOnce(&str) -> maud::Html) -> maud::Html {
     tooltip_with(id, text, &TooltipConfig::new(), trigger)
 }
 
@@ -463,8 +463,8 @@ pub fn tooltip_with(
     id: &str,
     text: &str,
     config: &TooltipConfig<'_>,
-    trigger: impl FnOnce(&str) -> maud::Markup,
-) -> maud::Markup {
+    trigger: impl FnOnce(&str) -> maud::Html,
+) -> maud::Html {
     let id = selector_to_id(id);
     // A text of spaces only is empty: CSS `:empty` then hides it.
     let text = text.trim();
@@ -524,7 +524,7 @@ impl AlertVariant {
     }
 
     /// A decorative inline-SVG icon for this variant (no icon-font dependency).
-    fn icon(self) -> maud::Markup {
+    fn icon(self) -> maud::Html {
         let glyph = match self {
             Self::Info => "i",
             Self::Success => "✓",
@@ -611,7 +611,7 @@ impl<'a> AlertConfig<'a> {
 /// assert!(out.contains(r#"role="status""#));
 /// ```
 #[must_use]
-pub fn alert(variant: AlertVariant, body: maud::Markup) -> maud::Markup {
+pub fn alert(variant: AlertVariant, body: maud::Html) -> maud::Html {
     alert_with(variant, body, &AlertConfig::new())
 }
 
@@ -638,11 +638,7 @@ pub fn alert(variant: AlertVariant, body: maud::Markup) -> maud::Markup {
 // reference, hence the allow.
 #[must_use]
 #[allow(clippy::needless_pass_by_value)]
-pub fn alert_with(
-    variant: AlertVariant,
-    body: maud::Markup,
-    config: &AlertConfig<'_>,
-) -> maud::Markup {
+pub fn alert_with(variant: AlertVariant, body: maud::Html, config: &AlertConfig<'_>) -> maud::Html {
     alert_root(variant, &body, config, None)
 }
 
@@ -651,10 +647,10 @@ pub fn alert_with(
 /// after a swap) moves focus to it.
 fn alert_root(
     variant: AlertVariant,
-    body: &maud::Markup,
+    body: &maud::Html,
     config: &AlertConfig<'_>,
     focus_id: Option<&str>,
-) -> maud::Markup {
+) -> maud::Html {
     let root = merge_class(
         &format!("autumn-alert autumn-alert--{}", variant.as_str()),
         config.class,
@@ -729,7 +725,7 @@ pub const ERROR_SUMMARY_ID: &str = "error-summary";
 /// assert!(out.contains(" autofocus"));
 /// ```
 #[must_use]
-pub fn error_summary<'a, I>(errors: I) -> Option<maud::Markup>
+pub fn error_summary<'a, I>(errors: I) -> Option<maud::Html>
 where
     I: IntoIterator<Item = (&'a str, &'a [String])>,
 {
@@ -866,7 +862,7 @@ const DEFAULT_TOAST_CLOSE_LABEL: &str = "Dismiss notification";
 /// assert!(!html.contains(r#"role="status""#));       // role=status implies atomic
 /// ```
 #[must_use]
-pub fn toast_region(id: &str) -> maud::Markup {
+pub fn toast_region(id: &str) -> maud::Html {
     // Accept `#id` too, so the id matches `toast_in`'s `beforeend:#…` OOB target.
     let id = selector_to_id(id);
     // A live region inserted already populated is not reliably announced, so this empty
@@ -1022,7 +1018,7 @@ impl<'a> ToastConfig<'a> {
 /// assert!(out.contains(r#"aria-label="Dismiss notification""#));
 /// ```
 #[must_use]
-pub fn toast(message: &str, variant: AlertVariant) -> maud::Markup {
+pub fn toast(message: &str, variant: AlertVariant) -> maud::Html {
     toast_with(message, variant, &ToastConfig::new())
 }
 
@@ -1042,7 +1038,7 @@ pub fn toast(message: &str, variant: AlertVariant) -> maud::Markup {
 /// assert!(out.contains(r##"hx-swap-oob="beforeend:#top-toasts""##));
 /// ```
 #[must_use]
-pub fn toast_in(region_id: &str, message: &str, variant: AlertVariant) -> maud::Markup {
+pub fn toast_in(region_id: &str, message: &str, variant: AlertVariant) -> maud::Html {
     toast_with(message, variant, &ToastConfig::new().region(region_id))
 }
 
@@ -1061,7 +1057,7 @@ pub fn toast_in(region_id: &str, message: &str, variant: AlertVariant) -> maud::
 /// assert!(out.contains(r#"role="alert""#));
 /// ```
 #[must_use]
-pub fn toast_with(message: &str, variant: AlertVariant, config: &ToastConfig<'_>) -> maud::Markup {
+pub fn toast_with(message: &str, variant: AlertVariant, config: &ToastConfig<'_>) -> maud::Html {
     // `role="alert"` is reliably announced on insertion, so error toasts do not depend on the
     // region. It sits on the message only, so the close label is not announced. Other toasts
     // carry no `role`/`aria-live` and inherit the region's `aria-live="polite"`. Every toast
@@ -1195,7 +1191,7 @@ impl<'a> SpinnerConfig<'a> {
 /// ```
 #[must_use]
 #[track_caller]
-pub fn spinner(label: &str) -> maud::Markup {
+pub fn spinner(label: &str) -> maud::Html {
     spinner_with(label, &SpinnerConfig::new())
 }
 
@@ -1212,7 +1208,7 @@ pub fn spinner(label: &str) -> maud::Markup {
 /// ```
 #[must_use]
 #[track_caller]
-pub fn spinner_with(label: &str, config: &SpinnerConfig<'_>) -> maud::Markup {
+pub fn spinner_with(label: &str, config: &SpinnerConfig<'_>) -> maud::Html {
     assert_named("spinner", label);
     let mut root = format!("autumn-spinner {}", config.size.class());
     if config.indicator.is_some() {
@@ -1322,7 +1318,7 @@ impl<'a> SkeletonConfig<'a> {
 /// assert!(html.contains(r#"aria-hidden="true""#));
 /// ```
 #[must_use]
-pub fn skeleton(shape: SkeletonShape) -> maud::Markup {
+pub fn skeleton(shape: SkeletonShape) -> maud::Html {
     skeleton_with(shape, &SkeletonConfig::new())
 }
 
@@ -1338,7 +1334,7 @@ pub fn skeleton(shape: SkeletonShape) -> maud::Markup {
 /// assert!(html.contains(r#"id="posts-loading""#));
 /// ```
 #[must_use]
-pub fn skeleton_with(shape: SkeletonShape, config: &SkeletonConfig<'_>) -> maud::Markup {
+pub fn skeleton_with(shape: SkeletonShape, config: &SkeletonConfig<'_>) -> maud::Html {
     let mut root = format!("autumn-skeleton {}", shape.class());
     if config.indicator.is_some() {
         root.push_str(" autumn-indicator");
@@ -1425,7 +1421,7 @@ impl<'a> ProgressConfig<'a> {
 /// ```
 #[must_use]
 #[track_caller]
-pub fn progress(label: &str, value: Option<f64>, max: f64) -> maud::Markup {
+pub fn progress(label: &str, value: Option<f64>, max: f64) -> maud::Html {
     progress_with(label, value, max, &ProgressConfig::new())
 }
 
@@ -1447,7 +1443,7 @@ pub fn progress_with(
     value: Option<f64>,
     max: f64,
     config: &ProgressConfig<'_>,
-) -> maud::Markup {
+) -> maud::Html {
     assert_named("progress", label);
     let max = if max.is_finite() && max > 0.0 {
         max
@@ -1487,8 +1483,8 @@ fn range_field(
     value: Option<&str>,
     id: Option<&str>,
     class: Option<&str>,
-    bar: &maud::Markup,
-) -> maud::Markup {
+    bar: &maud::Html,
+) -> maud::Html {
     maud::html! {
         div class=(merge_class("autumn-progress-field", class)) id=[id] {
             div class="autumn-progress-field__header" aria-hidden="true" {
@@ -1626,7 +1622,7 @@ impl<'a> MeterConfig<'a> {
 /// ```
 #[must_use]
 #[track_caller]
-pub fn meter(label: &str, value: f64, range: std::ops::RangeInclusive<f64>) -> maud::Markup {
+pub fn meter(label: &str, value: f64, range: std::ops::RangeInclusive<f64>) -> maud::Html {
     meter_with(label, value, range, &MeterConfig::new())
 }
 
@@ -1647,7 +1643,7 @@ pub fn meter_with(
     value: f64,
     range: std::ops::RangeInclusive<f64>,
     config: &MeterConfig<'_>,
-) -> maud::Markup {
+) -> maud::Html {
     assert_named("meter", label);
     let (start, end) = range.into_inner();
     let start = if start.is_finite() { start } else { 0.0 };
@@ -1695,7 +1691,7 @@ pub fn meter_with(
 /// Options for [`empty_state_with`].
 #[derive(Debug, Clone, Default)]
 pub struct EmptyStateConfig<'a> {
-    icon: Option<maud::Markup>,
+    icon: Option<maud::Html>,
     level: HeadingLevel,
     class: Option<&'a str>,
 }
@@ -1713,7 +1709,7 @@ impl<'a> EmptyStateConfig<'a> {
 
     /// Show `icon` above the title. The icon is `aria-hidden`.
     #[must_use]
-    pub fn icon(mut self, icon: maud::Markup) -> Self {
+    pub fn icon(mut self, icon: maud::Html) -> Self {
         self.icon = Some(icon);
         self
     }
@@ -1754,7 +1750,7 @@ impl<'a> EmptyStateConfig<'a> {
 /// ```
 #[must_use]
 #[track_caller]
-pub fn empty_state(title: &str, body: &str, action: Option<&maud::Markup>) -> maud::Markup {
+pub fn empty_state(title: &str, body: &str, action: Option<&maud::Html>) -> maud::Html {
     empty_state_with(title, body, action, &EmptyStateConfig::new())
 }
 
@@ -1765,9 +1761,9 @@ pub fn empty_state(title: &str, body: &str, action: Option<&maud::Markup>) -> ma
 pub fn empty_state_with(
     title: &str,
     body: &str,
-    action: Option<&maud::Markup>,
+    action: Option<&maud::Html>,
     config: &EmptyStateConfig<'_>,
-) -> maud::Markup {
+) -> maud::Html {
     assert_named("empty_state", title);
     let root = merge_class("autumn-empty-state", config.class);
     maud::html! {

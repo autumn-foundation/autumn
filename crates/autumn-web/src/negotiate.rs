@@ -237,7 +237,7 @@ impl Negotiate {
     #[must_use]
     pub fn respond<F, J>(self, html: F, json: J) -> Negotiated<F, J>
     where
-        F: FnOnce() -> maud::Markup,
+        F: FnOnce() -> maud::Html,
         J: serde::Serialize,
     {
         Negotiated {
@@ -298,7 +298,7 @@ pub struct Negotiated<F, J> {
 
 impl<F, J> IntoResponse for Negotiated<F, J>
 where
-    F: FnOnce() -> maud::Markup,
+    F: FnOnce() -> maud::Html,
     J: serde::Serialize,
 {
     fn into_response(self) -> Response {

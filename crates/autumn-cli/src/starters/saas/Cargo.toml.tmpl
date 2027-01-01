@@ -11,7 +11,7 @@ pq-sys = { version = "0.7", features = ["bundled_without_openssl"] }
 diesel_migrations = "2"
 # The global allocator in src/main.rs.
 mimalloc = "0.1"
-maud = { version = "0.27", features = ["axum"] }
+maud = { version = "0.28", features = ["axum"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 validator = { version = "0.21", features = ["derive"] }
@@ -19,5 +19,12 @@ validator = { version = "0.21", features = ["derive"] }
 [dev-dependencies]
 autumn-web = { version = "{{autumn_version}}", features = ["test-support"] }
 tokio = { version = "1", features = ["rt", "macros"] }
+
+[profile.release]
+# Optimize across crates. The app serves more requests per second, and a
+# release build is slower, most of all after a small change. Delete the two
+# lines to build faster.
+lto = "thin"
+codegen-units = 1
 
 [workspace]

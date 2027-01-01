@@ -612,6 +612,10 @@ records no revision. See
   parent per association rather than in one set-based statement, so a batch of N
   parents costs on the order of N times the per-parent cascade. The batch is
   still one transaction; it is the statement count that scales.
+- `destroy` removes the children of one parent in bulk when nothing needs each
+  child's record. A child with hooks, versioning, a ledger, broadcasts,
+  `position(...)` or dependents of its own costs one read and one write for each
+  row.
 - `retention(...)` and `dependent(...)` cannot be combined on the same
   repository. The sweep mutates rows directly rather than going through the
   cascade-aware delete path, so it would orphan children or ignore a `restrict`

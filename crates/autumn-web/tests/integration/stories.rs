@@ -729,17 +729,17 @@ fn widget_browser_gate_is_documented() {
 
 // ── T12 (AC1): stories are zero-arg pure fn pointers ─────────────────────
 
-fn zero_arg_demo() -> maud::Markup {
+const fn zero_arg_demo() -> maud::Html {
     maud::html! { p { "pure" } }
 }
 
 #[test]
 fn stories_are_zero_arg_fn_pointers() {
-    // `Story::new` accepts only a plain `fn() -> Markup` pointer, so a story
+    // `Story::new` accepts only a plain `fn() -> Html` pointer, so a story
     // can never smuggle in a Db handle, AppState, or request data. (The
     // negative half — a capturing block failing to compile — is the trybuild
     // case tests/compile-fail/story_captures_environment.rs.)
-    let render: fn() -> maud::Markup = zero_arg_demo;
+    let render: fn() -> maud::Html = zero_arg_demo;
     let story = Story::new("Test", "Pure", zero_arg_demo, "zero_arg_demo()");
     assert_eq!(
         story

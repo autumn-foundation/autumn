@@ -36,7 +36,7 @@ use autumn_web::prelude::*;
 use autumn_web::time_zone::local_datetime;
 
 #[get("/events")]
-async fn events_index(clock: Clock, tz: TimeZone) -> Markup {
+async fn events_index(clock: Clock, tz: TimeZone) -> Html {
     let now = clock.now();
     html! {
         p { "Current time: " (local_datetime(now, &tz)) }

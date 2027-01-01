@@ -97,7 +97,7 @@ Question: "How do we make this example bad?" Each answer gives a rule.
 | H10 | Default error pages | They use the framework look, with a link to `/`. Staff need the app frame, and a link to order an unknown SKU. | `.error_pages(..)` | `not_found_*` tests |
 | H11 | Default problem response | The query-timeout `503` has no `Retry-After`. The filter runs on each `AutumnError` response. | `.exception_filter(..)` | `retry_after_*` tests |
 | H12 | Default pool factory | A sidecar rotates the password in a file. | `.with_pool_provider(..)` | `password_file_*` tests |
-| H13 | `Markup` / `Json` return | There is no helper for `201 Created` with `Location`. | `impl IntoResponse` tuple | `checkout_returns_201_*` test |
+| H13 | `Html` / `Json` return | There is no helper for `201 Created` with `Location`. | `impl IntoResponse` tuple | `checkout_returns_201_*` test |
 
 H6 and H13 are small: a config switch and a tuple response. They are in the
 list because each changes a default for a real reason.

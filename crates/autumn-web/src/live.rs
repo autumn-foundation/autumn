@@ -11,7 +11,7 @@
 //!
 //! ```rust,no_run
 //! use autumn_web::live::LiveFragment;
-//! use maud::{Markup, html};
+//! use maud::{Html, html};
 //!
 //! // Given a model:
 //! // pub struct Task { pub id: i64, pub title: String }
@@ -26,7 +26,7 @@
 //!         Self::dom_id_for(self.id)
 //!     }
 //!
-//!     fn render_fragment(&self) -> Markup {
+//!     fn render_fragment(&self) -> Html {
 //!         html! {
 //!             li id=(self.dom_id()) { (self.title) }
 //!         }
@@ -56,7 +56,7 @@
 //! # impl autumn_web::live::LiveFragment for Task {
 //! #   fn dom_id_for(_: i64) -> String { String::new() }
 //! #   fn dom_id(&self) -> String { String::new() }
-//! #   fn render_fragment(&self) -> maud::Markup { maud::html!{} }
+//! #   fn render_fragment(&self) -> maud::Html { maud::html!{} }
 //!     fn insert_swap() -> OobSwap {
 //!         OobSwap::Target(OobMethod::BeforeEnd, "#tasks-list".to_string())
 //!     }
@@ -100,7 +100,7 @@ pub trait LiveFragment {
     /// Render the single-item HTML fragment for this record.
     ///
     /// The root element must have `id = self.dom_id()`.
-    fn render_fragment(&self) -> maud::Markup;
+    fn render_fragment(&self) -> maud::Html;
 
     /// Htmx swap strategy to use when a new record is inserted into the list.
     ///
@@ -141,7 +141,7 @@ mod tests {
             Self::dom_id_for(self.id)
         }
 
-        fn render_fragment(&self) -> maud::Markup {
+        fn render_fragment(&self) -> maud::Html {
             maud::html! {
                 li id=(self.dom_id()) { (self.label) }
             }

@@ -471,8 +471,8 @@ fn admin_err(action: &str, err: AdminError) -> AutumnError {
     }
 }
 
-/// Render a Maud `Markup` into an `Html` response.
-fn render(markup: maud::Markup) -> Response {
+/// Render a Maud `maud::Html` into an `Html` response.
+fn render(markup: maud::Html) -> Response {
     Html(markup.into_string()).into_response()
 }
 

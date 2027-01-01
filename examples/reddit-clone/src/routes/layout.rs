@@ -4,7 +4,7 @@ use autumn_web::reexports::axum::response::{IntoResponse, Response};
 use autumn_web::reexports::http;
 use autumn_web::seo::SeoMeta;
 use autumn_web::widgets::{ReactionControls, reaction_controls};
-use autumn_web::{HTMX_CSRF_JS_PATH, HTMX_JS_PATH, HTMX_SSE_JS_PATH, Markup, PreEscaped, html};
+use autumn_web::{HTMX_CSRF_JS_PATH, HTMX_JS_PATH, HTMX_SSE_JS_PATH, Html, html};
 
 /// Redirect that works for both regular and htmx requests.
 ///
@@ -25,7 +25,7 @@ pub fn hx_redirect_to(url: &str) -> Response {
 ///
 /// Used by the `/_partials/nav-auth` endpoint so its response doesn't
 /// re-trigger another fetch (which would create an infinite loop).
-pub fn nav_auth_content(username: Option<&str>) -> Markup {
+pub fn nav_auth_content(username: Option<&str>) -> Html {
     html! {
         div class="flex items-center gap-3 text-sm" {
             @if let Some(name) = username {
@@ -62,7 +62,7 @@ pub fn nav_auth_content(username: Option<&str>) -> Markup {
 /// The shell fires a single `GET /_partials/nav-auth` on page load and swaps
 /// itself out with `nav_auth_content` — which has no htmx trigger, so the
 /// loop stops after one round-trip.
-pub fn nav_auth_markup(username: Option<&str>) -> Markup {
+pub fn nav_auth_markup(username: Option<&str>) -> Html {
     if username.is_some() {
         nav_auth_content(username)
     } else {
@@ -90,13 +90,13 @@ pub fn nav_auth_markup(username: Option<&str>) -> Markup {
 /// that want more meta tags — a description, a canonical URL, Open Graph
 /// values, a `robots` directive — call [`layout_with_seo`] directly with the
 /// builder the `SeoMeta` extractor gave them.
-#[allow(clippy::needless_pass_by_value)] // Maud Markup is idiomatically passed by value
+#[allow(clippy::needless_pass_by_value)] // Maud Html is idiomatically passed by value
 pub fn layout(
     title: &str,
     username: Option<&str>,
     csrf_token: Option<&str>,
-    content: Markup,
-) -> Markup {
+    content: Html,
+) -> Html {
     layout_with_seo(
         SeoMeta::new().title(format!("{title} \u{2014} Autumn Reddit")),
         username,
@@ -112,21 +112,21 @@ pub fn layout(
 ///
 /// ```rust,ignore
 /// #[get("/about", seo(title = "About \u{2022} Autumn Reddit"))]
-/// pub async fn about(seo: SeoMeta) -> Markup {
+/// pub async fn about(seo: SeoMeta) -> Html {
 ///     layout_with_seo(seo, None, None, html! { /* ... */ })
 /// }
 /// ```
 ///
 /// See `docs/guide/seo.md`.
-#[allow(clippy::needless_pass_by_value)] // Maud Markup is idiomatically passed by value
+#[allow(clippy::needless_pass_by_value)] // Maud Html is idiomatically passed by value
 pub fn layout_with_seo(
     seo: SeoMeta,
     username: Option<&str>,
     csrf_token: Option<&str>,
-    content: Markup,
-) -> Markup {
+    content: Html,
+) -> Html {
     html! {
-        (PreEscaped("<!DOCTYPE html>"))
+        (maud::DOCTYPE)
         // The page chrome is English. User content may be in any script, so
         // `lang` states the chrome only.
         // Light-only page colors: pin the light scheme (#3396).
@@ -244,7 +244,7 @@ pub fn vote_controls(
     score: i64,
     current: Option<i16>,
     csrf: Option<&autumn_web::security::CsrfToken>,
-) -> Markup {
+) -> Html {
     reaction_controls(
         &ReactionControls::votes(
             format!("votes-{post_id}"),
@@ -269,7 +269,7 @@ pub fn vote_controls(
 /// themself, racing their own targeted response — and `hx-preserve` on the
 /// buttons keeps each viewer's live pressed state while the swap still
 /// refreshes the aggregate and the rest of the card.
-pub fn broadcast_vote_controls(post_id: i64, score: i64) -> Markup {
+pub fn broadcast_vote_controls(post_id: i64, score: i64) -> Html {
     reaction_controls(
         &ReactionControls::votes(
             format!("votes-{post_id}"),
@@ -294,7 +294,7 @@ pub fn broadcast_vote_controls(post_id: i64, score: i64) -> Markup {
 /// The snippet here is deliberately inert — this is a demo app with no real
 /// analytics vendor — but the call site is the real shape: one `if`, at the
 /// only place the non-essential thing is emitted.
-pub fn analytics_snippet(consent: &autumn_web::consent::Consent) -> Markup {
+pub fn analytics_snippet(consent: &autumn_web::consent::Consent) -> Html {
     if !consent.allows("analytics", super::consent::CONSENT_POLICY_VERSION) {
         return html! {};
     }
@@ -312,7 +312,7 @@ pub fn analytics_snippet(consent: &autumn_web::consent::Consent) -> Markup {
 /// `role="alert"` makes the message announced when it appears after an htmx
 /// swap; the stable `{field}-error` id is what makes it announced on focus for
 /// a full-page 422 too.
-pub fn field_errors<T>(field: &str, form: &autumn_web::form::ChangesetForm<T>) -> Markup {
+pub fn field_errors<T>(field: &str, form: &autumn_web::form::ChangesetForm<T>) -> Html {
     let errors = form.errors_for(field);
     html! {
         div id=(format!("{field}-error")) {
@@ -332,7 +332,7 @@ pub fn field_errors<T>(field: &str, form: &autumn_web::form::ChangesetForm<T>) -
 ///
 /// `fields` lists the fields that have an `id`, in page order. Nothing
 /// renders when none of them has an error.
-pub fn form_error_summary<T>(form: &autumn_web::form::ChangesetForm<T>, fields: &[&str]) -> Markup {
+pub fn form_error_summary<T>(form: &autumn_web::form::ChangesetForm<T>, fields: &[&str]) -> Html {
     let has_errors = fields
         .iter()
         .any(|field| !form.errors_for(field).is_empty());

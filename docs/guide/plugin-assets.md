@@ -77,7 +77,7 @@ The tag helpers emit the hashed URL, the SRI hash and
 `crossorigin="anonymous"`:
 
 ```rust,ignore
-pub fn motion_script() -> Markup {
+pub fn motion_script() -> Html {
     html! {
         (ASSETS.deferred_script_tag("motion.min.js"))
         (ASSETS.deferred_script_tag("init.js"))

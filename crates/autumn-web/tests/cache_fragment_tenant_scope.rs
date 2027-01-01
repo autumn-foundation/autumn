@@ -61,7 +61,7 @@ use std::sync::Arc;
 
 use autumn_web::cache::{MokaCache, clear_global_cache, set_global_cache};
 use autumn_web::config::AutumnConfig;
-use autumn_web::prelude::{Markup, Tenant, cache_fragment_global, html};
+use autumn_web::prelude::{Html, Tenant, cache_fragment_global, html};
 use autumn_web::test::TestApp;
 use autumn_web::{AutumnResult, get, public, routes};
 
@@ -100,7 +100,7 @@ const fn tenant_b_first_post() -> FirstPost {
 /// (`format_args!("post_card:{}", post.id)`) as the identity, and
 /// `post.lock_version` — `docs/guide/conditional-get.md`'s documented
 /// idiomatic version token — as the version.
-fn post_card(post: &FirstPost) -> Markup {
+fn post_card(post: &FirstPost) -> Html {
     cache_fragment_global(
         format_args!("post_card:{}", post.id),
         post.lock_version,
@@ -115,7 +115,7 @@ fn post_card(post: &FirstPost) -> Markup {
 /// purely by which tenant's request this is.
 #[get("/post-card")]
 #[public]
-async fn post_card_route(tenant: Tenant) -> AutumnResult<Markup> {
+async fn post_card_route(tenant: Tenant) -> AutumnResult<Html> {
     let post = match tenant.0.as_str() {
         "tenant-a" => tenant_a_first_post(),
         "tenant-b" => tenant_b_first_post(),

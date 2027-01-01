@@ -21,7 +21,7 @@ pub fn csrf_value(csrf: &Option<CsrfToken>) -> &str {
 /// other form on the page carries its own, extracted by its own handler) —
 /// the framework's `CsrfLayer` is on by default (see `crates/autumn-web/src/config.rs`),
 /// so every `<form method="post">` in this app needs one.
-pub fn layout(title: &str, signed_in: bool, csrf_token: &str, content: Markup) -> Markup {
+pub fn layout(title: &str, signed_in: bool, csrf_token: &str, content: Html) -> Html {
     html! {
         (maud::DOCTYPE)
         html lang="en" {
@@ -69,7 +69,7 @@ pub fn layout(title: &str, signed_in: bool, csrf_token: &str, content: Markup) -
 
 /// Render a clear, styled error page for a dead invitation link (expired,
 /// revoked, or already consumed) — AC6: "never a panic".
-pub fn invitation_error_page(csrf_token: &str, message: &str) -> Markup {
+pub fn invitation_error_page(csrf_token: &str, message: &str) -> Html {
     layout(
         "Invitation unavailable",
         false,

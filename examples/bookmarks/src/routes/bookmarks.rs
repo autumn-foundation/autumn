@@ -61,9 +61,9 @@ impl From<&Bookmark> for BookmarkForm {
     }
 }
 
-fn layout(title: &str, content: Markup) -> Markup {
+fn layout(title: &str, content: Html) -> Html {
     html! {
-        (autumn_web::PreEscaped("<!DOCTYPE html>"))
+        (maud::DOCTYPE)
         // Light-only page colors: pin the light scheme (#3396).
         html lang="en" data-theme="light" {
             head {
@@ -145,7 +145,7 @@ fn bookmark_columns() -> Vec<Column<'static, Bookmark>> {
 // One finder, and a page of rows rendered from it. The build fails if a future
 // edit adds a per-row lookup inside the table's column closures (#1667).
 #[query_budget(1)]
-pub async fn index(repo: PgBookmarkRepository) -> AutumnResult<Markup> {
+pub async fn index(repo: PgBookmarkRepository) -> AutumnResult<Html> {
     let rows = repo.find_all().await?;
     let search_config = autumn_web::widgets::ActiveSearchConfig::new(
         "/bookmarks/search",
@@ -305,7 +305,7 @@ const ACTIVITY_WINDOW_DAYS: i64 = 30;
 // builder methods that shape them (`order_by_aggregate_desc`, `limit`,
 // `bucket`, `filter_range`) issue nothing, so the ceiling is 2 (#1667).
 #[query_budget(2)]
-pub async fn stats(repo: PgBookmarkRepository) -> AutumnResult<Markup> {
+pub async fn stats(repo: PgBookmarkRepository) -> AutumnResult<Html> {
     // Time the two aggregates with the metrics facade. The guard records on
     // drop, so a `?` on either query below is covered too; it is bound to a
     // named variable because `let _ = ...` would drop it immediately and
@@ -401,7 +401,7 @@ pub async fn stats(repo: PgBookmarkRepository) -> AutumnResult<Markup> {
 }
 
 #[get("/bookmarks/{id}")]
-pub async fn show(id: Path<i64>, mut db: Db) -> AutumnResult<Markup> {
+pub async fn show(id: Path<i64>, mut db: Db) -> AutumnResult<Html> {
     let row: Bookmark = bookmarks::table
         .find(*id)
         .select(Bookmark::as_select())
@@ -409,7 +409,7 @@ pub async fn show(id: Path<i64>, mut db: Db) -> AutumnResult<Markup> {
         .await
         .map_err(AutumnError::not_found)?;
 
-    let props: Vec<(&str, maud::Markup)> = vec![
+    let props: Vec<(&str, maud::Html)> = vec![
         ("Id", html! { (row.id) }),
         ("Url", html! { a href=(&row.url) { (&row.url) } }),
         ("Title", html! { (&row.title) }),
@@ -446,7 +446,7 @@ pub async fn show(id: Path<i64>, mut db: Db) -> AutumnResult<Markup> {
 }
 
 #[get("/bookmarks/tag/{tag}")]
-pub async fn by_tag(Path(tag): Path<String>, repo: PgBookmarkRepository) -> AutumnResult<Markup> {
+pub async fn by_tag(Path(tag): Path<String>, repo: PgBookmarkRepository) -> AutumnResult<Html> {
     let tagged = repo.find_by_tag(tag.clone()).await?;
     let columns = bookmark_columns();
     let table_config = DataTableConfig::new("No bookmarks with this tag.").base_path("/bookmarks");
@@ -468,7 +468,7 @@ pub async fn by_tag(Path(tag): Path<String>, repo: PgBookmarkRepository) -> Autu
 /// `Changeset<BookmarkForm>` — so a rejected submission shows the exact same
 /// form with every field preserved and an inline error next to the offending
 /// input, using the shipped changeset-aware `text_input` helper.
-fn new_bookmark_form(changeset: &Changeset<BookmarkForm>) -> Markup {
+fn new_bookmark_form(changeset: &Changeset<BookmarkForm>) -> Html {
     // Seed the widget from the changeset so a rejected submission (invalid
     // url/title) doesn't silently drop a tag the user already typed.
     let tag_value = changeset.field_value("tag").unwrap_or_default();
@@ -502,7 +502,7 @@ fn new_bookmark_form(changeset: &Changeset<BookmarkForm>) -> Markup {
 }
 
 #[get("/bookmarks/new")]
-pub async fn new_form() -> AutumnResult<Markup> {
+pub async fn new_form() -> AutumnResult<Html> {
     Ok(new_bookmark_form(&Changeset::new(BookmarkForm::default())))
 }
 
@@ -537,7 +537,7 @@ pub async fn create(
 
 /// Shared edit-bookmark form body — see [`new_bookmark_form`]'s doc comment;
 /// the same reasoning applies to `update`'s `422` re-render.
-fn edit_bookmark_form(id: i64, changeset: &Changeset<BookmarkForm>) -> Markup {
+fn edit_bookmark_form(id: i64, changeset: &Changeset<BookmarkForm>) -> Html {
     layout(
         &format!("Edit Bookmark #{id}"),
         html! {
@@ -556,7 +556,7 @@ fn edit_bookmark_form(id: i64, changeset: &Changeset<BookmarkForm>) -> Markup {
 }
 
 #[get("/bookmarks/{id}/edit")]
-pub async fn edit_form(id: Path<i64>, mut db: Db) -> AutumnResult<Markup> {
+pub async fn edit_form(id: Path<i64>, mut db: Db) -> AutumnResult<Html> {
     let row: Bookmark = bookmarks::table
         .find(*id)
         .select(Bookmark::as_select())
@@ -628,7 +628,7 @@ fn escape_like(s: &str) -> String {
 /// Wired up by [`autumn_web::widgets::active_search_input`] on the index page.
 /// Works equally well without JavaScript (direct GET form submission).
 #[get("/bookmarks/search")]
-pub async fn search(Query(params): Query<SearchQuery>, mut db: Db) -> AutumnResult<Markup> {
+pub async fn search(Query(params): Query<SearchQuery>, mut db: Db) -> AutumnResult<Html> {
     let q = params.q.trim();
     if q.chars().count() < 2 {
         return Ok(autumn_web::widgets::active_search_empty_state(
@@ -670,7 +670,7 @@ pub async fn search(Query(params): Query<SearchQuery>, mut db: Db) -> AutumnResu
 pub async fn tags_autocomplete(
     Query(params): Query<SearchQuery>,
     mut db: Db,
-) -> AutumnResult<Markup> {
+) -> AutumnResult<Html> {
     let q = params.q.trim();
     if q.is_empty() {
         return Ok(autumn_web::widgets::autocomplete_empty_state(

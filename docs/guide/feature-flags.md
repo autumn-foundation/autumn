@@ -66,7 +66,7 @@ use autumn_web::prelude::*;
 use autumn_web::feature_flags::Flags;
 
 #[get("/dashboard")]
-async fn dashboard(flags: Flags) -> Markup {
+async fn dashboard(flags: Flags) -> Html {
     html! {
         @if flags.enabled("beta_inbox") {
             (render_beta_inbox())

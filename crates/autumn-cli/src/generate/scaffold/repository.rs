@@ -198,7 +198,7 @@ pub(super) fn render_repository_file(
              \x20\x20\x20\x20fn dom_id(&self) -> String {{\n\
              \x20\x20\x20\x20\x20\x20\x20\x20Self::dom_id_for(self.id)\n\
              \x20\x20\x20\x20}}\n\
-             \x20\x20\x20\x20fn render_fragment(&self) -> maud::Markup {{\n\
+             \x20\x20\x20\x20fn render_fragment(&self) -> maud::Html {{\n\
              \x20\x20\x20\x20\x20\x20\x20\x20maud::html! {{\n\
              \x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20li id=(self.dom_id()) {{\n\
              \x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20{fragment_item_content}\n\

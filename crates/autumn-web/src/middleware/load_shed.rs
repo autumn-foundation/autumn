@@ -250,7 +250,7 @@ impl<S> Layer<S> for LoadShedLayer {
     fn layer(&self, inner: S) -> Self::Service {
         LoadShedService {
             inner,
-            layer: self.clone(),
+            layer: Arc::new(self.clone()),
         }
     }
 }
@@ -259,7 +259,8 @@ impl<S> Layer<S> for LoadShedLayer {
 #[derive(Clone)]
 pub struct LoadShedService<S> {
     inner: S,
-    layer: LoadShedLayer,
+    /// Shared: each request clones the service.
+    layer: Arc<LoadShedLayer>,
 }
 
 impl<S> LoadShedService<S> {

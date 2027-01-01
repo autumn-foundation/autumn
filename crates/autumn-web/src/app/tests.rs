@@ -8484,7 +8484,7 @@ static WIDGET_PACK_ASSETS: crate::assets::PluginAssets = crate::assets::PluginAs
 );
 
 #[cfg(feature = "maud")]
-fn widget_pack_story() -> maud::Markup {
+fn widget_pack_story() -> maud::Html {
     maud::html! { span class="autumn-apppacktest-x" { "x" } }
 }
 

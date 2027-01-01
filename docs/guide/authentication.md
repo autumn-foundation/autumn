@@ -620,15 +620,15 @@ credential bytes are stolen.
 ```rust,ignore
 #[get("/dashboard")]
 #[secured]
-async fn dashboard() -> AutumnResult<Markup> { /* … */ }
+async fn dashboard() -> AutumnResult<Html> { /* … */ }
 
 #[get("/admin")]
 #[secured("admin")]                    // 403 unless session["role"] == "admin"
-async fn admin_panel() -> AutumnResult<Markup> { /* … */ }
+async fn admin_panel() -> AutumnResult<Html> { /* … */ }
 
 #[post("/admin/purge")]
 #[secured("admin", "moderator")]       // any of the listed roles
-async fn purge() -> AutumnResult<Markup> { /* … */ }
+async fn purge() -> AutumnResult<Html> { /* … */ }
 ```
 
 The macro injects hidden `Session` and `AppState` extractors and a check at the
@@ -929,7 +929,7 @@ This is the part to get right, because the failure mode is silent:
 // Enforces revocation — the row is checked on every request.
 #[get("/dashboard")]
 async fn dashboard(session: Session, mut db: Db, State(state): State<AppState>)
-    -> AutumnResult<Markup>
+    -> AutumnResult<Html>
 {
     let user = require_tracked_session(&session, &mut db, &state).await?;
     // …
@@ -940,7 +940,7 @@ async fn dashboard(session: Session, mut db: Db, State(state): State<AppState>)
 // hits a handler that does the lookup.
 #[get("/dashboard")]
 #[secured]
-async fn dashboard() -> AutumnResult<Markup> { /* … */ }
+async fn dashboard() -> AutumnResult<Html> { /* … */ }
 ```
 
 `#[secured]` and `RequireAuth` answer "is there a session key?", not "is this
@@ -1087,7 +1087,7 @@ on it:
 use autumn_web::auth::impersonation::Impersonation;
 
 #[get("/")]
-async fn home(impersonation: Impersonation) -> Markup {
+async fn home(impersonation: Impersonation) -> Html {
     match impersonation.state() {
         Some(active) => /* show a banner naming active.impersonator_id */,
         None => /* normal page */,

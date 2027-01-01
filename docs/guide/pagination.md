@@ -548,7 +548,7 @@ other view widgets, so `use autumn_web::prelude::*;` brings it into scope.
 use autumn_web::prelude::*; // pagination_nav, PagerOptions, Page, …
 
 #[get("/posts")]
-async fn index(page_req: PageRequest, mut db: Db) -> AutumnResult<Markup> {
+async fn index(page_req: PageRequest, mut db: Db) -> AutumnResult<Html> {
     let total: i64 = posts::table.count().get_result(&mut db).await?;
     let items: Vec<Post> = posts::table
         .limit(page_req.limit()).offset(page_req.offset())

@@ -1,6 +1,6 @@
 //! Render server-side templates to downloadable PDF documents.
 //!
-//! [`Pdf`](crate::pdf::Pdf) turns an HTML string — typically a [`maud::Markup`] view you
+//! [`Pdf`](crate::pdf::Pdf) turns an HTML string — typically a [`maud::Html`] view you
 //! already render on-screen — into a PDF document served with the right
 //! `Content-Type: application/pdf` and `Content-Disposition` headers (via
 //! [`Download`](crate::download::Download), which already handles RFC
@@ -128,10 +128,10 @@ impl Pdf {
         }
     }
 
-    /// Render a [`maud::Markup`] view into a PDF document — the natural
+    /// Render a [`maud::Html`] view into a PDF document — the natural
     /// source for a PDF is the same Maud view you already render on-screen.
     #[cfg(feature = "maud")]
-    pub fn from_markup(markup: maud::Markup) -> Self {
+    pub fn from_markup(markup: maud::Html) -> Self {
         Self::from_html(markup.into_string())
     }
 

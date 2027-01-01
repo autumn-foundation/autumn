@@ -678,7 +678,7 @@ edition = "2024"
 [dependencies]
 autumn-web = "0.7.0"
 autumn-admin-plugin = "0.7.0"
-maud = { version = "0.27", features = ["axum"] }
+maud = { version = "0.28", features = ["axum"] }
 "#;
 
     fn admin() -> &'static CatalogEntry {
@@ -1148,7 +1148,7 @@ autumn-plugin-live-feed = "0.3.1"
     /// says to delete it by hand.
     #[test]
     fn a_multi_line_inline_table_dependency_is_never_half_deleted() {
-        let cargo = "[package]\nname = \"demo\"\n\n[dependencies]\nautumn-web = \"0.7.0\"\nautumn-admin-plugin = { version = \"0.7.0\", features = [\n    \"extra\",\n] }\nmaud = \"0.27\"\n";
+        let cargo = "[package]\nname = \"demo\"\n\n[dependencies]\nautumn-web = \"0.7.0\"\nautumn-admin-plugin = { version = \"0.7.0\", features = [\n    \"extra\",\n] }\nmaud = \"0.28\"\n";
         let tmp = fake_project(SCAFFOLD_MAIN, cargo);
         let outcome = plan_remove(tmp.path(), admin()).unwrap();
         let RemoveOutcome::Removed {

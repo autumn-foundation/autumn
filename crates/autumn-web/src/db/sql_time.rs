@@ -482,6 +482,9 @@ mod pg {
     /// `2000-01-01T00:00:00Z` as Unix seconds.
     const EPOCH_UNIX_SECONDS: i64 = 946_684_800;
 
+    /// `2000-01-01T00:00:00Z` as Unix microseconds.
+    const EPOCH_UNIX_MICROS: i64 = EPOCH_UNIX_SECONDS * 1_000_000;
+
     fn epoch_timestamp() -> Timestamp {
         Timestamp::from_second(EPOCH_UNIX_SECONDS).unwrap_or(Timestamp::UNIX_EPOCH)
     }
@@ -509,21 +512,18 @@ mod pg {
     /// (including `infinity`, stored as `i64::MAX`) reads as
     /// `Timestamp::MAX`, so a written `Timestamp::MAX` reads back unchanged.
     pub(super) fn timestamp_from_micros(micros: i64) -> Timestamp {
-        let max = timestamp_micros(Timestamp::MAX).unwrap_or(i64::MAX);
-        let min = timestamp_micros(Timestamp::MIN).unwrap_or(i64::MIN);
-        if micros >= max {
-            return Timestamp::MAX;
-        }
-        if micros <= min {
-            return Timestamp::MIN;
-        }
-        epoch_timestamp()
-            .checked_add(SignedDuration::from_micros(micros))
-            .unwrap_or(if micros > 0 {
-                Timestamp::MAX
-            } else {
-                Timestamp::MIN
-            })
+        // This runs for each timestamp column of each row, so it shifts the
+        // epoch in integers and lets `jiff` check the range once.
+        let past_the_end = if micros > 0 {
+            Timestamp::MAX
+        } else {
+            Timestamp::MIN
+        };
+        micros
+            .checked_add(EPOCH_UNIX_MICROS)
+            .filter(|unix| *unix < Timestamp::MAX.as_microsecond())
+            .and_then(|unix| Timestamp::from_microsecond(unix).ok())
+            .unwrap_or(past_the_end)
     }
 
     /// The civil date-time `micros` after Postgres' epoch, saturating at
@@ -1537,6 +1537,10 @@ mod tests {
         let max = timestamp_micros(Timestamp::MAX).expect("max fits");
         assert_eq!(timestamp_from_micros(max), Timestamp::MAX);
         assert!(timestamp_from_micros(max - 1) < Timestamp::MAX);
+        let min = timestamp_micros(Timestamp::MIN).expect("min fits");
+        assert_eq!(timestamp_from_micros(min), Timestamp::MIN);
+        assert_eq!(timestamp_from_micros(min - 1), Timestamp::MIN);
+        assert!(timestamp_from_micros(min + 1) > Timestamp::MIN);
 
         assert_eq!(datetime_from_micros(0), date(2000, 1, 1).at(0, 0, 0, 0));
         assert_eq!(datetime_from_micros(i64::MAX), civil::DateTime::MAX);
@@ -1547,6 +1551,47 @@ mod tests {
         assert_eq!(date_from_days(-1), date(1999, 12, 31));
         assert_eq!(date_from_days(i32::MAX), civil::Date::MAX);
         assert_eq!(date_from_days(i32::MIN), civil::Date::MIN);
+    }
+}
+
+#[cfg(all(test, feature = "postgres"))]
+mod pg_decode_proptests {
+    use jiff::{SignedDuration, Timestamp};
+    use proptest::prelude::*;
+
+    use super::pg::{timestamp_from_micros, timestamp_micros};
+
+    /// The value `micros` after Postgres' epoch, by `jiff` duration arithmetic.
+    fn oracle(micros: i64) -> Timestamp {
+        if micros >= timestamp_micros(Timestamp::MAX).expect("max fits") {
+            return Timestamp::MAX;
+        }
+        if micros <= timestamp_micros(Timestamp::MIN).expect("min fits") {
+            return Timestamp::MIN;
+        }
+        "2000-01-01T00:00:00Z"
+            .parse::<Timestamp>()
+            .expect("the epoch")
+            .checked_add(SignedDuration::from_micros(micros))
+            .expect("in range")
+    }
+
+    proptest! {
+        #[test]
+        fn a_decoded_timestamp_is_the_epoch_plus_the_duration(
+            micros in prop_oneof![
+                any::<i64>(),
+                -400_000_000_000_000_000..300_000_000_000_000_000_i64,
+                -2_000_000_000_000_000..2_000_000_000_000_000_i64,
+            ],
+            off in -3_i64..=3,
+        ) {
+            prop_assert_eq!(timestamp_from_micros(micros), oracle(micros));
+            for edge in [Timestamp::MIN, Timestamp::MAX] {
+                let near = timestamp_micros(edge).expect("fits") + off;
+                prop_assert_eq!(timestamp_from_micros(near), oracle(near));
+            }
+        }
     }
 }
 

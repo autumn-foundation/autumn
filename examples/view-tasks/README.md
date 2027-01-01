@@ -89,8 +89,10 @@ autumn-admin-plugin (`web/src/record_form.rs`). It draws any list of
 `AdminField`. The sample record (`web/src/members.rs`) has one field of each
 kind: text, a long text, numbers, dates, a select, a checkbox, a password,
 JSON, a field that is fixed after creation, and an encrypted one. Leave a
-field blank or type `{broken` in Settings to see the form come back with the
-reasons. Amendment 13 of ADR 0060 says what the port keeps and what it loses.
+required field blank, and the client stops the submit. Type `{broken` in
+Settings to see the form come back with the reason. After a save the list says
+what was saved. Amendments 13 and 14 of ADR 0060 say what the port keeps and
+what it loses.
 
 ## The generated page
 

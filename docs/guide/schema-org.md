@@ -26,7 +26,7 @@ use autumn_web::json_ld::JsonLd;
 use autumn_web::prelude::*;
 
 #[get("/recipes/pancakes")]
-async fn pancakes() -> Markup {
+async fn pancakes() -> Html {
     let recipe = JsonLd::new("Recipe")
         .set("name", "Pancakes")
         .set("image", "https://example.com/pancakes.jpg")
@@ -58,7 +58,7 @@ async fn pancakes() -> Markup {
   can leave the empty one out:
   `.set_opt("offers", Some(offer).filter(JsonLd::has_properties))`.
 
-A `JsonLd` is a `maud::Render`, so `(recipe)` in `html!` writes the whole
+A `JsonLd` is a `maud::ToHtml`, so `(recipe)` in `html!` writes the whole
 `<script>` element. `render()` does the same. Put it in the `<head>` or the
 `<body>`: search engines read both.
 

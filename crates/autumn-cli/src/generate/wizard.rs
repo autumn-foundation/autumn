@@ -269,7 +269,7 @@ const WIZARD_TITLE: &str = "{heading}";
         format!(
             r#"{doc} The app's shared `layout` uses it to mark the
 /// current nav link.
-fn wizard_page(title: &str, path: &str, content: Markup) -> Markup {{
+fn wizard_page(title: &str, path: &str, content: Html) -> Html {{
     let content = html! {{
         h1 {{ (WIZARD_TITLE) }}
         (content)
@@ -280,9 +280,9 @@ fn wizard_page(title: &str, path: &str, content: Markup) -> Markup {{
     } else {
         format!(
             r#"{doc} Replace this with your app's layout when it has one.
-fn wizard_page(title: &str, _path: &str, content: Markup) -> Markup {{
+fn wizard_page(title: &str, _path: &str, content: Html) -> Html {{
     html! {{
-        (autumn_web::PreEscaped("<!DOCTYPE html>"))
+        (maud::DOCTYPE)
         html lang="en" {{
             head {{
                 meta charset="utf-8";
@@ -318,7 +318,7 @@ fn render_exits_fn(snake_name: &str) -> String {
 /// `back` is the URL and the name of the previous step; the first step has
 /// none. Saved answers stay when the user goes back. Cancel asks first, then
 /// posts to `cancel`, which clears them.
-fn wizard_exits(back: Option<(&str, &str)>, csrf_field: &str, csrf_token: &str) -> Markup {{
+fn wizard_exits(back: Option<(&str, &str)>, csrf_field: &str, csrf_token: &str) -> Html {{
     let config = ConfirmActionConfig::new()
         .title("Discard your answers?")
         .confirm_label("Discard answers")
@@ -733,7 +733,7 @@ mod tests {
 
     /// The 4-arg shared layout `autumn new` writes into `src/main.rs`.
     const SHARED_LAYOUT_MAIN: &str = "pub fn layout(title: &str, current_path: &str, \
-        flash: maud::Markup, content: maud::Markup) -> maud::Markup { content }\n";
+        flash: maud::Html, content: maud::Html) -> maud::Html { content }\n";
 
     fn planned_wizard_file(plan: &Plan) -> String {
         plan.actions

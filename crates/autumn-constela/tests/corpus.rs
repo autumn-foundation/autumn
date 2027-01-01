@@ -34,7 +34,7 @@ fn render(source: &str) -> String {
         state: document.initial_state(),
         ..RenderContext::default()
     };
-    document.render(&ctx).expect("renders").body.0
+    document.render(&ctx).expect("renders").body.into_string()
 }
 
 /// The diagnostic codes a document produces, or an empty list if it is valid.
@@ -239,7 +239,7 @@ fn the_id_prefix_is_configurable_for_pages_embedding_several_documents() {
         ..RenderContext::default()
     };
     assert_eq!(
-        document.render(&ctx).expect("renders").body.0,
+        document.render(&ctx).expect("renders").body.into_string(),
         r#"<div id="panel-2-root"></div>"#
     );
 }
@@ -349,9 +349,12 @@ fn portals_are_collected_rather_than_spliced_into_the_body() {
         ..RenderContext::default()
     };
     let ui = document.render(&ctx).expect("renders");
-    assert_eq!(ui.body.0, "<div>body</div>");
+    assert_eq!(ui.body.clone().into_string(), "<div>body</div>");
     assert_eq!(ui.portals.len(), 1);
-    assert_eq!(ui.portals_for("head")[0].content.0, "<p>in head</p>");
+    assert_eq!(
+        ui.portals_for("head")[0].content.clone().into_string(),
+        "<p>in head</p>"
+    );
     assert!(ui.portals_for("body").is_empty());
 }
 
@@ -380,7 +383,7 @@ fn route_expressions_read_the_supplied_route_values() {
     assert_eq!(ui.title.as_deref(), Some("Post 7"));
     assert_eq!(ui.meta["description"], "hello");
     // An absent query parameter renders as nothing, not as "null".
-    assert_eq!(ui.body.0, "");
+    assert_eq!(ui.body.into_string(), "");
 }
 
 #[test]
@@ -538,7 +541,7 @@ fn dispatch_and_rerender_is_a_working_interaction_loop() {
             state: state.clone(),
             ..RenderContext::default()
         };
-        document.render(&ctx).expect("renders").body.0
+        document.render(&ctx).expect("renders").body.into_string()
     };
 
     assert!(render_now(&state).contains("Count: 0"));
@@ -1559,7 +1562,7 @@ fn rendering_a_large_list_does_not_charge_each_item_twice() {
         ..RenderContext::default()
     };
     let ui = document.render(&ctx).expect("fits both budgets");
-    assert_eq!(ui.body.0.len(), 2_500 * 1024);
+    assert_eq!(ui.body.into_string().len(), 2_500 * 1024);
 }
 
 /// A target names a destination. A target of a kilobyte names nothing.
@@ -1641,7 +1644,7 @@ fn a_borrowed_read_charges_nothing() {
         ..RenderContext::default()
     };
     let ui = document.render(&ctx).expect("reads borrow");
-    assert_eq!(ui.body.0.len(), "<div></div>".len() + 50);
+    assert_eq!(ui.body.into_string().len(), "<div></div>".len() + 50);
 }
 
 /// A copy of structured state is charged near its JSON size. An undo copy of
@@ -1993,13 +1996,19 @@ fn assert_tree_writes_the_render(document: &Document, ctx: &RenderContext) {
     let rendered = document.render(ctx).expect("renders");
     let evaluated = document.evaluate(ctx).expect("evaluates");
     for written in [evaluated.to_rendered(), evaluated.into_rendered()] {
-        assert_eq!(written.body.0, rendered.body.0);
+        assert_eq!(
+            written.body.clone().into_string(),
+            rendered.body.clone().into_string()
+        );
         assert_eq!(written.title, rendered.title);
         assert_eq!(written.meta, rendered.meta);
         assert_eq!(written.portals.len(), rendered.portals.len());
         for (a, b) in written.portals.iter().zip(&rendered.portals) {
             assert_eq!(a.target, b.target);
-            assert_eq!(a.content.0, b.content.0);
+            assert_eq!(
+                a.content.clone().into_string(),
+                b.content.clone().into_string()
+            );
         }
     }
 }
@@ -2047,7 +2056,7 @@ fn an_evaluated_document_holds_its_final_elements_and_bindings() {
         ("click", "toggle", Some(r#"{"id":1}"#))
     );
     assert_eq!(
-        ui.to_rendered().body.0,
+        ui.to_rendered().body.into_string(),
         concat!(
             r#"<ul><li id="c-todo-1" data-constela-on-click="toggle""#,
             r#" data-constela-payload-click="{&quot;id&quot;:1}">Buy &lt;milk&gt;</li></ul>"#
@@ -2166,7 +2175,7 @@ fn a_lowered_markup_cap_bounds_the_tree_without_refusing_what_fits() {
         .insert("cols".into(), Value::Array(vec![Value::Null; 4_000]));
     ctx.limits.max_output_bytes = 64 * 1024;
     let rendered = document.render(&ctx).expect("64 011 bytes fit 64 KiB");
-    assert_eq!(rendered.body.0.len(), 64_011);
+    assert_eq!(rendered.body.into_string().len(), 64_011);
     assert_tree_writes_the_render(&document, &ctx);
 
     // A byte under what the markup needs fails on the markup, as it would

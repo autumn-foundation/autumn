@@ -1,4 +1,4 @@
-error[E0599]: no method named `render` found for struct `RadioGroup<State>` in the current scope
+error[E0599]: no method named `to_html` found for struct `RadioGroup<State>` in the current scope
   --> tests/compile-fail/a11y_radiogroup_unlabeled.rs:23:10
    |
 12 |       let _markup = RadioGroup::new("speed", RadioOption::new("standard", "Standard"))
@@ -8,7 +8,7 @@ error[E0599]: no method named `render` found for struct `RadioGroup<State>` in t
 15 | |         .required()
 ...  |
 22 | |         .hx("post", "/quote")
-23 | |         .render();
-   | |         -^^^^^^ method not found in `RadioGroup<NoLabel>`
+23 | |         .to_html();
+   | |         -^^^^^^^ method not found in `RadioGroup<NoLabel>`
    | |_________|
    |

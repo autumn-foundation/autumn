@@ -1488,7 +1488,7 @@ fn render_status_response(
 /// attributes, so htmx has nothing left to poll — it renders the download
 /// link (when the result carries a `download_url`) or the failure message.
 #[cfg(feature = "maud")]
-fn status_fragment(record: &TrackedJobRecord, path: &str) -> maud::Markup {
+fn status_fragment(record: &TrackedJobRecord, path: &str) -> maud::Html {
     let terminal = record.status.is_terminal();
     let (hx_get, hx_trigger, hx_swap) = if terminal {
         (None, None, None)

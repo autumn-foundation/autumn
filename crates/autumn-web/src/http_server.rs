@@ -48,8 +48,9 @@ use std::convert::Infallible;
 use std::fmt::Debug;
 use std::io;
 use std::pin::Pin;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::task::{Context, Poll};
+use std::task::{Context, Poll, Wake, Waker};
 use std::time::Duration;
 
 use axum::serve::Listener;
@@ -410,7 +411,8 @@ async fn drive_connection<C: std::future::Future>(
         timers,
         first_request,
     } = state;
-    let mut signal_closed = std::pin::pin!(signal_tx.closed());
+    let signal = std::pin::pin!(signal_tx.closed());
+    let mut signal_closed = WakeGated::new(signal);
     // Set by a graceful shutdown. Until then hyper can finish its
     // GOAWAY sequence and flush the last response bytes.
     let mut grace_until: Option<Instant> = None;
@@ -464,6 +466,63 @@ async fn drive_connection<C: std::future::Future>(
             }
             () = changed(timers.as_deref()) => {}
         }
+    }
+}
+
+/// A future that is polled only after its own waker fired.
+///
+/// A connection task wakes for each request. Each wake polls every branch of
+/// its `select!`, and a poll of `watch::Sender::closed` locks a mutex that all
+/// connections of the server share. Here the task reads a flag of its own
+/// instead, and reaches that mutex only when the signal comes.
+struct WakeGated<F> {
+    inner: F,
+    gate: Arc<Gate>,
+    /// Wakes `gate`. The inner future keeps a clone of it.
+    waker: Waker,
+}
+
+/// Remembers that the inner future was woken, and wakes the task.
+struct Gate {
+    fired: AtomicBool,
+    task: futures::task::AtomicWaker,
+}
+
+impl Wake for Gate {
+    fn wake(self: Arc<Self>) {
+        self.wake_by_ref();
+    }
+
+    fn wake_by_ref(self: &Arc<Self>) {
+        self.fired.store(true, Ordering::Release);
+        self.task.wake();
+    }
+}
+
+impl<F> WakeGated<F> {
+    fn new(inner: F) -> Self {
+        let gate = Arc::new(Gate {
+            // The first poll always reaches the inner future.
+            fired: AtomicBool::new(true),
+            task: futures::task::AtomicWaker::new(),
+        });
+        let waker = Waker::from(Arc::clone(&gate));
+        Self { inner, gate, waker }
+    }
+}
+
+impl<F: std::future::Future + Unpin> std::future::Future for WakeGated<F> {
+    type Output = F::Output;
+
+    fn poll(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<F::Output> {
+        let this = &mut *self;
+        // Register before the read. A wake between the two then either shows in
+        // the flag or wakes the task.
+        this.gate.task.register(cx.waker());
+        if !this.gate.fired.swap(false, Ordering::AcqRel) {
+            return Poll::Pending;
+        }
+        Pin::new(&mut this.inner).poll(&mut Context::from_waker(&this.waker))
     }
 }
 
@@ -2081,6 +2140,52 @@ mod tests {
             "a request must not make the connection task wake itself"
         );
         task.abort();
+    }
+
+    /// A wake for a request does not poll the shutdown signal, whose waiter
+    /// list all connections share. The signal still arrives.
+    #[tokio::test]
+    async fn a_gated_future_is_polled_only_after_its_own_wake() {
+        use std::sync::atomic::AtomicUsize;
+
+        let polls = Arc::new(AtomicUsize::new(0));
+        let (signal_tx, signal_rx) = watch::channel(());
+        let mut closed = Box::pin(signal_tx.closed());
+        let mut gated = std::pin::pin!(WakeGated::new(std::future::poll_fn(|cx| {
+            polls.fetch_add(1, Ordering::Relaxed);
+            std::future::Future::poll(closed.as_mut(), cx)
+        })));
+        for _ in 0..10 {
+            assert!(futures::poll!(gated.as_mut()).is_pending());
+        }
+        assert_eq!(
+            polls.load(Ordering::Relaxed),
+            1,
+            "only the first poll registers"
+        );
+        drop(signal_rx);
+        assert!(futures::poll!(gated.as_mut()).is_ready());
+        assert_eq!(polls.load(Ordering::Relaxed), 2);
+    }
+
+    /// The gate wakes the task that polled last, also after the future moved
+    /// from one task to another.
+    #[tokio::test]
+    async fn a_gated_future_wakes_the_task_that_polled_it_last() {
+        let (signal_tx, signal_rx) = watch::channel(());
+        let task = tokio::spawn(async move {
+            let mut gated = WakeGated::new(Box::pin(async move { signal_tx.closed().await }));
+            assert!(futures::poll!(&mut gated).is_pending());
+            tokio::spawn(gated).await.expect("the second task");
+        });
+        for _ in 0..20 {
+            tokio::task::yield_now().await;
+        }
+        drop(signal_rx);
+        tokio::time::timeout(Duration::from_secs(5), task)
+            .await
+            .expect("the signal wakes the task")
+            .expect("the first task");
     }
 
     /// The timers still close a connection that goes quiet after requests

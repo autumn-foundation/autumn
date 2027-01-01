@@ -519,14 +519,14 @@ app expects.
 **Autumn (Maud):**
 
 ```rust
-fn layout(title: &str, content: Markup) -> Markup {
+fn layout(title: &str, content: Html) -> Html {
     html! {
         html { head { title { (title) } } body { (content) } }
     }
 }
 
 #[get("/posts/{id}")]
-async fn show_post(Path(id): Path<i64>, mut db: Db) -> AutumnResult<Markup> {
+async fn show_post(Path(id): Path<i64>, mut db: Db) -> AutumnResult<Html> {
     let post = posts::table.find(id).first(&mut *db).await
         .map_err(AutumnError::not_found)?;
     Ok(layout(&post.title, html! {

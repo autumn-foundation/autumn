@@ -791,7 +791,7 @@ async fn single_post(
         .into_response())
 }
 
-fn password_form(post: &Post, csrf: &Csrf) -> Markup {
+fn password_form(post: &Post, csrf: &Csrf) -> Html {
     html! {
         div class="border border-gray-200 rounded p-6 bg-gray-50" {
             h2 class="font-semibold mb-2" { "This content is password protected" }
@@ -929,7 +929,7 @@ async fn listing(
     per_page: usize,
     params: &ListQueryParams,
     base_path: &str,
-) -> AutumnResult<Markup> {
+) -> AutumnResult<Html> {
     let theme = theme::active_theme(settings);
     let cards = permalinks_for(repos, posts, settings).await?;
 
@@ -956,7 +956,7 @@ async fn listing(
 /// if you typed it, but nothing rendered a link to it, so everything past the
 /// first page was undiscoverable from the UI. A second copy of this markup
 /// would have been a second thing to forget.
-fn pagination_nav(page: usize, last_page: usize, url_for: &dyn Fn(usize) -> String) -> Markup {
+fn pagination_nav(page: usize, last_page: usize, url_for: &dyn Fn(usize) -> String) -> Html {
     html! {
         @if last_page > 1 {
             nav aria-label="Pagination" class="flex items-center justify-between mt-8 text-sm" {

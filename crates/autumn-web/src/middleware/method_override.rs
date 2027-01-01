@@ -100,7 +100,7 @@
 //! use autumn_web::security::CsrfToken;
 //!
 //! #[get("/posts/{id}/edit")]
-//! async fn edit_form(csrf: CsrfToken) -> Markup {
+//! async fn edit_form(csrf: CsrfToken) -> Html {
 //!     html! {
 //!         form method="post" action="/posts/42" {
 //!             input type="hidden" name="_method" value="PUT";
@@ -112,7 +112,7 @@
 //! }
 //!
 //! #[put("/posts/{id}")]
-//! async fn update(/* extractors */) -> Markup { html! { "updated" } }
+//! async fn update(/* extractors */) -> Html { html! { "updated" } }
 //! ```
 
 // autumn-panic-gate: request-path module — production code path must be panic-free.

@@ -4,7 +4,7 @@
 use autumn_ui::fixture::{Catalogue, CatalogueError, Fixture, Method, MockRequest};
 use autumn_ui::theme::{Density, Theme};
 use autumn_ui::{AssetUrls, Document, Unhashed};
-use maud::{Markup, html};
+use maud::{Html, html};
 
 struct Hashed;
 
@@ -14,20 +14,20 @@ impl AssetUrls for Hashed {
     }
 }
 
-fn hello(_: &dyn AssetUrls) -> Markup {
+fn hello(_: &dyn AssetUrls) -> Html {
     html! { p class="card" { "Hello" } }
 }
 
-fn page(assets: &dyn AssetUrls) -> Markup {
+fn page(assets: &dyn AssetUrls) -> Html {
     Document::new("Home", hello(assets)).render(assets)
 }
 
-fn search(req: &MockRequest<'_>) -> Markup {
+fn search(req: &MockRequest<'_>) -> Html {
     let q = req.param("q").unwrap_or_default();
     html! { li { "match: " (q) } }
 }
 
-fn contact(req: &MockRequest<'_>) -> Markup {
+fn contact(req: &MockRequest<'_>) -> Html {
     html! { p { "contact " (req.path_param("id").unwrap_or("?")) } }
 }
 
@@ -121,7 +121,7 @@ fn catalogue_renders_pages_and_wraps_fragments() {
 
 #[test]
 fn catalogue_shell_wraps_fragments_in_the_app_layout() {
-    fn shell(title: &str, body: Markup) -> Document {
+    fn shell(title: &str, body: Html) -> Document {
         Document::new(title, body).stylesheet("/static/css/app.css")
     }
     let cat = Catalogue::new()

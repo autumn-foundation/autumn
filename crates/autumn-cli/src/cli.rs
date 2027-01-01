@@ -43,7 +43,8 @@ pub use self::generate_args::GenerateCommands;
 pub use self::migrate_args::MigrateCommands;
 #[cfg(test)]
 pub use self::ops_args::{
-    CanaryCommands, LoadShedCommands, LogsCommands, MaintenanceCommands, SloCommands,
+    CanaryCommands, DrainCommands, LoadShedCommands, LogsCommands, MaintenanceCommands,
+    ScheduleCommands, SloCommands,
 };
 #[cfg(test)]
 pub use self::plugin_args::{IndexSubcommands, PluginSubcommands};

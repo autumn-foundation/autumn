@@ -9,7 +9,7 @@ use super::support::{assert_named, fnv1a_hash, merge_class};
 /// Render a property list (definition list) for a record's fields.
 ///
 /// Emits a `<dl class="autumn-property-list">` with one `<dt>`/`<dd>` pair per
-/// entry. Labels (`&str`) are HTML-escaped; values are pre-escaped [`Markup`](maud::Markup)
+/// entry. Labels (`&str`) are HTML-escaped; values are pre-escaped [`Html`](maud::Html)
 /// so callers can pass plain text, a formatted date, or a nested link/badge
 /// without escaping foot-guns.
 ///
@@ -44,7 +44,7 @@ use super::support::{assert_named, fnv1a_hash, merge_class};
 /// assert!(html.contains("<dd>1</dd>"));
 /// ```
 #[must_use]
-pub fn property_list(rows: &[(&str, maud::Markup)]) -> maud::Markup {
+pub fn property_list(rows: &[(&str, maud::Html)]) -> maud::Html {
     maud::html! {
         dl class="autumn-property-list" {
             @for (label, value) in rows {
@@ -61,7 +61,7 @@ pub fn property_list(rows: &[(&str, maud::Markup)]) -> maud::Markup {
 ///
 /// Each column carries a header label, an optional sort key (opt-in via
 /// [`Column::sortable`]), and a cell closure that maps a row reference to
-/// `Markup`.
+/// `Html`.
 ///
 /// # Example
 ///
@@ -81,14 +81,14 @@ pub struct Column<'a, T> {
     pub header: &'a str,
     /// If `Some`, this column is sortable and the value is the `sort=` query param.
     pub sort_key: Option<&'a str>,
-    /// Cell renderer: maps a row reference to rendered `Markup`.
-    pub cell: Box<dyn Fn(&T) -> maud::Markup + Send + 'a>,
+    /// Cell renderer: maps a row reference to rendered `Html`.
+    pub cell: Box<dyn Fn(&T) -> maud::Html + Send + 'a>,
 }
 
 impl<'a, T> Column<'a, T> {
     /// Create a new non-sortable column with a header label and cell closure.
     #[must_use]
-    pub fn new(header: &'a str, cell: impl Fn(&T) -> maud::Markup + Send + 'a) -> Self {
+    pub fn new(header: &'a str, cell: impl Fn(&T) -> maud::Html + Send + 'a) -> Self {
         Self {
             header,
             sort_key: None,
@@ -271,7 +271,7 @@ fn dt_filter_query(query: &str, drop_keys: &[&str]) -> String {
 ///     Query(q): Query<SortQuery>,
 ///     page_req: PageRequest,
 ///     repo: PgPostRepository,
-/// ) -> AutumnResult<Markup> {
+/// ) -> AutumnResult<Html> {
 ///     let active_dir = if q.dir.as_deref() == Some("desc") { SortDir::Desc } else { SortDir::Asc };
 ///     let page_data = repo.page(&page_req).await?;
 ///     let cols: Vec<Column<Post>> = vec![
@@ -293,7 +293,7 @@ pub fn data_table<T>(
     rows: &[T],
     columns: &[Column<'_, T>],
     config: &DataTableConfig<'_>,
-) -> maud::Markup {
+) -> maud::Html {
     let col_count = columns.len();
     let filtered = dt_filter_query(
         config.query,
@@ -513,14 +513,14 @@ impl<'a> BadgeConfig<'a> {
 /// assert!(table.contains("autumn-badge--warning")); // "draft" → Warning
 /// ```
 #[must_use]
-pub fn badge(label: &str, variant: BadgeVariant) -> maud::Markup {
+pub fn badge(label: &str, variant: BadgeVariant) -> maud::Html {
     badge_with(label, variant, &BadgeConfig::new())
 }
 
 /// Render a status pill with a [`BadgeConfig`] (tooltip / `aria-label` / extra
 /// class). See [`badge`] for the common case.
 #[must_use]
-pub fn badge_with(label: &str, variant: BadgeVariant, config: &BadgeConfig<'_>) -> maud::Markup {
+pub fn badge_with(label: &str, variant: BadgeVariant, config: &BadgeConfig<'_>) -> maud::Html {
     let root = merge_class(
         &format!("autumn-badge autumn-badge--{}", variant.as_str()),
         config.class,
@@ -540,7 +540,7 @@ pub fn badge_with(label: &str, variant: BadgeVariant, config: &BadgeConfig<'_>) 
 /// migration target for this helper; the `.autumn-badge` class contract here is a
 /// superset that can replace them.
 #[must_use]
-pub fn status_tag(label: &str) -> maud::Markup {
+pub fn status_tag(label: &str) -> maud::Html {
     badge(label, BadgeVariant::Neutral)
 }
 
@@ -712,7 +712,7 @@ fn avatar_palette_class(name: &str) -> &'static str {
 /// assert!(img.contains(r#"alt="Ada""#));
 /// ```
 #[must_use]
-pub fn avatar(name: &str, config: &AvatarConfig<'_>) -> maud::Markup {
+pub fn avatar(name: &str, config: &AvatarConfig<'_>) -> maud::Html {
     let px = config.size.px();
     let size_class = config.size.class();
     let alt = if name.trim().is_empty() {
@@ -756,7 +756,7 @@ pub fn avatar(name: &str, config: &AvatarConfig<'_>) -> maud::Markup {
 /// assert_eq!(kbd("Esc").into_string(), r#"<kbd class="autumn-kbd">Esc</kbd>"#);
 /// ```
 #[must_use]
-pub fn kbd(key: &str) -> maud::Markup {
+pub fn kbd(key: &str) -> maud::Html {
     maud::html! { kbd class="autumn-kbd" { (key) } }
 }
 
@@ -772,7 +772,7 @@ pub fn kbd(key: &str) -> maud::Markup {
 /// assert_eq!(html.matches(r#"<kbd class="autumn-kbd">"#).count(), 2);
 /// ```
 #[must_use]
-pub fn kbd_combo(keys: &[&str]) -> maud::Markup {
+pub fn kbd_combo(keys: &[&str]) -> maud::Html {
     if keys.is_empty() {
         return maud::html! {};
     }
@@ -882,7 +882,7 @@ impl<'a> AvatarGroupConfig<'a> {
 /// ```
 #[must_use]
 #[track_caller]
-pub fn avatar_group(label: &str, avatars: &[maud::Markup]) -> maud::Markup {
+pub fn avatar_group(label: &str, avatars: &[maud::Html]) -> maud::Html {
     avatar_group_with(label, avatars, &AvatarGroupConfig::new())
 }
 
@@ -892,9 +892,9 @@ pub fn avatar_group(label: &str, avatars: &[maud::Markup]) -> maud::Markup {
 #[track_caller]
 pub fn avatar_group_with(
     label: &str,
-    avatars: &[maud::Markup],
+    avatars: &[maud::Html],
     config: &AvatarGroupConfig<'_>,
-) -> maud::Markup {
+) -> maud::Html {
     assert_named("avatar_group", label);
     assert_named("avatar_group more_label", config.more_label);
     let (shown, extra) = avatar_group_split(avatars.len(), config.total, config.max);
@@ -1219,7 +1219,7 @@ mod tests {
 
     // ── avatar_group ────────────────────────────────────────────────────
 
-    fn avatars(n: usize) -> Vec<maud::Markup> {
+    fn avatars(n: usize) -> Vec<maud::Html> {
         (0..n)
             .map(|i| avatar(&format!("Person {i}"), &AvatarConfig::new()))
             .collect()

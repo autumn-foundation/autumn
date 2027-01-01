@@ -118,7 +118,7 @@ fn flat_handler_under_budget_compiles_clean() {
     assert_clean(
         "3",
         r"
-            async fn list(mut db: Db) -> AutumnResult<Markup> {
+            async fn list(mut db: Db) -> AutumnResult<Html> {
                 let posts = posts::table.select(Post::as_select()).load(&mut *db).await?;
                 let count: i64 = posts::table.count().get_result(&mut *db).await?;
                 Ok(render(&posts, count))
@@ -132,7 +132,7 @@ fn flat_handler_over_budget_is_rejected() {
     assert_error_contains(
         "1",
         r"
-            async fn list(mut db: Db) -> AutumnResult<Markup> {
+            async fn list(mut db: Db) -> AutumnResult<Html> {
                 let a = posts::table.load(&mut *db).await?;
                 let b = tags::table.load(&mut *db).await?;
                 Ok(render(&a, &b))
@@ -147,7 +147,7 @@ fn zero_budget_rejects_any_query() {
     assert_error_contains(
         "0",
         r"
-            async fn list(mut db: Db) -> AutumnResult<Markup> {
+            async fn list(mut db: Db) -> AutumnResult<Html> {
                 let a = posts::table.load(&mut *db).await?;
                 Ok(render(&a))
             }
@@ -161,7 +161,7 @@ fn handler_with_no_queries_fits_a_zero_budget() {
     assert_clean(
         "0",
         r"
-            async fn about() -> Markup {
+            async fn about() -> Html {
                 render_about()
             }
             ",
@@ -175,7 +175,7 @@ fn query_in_a_for_loop_over_runtime_rows_is_rejected() {
     assert_error_contains(
         "3",
         r"
-            async fn list(mut db: Db) -> AutumnResult<Markup> {
+            async fn list(mut db: Db) -> AutumnResult<Html> {
                 let posts = posts::table.load(&mut *db).await?;
                 for p in &posts {
                     let author = users::table.filter(users::id.eq(p.author_id))
@@ -194,7 +194,7 @@ fn query_in_an_iterator_closure_is_rejected() {
     assert_error_contains(
         "3",
         r"
-            async fn list(mut db: Db) -> AutumnResult<Markup> {
+            async fn list(mut db: Db) -> AutumnResult<Html> {
                 let posts = posts::table.load(&mut *db).await?;
                 let authors = posts.iter().map(|p| {
                     users::table.filter(users::id.eq(p.author_id)).first(&mut *db)
@@ -256,7 +256,7 @@ fn loop_without_a_query_is_free() {
     assert_clean(
         "1",
         r"
-            async fn list(mut db: Db) -> AutumnResult<Markup> {
+            async fn list(mut db: Db) -> AutumnResult<Html> {
                 let posts = posts::table.load(&mut *db).await?;
                 let mut titles = Vec::new();
                 for p in &posts {
@@ -287,7 +287,7 @@ fn const_bounded_loop_multiplies_instead_of_going_unbounded() {
 #[test]
 fn if_else_branches_take_the_maximum() {
     let handler = r"
-            async fn show(mut db: Db, flag: bool) -> AutumnResult<Markup> {
+            async fn show(mut db: Db, flag: bool) -> AutumnResult<Html> {
                 if flag {
                     let a = posts::table.load(&mut *db).await?;
                     Ok(render(&a))
@@ -304,7 +304,7 @@ fn if_else_branches_take_the_maximum() {
 #[test]
 fn match_arms_take_the_maximum() {
     let handler = r"
-            async fn show(mut db: Db, kind: Kind) -> AutumnResult<Markup> {
+            async fn show(mut db: Db, kind: Kind) -> AutumnResult<Html> {
                 match kind {
                     Kind::One => {
                         let a = posts::table.load(&mut *db).await?;
@@ -329,7 +329,7 @@ fn repository_chain_counts_as_one_query() {
     assert_clean(
         "1",
         r"
-            async fn index(repo: PgPostRepository) -> AutumnResult<Markup> {
+            async fn index(repo: PgPostRepository) -> AutumnResult<Html> {
                 let rows = repo.find_all().await?;
                 Ok(render(&rows))
             }
@@ -342,7 +342,7 @@ fn repository_builder_prefix_is_not_a_query() {
     assert_clean(
         "1",
         r"
-            async fn index(repo: PgPostRepository) -> AutumnResult<Markup> {
+            async fn index(repo: PgPostRepository) -> AutumnResult<Html> {
                 let rows = repo.on_primary().find_all().await?;
                 Ok(render(&rows))
             }
@@ -414,7 +414,7 @@ fn a_lazy_db_assigned_through_deferred_initialisation_stays_tracked() {
     assert_clean(
         "1",
         r"
-            async fn h(lazy_db: LazyDb) -> AutumnResult<Markup> {
+            async fn h(lazy_db: LazyDb) -> AutumnResult<Html> {
                 let selected;
                 selected = lazy_db;
                 let mut db = selected.checkout().await?;
@@ -438,7 +438,7 @@ fn a_lazy_db_selected_through_a_conditional_stays_tracked() {
     assert_clean(
         "1",
         r"
-            async fn h(first: LazyDb, second: LazyDb, flag: bool) -> AutumnResult<Markup> {
+            async fn h(first: LazyDb, second: LazyDb, flag: bool) -> AutumnResult<Html> {
                 let selected = if flag { first } else { second };
                 let mut db = selected.checkout().await?;
                 let rows = posts::table.load(&mut *db).await?;
@@ -467,7 +467,7 @@ fn a_lazy_db_unwrapped_from_a_result_still_tracks_its_checked_out_db() {
     assert_error_contains(
         "1",
         r#"
-            async fn h(lazy_db: Result<LazyDb, AutumnError>, ids: Vec<i64>) -> AutumnResult<Markup> {
+            async fn h(lazy_db: Result<LazyDb, AutumnError>, ids: Vec<i64>) -> AutumnResult<Html> {
                 let mut db = lazy_db.expect("lazy db").checkout().await?;
                 for id in &ids {
                     posts::table.find(*id).first(&mut *db).await?;
@@ -503,7 +503,7 @@ fn a_lazy_db_nested_in_an_arbitrary_wrapper_is_not_exempt() {
 #[test]
 fn preload_costs_one_query_per_association() {
     let handler = r"
-            async fn index(repo: PgPostRepository) -> AutumnResult<Markup> {
+            async fn index(repo: PgPostRepository) -> AutumnResult<Html> {
                 let posts = repo.find_all().await?;
                 let posts = repo.preload(posts, Post::preload().author().tags()).await?;
                 Ok(render(&posts))
@@ -520,7 +520,7 @@ fn preload_turns_the_red_build_green() {
     assert_error_contains(
         "2",
         r"
-            async fn index(repo: PgPostRepository) -> AutumnResult<Markup> {
+            async fn index(repo: PgPostRepository) -> AutumnResult<Html> {
                 let posts = repo.find_all().await?;
                 let mut authors = Vec::new();
                 for p in &posts {
@@ -534,7 +534,7 @@ fn preload_turns_the_red_build_green() {
     assert_clean(
         "2",
         r"
-            async fn index(repo: PgPostRepository) -> AutumnResult<Markup> {
+            async fn index(repo: PgPostRepository) -> AutumnResult<Html> {
                 let posts = repo.find_all().await?;
                 let posts = repo.preload(posts, Post::preload().author()).await?;
                 for p in &posts {
@@ -553,7 +553,7 @@ fn free_function_receiving_the_handle_is_reported() {
     assert_error_contains(
         "5",
         r"
-            async fn show(mut db: Db) -> AutumnResult<Markup> {
+            async fn show(mut db: Db) -> AutumnResult<Html> {
                 let links = load_links(&mut db, 1).await?;
                 Ok(render(&links))
             }
@@ -567,7 +567,7 @@ fn dropping_the_handle_is_not_a_query() {
     assert_clean(
         "1",
         r"
-            async fn show(mut db: Db) -> AutumnResult<Markup> {
+            async fn show(mut db: Db) -> AutumnResult<Html> {
                 let posts = posts::table.load(&mut *db).await?;
                 drop(db);
                 Ok(render(&posts))
@@ -581,7 +581,7 @@ fn macro_body_carrying_the_handle_is_reported() {
     assert_error_contains(
         "5",
         r"
-            async fn show(mut db: Db) -> AutumnResult<Markup> {
+            async fn show(mut db: Db) -> AutumnResult<Html> {
                 Ok(html! { div { (fetch_title(&mut db).await?) } })
             }
             ",
@@ -594,7 +594,7 @@ fn macro_body_without_the_handle_is_free() {
     assert_clean(
         "1",
         r#"
-            async fn show(mut db: Db) -> AutumnResult<Markup> {
+            async fn show(mut db: Db) -> AutumnResult<Html> {
                 let posts = posts::table.load(&mut *db).await?;
                 Ok(html! { div { "hello" } })
             }
@@ -639,7 +639,7 @@ fn unbounded_budget_accepts_a_looping_query() {
 #[test]
 fn query_cost_annotation_declares_an_opaque_statement() {
     let handler = r"
-            async fn show(mut db: Db) -> AutumnResult<Markup> {
+            async fn show(mut db: Db) -> AutumnResult<Html> {
                 #[query_cost(2)]
                 let links = load_links(&mut db, 1).await?;
                 Ok(render(&links))
@@ -654,7 +654,7 @@ fn query_exempt_annotation_drops_a_statement_from_the_ledger() {
     assert_clean(
         "1",
         r#"
-            async fn show(mut db: Db) -> AutumnResult<Markup> {
+            async fn show(mut db: Db) -> AutumnResult<Html> {
                 let posts = posts::table.load(&mut *db).await?;
                 #[query_exempt(reason = "cache-only helper, verified query-free")]
                 let extra = helper(&mut db).await?;
@@ -669,7 +669,7 @@ fn inner_annotations_are_stripped_from_the_emitted_function() {
     let out = emitted_item(
         "2",
         r"
-            async fn show(mut db: Db) -> AutumnResult<Markup> {
+            async fn show(mut db: Db) -> AutumnResult<Html> {
                 #[query_cost(2)]
                 let links = load_links(&mut db, 1).await?;
                 Ok(render(&links))
@@ -689,7 +689,7 @@ fn emits_a_static_budget_marker_const() {
     let out = expand(
         "3",
         r"
-            async fn list(mut db: Db) -> AutumnResult<Markup> {
+            async fn list(mut db: Db) -> AutumnResult<Html> {
                 let posts = posts::table.load(&mut *db).await?;
                 Ok(render(&posts))
             }
@@ -753,7 +753,7 @@ fn the_original_function_is_always_emitted_even_when_over_budget() {
     let out = expand(
         "0",
         r"
-            async fn list(mut db: Db) -> AutumnResult<Markup> {
+            async fn list(mut db: Db) -> AutumnResult<Html> {
                 let posts = posts::table.load(&mut *db).await?;
                 Ok(render(&posts))
             }
@@ -1011,7 +1011,7 @@ fn a_template_that_passes_a_handle_to_a_helper_still_compiles() {
     // never a receiver, and a sync helper cannot issue an async query.
     // Reporting this would make `html!` unusable.
     let handler = r"
-            async fn index(repo: PgPostRepository) -> AutumnResult<Markup> {
+            async fn index(repo: PgPostRepository) -> AutumnResult<Html> {
                 let posts = repo.find_all().await?;
                 Ok(html! { @for p in &posts { (render_row(p, &repo)) } })
             }
@@ -1432,7 +1432,7 @@ fn a_template_that_merely_names_the_handle_is_free() {
     assert_clean(
         "1",
         r#"
-            async fn index(repo: PgPostRepository) -> AutumnResult<Markup> {
+            async fn index(repo: PgPostRepository) -> AutumnResult<Html> {
                 let posts = repo.find_all().await?;
                 tracing::debug!(count = posts.len(), handle = ?repo, "loaded");
                 Ok(html! { @for p in &posts { (render_row(p, &repo)) } })
@@ -1460,7 +1460,7 @@ fn an_extractor_generic_is_not_a_handle_by_name_suffix() {
     assert_clean(
         "0",
         r"
-            async fn create(form: Form<NewRepo>) -> AutumnResult<Markup> {
+            async fn create(form: Form<NewRepo>) -> AutumnResult<Html> {
                 Ok(render(&form))
             }
             ",

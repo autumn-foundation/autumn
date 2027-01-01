@@ -3,7 +3,7 @@
 //!
 #![cfg(feature = "maud")]
 
-use autumn_web::{Markup, html};
+use autumn_web::{Html, html};
 use axum::Router;
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
@@ -11,7 +11,7 @@ use tower::ServiceExt;
 
 #[tokio::test]
 async fn maud_handler_returns_html() {
-    async fn index() -> Markup {
+    async fn index() -> Html {
         html! { h1 { "hello" } }
     }
 

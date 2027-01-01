@@ -837,9 +837,7 @@ pub(super) fn format_next_task_run_after(
 /// croner 4 rejects the shorthand step syntax 3.x accepted (`5/5 * * * *`,
 /// `/10 * * * *`) unless `sloppy_ranges` is on. Keep it on so an expression
 /// that scheduled under the earlier release still schedules under this one.
-pub(super) fn parse_cron_expression(
-    expression: &str,
-) -> Result<croner::Cron, croner::errors::CronError> {
+pub fn parse_cron_expression(expression: &str) -> Result<croner::Cron, croner::errors::CronError> {
     croner::parser::CronParser::builder()
         .sloppy_ranges(true)
         .build()
@@ -848,7 +846,7 @@ pub(super) fn parse_cron_expression(
 
 /// The time zone a `#[scheduled(cron = ..., timezone = ...)]` task runs in, by
 /// IANA name. `None` for a name the bundled database does not know.
-pub(super) fn cron_time_zone(name: &str) -> Option<jiff::tz::TimeZone> {
+pub fn cron_time_zone(name: &str) -> Option<jiff::tz::TimeZone> {
     jiff::tz::TimeZone::get(name).ok()
 }
 

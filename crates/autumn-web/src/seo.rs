@@ -13,7 +13,7 @@
 //! use autumn_web::prelude::*;
 //!
 //! #[get("/posts/{slug}")]
-//! async fn show(slug: Path<String>) -> Markup {
+//! async fn show(slug: Path<String>) -> Html {
 //!     let meta = SeoMeta::new()
 //!         .title("My Blog Post")
 //!         .description("A fascinating exploration of things")
@@ -36,13 +36,13 @@
 //! use autumn_web::seo::SeoMeta;
 //!
 //! #[get("/about", seo(title = "About • My Blog", description = "Learn about us"))]
-//! async fn about(seo: SeoMeta) -> Markup {
+//! async fn about(seo: SeoMeta) -> Html {
 //!     html! { head { (seo.render()) } }
 //! }
 //!
 //! // The handler refines the attribute defaults with per-request values:
 //! #[get("/posts/{slug}", seo(og_type = "article"))]
-//! async fn show(slug: Path<String>, seo: SeoMeta) -> Markup {
+//! async fn show(slug: Path<String>, seo: SeoMeta) -> Html {
 //!     let seo = seo.title(format!("{} • Blog", *slug));
 //!     html! { head { (seo.render()) } }
 //! }
@@ -79,7 +79,7 @@
 //! use autumn_web::seo::{SeoMeta, locale_alternates};
 //!
 //! #[get("/posts", seo(title = "Posts"))]
-//! async fn index(locale: Locale, seo: SeoMeta) -> Markup {
+//! async fn index(locale: Locale, seo: SeoMeta) -> Html {
 //!     let seo = seo.hreflang_alternates(locale_alternates(
 //!         "https://example.com",
 //!         "/posts",
@@ -144,7 +144,7 @@ use axum::Router;
 use axum::routing::get;
 
 #[cfg(feature = "maud")]
-use maud::{Markup, html};
+use maud::{Html, html};
 
 // ── SitemapEntry ─────────────────────────────────────────────────────────────
 
@@ -535,13 +535,13 @@ impl SeoMeta {
         self
     }
 
-    /// Render all configured meta tags as Maud [`Markup`].
+    /// Render all configured meta tags as Maud [`Html`].
     ///
     /// Emits only the tags that have been configured. Empty builders produce
     /// no output.
     #[cfg(feature = "maud")]
     #[must_use]
-    pub fn render(&self) -> Markup {
+    pub fn render(&self) -> Html {
         let og_title = self.og_title.as_ref().or(self.title.as_ref());
         let og_desc = self.og_description.as_ref().or(self.description.as_ref());
         let twitter_title = self.twitter_title.as_ref().or(self.title.as_ref());
@@ -695,7 +695,7 @@ pub fn locale_alternates(
 /// use autumn_web::prelude::*;
 ///
 /// #[get("/about", seo(title = "About • My Blog", description = "Learn about us"))]
-/// async fn about(seo: SeoMeta) -> Markup {
+/// async fn about(seo: SeoMeta) -> Html {
 ///     // `seo` already carries the attribute's title and description.
 ///     html! { head { (seo.render()) } }
 /// }

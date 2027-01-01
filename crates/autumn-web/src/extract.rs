@@ -89,8 +89,8 @@ where
 /// Deserialize and serialize JSON request/response bodies.
 ///
 /// Wraps [`axum::extract::Json`] so JSON parse failures use Autumn's
-/// Problem Details error contract while successful responses still serialize
-/// exactly like Axum's `Json<T>`.
+/// Problem Details error contract. A response has the bytes, headers and error
+/// answer of Axum's `Json<T>`.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Json<T>(pub T);
 
@@ -99,16 +99,43 @@ impl_extractor_deref!(Json);
 impl<S, T> FromRequest<S> for Json<T>
 where
     S: Send + Sync,
-    axum::extract::Json<T>: FromRequest<S, Rejection = axum::extract::rejection::JsonRejection>,
+    T: serde::de::DeserializeOwned,
 {
     type Rejection = crate::AutumnError;
 
     async fn from_request(req: axum::extract::Request, state: &S) -> Result<Self, Self::Rejection> {
+        if is_plain_json(req.headers()) {
+            let bytes = axum::body::Bytes::from_request(req, state)
+                .await
+                .map_err(|err| rejection_to_error(err.status(), err.body_text()))?;
+            // axum tracks the path of each field for its error text, which
+            // copies every key. Only a body that does not parse needs it, so
+            // axum parses that one again and writes the text.
+            if let Ok(value) = serde_json::from_slice(&bytes) {
+                return Ok(Self(value));
+            }
+            return axum::extract::Json::from_bytes(&bytes)
+                .map(|axum::extract::Json(value)| Self(value))
+                .map_err(|err| rejection_to_error(err.status(), err.body_text()));
+        }
         axum::extract::Json::from_request(req, state)
             .await
             .map(|axum::extract::Json(value)| Self(value))
             .map_err(|err| rejection_to_error(err.status(), err.body_text()))
     }
+}
+
+/// `true` for the two content types that nearly every JSON client sends. Any
+/// other value goes to axum, which parses the MIME type.
+fn is_plain_json(headers: &axum::http::HeaderMap) -> bool {
+    headers
+        .get(axum::http::header::CONTENT_TYPE)
+        .is_some_and(|value| {
+            matches!(
+                value.as_bytes(),
+                b"application/json" | b"application/json; charset=utf-8"
+            )
+        })
 }
 
 /// The one gated sink of the first compile-time data-classification slice
@@ -127,8 +154,33 @@ where
     T: crate::classify::JsonSink,
 {
     fn into_response(self) -> Response {
-        axum::Json(self.0).into_response()
+        // axum serializes into a `BytesMut`, which costs more for each of the
+        // many short writes of a JSON serializer than a `Vec` does.
+        let mut body = Vec::with_capacity(128);
+        let result = serde_json::to_writer(&mut body, &self.0);
+        json_response(body, result)
     }
+}
+
+/// The response of [`axum::Json`] for a value serialized into `body`.
+///
+/// Not generic, so it is compiled once.
+fn json_response(body: Vec<u8>, result: serde_json::Result<()>) -> Response {
+    let (status, content_type, body) = match result {
+        Ok(()) => (http::StatusCode::OK, "application/json", body),
+        Err(err) => (
+            http::StatusCode::INTERNAL_SERVER_ERROR,
+            "text/plain; charset=utf-8",
+            err.to_string().into_bytes(),
+        ),
+    };
+    let mut response = Response::new(axum::body::Body::from(body));
+    *response.status_mut() = status;
+    response.headers_mut().insert(
+        http::header::CONTENT_TYPE,
+        http::HeaderValue::from_static(content_type),
+    );
+    response
 }
 
 /// CSV request body extractor and response type.
@@ -1006,6 +1058,135 @@ mod tests {
     use axum::extract::FromRequest;
     use axum::http::Request;
 
+    async fn response_parts(
+        response: axum::response::Response,
+    ) -> (http::StatusCode, http::HeaderMap, axum::body::Bytes) {
+        let (parts, body) = response.into_parts();
+        let body = axum::body::to_bytes(body, usize::MAX).await.unwrap();
+        (parts.status, parts.headers, body)
+    }
+
+    #[tokio::test]
+    async fn a_json_response_is_the_one_axum_sends() {
+        use axum::response::IntoResponse as _;
+        let small = serde_json::json!({"a": 1, "text": "quote \" and \u{1F342}"});
+        let large = serde_json::json!(vec![small.clone(); 500]);
+        for value in [serde_json::Value::Null, small, large] {
+            assert_eq!(
+                response_parts(Json(value.clone()).into_response()).await,
+                response_parts(axum::Json(value).into_response()).await,
+            );
+        }
+    }
+
+    #[derive(serde::Deserialize, Debug, PartialEq)]
+    struct Nested {
+        id: i64,
+        tags: Vec<String>,
+    }
+
+    /// The status and the text of a rejection, or the value.
+    type Outcome = Result<Nested, (http::StatusCode, String)>;
+
+    async fn both_extractors(content_type: Option<&str>, body: &[u8]) -> [Outcome; 2] {
+        let request = || {
+            let mut request = Request::builder().method("POST").uri("/");
+            if let Some(content_type) = content_type {
+                request = request.header("content-type", content_type);
+            }
+            request
+                .body(axum::body::Body::from(body.to_vec()))
+                .expect("request")
+        };
+        let ours = Json::<Nested>::from_request(request(), &())
+            .await
+            .map(|Json(value)| value)
+            .map_err(|error| (error.status(), error.to_string()));
+        let axums = axum::Json::<Nested>::from_request(request(), &())
+            .await
+            .map(|axum::Json(value)| value)
+            .map_err(|error| {
+                let error = rejection_to_error(error.status(), error.body_text());
+                (error.status(), error.to_string())
+            });
+        [ours, axums]
+    }
+
+    /// Each content type and each body gives the answer of axum's extractor,
+    /// also the error text that names the field.
+    #[tokio::test]
+    async fn a_json_request_is_read_as_axum_reads_it() {
+        let bodies: [&[u8]; 7] = [
+            br#"{"id":1,"tags":["a","b"]}"#,
+            br#"{"id":1,"tags":["a",2]}"#,
+            br#"{"id":1}"#,
+            br#"{"id":1,"tags":[]} x"#,
+            br#"{"id":"#,
+            b"",
+            b"\xff\xfe",
+        ];
+        let content_types = [
+            Some("application/json"),
+            Some("application/json; charset=utf-8"),
+            Some("application/json;charset=UTF-8"),
+            Some("Application/JSON"),
+            Some("application/problem+json"),
+            Some("application/jsonx"),
+            Some("text/plain"),
+            None,
+        ];
+        let mut parsed = 0;
+        for content_type in content_types {
+            for body in bodies {
+                let [ours, axums] = both_extractors(content_type, body).await;
+                parsed += usize::from(ours.is_ok());
+                assert_eq!(ours, axums, "{content_type:?} {body:?}");
+            }
+        }
+        assert_eq!(parsed, 5, "one good body under each JSON content type");
+        let [ours, _] = both_extractors(Some("application/json"), bodies[1]).await;
+        let (status, text) = ours.expect_err("a number is not a tag");
+        assert_eq!(status, http::StatusCode::UNPROCESSABLE_ENTITY);
+        assert!(text.contains("tags[1]"), "{text}");
+    }
+
+    /// The body limit of the route still applies.
+    #[tokio::test]
+    async fn a_json_body_over_the_limit_is_refused() {
+        use tower::ServiceExt as _;
+
+        let app = axum::Router::new()
+            .route(
+                "/",
+                axum::routing::post(|_: Json<serde_json::Value>| async { "read" }),
+            )
+            .layer(axum::extract::DefaultBodyLimit::max(8));
+        for (body, status) in [("[1,2]", 200), ("[1,2,3,4,5,6]", 413)] {
+            let request = Request::builder()
+                .method("POST")
+                .uri("/")
+                .header("content-type", "application/json")
+                .body(axum::body::Body::from(body))
+                .expect("request");
+            let response = app.clone().oneshot(request).await.expect("infallible");
+            assert_eq!(response.status(), status, "{body}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_value_that_does_not_serialize_answers_as_axum_does() {
+        use axum::response::IntoResponse as _;
+        // JSON has no map with a non-string key. The error comes after a part
+        // of the body was written.
+        let value = vec![std::collections::BTreeMap::from([(vec![1_u8], 1)])];
+        let ours = response_parts(Json(value.clone()).into_response()).await;
+        assert_eq!(ours.0, http::StatusCode::INTERNAL_SERVER_ERROR);
+        assert_eq!(
+            ours,
+            response_parts(axum::Json(value).into_response()).await
+        );
+    }
+
     #[cfg(feature = "csv")]
     #[derive(serde::Deserialize, serde::Serialize, Debug, PartialEq)]
     struct TestCsvRecord {
@@ -1368,7 +1549,7 @@ mod tests {
 /// use autumn_web::prelude::*;
 ///
 /// #[get("/posts")]
-/// async fn index(CurrentPath(path): CurrentPath) -> Markup {
+/// async fn index(CurrentPath(path): CurrentPath) -> Html {
 ///     nav_link(&path, "/posts", "Posts")
 /// }
 /// ```
