@@ -1740,30 +1740,7 @@ pub(super) fn emit_crud_bodies_hooked(
         }
     };
 
-    let timeout_route_init = quote! {
-        use ::autumn_web::db::DbState as _;
-        // A route's `StatementTimeout` also bounds this request's `SET LOCAL`
-        // (#3057).
-        ::autumn_web::__private::note_route_statement_timeout(&_parts);
-        // Postgres statement_timeout is a signed 32-bit integer (ms).
-        const __AUTUMN_PG_TIMEOUT_MAX_MS: u64 = i32::MAX as u64;
-        let __autumn_timeout_ms: ::core::option::Option<u64> = _parts
-            .extensions
-            .get::<::autumn_web::db::StatementTimeout>()
-            .map(|t| t.0)
-            .or_else(|| state.statement_timeout())
-            .map(|d| {
-                <u64 as ::std::convert::TryFrom<u128>>::try_from(d.as_millis())
-                    .unwrap_or(__AUTUMN_PG_TIMEOUT_MAX_MS)
-                    .min(__AUTUMN_PG_TIMEOUT_MAX_MS)
-            });
-        let __autumn_slow_threshold = state.slow_query_threshold();
-        let __autumn_route: ::std::option::Option<::std::string::String> = _parts
-            .extensions
-            .get::<::autumn_web::reexports::axum::extract::MatchedPath>()
-            .map(|p| p.as_str().to_owned());
-        #read_route_init
-    };
+    let timeout_route_init = super::timeout_route_init(read_route_init);
 
     let extractor_init = if commit_hooks_enabled {
         quote! {
