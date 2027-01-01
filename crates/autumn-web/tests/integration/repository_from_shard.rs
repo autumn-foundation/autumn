@@ -148,21 +148,27 @@ async fn both_extractors_preserve_positive_statement_timeouts() {
     use std::time::Duration;
 
     let state = AppState::for_test().with_pool(make_pool("primary"));
-    for (limit, expected) in [
-        (None, None),
-        (Some(Duration::ZERO), Some(0)),
-        (Some(Duration::from_micros(500)), Some(1)),
-        (Some(Duration::from_millis(42)), Some(42)),
-        (Some(Duration::MAX), Some(i32::MAX as u64)),
+    let mut config = state.config();
+    config.database.statement_timeout = Some(Duration::from_micros(500));
+    let configured = AppState::for_test()
+        .with_pool(make_pool("configured"))
+        .with_extension(config);
+    for (state, limit, expected) in [
+        (&state, None, None),
+        (&configured, None, Some(1)),
+        (&configured, Some(Duration::ZERO), Some(0)),
+        (&configured, Some(Duration::from_micros(500)), Some(1)),
+        (&configured, Some(Duration::from_millis(42)), Some(42)),
+        (&configured, Some(Duration::MAX), Some(i32::MAX as u64)),
     ] {
         let (mut parts, ()) = Request::new(()).into_parts();
         if let Some(limit) = limit {
             parts.extensions.insert(db::StatementTimeout(limit));
         }
-        let plain = PgShardNoteRepository::from_request_parts(&mut parts, &state)
+        let plain = PgShardNoteRepository::from_request_parts(&mut parts, state)
             .await
             .unwrap();
-        let hooked = PgHookedNoteRepository::from_request_parts(&mut parts, &state)
+        let hooked = PgHookedNoteRepository::from_request_parts(&mut parts, state)
             .await
             .unwrap();
         assert_eq!(
