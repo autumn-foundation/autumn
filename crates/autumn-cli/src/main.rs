@@ -44,6 +44,7 @@ mod dev_loop_bench;
 mod dev_loop_fixture;
 mod dev_loop_scaling;
 mod doctor;
+mod drain;
 mod edge;
 mod edge_bundle;
 mod edge_scan;
