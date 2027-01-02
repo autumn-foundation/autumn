@@ -19,7 +19,8 @@
 //!   usual rate.
 //!
 //! Exit codes: `0` every queue catches up within `--within`, `3` one does not,
-//! `2` the database could not be reached, `1` any other failure.
+//! `2` the database could not be reached, `1` any other failure, also when there
+//! are too many jobs to play as far as `--within`.
 
 mod read;
 mod sim;
@@ -226,31 +227,35 @@ fn steady(lanes: &[Lane], came: &[Came]) -> Vec<Arrivals> {
         (lane.queue.as_str(), lane.name.as_str(), one.delayed)
     };
     let mut slices: BTreeMap<_, BTreeMap<i64, i64>> = BTreeMap::new();
-    let mut counts: BTreeMap<(usize, bool), (i64, i64)> = BTreeMap::new();
     for one in came {
         *slices
             .entry(name(one))
             .or_default()
             .entry(one.slice)
             .or_default() += one.count;
-        let (count, delay) = counts.entry((one.lane, one.delayed)).or_default();
-        *count += one.count;
-        *delay = delay.saturating_add(one.delay);
     }
+    let busiest: BTreeMap<_, i64> = slices
+        .into_iter()
+        .filter_map(|(name, slices)| {
+            let (slice, _) = slices.into_iter().max_by_key(|(_, count)| *count)?;
+            Some((name, slice))
+        })
+        .collect();
+    let mut counts: BTreeMap<(usize, bool), (i64, i64)> = BTreeMap::new();
+    for one in came {
+        let (count, delay) = counts.entry((one.lane, one.delayed)).or_default();
+        if busiest[&name(one)] != one.slice {
+            *count += one.count;
+            *delay = delay.saturating_add(one.delay);
+        }
+    }
+    let whole = SLICES as f64 / (SLICES - 1) as f64;
     counts
         .into_iter()
-        .map(|((lane, delayed), (count, delay))| {
-            let of = &lanes[lane];
-            let slices = &slices[&(of.queue.as_str(), of.name.as_str(), delayed)];
-            let all: i64 = slices.values().sum();
-            let busiest = slices.values().max().copied().unwrap_or(0);
-            let kept = (all - busiest) as f64 / all.max(1) as f64;
-            let whole = SLICES as f64 / (SLICES - 1) as f64;
-            Arrivals {
-                lane,
-                count: count as f64 * kept * whole,
-                delay: delay / count.max(1),
-            }
+        .map(|((lane, _), (count, delay))| Arrivals {
+            lane,
+            count: count as f64 * whole,
+            delay: delay / count.max(1),
         })
         .collect()
 }
@@ -287,6 +292,14 @@ struct Row {
     alone: Option<i64>,
 }
 
+/// The workers per process with which every queue catches up in time.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Enough {
+    Workers(usize),
+    /// Not even [`MAX_WORKERS`].
+    Never,
+}
+
 /// The whole answer.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Forecast {
@@ -308,14 +321,31 @@ pub struct Forecast {
     /// The times the two forecasts reached.
     reached: i64,
     reached_alone: i64,
-    /// When these workers are late, the workers per process that would not be,
-    /// if any number would.
-    enough: Option<usize>,
+    /// Whether the forecast stopped before `within`, at its limit of jobs.
+    cut_short: bool,
+    /// For workers that are late. `None` also when there are too many jobs to tell.
+    enough: Option<Enough>,
 }
 
 impl Forecast {
     /// The queues that do not catch up in time.
     fn late(&self) -> Vec<&str> {
+        if self.cut_short {
+            return Vec::new();
+        }
+        self.not_in_time()
+    }
+
+    /// The queues that had not caught up when the forecast was cut short.
+    fn undecided(&self) -> Vec<&str> {
+        if self.cut_short {
+            self.not_in_time()
+        } else {
+            Vec::new()
+        }
+    }
+
+    fn not_in_time(&self) -> Vec<&str> {
         self.rows
             .iter()
             .filter(|row| row.caught_up.is_none_or(|at| at > self.within))
@@ -330,6 +360,16 @@ impl Forecast {
 ///
 /// [`NoHistory`] when no run time is known.
 pub fn forecast(
+    snapshot: &Snapshot,
+    config: &JobConfig,
+    opts: &ForecastOptions,
+) -> Result<Forecast, NoHistory> {
+    forecast_up_to(MAX_JOBS, snapshot, config, opts)
+}
+
+/// [`forecast`], which stops when `max_starts` jobs have started.
+fn forecast_up_to(
+    max_starts: usize,
     snapshot: &Snapshot,
     config: &JobConfig,
     opts: &ForecastOptions,
@@ -361,6 +401,7 @@ pub fn forecast(
         times: &times,
         history,
         replicas,
+        max_starts,
     };
     let horizon = within.max(DAY);
     let with_new = plan.play(&config, true, horizon);
@@ -391,6 +432,7 @@ pub fn forecast(
         history,
         reached: with_new.reached,
         reached_alone: alone.reached,
+        cut_short: with_new.all_by(within).is_none(),
         enough: None,
     };
     if !answer.late().is_empty() {
@@ -400,7 +442,8 @@ pub fn forecast(
 }
 
 /// The fewest workers per process with which every queue catches up in time.
-fn enough_workers(plan: &Plan<'_>, config: &JobConfig, within: i64) -> Option<usize> {
+/// `None` when one of the runs it takes to find out is cut short.
+fn enough_workers(plan: &Plan<'_>, config: &JobConfig, within: i64) -> Option<Enough> {
     let in_time = |workers: usize| {
         let config = JobConfig {
             workers,
@@ -413,22 +456,22 @@ fn enough_workers(plan: &Plan<'_>, config: &JobConfig, within: i64) -> Option<us
     loop {
         high = high.saturating_mul(2).min(MAX_WORKERS);
         if high <= low {
-            return None;
+            return Some(Enough::Never);
         }
-        if in_time(high) {
+        if in_time(high)? {
             break;
         }
         low = high;
     }
     while high - low > 1 {
         let middle = low.midpoint(high);
-        if in_time(middle) {
+        if in_time(middle)? {
             high = middle;
         } else {
             low = middle;
         }
     }
-    Some(high)
+    Some(Enough::Workers(high))
 }
 
 fn rows(
@@ -610,6 +653,18 @@ fn render_notes(out: &mut String, answer: &Forecast) {
             answer.uncovered.join(", ")
         );
     }
+    let undecided = answer.undecided();
+    if !undecided.is_empty() {
+        let _ = writeln!(
+            out,
+            "   \u{26A0}\u{FE0F}  Too many jobs to say whether these catch up within {}: {}.\n      \
+             The forecast reached {}. Give a shorter --within.",
+            length(answer.within),
+            undecided.join(", "),
+            length(answer.reached)
+        );
+        return;
+    }
     let late = answer.late();
     if late.is_empty() {
         if !answer.rows.is_empty() {
@@ -628,7 +683,7 @@ fn render_notes(out: &mut String, answer: &Forecast) {
         late.join(", ")
     );
     match answer.enough {
-        Some(workers) => {
+        Some(Enough::Workers(workers)) => {
             let _ = writeln!(
                 out,
                 "      {workers} workers in each process would be enough (now {}).",
@@ -636,6 +691,9 @@ fn render_notes(out: &mut String, answer: &Forecast) {
             );
         }
         None => {
+            out.push_str("      Too many jobs to say how many workers would be enough.\n");
+        }
+        Some(Enough::Never) => {
             let _ = writeln!(
                 out,
                 "      More workers do not help: {MAX_WORKERS} in each process are not enough \
@@ -650,7 +708,8 @@ fn render_notes(out: &mut String, answer: &Forecast) {
 /// # Errors
 ///
 /// An [`Exit`] when the configuration or the table cannot be read, when no run
-/// time is known, or when a queue does not catch up in time.
+/// time is known, when a queue does not catch up in time, or when there are too
+/// many jobs to tell.
 pub fn run(opts: &ForecastOptions) -> Result<(), Exit> {
     let Some(config) = crate::slo::check::load_config() else {
         return Err(Exit::silent(1));
@@ -673,10 +732,12 @@ pub fn run(opts: &ForecastOptions) -> Result<(), Exit> {
             "   \u{2139}\u{FE0F}  jobs.postgres.shard_local is on: jobs on the shards are not counted."
         );
     }
-    if answer.late().is_empty() {
-        Ok(())
-    } else {
+    if !answer.late().is_empty() {
         Err(Exit::silent(EXIT_LATE))
+    } else if !answer.undecided().is_empty() {
+        Err(Exit::silent(1))
+    } else {
+        Ok(())
     }
 }
 

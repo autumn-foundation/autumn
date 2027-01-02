@@ -6,7 +6,7 @@ use std::collections::{BTreeSet, BinaryHeap, HashMap, VecDeque};
 use autumn_web::config::JobConfig;
 use autumn_web::job::forecast::ForecastWorkers;
 
-use super::{MAX_JOBS, Snapshot};
+use super::Snapshot;
 
 /// What every run of the forecast shares.
 pub struct Plan<'a> {
@@ -20,6 +20,8 @@ pub struct Plan<'a> {
     /// The length of the history that `arrivals` counts.
     pub history: i64,
     pub replicas: usize,
+    /// The most jobs one run starts.
+    pub max_starts: usize,
 }
 
 /// When each queue of [`Plan::queues`] had caught up.
@@ -29,16 +31,22 @@ pub struct Outcome {
     pub caught_up: Vec<Option<i64>>,
     /// The time at which the run ended.
     pub reached: i64,
+    /// Whether it ended because [`Plan::max_starts`] jobs had started. A queue
+    /// that had not caught up may still do so soon after `reached`.
+    pub cut_short: bool,
     skipped: Vec<bool>,
 }
 
 impl Outcome {
-    /// Whether each drained queue had caught up by `limit`.
-    pub fn all_by(&self, limit: i64) -> bool {
-        self.caught_up
+    /// Whether each drained queue had caught up by `limit`. `None` when the
+    /// run was cut short before it could tell.
+    pub fn all_by(&self, limit: i64) -> Option<bool> {
+        let all = self
+            .caught_up
             .iter()
             .zip(&self.skipped)
-            .all(|(at, skipped)| *skipped || at.is_some_and(|at| at <= limit))
+            .all(|(at, skipped)| *skipped || at.is_some_and(|at| at <= limit));
+        (all || !self.cut_short || self.reached >= limit).then_some(all)
     }
 }
 
@@ -176,7 +184,7 @@ fn phase(index: usize, period: i64) -> i64 {
 
 impl Plan<'_> {
     /// Plays until every queue has caught up, `horizon` has passed or
-    /// [`MAX_JOBS`] have started.
+    /// [`Plan::max_starts`] jobs have started.
     pub fn play(&self, config: &JobConfig, new_jobs: bool, horizon: i64) -> Outcome {
         let index: HashMap<&str, usize> = self.queues.iter().map(String::as_str).zip(0..).collect();
         let mut backlog = Backlog::new(&self.snapshot.lanes, &index);
@@ -212,6 +220,7 @@ impl Plan<'_> {
         let mut caught_up: Vec<Option<i64>> = vec![None; self.queues.len()];
         let mut now = 0;
         let mut starts = 0;
+        let mut cut_short = false;
         loop {
             starts += self.start(now, &index, &mut backlog, &mut workers, &mut events);
             for (at, waiting) in caught_up.iter_mut().zip(&backlog.waiting) {
@@ -223,7 +232,8 @@ impl Plan<'_> {
                 .iter()
                 .zip(&skipped)
                 .all(|(at, skipped)| *skipped || at.is_some());
-            if done || starts >= MAX_JOBS {
+            if done || starts >= self.max_starts {
+                cut_short = !done;
                 break;
             }
             // Take every event of the next moment before the next start.
@@ -261,6 +271,7 @@ impl Plan<'_> {
         Outcome {
             caught_up,
             reached: now,
+            cut_short,
             skipped,
         }
     }

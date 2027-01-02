@@ -103,7 +103,7 @@ fn new_jobs_make_it_later_and_too_many_make_it_never() {
     let answer = forecast(&table.0, &one_queue(1), &options()).unwrap();
     assert_eq!(caught_up(&answer, "default"), None);
     assert_eq!(answer.late(), ["default"]);
-    assert_eq!(answer.enough, Some(2));
+    assert_eq!(answer.enough, Some(Enough::Workers(2)));
     let report = render(&answer);
     assert!(
         report.contains("not within 1d (in 59m59s with no new jobs)"),
@@ -146,6 +146,68 @@ fn a_burst_is_not_the_usual_rate() {
 }
 
 #[test]
+fn a_burst_of_one_key_leaves_the_rate_of_the_others() {
+    let mut table = Table::default();
+    let usual = table.lane("default", "send", Some(1));
+    table.0.lanes[usual].key = Some("shop 1".to_owned());
+    let burst = table.lane("default", "send", Some(1));
+    table.0.lanes[burst].key = Some("shop 2".to_owned());
+    let came = |lane, slice, count| Came {
+        lane,
+        delayed: false,
+        slice,
+        count,
+        delay: 0,
+    };
+    let mut all: Vec<Came> = (0..12).map(|slice| came(usual, slice, 10)).collect();
+    all.push(came(burst, 4, 1200));
+    let arrivals = steady(&table.0.lanes, &all);
+    let counts: Vec<i64> = arrivals.iter().map(|new| round(new.count)).collect();
+    assert_eq!(counts, [120, 0]);
+}
+
+#[test]
+fn a_forecast_that_stops_early_does_not_call_a_queue_late() {
+    let mut table = Table::default();
+    let lane = table.lane("default", "send", None);
+    table.takes("send", 10);
+    table.wait(lane, 1000);
+    // 2 workers need 4990 s, and 100 starts take them to 490 s.
+    let config = one_queue(2);
+    let answer = forecast_up_to(100, &table.0, &config, &options()).unwrap();
+    assert!(answer.late().is_empty());
+    assert_eq!(answer.undecided(), ["default"]);
+    let report = render(&answer);
+    assert!(report.contains("not within 8m10s"), "{report}");
+    assert!(
+        report.contains("Too many jobs to say whether these catch up within 1d: default."),
+        "{report}"
+    );
+    assert!(
+        !report.contains("workers in each process would"),
+        "{report}"
+    );
+    assert!(!report.contains("More workers"), "{report}");
+    assert!(!report.contains("Every queue"), "{report}");
+
+    // Past the limit it is late, however early the forecast stops after it.
+    let soon = ForecastOptions {
+        within: Duration::from_mins(5),
+        ..options()
+    };
+    let answer = forecast_up_to(100, &table.0, &config, &soon).unwrap();
+    assert_eq!(answer.late(), ["default"]);
+    assert!(answer.undecided().is_empty());
+    // More workers reach the limit of starts before the five minutes.
+    assert_eq!(answer.enough, None);
+    let report = render(&answer);
+    assert!(
+        report.contains("Too many jobs to say how many workers would be enough."),
+        "{report}"
+    );
+}
+
+#[test]
 fn a_strict_list_starves_the_lower_queue_and_weights_do_not() {
     let mut table = Table::default();
     let high = table.lane("high", "pay", None);
@@ -182,7 +244,7 @@ fn a_queue_cap_holds_and_no_number_of_workers_helps() {
     };
     let answer = forecast(&table.0, &config, &opts).unwrap();
     assert_eq!(caught_up(&answer, "bulk"), Some(600 * SECOND));
-    assert_eq!(answer.enough, None);
+    assert_eq!(answer.enough, Some(Enough::Never));
     let report = render(&answer);
     assert!(
         report.contains("Not caught up within 5m: bulk."),
@@ -377,7 +439,7 @@ fn the_number_of_workers_is_the_smallest_that_is_enough() {
     };
     let answer = forecast(&table.0, &one_queue(1), &opts).unwrap();
     // The last job starts within ten minutes when 11 rounds hold them all.
-    assert_eq!(answer.enough, Some(10));
+    assert_eq!(answer.enough, Some(Enough::Workers(10)));
     let enough = forecast(&table.0, &one_queue(10), &opts).unwrap();
     assert!(enough.late().is_empty());
     assert!(

@@ -1084,7 +1084,9 @@ order, weights, caps, reserved slots, pins and the concurrency limits of each
 job. A queue has caught up when no ready job waits for a worker. When a queue
 does not catch up within `--within` (default `1d`), the exit code is `3` and the
 report gives the number of workers that would be enough, or says that more
-workers do not help because a cap or a limit holds the queue back.
+workers do not help because a cap or a limit holds the queue back. The forecast
+starts at most two million jobs. When that is too few to reach `--within`, it
+says so and exits with `1`: give a shorter `--within`.
 
 - **Run times** are the mean of the runs that finished in the last `--history`
   (default `1d`), retries included. A job with none counts as the mean of all
