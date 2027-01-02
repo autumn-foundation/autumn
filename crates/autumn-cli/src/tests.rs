@@ -2868,6 +2868,40 @@ fn parse_jobs_manifest_with_path_and_flags() {
 }
 
 #[test]
+fn parse_jobs_forecast_reads_the_plan() {
+    use std::time::Duration;
+    let parse = |extra: &[&str]| {
+        let args = ["autumn", "jobs", "forecast"];
+        Cli::try_parse_from(args.iter().chain(extra))
+    };
+    let cli = parse(&["--workers", "8", "--within", "30m", "--run-time", "pay=2s"]).unwrap();
+    let Commands::Jobs {
+        action:
+            JobsSubcommands::Forecast {
+                workers,
+                replicas,
+                within,
+                history,
+                run_times,
+            },
+    } = cli.command
+    else {
+        panic!("expected jobs forecast");
+    };
+    assert_eq!((workers, replicas), (Some(8), None));
+    assert_eq!(within, Duration::from_mins(30));
+    assert_eq!(history, Duration::from_hours(24));
+    assert_eq!(run_times, [("pay".to_owned(), Duration::from_secs(2))]);
+    for bad in [
+        ["--workers", "0"],
+        ["--within", "8d"],
+        ["--run-time", "pay"],
+    ] {
+        assert!(parse(&bad).is_err(), "{bad:?}");
+    }
+}
+
+#[test]
 fn parse_routes_with_bin() {
     let cli = Cli::try_parse_from(["autumn", "routes", "--bin", "server"]).unwrap();
     match cli.command {

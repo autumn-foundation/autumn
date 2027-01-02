@@ -1,7 +1,10 @@
 //! Arguments of `jobs`, `capsule` and `edge`.
 
+use std::time::Duration;
+
 use clap::Subcommand;
 
+use crate::jobs::forecast;
 use crate::{edge, edge_bundle};
 
 /// Subcommands for `autumn jobs`.
@@ -25,6 +28,42 @@ pub enum JobsSubcommands {
         /// Binary target to inspect (for packages with multiple bin targets).
         #[arg(long, value_name = "BIN")]
         bin: Option<String>,
+    },
+
+    /// When the workers catch up with each job queue, and how many it takes.
+    ///
+    /// Reads the Postgres job table (`jobs.backend = "postgres"`): the jobs
+    /// that wait and run now, and from the finished ones how long each job
+    /// takes and how many new ones come. Then it plays the queues forward by
+    /// the rules of the job runtime: queue order, weights, caps, reserved
+    /// slots, pins and concurrency limits. It changes nothing.
+    ///
+    /// Exits 3 when a queue does not catch up within `--within`, and names the
+    /// number of workers that would be enough.
+    ///
+    /// # Examples
+    ///
+    ///   autumn jobs forecast
+    ///   autumn jobs forecast --within 30m --replicas 3
+    ///   autumn jobs forecast --workers 8
+    #[command(verbatim_doc_comment)]
+    Forecast {
+        /// Workers in each process [default: `jobs.workers`]
+        #[arg(long, value_name = "N", value_parser = clap::value_parser!(u16).range(1..=1024))]
+        workers: Option<u16>,
+        /// Processes that run workers [default: as many as the running jobs
+        /// need]
+        #[arg(long, value_name = "N", value_parser = clap::value_parser!(u16).range(1..=1024))]
+        replicas: Option<u16>,
+        /// The time each queue has to catch up
+        #[arg(long, value_name = "DURATION", default_value = "1d", value_parser = forecast::parse_length)]
+        within: Duration,
+        /// How far back run times and new jobs are measured
+        #[arg(long, value_name = "DURATION", default_value = "1d", value_parser = forecast::parse_length)]
+        history: Duration,
+        /// The time one job takes, in place of the measured one (repeatable)
+        #[arg(long = "run-time", value_name = "JOB=DURATION", value_parser = forecast::parse_run_time)]
+        run_times: Vec<(String, Duration)>,
     },
 }
 

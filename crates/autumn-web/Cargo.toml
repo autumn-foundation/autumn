@@ -53,6 +53,9 @@ plugin-conformance = []
 # When a cron schedule runs (`autumn_web::time::forecast`), computed by the
 # scheduler's own parser and clock rules. `autumn schedule forecast` uses it.
 cron-forecast = []
+# Which waiting job a worker process starts next (`autumn_web::job::forecast`),
+# by the job runtime's own queue order and limits. `autumn jobs forecast` uses it.
+job-forecast = []
 # Live-tunable keys (`autumn_web::runtime_config`), and the cost signal that
 # follows one of them.
 runtime-config = []
@@ -765,6 +768,7 @@ features = [
   # Off by default. Without it, `time::forecast` is missing from the published
   # docs.
   "cron-forecast",
+  "job-forecast",
   # The compile gates (#2795). Default-on, but named here so the published
   # docs keep every module if docs.rs ever turns default features off.
   "ledger", "experiments", "feature-flags", "idempotency", "custom-domains",

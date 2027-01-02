@@ -190,6 +190,16 @@ quarantine, per the rule above.
   (windows-latest)` jobs that finished from 2026-12-21 to 2026-12-28. The
   clock question above was not checked. Close as "not seen since November" if
   the review on 2027-01-11 finds none.
+- **Recurrence and fix 2027-01-02**: `a_closing_database_counts_toward_a_hard_cap`
+  failed once more, on the open of slot 2 after the close (run 53292159674,
+  head `bc6738e5`). In the 15 s before, no test
+  ended for 5 s and then for 7.5 s, so the runner was slow.
+  Mechanism: `capped` passes its wait time on as the connect timeout, and this
+  test gave it 5 s. On Linux, a 6 s sleep in the connection setup of slot 2
+  fails the test at the same line with "Timeout occurred while creating a new
+  object"; with 30 s it passes. The `capped` tests that check no deadline now
+  use 30 s, and a failed open prints its error. This does not explain the
+  stall itself, nor the other tests named above.
 - **Linked issue/PR**: none.
 - **Skip mechanism**: none; the test still runs.
 

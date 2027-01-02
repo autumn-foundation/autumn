@@ -85,6 +85,9 @@ autumn-web = { version = "0.12.0", path = "../autumn-web", default-features = fa
     # `autumn schedule forecast` reads a cron expression with the scheduler's
     # own parser and clock rules (`autumn_web::time::forecast`).
     "cron-forecast",
+    # `autumn jobs forecast` starts jobs in the runtime's own queue order
+    # (`autumn_web::job::forecast`).
+    "job-forecast",
     # `autumn plugin package` / `autumn plugin inspect` read and write the
     # `.autumn-plugin` container and load the module into the same sandbox the
     # runtime uses, so the CLI's verdict is the runtime's verdict. Backend-neutral

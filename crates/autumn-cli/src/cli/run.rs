@@ -1203,6 +1203,19 @@ pub fn run_command(command: Commands) -> Result<(), exit::Exit> {
                     output: &path,
                 })?;
             }
+            JobsSubcommands::Forecast {
+                workers,
+                replicas,
+                within,
+                history,
+                run_times,
+            } => jobs::forecast::run(&jobs::forecast::ForecastOptions {
+                workers: workers.map(usize::from),
+                replicas: replicas.map(usize::from),
+                within,
+                history,
+                run_times,
+            })?,
         },
         Commands::Search { action } => match action {
             SearchSubcommands::Reindex {

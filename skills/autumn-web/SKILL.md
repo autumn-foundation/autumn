@@ -4207,6 +4207,7 @@ autumn maintenance on --message "Migrating database"
 autumn load-shed replay --log shop-1.log --limit 64   # requests a load-shedding ceiling would have refused (exit 2), one log per replica
 autumn drain replay --log shop-1.log --kill-after 30   # requests a restart would have cut off (exit 2), and the shutdown limits that cut none
 autumn schedule forecast          # next run of each #[scheduled] task; exit 2 if one never runs or its tz is unknown; runs a DST change skips or repeats
+autumn jobs forecast --within 30m   # when each Postgres job queue catches up; exit 3 if one is late, with the workers that would be enough
 autumn canary rollback --reason "p99 latency exceeded"
 autumn canary status
 autumn canary promote
