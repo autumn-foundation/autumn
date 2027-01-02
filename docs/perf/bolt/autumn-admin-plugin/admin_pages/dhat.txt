@@ -2,9 +2,9 @@
 # unit: per iteration (N-iteration run minus zero-iteration run, divided by N)
 # tool: valgrind --tool=dhat, by first workspace frame
 
-bytes allocated: 1,071,229
+bytes allocated: 1,071,258
 blocks allocated: 3,571
-peak live bytes (whole run): 936,760
+peak live bytes (whole run): 937,154
 
          bytes      blocks  site
 

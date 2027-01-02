@@ -111,18 +111,31 @@ struct OrdersAdmin {
     plural: &'static str,
 }
 
-type Orders<'a> = bolt_admin_orders::BoxedQuery<'a, diesel::pg::Pg>;
+type Orders<'a> = bolt_admin_orders::BoxedQuery<'a, autumn_web::RuntimeBackend>;
 
 fn searched<'a>(params: &ListParams) -> Orders<'a> {
     let query = bolt_admin_orders::table.into_boxed();
     match &params.search {
         Some(search) => {
             let pattern = format!("%{search}%");
-            query.filter(
-                bolt_admin_orders::customer
-                    .ilike(pattern.clone())
-                    .or(bolt_admin_orders::email.ilike(pattern)),
-            )
+            // The workload is for Postgres. The other arm only lets the bench
+            // compile when the workspace is built for SQLite.
+            autumn_web::backend_select! {
+                pg => {
+                    query.filter(
+                        bolt_admin_orders::customer
+                            .ilike(pattern.clone())
+                            .or(bolt_admin_orders::email.ilike(pattern)),
+                    )
+                },
+                sqlite => {
+                    query.filter(
+                        bolt_admin_orders::customer
+                            .like(pattern.clone())
+                            .or(bolt_admin_orders::email.like(pattern)),
+                    )
+                },
+            }
         }
         None => query,
     }
