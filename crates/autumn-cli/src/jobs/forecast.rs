@@ -158,7 +158,8 @@ fn micros(length: Duration) -> i64 {
 }
 
 /// The worker time of a job of each lane, and the jobs for which the history
-/// has none. Those take the mean of all runs.
+/// has none. Those take the mean of all runs. A job in a queue of `uncovered`
+/// is not in the report, so its time may be unknown.
 ///
 /// # Errors
 ///
@@ -166,6 +167,7 @@ fn micros(length: Duration) -> i64 {
 fn run_times(
     snapshot: &Snapshot,
     given: &[(String, Duration)],
+    uncovered: &BTreeSet<String>,
 ) -> Result<(Vec<i64>, BTreeSet<String>, i64), NoHistory> {
     #[allow(clippy::cast_precision_loss, reason = "a count of runs")]
     let (total, runs) = snapshot
@@ -186,7 +188,7 @@ fn run_times(
                 return micros(*length);
             }
             let measured = snapshot.history.get(&lane.name).map(|job| job.micros);
-            if measured.is_none() {
+            if measured.is_none() && !uncovered.contains(&lane.queue) {
                 guessed.insert(lane.name.clone());
             }
             round(measured.unwrap_or(mean)).max(1)
@@ -344,7 +346,7 @@ pub fn forecast(
         .collect();
     let covered = |lane: usize| !uncovered.contains(&snapshot.lanes[lane].queue);
 
-    let (times, guessed, mean) = run_times(snapshot, &opts.run_times)?;
+    let (times, guessed, mean) = run_times(snapshot, &opts.run_times, &uncovered)?;
     let history = micros(opts.history);
     let within = micros(opts.within);
     let busy = snapshot.running.iter().filter(|(l, _)| covered(*l)).count();

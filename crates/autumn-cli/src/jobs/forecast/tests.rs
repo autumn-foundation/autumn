@@ -208,6 +208,45 @@ fn a_concurrency_limit_holds_its_own_jobs_back_only() {
 }
 
 #[test]
+fn one_concurrency_key_is_counted_across_queues_and_limits() {
+    let mut table = Table::default();
+    // A deploy moved `sync` to another queue and raised its limit.
+    let old = table.lane("default", "sync", Some(1));
+    let new = table.lane("bulk", "sync", Some(2));
+    table.takes("sync", 10);
+    table.0.running.push((new, 0));
+    table.wait(old, 1);
+    table.wait(new, 2);
+    let config = config(4, JobQueuesConfig::strict_list(["bulk", "default"]));
+    let answer = forecast(&table.0, &config, &options()).unwrap();
+    // `bulk` holds both places until 10 s and one until 20 s.
+    assert_eq!(caught_up(&answer, "bulk"), Some(10 * SECOND));
+    assert_eq!(caught_up(&answer, "default"), Some(20 * SECOND));
+}
+
+#[test]
+fn a_pinned_tier_needs_no_run_time_of_another_queue() {
+    let mut table = Table::default();
+    let critical = table.lane("critical", "pay", None);
+    let bulk = table.lane("bulk", "index", None);
+    table.wait(critical, 2);
+    table.wait(bulk, 5);
+    table.0.running.push((bulk, 0));
+    let pinned = JobConfig {
+        pin: vec!["critical".to_owned()],
+        ..one_queue(1)
+    };
+    let given = ForecastOptions {
+        run_times: vec![("pay".to_owned(), Duration::from_secs(7))],
+        ..options()
+    };
+    let answer = forecast(&table.0, &pinned, &given).unwrap();
+    assert_eq!(caught_up(&answer, "critical"), Some(7 * SECOND));
+    assert!(answer.guessed.is_empty());
+    assert!(forecast(&table.0, &pinned, &options()).is_err());
+}
+
+#[test]
 fn running_jobs_hold_their_worker_and_their_limit() {
     let mut table = Table::default();
     let lane = table.lane("default", "sync", Some(1));

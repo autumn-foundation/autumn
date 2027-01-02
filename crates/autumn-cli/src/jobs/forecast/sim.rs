@@ -60,14 +60,24 @@ enum Event {
 struct Lane {
     queue: usize,
     limit: usize,
-    running: usize,
+    /// Its place in [`Backlog::groups`].
+    group: usize,
     /// The times the waiting jobs became ready, oldest first.
     waiting: VecDeque<i64>,
+}
+
+/// Jobs with one name and one concurrency key. The runtime counts the running
+/// ones together, also when a deploy has changed their queue or limit.
+#[derive(Default)]
+struct Group {
+    running: usize,
+    lanes: Vec<usize>,
 }
 
 /// The waiting jobs.
 struct Backlog {
     lanes: Vec<Lane>,
+    groups: Vec<Group>,
     /// Per queue, the oldest job of each lane that is under its limit.
     heads: Vec<BTreeSet<(i64, usize)>>,
     /// Per queue, every waiting job.
@@ -75,17 +85,64 @@ struct Backlog {
 }
 
 impl Backlog {
+    fn new(lanes: &[super::Lane], index: &HashMap<&str, usize>) -> Self {
+        let mut groups: Vec<Group> = Vec::new();
+        let mut places = HashMap::new();
+        let lanes = lanes
+            .iter()
+            .enumerate()
+            .map(|(at, lane)| {
+                let group = *places.entry((&lane.name, &lane.key)).or_insert_with(|| {
+                    groups.push(Group::default());
+                    groups.len() - 1
+                });
+                groups[group].lanes.push(at);
+                Lane {
+                    queue: index[lane.queue.as_str()],
+                    limit: lane.limit.unwrap_or(usize::MAX),
+                    group,
+                    waiting: VecDeque::new(),
+                }
+            })
+            .collect();
+        Self {
+            lanes,
+            groups,
+            heads: vec![BTreeSet::new(); index.len()],
+            waiting: vec![0; index.len()],
+        }
+    }
+
+    /// Lists the oldest job of `lane` when its limit lets it start, and only
+    /// then.
     fn offer(&mut self, lane: usize) {
         let Lane {
             queue,
             limit,
-            running,
+            group,
             waiting,
         } = &self.lanes[lane];
-        if running < limit
-            && let Some(due) = waiting.front()
-        {
+        let Some(due) = waiting.front() else {
+            return;
+        };
+        if self.groups[*group].running < *limit {
             self.heads[*queue].insert((*due, lane));
+        } else {
+            self.heads[*queue].remove(&(*due, lane));
+        }
+    }
+
+    /// Counts a job of `lane` that starts or ends.
+    fn count(&mut self, lane: usize, starts: bool) {
+        let group = self.lanes[lane].group;
+        let running = &mut self.groups[group].running;
+        *running = if starts {
+            *running + 1
+        } else {
+            running.saturating_sub(1)
+        };
+        for at in 0..self.groups[group].lanes.len() {
+            self.offer(self.groups[group].lanes[at]);
         }
     }
 
@@ -99,15 +156,9 @@ impl Backlog {
     fn take(&mut self, queue: usize) -> Option<usize> {
         let (_, lane) = self.heads[queue].pop_first()?;
         self.lanes[lane].waiting.pop_front();
-        self.lanes[lane].running += 1;
         self.waiting[queue] -= 1;
-        self.offer(lane);
+        self.count(lane, true);
         Some(lane)
-    }
-
-    fn finish(&mut self, lane: usize) {
-        self.lanes[lane].running = self.lanes[lane].running.saturating_sub(1);
-        self.offer(lane);
     }
 }
 
@@ -128,21 +179,7 @@ impl Plan<'_> {
     /// [`MAX_JOBS`] have started.
     pub fn play(&self, config: &JobConfig, new_jobs: bool, horizon: i64) -> Outcome {
         let index: HashMap<&str, usize> = self.queues.iter().map(String::as_str).zip(0..).collect();
-        let mut backlog = Backlog {
-            lanes: self
-                .snapshot
-                .lanes
-                .iter()
-                .map(|lane| Lane {
-                    queue: index[lane.queue.as_str()],
-                    limit: lane.limit.unwrap_or(usize::MAX),
-                    running: 0,
-                    waiting: VecDeque::new(),
-                })
-                .collect(),
-            heads: vec![BTreeSet::new(); self.queues.len()],
-            waiting: vec![0; self.queues.len()],
-        };
+        let mut backlog = Backlog::new(&self.snapshot.lanes, &index);
         let mut workers = vec![ForecastWorkers::new(config, self.queues); self.replicas];
         let mut events = self.running(&mut backlog, &mut workers);
 
@@ -205,7 +242,7 @@ impl Plan<'_> {
                 events.pop();
                 match event {
                     Event::Finish { on, lane } => {
-                        backlog.finish(lane);
+                        backlog.count(lane, false);
                         if let Some((process, worker)) = on {
                             workers[process].finish(worker);
                         }
@@ -238,7 +275,7 @@ impl Plan<'_> {
         let mut events = BinaryHeap::new();
         let mut process = 0;
         for &(lane, elapsed) in &self.snapshot.running {
-            backlog.lanes[lane].running += 1;
+            backlog.count(lane, true);
             let queue = &self.snapshot.lanes[lane].queue;
             let on = if self.skipped.contains(queue) {
                 None
