@@ -26,8 +26,9 @@ macro_rules! from_now {
 }
 
 /// Waiting, delayed and running jobs. `$1` is the visibility timeout in
-/// milliseconds: a claim older than that is lost, and the job runs again. `$2`
-/// limits the rows. A job due after seven days is past every forecast.
+/// milliseconds: a claim older than that is lost. The job runs again, or has
+/// failed when that was its last attempt. `$2` limits the rows. A job due after
+/// seven days is past every forecast.
 const JOBS_SQL: &str = concat!(
     "SELECT ",
     lane!(),
@@ -39,7 +40,9 @@ const JOBS_SQL: &str = concat!(
     from_now!("run_at"),
     " END AS at \
      FROM autumn_jobs \
-     WHERE status = 'running' \
+     WHERE (status = 'running' \
+            AND (attempt < max_attempts \
+                 OR claimed_at >= NOW() - $1::BIGINT * INTERVAL '1 millisecond')) \
         OR (status = 'enqueued' AND run_at <= NOW() + INTERVAL '7 days') \
      ORDER BY run_at \
      LIMIT $2"

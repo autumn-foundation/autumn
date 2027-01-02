@@ -16,9 +16,10 @@ const SCHEMA: [&str; 4] = [
 ];
 
 /// `send` takes 10 s and half of its jobs needed a second attempt, so a job
-/// costs 15 s of worker time. They came one a minute. 40 jobs of it wait. One more is claimed, and one
-/// claim is lost. `sync` may run once at a time. A job of last month and one
-/// due in ten days must not count.
+/// costs 15 s of worker time. They came one a minute. 40 jobs of it wait. One
+/// more is claimed, and two claims are lost, one of them on the last attempt,
+/// so that job has failed. `sync` may run once at a time. A job of last month
+/// and one due in ten days must not count.
 const ROWS: &str = "
     INSERT INTO autumn_jobs (id, name, queue, status, attempt, enqueued_at, run_at,
                              started_at, finished_at)
@@ -40,6 +41,10 @@ const ROWS: &str = "
     INSERT INTO autumn_jobs (id, name, queue, status, enqueued_at, run_at, started_at, claimed_at)
       VALUES ('run', 'send', 'bulk', 'running', NOW() - INTERVAL '2 days', NOW(), NOW(), NOW()),
              ('lost', 'send', 'bulk', 'running', NOW() - INTERVAL '2 days', NOW(), NOW(),
+              NOW() - INTERVAL '1 hour');
+    INSERT INTO autumn_jobs (id, name, queue, status, attempt, max_attempts, enqueued_at, run_at,
+                             started_at, claimed_at)
+      VALUES ('failed', 'send', 'bulk', 'running', 5, 5, NOW() - INTERVAL '2 days', NOW(), NOW(),
               NOW() - INTERVAL '1 hour');
     INSERT INTO autumn_jobs (id, name, queue, enqueued_at, run_at, concurrency_limit)
       SELECT 'sync-' || i, 'sync', 'default', NOW() - INTERVAL '2 days', NOW(), 1
