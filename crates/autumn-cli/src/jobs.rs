@@ -1,3 +1,5 @@
+//! `autumn jobs`. `forecast` is in its own module; this one is the manifest.
+//!
 //! `autumn jobs manifest` -- emit the effective drained-queue manifest.
 //!
 //! Compiles the target binary (debug profile), runs it with
@@ -11,6 +13,8 @@
 //! registered at runtime into the `Vec<JobInfo>` the user passes to
 //! `.jobs(jobs![...])`, so the standalone CLI (which links `autumn-web` but never
 //! the user's job functions) cannot see the `#[job(queue = …)]` set on its own.
+
+pub mod forecast;
 
 use crate::exit::Exit;
 use std::path::Path;

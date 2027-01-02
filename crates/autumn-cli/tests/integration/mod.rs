@@ -60,6 +60,7 @@ mod generate_references_postgres;
 mod generate_tauri_mobile;
 mod generate_tauri_mobile_offline;
 mod i18n_check;
+mod jobs_forecast;
 mod lifecycle_check;
 mod manifest_posture;
 mod migrate_down;

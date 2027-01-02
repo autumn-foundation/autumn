@@ -896,6 +896,16 @@ const DB_IGNORED: &[Run] = &[
         "cargo llvm-cov --no-report -p autumn-cli --test cli_tests -- routes_usage::",
         "cli routes usage run",
     ),
+    // Same gap for `autumn jobs forecast` (`jobs::forecast::`, plus its clap
+    // parse test, and its run against Postgres). Check both counts.
+    ran(
+        "cargo llvm-cov --no-report -p autumn-cli --bin autumn -- jobs::forecast:: parse_jobs_forecast",
+        "cli jobs forecast",
+    ),
+    ran(
+        "cargo llvm-cov --no-report -p autumn-cli --test cli_tests -- --ignored jobs_forecast::",
+        "cli jobs forecast run",
+    ),
     exit("cargo llvm-cov report --lcov --output-path lcov.info"),
 ];
 

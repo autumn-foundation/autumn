@@ -78,6 +78,8 @@ mod capsule;
 mod client;
 mod enqueue;
 mod execution;
+#[cfg(feature = "job-forecast")]
+pub mod forecast;
 mod handler;
 mod info;
 mod local;

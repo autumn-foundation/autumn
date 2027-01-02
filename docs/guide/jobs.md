@@ -1055,6 +1055,52 @@ picture.
 > Still out of scope (separate follow-up): per-job-instance dynamic priority at
 > enqueue time.
 
+### When does the queue catch up?
+
+`autumn jobs forecast` answers that for the `postgres` backend, and says how
+many workers would do it sooner. It only reads the job table.
+
+```bash
+autumn jobs forecast                            # the configuration as it is
+autumn jobs forecast --within 30m --replicas 3  # exit 3 if a queue takes longer
+autumn jobs forecast --workers 8                # try another jobs.workers
+```
+
+```text
+   3 processes with 4 workers each, judged by the jobs that run now (set it with --replicas).
+   Run times and new jobs are those of the last 1d.
+
+   Queue       Waiting   Oldest  Running   New/min  Caught up
+   bulk          20200    14m3s       11      29.8  in 33m40s
+   critical          0        -        1      11.8  now
+
+   New jobs fill 5% of the worker time.
+   ❌ Not caught up within 30m: bulk.
+      5 workers in each process would be enough (now 4).
+```
+
+The command plays the queues forward with the runtime's own rules: queue
+order, weights, caps, reserved slots, pins and the concurrency limits of each
+job. A queue has caught up when no ready job waits for a worker. When a queue
+does not catch up within `--within` (default `1d`), the exit code is `3` and the
+report gives the number of workers that would be enough, or says that more
+workers do not help because a cap or a limit holds the queue back.
+
+- **Run times** are the mean of the runs that finished in the last `--history`
+  (default `1d`), retries included. A job with none counts as the mean of all
+  jobs. Set its time with `--run-time send_receipt=2s`.
+- **New jobs** come evenly, at the rate of the same time. Its busiest twelfth is
+  left out, so that one large batch does not count as the usual rate. The
+  rate does not know that the evening is busier than the night. Use a shorter
+  `--history` to forecast from the traffic of the last hour.
+- **Processes** are as many as the running jobs need. Set the real number with
+  `--replicas`.
+- **Pinned tiers** each answer for their own queues. Run the command once per
+  tier, with its `AUTUMN_JOBS__PIN`.
+
+The history must still be in the table: see `job_history` in
+[Data retention](data-retention.md).
+
 ## Uniqueness and concurrency limits
 
 `#[job]` can declare dedup and in-flight caps directly, so double-submits and
