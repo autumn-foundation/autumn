@@ -193,7 +193,7 @@ pub(super) fn out_of_line_mods(
 
 /// Recursively walk a token stream, analyzing each `html! { … }` macro body and
 /// descending into every group so nested `html!` invocations (e.g. spliced into
-/// another block) are found too.
+/// another block) are found too. `html_lazy!` holds the same markup.
 pub(super) fn find_html_blocks(stream: &TokenStream, file: &str, scan: &mut Scan) {
     let trees: Vec<TokenTree> = stream.clone().into_iter().collect();
     let mut i = 0;
@@ -205,7 +205,7 @@ pub(super) fn find_html_blocks(stream: &TokenStream, file: &str, scan: &mut Scan
             continue;
         }
         if let TokenTree::Ident(ident) = &trees[i]
-            && *ident == "html"
+            && (*ident == "html" || *ident == "html_lazy")
             && matches!(trees.get(i + 1), Some(TokenTree::Punct(p)) if p.as_char() == '!')
             && let Some(TokenTree::Group(group)) = trees.get(i + 2)
         {
