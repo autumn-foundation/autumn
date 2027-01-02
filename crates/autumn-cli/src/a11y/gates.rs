@@ -175,12 +175,13 @@ impl<'ast> syn::visit::Visit<'ast> for GateVisitor {
         syn::visit::visit_variant(self, variant);
     }
 
-    /// Read a macro body as Rust when it parses as Rust. An `html!` body is
-    /// markup, and a `macro_rules!` body holds templates, so neither is read.
+    /// Read a macro body as Rust when it parses as Rust. An `html!` or
+    /// `html_lazy!` body is markup, and a `macro_rules!` body holds templates,
+    /// so neither is read.
     fn visit_macro(&mut self, mac: &'ast syn::Macro) {
         use syn::parse::Parser as _;
         let name = mac.path.segments.last().map(|seg| seg.ident.to_string());
-        if matches!(name.as_deref(), Some("html" | "macro_rules")) {
+        if matches!(name.as_deref(), Some("html" | "html_lazy" | "macro_rules")) {
             return;
         }
         if let Ok(stmts) = syn::Block::parse_within.parse2(mac.tokens.clone()) {

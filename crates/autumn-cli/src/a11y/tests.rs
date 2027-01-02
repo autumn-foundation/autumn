@@ -43,6 +43,16 @@ fn wrap(markup: &str) -> String {
     format!("fn view() {{ let _ = html! {{ {markup} }}; }}")
 }
 
+/// `html_lazy!` writes the same markup as `html!`, into the block it is in.
+#[test]
+fn an_html_lazy_block_is_read_like_an_html_block() {
+    let src = wrap("button {} ").replace("html!", "html_lazy!");
+    assert_eq!(rule_ids(&src), ["button-name"]);
+    let nested = wrap("div { (html_lazy! { button {} }) }");
+    assert_eq!(rule_ids(&nested), ["button-name"]);
+    assert!(rule_ids(&src.replace("{} ", "{ \"Save\" }")).is_empty());
+}
+
 // Helpers that more than one test module calls.
 
 /// [`report_for`], with `cfg(feature = "…")` read against `features`.
