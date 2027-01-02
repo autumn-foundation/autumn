@@ -4007,6 +4007,11 @@ mod tests {
         );
     }
 
+    /// The `wait_secs` of a [`capped`] test that does not check a deadline. It
+    /// is also the connect timeout, and on Windows CI one open can take more
+    /// than 5 s.
+    const NO_DEADLINE_SECS: u64 = 30;
+
     /// A slot fleet with a cap policy, a residency and a connect timeout.
     fn capped(
         root: &Path,
@@ -4034,7 +4039,13 @@ mod tests {
     async fn the_soft_policy_passes_the_cap_and_counts_it() {
         use crate::config::FleetMaxOpenPolicy::Soft;
         let tmp = tempfile::tempdir().unwrap();
-        let fleet = capped(tmp.path(), 1, Soft, Duration::from_secs(60), 5);
+        let fleet = capped(
+            tmp.path(),
+            1,
+            Soft,
+            Duration::from_secs(60),
+            NO_DEADLINE_SECS,
+        );
         fleet.open(&slot(1)).await.unwrap();
         fleet.open(&slot(2)).await.unwrap();
         let stats = fleet.stats();
@@ -4048,7 +4059,13 @@ mod tests {
     async fn the_refuse_policy_answers_503_with_retry_after_at_the_cap() {
         use crate::config::FleetMaxOpenPolicy::Refuse;
         let tmp = tempfile::tempdir().unwrap();
-        let fleet = capped(tmp.path(), 2, Refuse, Duration::from_secs(60), 5);
+        let fleet = capped(
+            tmp.path(),
+            2,
+            Refuse,
+            Duration::from_secs(60),
+            NO_DEADLINE_SECS,
+        );
         drop(fleet.open(&slot(1)).await.unwrap());
         drop(fleet.open(&slot(2)).await.unwrap());
         let started = std::time::Instant::now();
@@ -4067,7 +4084,13 @@ mod tests {
     async fn a_hard_policy_still_serves_a_database_that_is_open() {
         use crate::config::FleetMaxOpenPolicy::Refuse;
         let tmp = tempfile::tempdir().unwrap();
-        let fleet = capped(tmp.path(), 1, Refuse, Duration::from_secs(60), 5);
+        let fleet = capped(
+            tmp.path(),
+            1,
+            Refuse,
+            Duration::from_secs(60),
+            NO_DEADLINE_SECS,
+        );
         drop(fleet.open(&slot(1)).await.unwrap());
         assert!(fleet.open(&slot(1)).await.is_ok());
     }
@@ -4076,7 +4099,7 @@ mod tests {
     async fn a_hard_policy_closes_an_idle_database_past_its_residency_to_make_room() {
         use crate::config::FleetMaxOpenPolicy::Refuse;
         let tmp = tempfile::tempdir().unwrap();
-        let fleet = capped(tmp.path(), 1, Refuse, Duration::ZERO, 5);
+        let fleet = capped(tmp.path(), 1, Refuse, Duration::ZERO, NO_DEADLINE_SECS);
         drop(fleet.open(&slot(1)).await.unwrap());
         drop(fleet.open(&slot(2)).await.unwrap());
         settle(&fleet).await;
@@ -4089,7 +4112,7 @@ mod tests {
     async fn a_hard_policy_never_closes_a_database_that_is_in_use() {
         use crate::config::FleetMaxOpenPolicy::Refuse;
         let tmp = tempfile::tempdir().unwrap();
-        let fleet = capped(tmp.path(), 1, Refuse, Duration::ZERO, 5);
+        let fleet = capped(tmp.path(), 1, Refuse, Duration::ZERO, NO_DEADLINE_SECS);
         let held = fleet.open(&slot(1)).await.unwrap();
         let error = fleet.open(&slot(2)).await.unwrap_err();
         assert!(matches!(error, FleetError::AtCapacity { .. }));
@@ -4172,7 +4195,7 @@ mod tests {
     async fn a_closing_database_counts_toward_a_hard_cap() {
         use crate::config::FleetMaxOpenPolicy::Refuse;
         let tmp = tempfile::tempdir().unwrap();
-        let fleet = capped(tmp.path(), 1, Refuse, Duration::ZERO, 5);
+        let fleet = capped(tmp.path(), 1, Refuse, Duration::ZERO, NO_DEADLINE_SECS);
         let held = fleet.open(&slot(1)).await.unwrap();
         let conn = held.pool().get().await.unwrap();
         let closing = tokio::spawn({
@@ -4190,14 +4213,14 @@ mod tests {
         drop(held);
         closing.await.unwrap();
         settle(&fleet).await;
-        assert!(fleet.open(&slot(2)).await.is_ok());
+        drop(fleet.open(&slot(2)).await.unwrap());
     }
 
     #[tokio::test]
     async fn a_slow_close_does_not_stop_an_idle_database_from_closing() {
         use crate::config::FleetMaxOpenPolicy::Refuse;
         let tmp = tempfile::tempdir().unwrap();
-        let fleet = capped(tmp.path(), 2, Refuse, Duration::ZERO, 5);
+        let fleet = capped(tmp.path(), 2, Refuse, Duration::ZERO, NO_DEADLINE_SECS);
         let held = fleet.open(&slot(1)).await.unwrap();
         let conn = held.pool().get().await.unwrap();
         drop(fleet.open(&slot(2)).await.unwrap());
@@ -4209,7 +4232,7 @@ mod tests {
             tokio::time::sleep(Duration::from_millis(5)).await;
         }
         // Slot 1 closes slowly. Slot 2 is idle, so it closes for slot 3.
-        assert!(fleet.open(&slot(3)).await.is_ok());
+        drop(fleet.open(&slot(3)).await.unwrap());
         assert!(fleet.stats().peak_open <= 2);
         drop(conn);
         drop(held);
