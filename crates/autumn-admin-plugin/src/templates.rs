@@ -18,8 +18,9 @@ use autumn_web::widgets::{
     confirm_action, modal, modal_close_button, nav_bar, stat_card,
 };
 use http::Method;
-use maud::{DOCTYPE, Html, html};
+use maud::{DOCTYPE, Html, Output, ToHtml, html, html_lazy};
 use serde_json::Value;
+use std::borrow::Cow;
 
 use crate::registry::{AdminRegistry, JOBS_NAV_SLUG, RUNTIME_CONFIG_NAV_SLUG};
 use crate::traits::{
@@ -640,12 +641,23 @@ pub struct ModelFormView<'a> {
     pub raw_fields: &'a [&'a str],
 }
 
+/// Room for a whole page: the inline CSS, then the layout and the content.
+/// A longer page grows the buffer.
+const PAGE_BUFFER: usize = TOKENS_CSS.len()
+    + FLASH_CSS.len()
+    + ADMIN_CSS.len()
+    + IMPERSONATION_BANNER_CSS.len()
+    + 20 * 1024;
+
 /// Render the full admin page layout with sidebar navigation.
+///
+/// `content` is written straight into the page's buffer, so give it an
+/// [`html_lazy!`] block and not a finished [`Html`].
 pub fn admin_layout(
     chrome: &AdminChrome<'_>,
     active_slug: Option<&str>,
     title: &str,
-    content: &Html,
+    content: &impl ToHtml,
 ) -> Html {
     let AdminChrome {
         registry,
@@ -696,7 +708,7 @@ pub fn admin_layout(
         .layout(NavBarLayout::Sidebar)
         .class("admin-sidebar");
 
-    html! {
+    let page = html_lazy! {
         (DOCTYPE)
         html lang="en" data-theme=[theme.data_theme()] {
             head {
@@ -748,7 +760,8 @@ pub fn admin_layout(
                 }
             }
         }
-    }
+    };
+    page.to_html_with_buffer(String::with_capacity(PAGE_BUFFER))
 }
 
 // ── Jobs dashboard ──────────────────────────────────────────────────
@@ -767,7 +780,7 @@ pub fn jobs_page(chrome: &AdminChrome<'_>, snapshot: &JobAdminSnapshot) -> Html 
         csrf_form_field,
         ..
     } = *chrome;
-    let content = html! {
+    let content = html_lazy! {
         div class="breadcrumbs" {
             a href=(prefix) { "Admin" }
             span class="sep" { "›" }
@@ -1077,7 +1090,7 @@ pub fn dashboard_page(
         actuator_prefix,
         ..
     } = *chrome;
-    let content = html! {
+    let content = html_lazy! {
         h1 style="font-size: 1.5rem; font-weight: 700; margin-bottom: 1.5rem;" {
             "Dashboard"
         }
@@ -1164,7 +1177,10 @@ pub fn model_list_page(chrome: &AdminChrome<'_>, view: &ModelListView<'_>) -> Ht
         }
     };
 
-    let content = html! {
+    // `html_lazy!` moves what it names, so the two nested blocks share these.
+    let list_fields = list_fields.as_slice();
+    let (search_enc, filters_enc) = (search_enc.as_str(), filters_enc.as_str());
+    let content = html_lazy! {
         // Breadcrumbs
         div class="breadcrumbs" {
             a href=(prefix) { "Admin" }
@@ -1198,7 +1214,10 @@ pub fn model_list_page(chrome: &AdminChrome<'_>, view: &ModelListView<'_>) -> Ht
                     }
                 }
             };
-            let body = html! {
+            // About one row's markup, so a page of rows seldom regrows the buffer.
+            let row_bytes = 320 + 48 * list_fields.len();
+            let body_bytes = 4096 + result.records.len() * row_bytes;
+            let body = html_lazy! {
                 // Search. Hidden inputs preserve any active filters so both
                 // full-form GET submits AND live-search HTMX requests carry
                 // the filter set forward (htmx only includes the triggering
@@ -1233,7 +1252,7 @@ pub fn model_list_page(chrome: &AdminChrome<'_>, view: &ModelListView<'_>) -> Ht
                                     // Wired up by admin.js via event delegation on #select-all.
                                     input type="checkbox" id="select-all" aria-label="Select all rows";
                                 }
-                                @for field in &list_fields {
+                                @for field in list_fields {
                                     @let is_sorted = sort_by == Some(field.name);
                                     @let next_dir = if is_sorted { sort_dir.flipped() } else { SortDirection::Asc };
                                     th {
@@ -1280,8 +1299,8 @@ pub fn model_list_page(chrome: &AdminChrome<'_>, view: &ModelListView<'_>) -> Ht
                                                 name="ids" value=(id);
                                         }
                                     }
-                                    @for field in &list_fields {
-                                        td { (render_cell_value(record, field)) }
+                                    @for field in list_fields {
+                                        td { (CellValue { record, field }) }
                                     }
                                     td {
                                         @if let Some(id) = row_id {
@@ -1348,9 +1367,10 @@ pub fn model_list_page(chrome: &AdminChrome<'_>, view: &ModelListView<'_>) -> Ht
 
                 // Pagination
                 @if result.total_pages() > 1 {
-                    (render_pagination(result, model_slug, &search_enc, sort_by, sort_dir, &filters_enc, prefix))
+                    (render_pagination(result, model_slug, search_enc, sort_by, sort_dir, filters_enc, prefix))
                 }
-            };
+            }
+            .to_html_with_buffer(String::with_capacity(body_bytes));
             card(&body, &CardConfig::new().title_html(title).header_action(header_action))
         })
     };
@@ -1371,7 +1391,7 @@ pub fn model_import_form_page(
         csrf_form_field,
         ..
     } = *chrome;
-    let content = html! {
+    let content = html_lazy! {
         div class="breadcrumbs" {
             a href=(prefix) { "Admin" }
             span class="sep" { "›" }
@@ -1458,7 +1478,7 @@ pub fn model_import_result_page(
     };
     let total = report.inserted + report.updated + report.skipped + report.errors.len() as u64;
 
-    let content = html! {
+    let content = html_lazy! {
         div class="breadcrumbs" {
             a href=(prefix) { "Admin" }
             span class="sep" { "›" }
@@ -1561,7 +1581,7 @@ pub fn model_detail_page(chrome: &AdminChrome<'_>, view: &ModelDetailView<'_>) -
         has_history,
         ..
     } = *view;
-    let content = html! {
+    let content = html_lazy! {
         div class="breadcrumbs" {
             a href=(prefix) { "Admin" }
             span class="sep" { "›" }
@@ -1644,7 +1664,8 @@ pub fn model_form_page(chrome: &AdminChrome<'_>, view: &ModelFormView<'_>) -> Ht
 
     let editable_fields: Vec<_> = fields.iter().filter(|f| f.editable).collect();
 
-    let content = html! {
+    let title = title.as_str();
+    let content = html_lazy! {
         div class="breadcrumbs" {
             a href=(prefix) { "Admin" }
             span class="sep" { "›" }
@@ -1693,10 +1714,10 @@ pub fn model_form_page(chrome: &AdminChrome<'_>, view: &ModelFormView<'_>) -> Ht
                     }
                 }
             };
-            card(&body, &CardConfig::new().title(&title))
+            card(&body, &CardConfig::new().title(title))
         })
     };
-    admin_layout(chrome, Some(model_slug), &title, &content)
+    admin_layout(chrome, Some(model_slug), title, &content)
 }
 
 // ── Runtime config page ─────────────────────────────────────────────
@@ -1710,7 +1731,7 @@ pub fn config_page(chrome: &AdminChrome<'_>, entries: &[ConfigEntry]) -> Html {
         csrf_form_field,
         ..
     } = *chrome;
-    let content = html! {
+    let content = html_lazy! {
         div class="breadcrumbs" {
             a href=(prefix) { "Admin" }
             span class="sep" { "›" }
@@ -1828,7 +1849,8 @@ pub fn config_history_page(
 ) -> Html {
     let AdminChrome { prefix, .. } = *chrome;
     let title = format!("History: {key}");
-    let content = html! {
+    let title = title.as_str();
+    let content = html_lazy! {
         div class="breadcrumbs" {
             a href=(prefix) { "Admin" }
             span class="sep" { "›" }
@@ -1903,7 +1925,7 @@ pub fn config_history_page(
         show_config: true,
         ..*chrome
     };
-    admin_layout(&chrome, Some(RUNTIME_CONFIG_NAV_SLUG), &title, &content)
+    admin_layout(&chrome, Some(RUNTIME_CONFIG_NAV_SLUG), title, &content)
 }
 
 fn format_timestamp(ts: u64) -> String {
@@ -1916,44 +1938,57 @@ fn format_timestamp(ts: u64) -> String {
 
 // ── Rendering helpers ───────────────────────────────────────────────
 
-/// Render a cell value in the list table.
+/// A cell value in the list table, written straight into the page's buffer.
+struct CellValue<'a> {
+    record: &'a Value,
+    field: &'a AdminField,
+}
+
+impl ToHtml for CellValue<'_> {
+    fn append_html_to(&self, output: &mut Output) {
+        let Self { record, field } = *self;
+        // Defense in depth: the list-view field filter already excludes
+        // `AdminFieldKind::Password`, but mask here too so we can never leak
+        // a hash if a caller slips one through.
+        if matches!(field.kind, AdminFieldKind::Password) {
+            return output.push(html! { "••••••••" });
+        }
+        // At-rest encrypted columns (#805) are redacted in admin views by default.
+        // Rendering decrypted plaintext is a per-field opt-in (`encrypted_visible`,
+        // from `#[encrypted(admin_visible)]`) gated through the admin policy
+        // machinery (#496). The flag is per-field (not a global column-name lookup)
+        // so an unrelated same-named plaintext column is unaffected.
+        if field.encrypted && !field.encrypted_visible {
+            return output.push(html! { span title="encrypted at rest" { "••••••••" } });
+        }
+        // #1771: a `#[confidential]` column holds an envelope the operator cannot
+        // open, so the admin shows a mask rather than base64 nobody can read. The
+        // lookup is by column name, which errs toward privacy: a same-named column
+        // on another table is masked too.
+        if ::autumn_web::confidential::is_confidential_column_name(field.name) {
+            return output.push(html! { span title="sealed for its owner" { "••••••••" } });
+        }
+        let val = record.get(field.name);
+        match val {
+            None | Some(Value::Null) => output.push(html! {
+                span style="color: var(--text-muted);" { "—" }
+            }),
+            Some(Value::Bool(b)) => output.push(html_lazy! {
+                @if *b {
+                    span style="color: var(--success-text);" { "✓" }
+                } @else {
+                    span style="color: var(--text-muted);" { "✗" }
+                }
+            }),
+            Some(Value::String(s)) => output.push(truncate_display(s, 80)),
+            Some(v) => output.push(maud::display(v)),
+        }
+    }
+}
+
+#[cfg(test)]
 fn render_cell_value(record: &Value, field: &AdminField) -> Html {
-    // Defense in depth: the list-view field filter already excludes
-    // `AdminFieldKind::Password`, but mask here too so we can never leak
-    // a hash if a caller slips one through.
-    if matches!(field.kind, AdminFieldKind::Password) {
-        return html! { "••••••••" };
-    }
-    // At-rest encrypted columns (#805) are redacted in admin views by default.
-    // Rendering decrypted plaintext is a per-field opt-in (`encrypted_visible`,
-    // from `#[encrypted(admin_visible)]`) gated through the admin policy
-    // machinery (#496). The flag is per-field (not a global column-name lookup)
-    // so an unrelated same-named plaintext column is unaffected.
-    if field.encrypted && !field.encrypted_visible {
-        return html! { span title="encrypted at rest" { "••••••••" } };
-    }
-    // #1771: a `#[confidential]` column holds an envelope the operator cannot
-    // open, so the admin shows a mask rather than base64 nobody can read. The
-    // lookup is by column name, which errs toward privacy: a same-named column
-    // on another table is masked too.
-    if ::autumn_web::confidential::is_confidential_column_name(field.name) {
-        return html! { span title="sealed for its owner" { "••••••••" } };
-    }
-    let val = record.get(field.name);
-    match val {
-        None | Some(Value::Null) => html! {
-            span style="color: var(--text-muted);" { "—" }
-        },
-        Some(Value::Bool(b)) => html! {
-            @if *b {
-                span style="color: var(--success-text);" { "✓" }
-            } @else {
-                span style="color: var(--text-muted);" { "✗" }
-            }
-        },
-        Some(Value::String(s)) => html! { (truncate_display(s, 80)) },
-        Some(v) => html! { (v) },
-    }
+    CellValue { record, field }.to_html()
 }
 
 /// Percent-encode a query-component value.
@@ -1993,14 +2028,14 @@ fn encode_filter_suffix(filters: &[(String, String)]) -> String {
 }
 
 /// UTF-8-safe truncation by character count. Appends `…` if truncated.
-fn truncate_display(s: &str, max_chars: usize) -> String {
+fn truncate_display(s: &str, max_chars: usize) -> Cow<'_, str> {
     if s.chars().count() <= max_chars {
-        return s.to_owned();
+        return Cow::Borrowed(s);
     }
     let keep = max_chars.saturating_sub(1);
     let mut out: String = s.chars().take(keep).collect();
     out.push('…');
-    out
+    Cow::Owned(out)
 }
 
 /// Normalize a stored date string into `YYYY-MM-DD`, the only format the
@@ -2444,7 +2479,8 @@ pub fn model_history_page(
             history.per_page
         )
     };
-    let content = html! {
+    let record_display = record_display.as_str();
+    let content = html_lazy! {
         div class="breadcrumbs" {
             a href=(prefix) { "Admin" }
             span class="sep" { "›" }
@@ -2557,7 +2593,7 @@ pub fn model_history_page(
         messages: &[],
         ..*chrome
     };
-    admin_layout(&chrome, Some(model_slug), &record_display, &content)
+    admin_layout(&chrome, Some(model_slug), record_display, &content)
 }
 
 #[cfg(test)]
@@ -4128,6 +4164,74 @@ mod tests {
             html.contains("filter.q=a%26b%3Dc"),
             "filter values must be percent-encoded in generated links: {html}"
         );
+    }
+
+    /// The rows are written straight into the page, so a full page of records
+    /// neither changes a cell nor outgrows the buffer the layout starts with.
+    #[test]
+    fn list_page_writes_every_kind_of_cell_into_one_buffer() {
+        use crate::traits::ListResult;
+        let r = dummy_registry();
+        let fields: Vec<_> = ["name", "count", "active", "note", "extra"]
+            .map(|name| AdminField::new(name, AdminFieldKind::Text))
+            .into();
+        let result = ListResult {
+            records: (1..=25)
+                .map(|id| {
+                    serde_json::json!({
+                        "id": id,
+                        "name": "Smith & <b>Sons</b>",
+                        "count": 42,
+                        "active": id % 2 == 0,
+                        "note": "é".repeat(81),
+                        "extra": null,
+                    })
+                })
+                .collect(),
+            total: 25,
+            page: 1,
+            per_page: 25,
+        };
+        let html = model_list_page(
+            &test_chrome(&r),
+            &ModelListView {
+                model_slug: "widgets",
+                model_name_plural: "Widgets",
+                fields: &fields,
+                actions: &[],
+                result: &result,
+                search_query: "",
+                sort_by: None,
+                sort_dir: SortDirection::Asc,
+                filters: &[],
+                supports_csv_export: false,
+                supports_csv_import: false,
+            },
+        )
+        .into_string();
+        for (cell, times) in [
+            (
+                "<td>Smith &amp; &lt;b&gt;Sons&lt;/b&gt;</td>".to_owned(),
+                25,
+            ),
+            ("<td>42</td>".to_owned(), 25),
+            (
+                r#"<td><span style="color: var(--success-text);">✓</span></td>"#.to_owned(),
+                12,
+            ),
+            (
+                r#"<td><span style="color: var(--text-muted);">✗</span></td>"#.to_owned(),
+                13,
+            ),
+            (format!("<td>{}…</td>", "é".repeat(79)), 25),
+            (
+                r#"<td><span style="color: var(--text-muted);">—</span></td>"#.to_owned(),
+                25,
+            ),
+        ] {
+            assert_eq!(html.matches(&cell).count(), times, "{cell} in {html}");
+        }
+        assert_eq!(html.capacity(), PAGE_BUFFER, "the page's buffer regrew");
     }
 
     #[test]

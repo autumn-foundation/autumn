@@ -3,7 +3,7 @@ package = "autumn-admin-plugin"
 bench = "admin_pages"
 mode = "marginal"
 date = "2027-01-02"
-commit = "e5af8b88e964"
+commit = "be4dadd3d895"
 rustc = "rustc 1.100.1 (20ddd0171 2026-11-25)"
 valgrind = "valgrind-3.22.0"
 source_sha256 = "81335e9a1550f150fbaf58ce871367c166ebbfe37aa9b9805720241233a6d1d8"
@@ -13,15 +13,15 @@ dhat = "valgrind --tool=dhat --dhat-out-file=dhat-run.json \"$BIN\" --rounds 50 
 
 [totals]
 unit = "per iteration (N-iteration run minus zero-iteration run, divided by N)"
-instructions = 4142801
-alloc_bytes = 1404068
-alloc_blocks = 4524
-peak_live_bytes = 929290
+instructions = 3806577
+alloc_bytes = 1071229
+alloc_blocks = 3571
+peak_live_bytes = 936760
 callgrind_n = 100
 dhat_n = 50
-instructions_base = 97020744
-instructions_run = 511300809
-alloc_bytes_base = 9217260
-alloc_bytes_run = 79420680
+instructions_base = 95238152
+instructions_run = 475895889
+alloc_bytes_base = 7553242
+alloc_bytes_run = 61114681
 top_function = "__memcpy_avx_unaligned_erms"
-top_function_share = 19.4
+top_function_share = 17.1
