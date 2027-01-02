@@ -26,6 +26,17 @@
 #   exempt           a reason; the bench has no committed profile.
 
 [[workload]]
+package = "autumn-admin-plugin"
+bench = "admin_pages"
+mode = "marginal"
+args = ["--rounds", "{n}"]
+callgrind_n = 100
+dhat_n = 50
+# Needs a TLS-free Postgres. The runner passes BOLT_PG_URL through as
+# DATABASE_URL. The bench drops and recreates bolt_admin_orders there.
+env = ["DATABASE_URL={BOLT_PG_URL}"]
+
+[[workload]]
 package = "autumn-cache-redis"
 bench = "page_cache"
 mode = "marginal"

@@ -36,5 +36,11 @@ testcontainers-modules = { workspace = true }
 tokio = { workspace = true, features = ["macros", "rt", "time"] }
 tower = { workspace = true, features = ["util"] }
 
+# A signed-in staff member's page views in the admin panel, for profilers.
+# Needs a TLS-free Postgres in DATABASE_URL. See the file header.
+[[bench]]
+name = "admin_pages"
+harness = false
+
 [lints]
 workspace = true

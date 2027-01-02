@@ -1,0 +1,38 @@
+# Bolt profile: autumn-admin-plugin/admin_pages
+# unit: per iteration (N-iteration run minus zero-iteration run, divided by N)
+# tool: valgrind --tool=callgrind, self cost by function
+
+              Ir   share  function
+
+         801,649   19.4%  __memcpy_avx_unaligned_erms
+         374,822    9.0%  _int_malloc
+         274,333    6.6%  _int_free
+         260,547    6.3%  maud::escape::escape_to_string
+         181,433    4.4%  malloc
+         129,113    3.1%  core::str::converts::from_utf8
+         125,852    3.0%  free
+         106,702    2.6%  __memcmp_avx2_movbe
+         101,357    2.4%  malloc_consolidate
+          83,696    2.0%  <maud::Output>::push_already_escaped
+          80,388    1.9%  <str as serde_json::value::index::Index>::index_into
+          75,537    1.8%  <alloc::collections::btree::map::BTreeMap>::insert
+          75,383    1.8%  admin_pages::page::{closure#0}
+          61,237    1.5%  core::ptr::drop_glue
+          50,247    1.2%  unlink_chunk.isra.0
+          47,635    1.1%  autumn_admin_plugin::templates::model_list_page
+          44,035    1.1%  <serde_json::value::ser::SerializeMap as serde_core::ser::SerializeStruct>::serialize_field
+          37,961    0.9%  <alloc::collections::btree::node::Handle>::insert_recursing
+          36,466    0.9%  __rustc::__rdl_alloc
+          35,483    0.9%  realloc
+          31,710    0.8%  <alloc::collections::btree::map::IntoIter>::dying_next
+          31,141    0.8%  <alloc::string::String as core::iter::traits::collect::FromIterator>::from_iter
+          31,071    0.7%  core::str::count::char_count_general_case
+          28,787    0.7%  _int_realloc
+          27,761    0.7%  <alloc::raw_vec::RawVecInner>::finish_grow
+          25,872    0.6%  <alloc::collections::btree::map::entry::VacantEntry>::insert_entry
+          22,598    0.5%  <alloc::vec::Vec as fallible_iterator::FromFallibleIterator>::from_fallible_iter
+          22,284    0.5%  <tokio_postgres::row::Row>::get
+          20,065    0.5%  <alloc::raw_vec::RawVecInner>::reserve::do_reserve_and_handle
+          19,738    0.5%  _int_free_merge_chunk
+
+       4,142,801  100.0%  TOTAL

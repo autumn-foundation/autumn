@@ -1,0 +1,30 @@
+# Bolt profile: autumn-admin-plugin/admin_pages
+# unit: per iteration (N-iteration run minus zero-iteration run, divided by N)
+# tool: valgrind --tool=dhat, by first workspace frame
+
+bytes allocated: 1,404,068
+blocks allocated: 4,524
+peak live bytes (whole run): 929,290
+
+         bytes      blocks  site
+
+       385,814         185  autumn_admin_plugin::templates::admin_layout
+       210,256         672  autumn_admin_plugin::templates::model_list_page
+       163,336         170  <autumn_web::test::RequestBuilder>::send::{closure#0}
+       153,785          20  autumn_ui::widgets::layout::card
+       151,297           5  <autumn_web::test::TestResponse>::text
+       138,253       1,548  <autumn_admin_plugin::routes::model_list as axum::handler::Handler>::call::{closure#0}
+        16,020          30  autumn_ui::widgets::nav::nav_bar
+        14,523          45  <tower::util::map_future::MapFuture as tower_service::Service>::call
+        13,102          33  autumn_admin_plugin::templates::model_detail_page
+        11,240          15  <autumn_web::security::headers::SecurityHeadersFuture as core::future::future::Future>::poll
+        10,813           1  <tokio_util::codec::framed_impl::FramedImpl as futures_core::stream::Stream>::poll_next
+        10,445         140  autumn_admin_plugin::auth::publish_current_actor::{closure#0}
+         9,555          69  <autumn_admin_plugin::routes::model_detail as axum::handler::Handler>::call::{closure#0}
+         9,371          64  <autumn_admin_plugin::routes::model_edit_form as axum::handler::Handler>::call::{closure#0}
+         8,470          28  autumn_admin_plugin::templates::model_form_page
+         8,054         375  autumn_admin_plugin::templates::truncate_display
+         6,976          36  autumn_ui::widgets::layout::modal
+         6,800           5  <autumn_web::session::SessionService as tower_service::Service>::call
+         5,770          15  autumn_ui::widgets::nav::render_nav_items
+         5,725          30  <http::extensions::Extensions>::insert
