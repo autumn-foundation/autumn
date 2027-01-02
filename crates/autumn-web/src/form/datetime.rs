@@ -44,8 +44,13 @@ pub(super) fn normalize_date_value(raw: &str) -> String {
 /// suffix.
 ///
 /// **Seconds always written.** The value is printed with its seconds, and its
-/// fraction when non-zero, so an untouched submission decodes back to the
-/// same value.
+/// fraction when non-zero.
+///
+/// **Milliseconds at most.** HTML allows 3 digits of fraction. A browser
+/// shows an empty field for a longer one, and a save would then erase the
+/// stored value. So digits past the millisecond are cut, not rounded: an
+/// untouched submission decodes back to the same millisecond, and a save
+/// drops what was below it.
 ///
 /// **Wall-clock preserved.** For RFC 3339 input with an explicit offset, the
 /// offset is dropped but the local clock components are kept as-is (no
@@ -56,7 +61,9 @@ pub(super) fn normalize_datetime_local_value(raw: &str) -> String {
     if raw.is_empty() {
         return String::new();
     }
-    stored_wall_clock(raw).map_or_else(|| raw.to_owned(), |dt| dt.to_string())
+    stored_wall_clock(raw)
+        .and_then(|dt| dt.with().microsecond(0).nanosecond(0).build().ok())
+        .map_or_else(|| raw.to_owned(), |dt| dt.to_string())
 }
 
 /// Parse the offsetless HTML `datetime-local` shape
@@ -385,8 +392,10 @@ pub fn required_date_input<T: Serialize>(
 ///
 /// The current value is normalized via `normalize_datetime_local_value` to
 /// the shape HTML5 datetime pickers require, always with its seconds and
-/// keeping a fraction when present, so an untouched submission decodes back
-/// to the same value. Renders `step="any"` so a
+/// keeping a fraction to the millisecond. HTML allows no more digits, and a
+/// browser shows an empty field for a longer fraction. So an untouched
+/// submission decodes back to the same millisecond, and a save drops any
+/// microseconds the stored value had. Renders `step="any"` so a
 /// value carrying seconds doesn't fail the browser's step-mismatch
 /// constraint validation (the default step is minute-granularity). Wraps in
 /// `<div id="{field}-field">` for stable htmx targeting. ARIA annotations

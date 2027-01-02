@@ -19,10 +19,10 @@ pub(super) const PARSE_LOCAL_DATETIME_FN: &str = r#"
 /// a 400 (undecodable input) rather than a field validation error.
 ///
 /// Accepts a trailing `%.f` so a value pre-filled from a stored row (see the
-/// generated `From<&Row>` impl, which formats with fractional seconds) round-
-/// trips exactly on a no-op resubmit instead of being silently truncated to
-/// whole seconds — the generated `update` handler writes every column back
-/// unconditionally, so any precision lost here would corrupt the stored value.
+/// generated `From<&Row>` impl, which formats with fractional seconds) keeps
+/// its milliseconds on a no-op resubmit. A browser takes at most 3 digits of
+/// fraction, so the form cuts the rest: the generated `update` handler writes
+/// every column back, and a save drops any microseconds the row had.
 fn parse_local_datetime(value: &str) -> AutumnResult<autumn_web::time::civil::DateTime> {
     use autumn_web::time::civil::DateTime;
     DateTime::strptime("%Y-%m-%dT%H:%M:%S%.f", value)

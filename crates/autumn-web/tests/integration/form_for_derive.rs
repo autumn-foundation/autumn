@@ -460,3 +460,31 @@ fn derived_civil_time_renders_a_time_input_that_round_trips() {
     );
     assert_eq!(new_alarm.snooze_until, None);
 }
+
+/// HTML allows 3 digits of fraction in a `datetime-local` value. A browser
+/// shows an empty field for a longer one, and a save would erase the stored
+/// time (#4342). Digits past the millisecond are cut, never rounded up.
+#[test]
+fn a_datetime_prefill_has_at_most_three_fraction_digits() {
+    for (stored, shown) in [
+        ("2027-01-02T07:13:38.22838Z", "2027-01-02T07:13:38.228"),
+        ("2027-01-02T07:13:38.999999Z", "2027-01-02T07:13:38.999"),
+        ("2027-01-02T07:13:38.000841Z", "2027-01-02T07:13:38"),
+        ("2027-01-02T07:13:38.123Z", "2027-01-02T07:13:38.123"),
+        ("2027-01-02T07:13:38Z", "2027-01-02T07:13:38"),
+    ] {
+        let published = utc(stored);
+        let changeset = Changeset::new(Event {
+            id: 1,
+            title: "Launch".to_owned(),
+            published_at: published,
+            starts_at: autumn_web::time::tz::Offset::UTC.to_datetime(published),
+            ends_at: Some(published),
+        });
+        let html = form_for(&changeset, "/events", "post")
+            .render()
+            .into_string();
+        let value = format!(r#"value="{shown}""#);
+        assert_eq!(html.matches(&value).count(), 3, "{stored}: {html}");
+    }
+}
